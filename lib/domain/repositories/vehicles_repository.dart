@@ -19,5 +19,14 @@ abstract class VehiclesRepository {
     Map<String, String>? reassignStops,
   });
 
+  Future<StoreResult> assignVehicleStaff({
+    required String eventId,
+    required String vehicleId,
+    String? captainPassengerId,
+    String? captainUserId,
+    String? helperPassengerId,
+    String? helperUserId,
+  });
+
   Stream<List<Vehicle>> watchVehicles(String eventId);
 }

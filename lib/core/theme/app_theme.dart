@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:google_fonts/google_fonts.dart';
 
 import 'app_colors.dart';
 import 'app_spacing.dart';
@@ -74,6 +73,169 @@ abstract class AppTheme {
   static ThemeData get light => _build(Brightness.light);
   static ThemeData get dark => _build(Brightness.dark);
 
+  /// Refine um estilo Inter preservando família, cor e demais propriedades.
+  static TextStyle _refine(
+    TextStyle? style, {
+    required double fontSize,
+    FontWeight? fontWeight,
+    double? letterSpacing,
+    double? height,
+    Color? color,
+  }) {
+    assert(style != null, 'TextTheme base deve fornecer o estilo Inter.');
+    return style!.copyWith(
+      fontSize: fontSize,
+      fontWeight: fontWeight ?? style.fontWeight,
+      letterSpacing: letterSpacing ?? style.letterSpacing,
+      height: height ?? style.height,
+      color: color ?? style.color,
+    );
+  }
+
+  /// Aplica a família Inter preservando as cores já presentes em [base].
+  ///
+  /// A tipografia é definida via `fontFamily` + `copyWith` (não via
+  /// `GoogleFonts.inter(fontSize: …)`), para não descartar cores do
+  /// ColorScheme. O carregamento do arquivo Inter fica em `main.dart`
+  /// (`GoogleFonts.pendingFonts`), desacoplado da construção do ThemeData.
+  static TextTheme _interTextTheme(TextTheme base) {
+    return base.apply(fontFamily: 'Inter');
+  }
+
+  /// Constrói o TextTheme com Inter sem descartar cores do ColorScheme.
+  ///
+  /// Fluxo: ThemeData gera estilos com cores do scheme →
+  /// `_interTextTheme` aplica a família preservando cores →
+  /// `_refine` ajusta tamanho/peso via `copyWith` (não recria do zero).
+  static TextTheme _buildTextTheme(TextTheme base, ColorScheme cs) {
+    final inter = _interTextTheme(base);
+
+    return inter.copyWith(
+      displayLarge: _refine(
+        inter.displayLarge,
+        fontSize: 57,
+        fontWeight: FontWeight.w300,
+        letterSpacing: -0.25,
+        height: 1.12,
+        color: cs.onSurface,
+      ),
+      displayMedium: _refine(
+        inter.displayMedium,
+        fontSize: 45,
+        fontWeight: FontWeight.w300,
+        height: 1.16,
+        color: cs.onSurface,
+      ),
+      displaySmall: _refine(
+        inter.displaySmall,
+        fontSize: 36,
+        fontWeight: FontWeight.w300,
+        height: 1.22,
+        color: cs.onSurface,
+      ),
+      headlineLarge: _refine(
+        inter.headlineLarge,
+        fontSize: 32,
+        fontWeight: FontWeight.w700,
+        letterSpacing: -0.5,
+        height: 1.25,
+        color: cs.onSurface,
+      ),
+      headlineMedium: _refine(
+        inter.headlineMedium,
+        fontSize: 28,
+        fontWeight: FontWeight.w700,
+        letterSpacing: -0.25,
+        height: 1.29,
+        color: cs.onSurface,
+      ),
+      headlineSmall: _refine(
+        inter.headlineSmall,
+        fontSize: 24,
+        fontWeight: FontWeight.w600,
+        height: 1.33,
+        color: cs.onSurface,
+      ),
+      // Título de tela / destaque — faixa 20–22
+      titleLarge: _refine(
+        inter.titleLarge,
+        fontSize: 21,
+        fontWeight: FontWeight.w600,
+        letterSpacing: -0.1,
+        height: 1.3,
+        color: cs.onSurface,
+      ),
+      // Título de seção — faixa 16–17
+      titleMedium: _refine(
+        inter.titleMedium,
+        fontSize: 16,
+        fontWeight: FontWeight.w600,
+        letterSpacing: 0.1,
+        height: 1.35,
+        color: cs.onSurface,
+      ),
+      titleSmall: _refine(
+        inter.titleSmall,
+        fontSize: 16,
+        fontWeight: FontWeight.w600,
+        letterSpacing: 0.1,
+        height: 1.35,
+        color: cs.onSurface,
+      ),
+      // Corpo principal — 14–16
+      bodyLarge: _refine(
+        inter.bodyLarge,
+        fontSize: 16,
+        fontWeight: FontWeight.w400,
+        letterSpacing: 0.15,
+        height: 1.45,
+        color: cs.onSurface,
+      ),
+      bodyMedium: _refine(
+        inter.bodyMedium,
+        fontSize: 14,
+        fontWeight: FontWeight.w400,
+        letterSpacing: 0.25,
+        height: 1.45,
+        color: cs.onSurface,
+      ),
+      // Texto secundário — 13
+      bodySmall: _refine(
+        inter.bodySmall,
+        fontSize: 13,
+        fontWeight: FontWeight.w400,
+        letterSpacing: 0.3,
+        height: 1.4,
+        color: cs.onSurfaceVariant,
+      ),
+      // Labels / legendas — mínimo 12
+      labelLarge: _refine(
+        inter.labelLarge,
+        fontSize: 14,
+        fontWeight: FontWeight.w600,
+        letterSpacing: 0.1,
+        height: 1.35,
+        color: cs.onSurface,
+      ),
+      labelMedium: _refine(
+        inter.labelMedium,
+        fontSize: 12,
+        fontWeight: FontWeight.w600,
+        letterSpacing: 0.4,
+        height: 1.35,
+        color: cs.onSurfaceVariant,
+      ),
+      labelSmall: _refine(
+        inter.labelSmall,
+        fontSize: 12,
+        fontWeight: FontWeight.w600,
+        letterSpacing: 0.4,
+        height: 1.35,
+        color: cs.onSurfaceVariant,
+      ),
+    );
+  }
+
   static ThemeData _build(Brightness brightness) {
     final isLight = brightness == Brightness.light;
     final cs = isLight ? _colorSchemeLight : _colorSchemeDark;
@@ -82,109 +244,110 @@ abstract class AppTheme {
       useMaterial3: true,
       brightness: brightness,
       colorScheme: cs,
-      scaffoldBackgroundColor: isLight ? AppColors.canvasLight : AppColors.canvasDark,
+      scaffoldBackgroundColor: isLight
+          ? AppColors.canvasLight
+          : AppColors.canvasDark,
     );
 
-    final textTheme = GoogleFonts.interTextTheme(base.textTheme).copyWith(
-      displayLarge: GoogleFonts.inter(fontSize: 57, fontWeight: FontWeight.w300, letterSpacing: -0.25),
-      displayMedium: GoogleFonts.inter(fontSize: 45, fontWeight: FontWeight.w300),
-      displaySmall: GoogleFonts.inter(fontSize: 36, fontWeight: FontWeight.w300),
-      headlineLarge: GoogleFonts.inter(fontSize: 32, fontWeight: FontWeight.w700, letterSpacing: -0.5),
-      headlineMedium: GoogleFonts.inter(fontSize: 28, fontWeight: FontWeight.w700, letterSpacing: -0.25),
-      headlineSmall: GoogleFonts.inter(fontSize: 24, fontWeight: FontWeight.w600),
-      titleLarge: GoogleFonts.inter(fontSize: 20, fontWeight: FontWeight.w600, letterSpacing: -0.1),
-      titleMedium: GoogleFonts.inter(fontSize: 16, fontWeight: FontWeight.w600, letterSpacing: 0.1),
-      titleSmall: GoogleFonts.inter(fontSize: 14, fontWeight: FontWeight.w600, letterSpacing: 0.1),
-      bodyLarge: GoogleFonts.inter(fontSize: 16, fontWeight: FontWeight.w400, letterSpacing: 0.15),
-      bodyMedium: GoogleFonts.inter(fontSize: 14, fontWeight: FontWeight.w400, letterSpacing: 0.25),
-      bodySmall: GoogleFonts.inter(fontSize: 12, fontWeight: FontWeight.w400, letterSpacing: 0.4),
-      labelLarge: GoogleFonts.inter(fontSize: 14, fontWeight: FontWeight.w600, letterSpacing: 0.1),
-      labelMedium: GoogleFonts.inter(fontSize: 12, fontWeight: FontWeight.w600, letterSpacing: 0.5),
-      labelSmall: GoogleFonts.inter(fontSize: 11, fontWeight: FontWeight.w600, letterSpacing: 0.5),
-    );
+    final textTheme = _buildTextTheme(base.textTheme, cs);
 
     return base.copyWith(
       textTheme: textTheme,
+      primaryTextTheme: _buildTextTheme(base.primaryTextTheme, cs),
 
       // ─── AppBar ───────────────────────────────────────────────────────────
       appBarTheme: AppBarTheme(
-        backgroundColor: isLight ? AppColors.surfaceLight : AppColors.surfaceDark,
-        foregroundColor: isLight ? AppColors.textPrimaryLight : AppColors.textPrimaryDark,
+        backgroundColor: cs.surface,
+        foregroundColor: cs.onSurface,
         elevation: 0,
         scrolledUnderElevation: 1,
-        shadowColor: isLight
-            ? AppColors.borderLight.withValues(alpha: 0.5)
-            : AppColors.borderDark.withValues(alpha: 0.5),
+        shadowColor: cs.outline.withValues(alpha: 0.5),
         surfaceTintColor: Colors.transparent,
         centerTitle: false,
-        titleTextStyle: GoogleFonts.inter(
-          fontSize: 18,
+        titleTextStyle: _refine(
+          textTheme.titleLarge,
+          fontSize: 20,
           fontWeight: FontWeight.w600,
           letterSpacing: -0.1,
-          color: isLight ? AppColors.textPrimaryLight : AppColors.textPrimaryDark,
+          color: cs.onSurface,
         ),
-        iconTheme: IconThemeData(
-          color: isLight ? AppColors.textSecondaryLight : AppColors.textSecondaryDark,
-        ),
+        iconTheme: IconThemeData(color: cs.onSurfaceVariant),
       ),
 
       // ─── Card ─────────────────────────────────────────────────────────────
       cardTheme: CardThemeData(
-        color: isLight ? AppColors.surfaceLight : AppColors.surfaceDark,
+        color: cs.surface,
         elevation: 0,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(AppSpacing.radiusLg),
-          side: BorderSide(
-            color: isLight ? AppColors.borderLight : AppColors.borderDark,
-            width: 1,
-          ),
+          side: BorderSide(color: cs.outline, width: 1),
         ),
         margin: EdgeInsets.zero,
         clipBehavior: Clip.antiAlias,
       ),
 
       // ─── Botões ───────────────────────────────────────────────────────────
-      filledButtonTheme: FilledButtonThemeData(
-        style: FilledButton.styleFrom(
-          backgroundColor: AppColors.brand,
-          foregroundColor: Colors.white,
+      // primary do ColorScheme já é brand (claro) / brandLight (escuro).
+      elevatedButtonTheme: ElevatedButtonThemeData(
+        style: ElevatedButton.styleFrom(
+          backgroundColor: cs.primary,
+          foregroundColor: cs.onPrimary,
+          disabledBackgroundColor: cs.onSurface.withValues(alpha: 0.12),
+          disabledForegroundColor: cs.onSurface.withValues(alpha: 0.38),
           minimumSize: const Size(88, 44),
           padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
           ),
-          textStyle: GoogleFonts.inter(fontWeight: FontWeight.w600, fontSize: 14, letterSpacing: 0.1),
+          textStyle: textTheme.labelLarge?.copyWith(color: cs.onPrimary),
+          elevation: 0,
+        ),
+      ),
+      filledButtonTheme: FilledButtonThemeData(
+        style: FilledButton.styleFrom(
+          backgroundColor: cs.primary,
+          foregroundColor: cs.onPrimary,
+          disabledBackgroundColor: cs.onSurface.withValues(alpha: 0.12),
+          disabledForegroundColor: cs.onSurface.withValues(alpha: 0.38),
+          minimumSize: const Size(88, 44),
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
+          ),
+          textStyle: textTheme.labelLarge?.copyWith(color: cs.onPrimary),
           elevation: 0,
         ),
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
-          foregroundColor: AppColors.brand,
+          foregroundColor: cs.primary,
+          disabledForegroundColor: cs.onSurface.withValues(alpha: 0.38),
           minimumSize: const Size(88, 44),
           padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
           ),
-          side: const BorderSide(color: AppColors.brand),
-          textStyle: GoogleFonts.inter(fontWeight: FontWeight.w600, fontSize: 14),
+          side: BorderSide(color: cs.primary),
+          textStyle: textTheme.labelLarge?.copyWith(color: cs.primary),
         ),
       ),
       textButtonTheme: TextButtonThemeData(
         style: TextButton.styleFrom(
-          foregroundColor: AppColors.brand,
+          foregroundColor: cs.primary,
+          disabledForegroundColor: cs.onSurface.withValues(alpha: 0.38),
           minimumSize: const Size(64, 36),
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(AppSpacing.radiusSm),
           ),
-          textStyle: GoogleFonts.inter(fontWeight: FontWeight.w600, fontSize: 14),
+          textStyle: textTheme.labelLarge?.copyWith(color: cs.primary),
         ),
       ),
 
       // ─── FAB ──────────────────────────────────────────────────────────────
       floatingActionButtonTheme: FloatingActionButtonThemeData(
-        backgroundColor: AppColors.brand,
-        foregroundColor: Colors.white,
+        backgroundColor: cs.primary,
+        foregroundColor: cs.onPrimary,
         elevation: 2,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(AppSpacing.radiusLg),
@@ -194,187 +357,192 @@ abstract class AppTheme {
       // ─── Input ───────────────────────────────────────────────────────────
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
-        fillColor: isLight ? AppColors.surfaceLight : AppColors.surfaceElevatedDark,
+        fillColor: isLight
+            ? AppColors.surfaceLight
+            : AppColors.surfaceElevatedDark,
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
-          borderSide: BorderSide(
-            color: isLight ? AppColors.borderLight : AppColors.borderDark,
-          ),
+          borderSide: BorderSide(color: cs.outline),
         ),
         enabledBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
-          borderSide: BorderSide(
-            color: isLight ? AppColors.borderLight : AppColors.borderDark,
-          ),
+          borderSide: BorderSide(color: cs.outline),
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
-          borderSide: const BorderSide(color: AppColors.brand, width: 2),
+          borderSide: BorderSide(color: cs.primary, width: 2),
         ),
         errorBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
-          borderSide: const BorderSide(color: AppColors.danger),
+          borderSide: BorderSide(color: cs.error),
         ),
         focusedErrorBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
-          borderSide: const BorderSide(color: AppColors.danger, width: 2),
+          borderSide: BorderSide(color: cs.error, width: 2),
         ),
-        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-        labelStyle: TextStyle(
-          color: isLight ? AppColors.textSecondaryLight : AppColors.textSecondaryDark,
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: 16,
+          vertical: 12,
+        ),
+        labelStyle: textTheme.bodyMedium?.copyWith(
+          color: cs.onSurfaceVariant,
           fontWeight: FontWeight.w500,
-          fontSize: 14,
         ),
-        hintStyle: TextStyle(
+        hintStyle: textTheme.bodyMedium?.copyWith(
           color: isLight ? AppColors.textMutedLight : AppColors.textMutedDark,
-          fontSize: 14,
+        ),
+        floatingLabelStyle: textTheme.bodyMedium?.copyWith(
+          color: cs.primary,
+          fontWeight: FontWeight.w500,
         ),
         isDense: false,
       ),
 
       // ─── Navigation bar (mobile) ──────────────────────────────────────────
       navigationBarTheme: NavigationBarThemeData(
-        backgroundColor: isLight ? AppColors.surfaceLight : AppColors.surfaceDark,
-        indicatorColor: AppColors.brand.withValues(alpha: 0.12),
+        backgroundColor: cs.surface,
+        indicatorColor: cs.primary.withValues(alpha: 0.12),
         height: 68,
         elevation: 0,
         shadowColor: Colors.transparent,
         surfaceTintColor: Colors.transparent,
         iconTheme: WidgetStateProperty.resolveWith((states) {
           if (states.contains(WidgetState.selected)) {
-            return IconThemeData(color: AppColors.brand, size: 22);
+            return IconThemeData(color: cs.primary, size: 22);
           }
-          return IconThemeData(
-            color: isLight ? AppColors.textSecondaryLight : AppColors.textSecondaryDark,
-            size: 22,
-          );
+          return IconThemeData(color: cs.onSurfaceVariant, size: 22);
         }),
         labelTextStyle: WidgetStateProperty.resolveWith((states) {
-          return GoogleFonts.inter(
-            fontSize: 11,
-            fontWeight: states.contains(WidgetState.selected) ? FontWeight.w600 : FontWeight.w500,
-            color: states.contains(WidgetState.selected)
-                ? AppColors.brand
-                : (isLight ? AppColors.textSecondaryLight : AppColors.textSecondaryDark),
+          final selected = states.contains(WidgetState.selected);
+          return textTheme.labelMedium!.copyWith(
+            fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+            color: selected ? cs.primary : cs.onSurfaceVariant,
           );
         }),
       ),
 
       // ─── Navigation rail (desktop) ────────────────────────────────────────
       navigationRailTheme: NavigationRailThemeData(
-        backgroundColor: isLight ? AppColors.surfaceLight : AppColors.surfaceDark,
-        indicatorColor: AppColors.brand.withValues(alpha: 0.1),
-        selectedIconTheme: const IconThemeData(color: AppColors.brand, size: 22),
+        backgroundColor: cs.surface,
+        indicatorColor: cs.primary.withValues(alpha: 0.1),
+        selectedIconTheme: IconThemeData(color: cs.primary, size: 22),
         unselectedIconTheme: IconThemeData(
-          color: isLight ? AppColors.textSecondaryLight : AppColors.textSecondaryDark,
+          color: cs.onSurfaceVariant,
           size: 22,
         ),
-        selectedLabelTextStyle: GoogleFonts.inter(
-          fontSize: 12,
+        selectedLabelTextStyle: textTheme.labelMedium?.copyWith(
           fontWeight: FontWeight.w600,
-          color: AppColors.brand,
+          color: cs.primary,
         ),
-        unselectedLabelTextStyle: GoogleFonts.inter(
-          fontSize: 12,
+        unselectedLabelTextStyle: textTheme.labelMedium?.copyWith(
           fontWeight: FontWeight.w500,
-          color: isLight ? AppColors.textSecondaryLight : AppColors.textSecondaryDark,
+          color: cs.onSurfaceVariant,
         ),
         elevation: 0,
         labelType: NavigationRailLabelType.all,
       ),
 
       // ─── Divider ─────────────────────────────────────────────────────────
-      dividerTheme: DividerThemeData(
-        color: isLight ? AppColors.borderLight : AppColors.borderDark,
-        thickness: 1,
-        space: 1,
-      ),
+      dividerTheme: DividerThemeData(color: cs.outline, thickness: 1, space: 1),
 
       // ─── Chip ─────────────────────────────────────────────────────────────
       chipTheme: ChipThemeData(
-        backgroundColor: isLight ? AppColors.surfaceElevated : AppColors.surfaceElevatedDark,
-        selectedColor: AppColors.brand.withValues(alpha: 0.12),
-        checkmarkColor: AppColors.brand,
-        labelStyle: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.w500),
+        backgroundColor: cs.surfaceContainerHighest,
+        selectedColor: cs.primary.withValues(alpha: 0.12),
+        disabledColor: cs.onSurface.withValues(alpha: 0.08),
+        checkmarkColor: cs.primary,
+        labelStyle: textTheme.labelMedium?.copyWith(
+          fontSize: 13,
+          fontWeight: FontWeight.w500,
+          color: cs.onSurface,
+        ),
+        secondaryLabelStyle: textTheme.labelMedium?.copyWith(
+          fontSize: 13,
+          fontWeight: FontWeight.w500,
+          color: cs.primary,
+        ),
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(AppSpacing.radiusSm),
-          side: BorderSide(
-            color: isLight ? AppColors.borderLight : AppColors.borderDark,
-          ),
+          side: BorderSide(color: cs.outline),
         ),
+        side: BorderSide(color: cs.outline),
         elevation: 0,
         pressElevation: 0,
       ),
 
       // ─── ListTile ─────────────────────────────────────────────────────────
       listTileTheme: ListTileThemeData(
-        contentPadding: const EdgeInsets.symmetric(horizontal: AppSpacing.md, vertical: AppSpacing.xs),
-        minLeadingWidth: 24,
-        iconColor: isLight ? AppColors.textSecondaryLight : AppColors.textSecondaryDark,
-        titleTextStyle: GoogleFonts.inter(
-          fontSize: 14,
-          fontWeight: FontWeight.w500,
-          color: isLight ? AppColors.textPrimaryLight : AppColors.textPrimaryDark,
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: AppSpacing.md,
+          vertical: AppSpacing.xs,
         ),
-        subtitleTextStyle: GoogleFonts.inter(
-          fontSize: 12,
-          fontWeight: FontWeight.w400,
-          color: isLight ? AppColors.textSecondaryLight : AppColors.textSecondaryDark,
+        minLeadingWidth: 24,
+        iconColor: cs.onSurfaceVariant,
+        textColor: cs.onSurface,
+        titleTextStyle: textTheme.bodyMedium?.copyWith(
+          fontWeight: FontWeight.w500,
+          color: cs.onSurface,
+        ),
+        subtitleTextStyle: textTheme.bodySmall?.copyWith(
+          color: cs.onSurfaceVariant,
         ),
       ),
 
       // ─── BottomSheet ──────────────────────────────────────────────────────
       bottomSheetTheme: BottomSheetThemeData(
-        backgroundColor: isLight ? AppColors.surfaceLight : AppColors.surfaceDark,
+        backgroundColor: cs.surface,
         shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(AppSpacing.radiusXl)),
+          borderRadius: BorderRadius.vertical(
+            top: Radius.circular(AppSpacing.radiusXl),
+          ),
         ),
         elevation: 4,
-        modalBackgroundColor: isLight ? AppColors.surfaceLight : AppColors.surfaceDark,
-        dragHandleColor: isLight ? AppColors.borderLight : AppColors.borderDark,
+        modalBackgroundColor: cs.surface,
+        dragHandleColor: cs.outline,
         showDragHandle: true,
       ),
 
       // ─── Dialog ───────────────────────────────────────────────────────────
       dialogTheme: DialogThemeData(
-        backgroundColor: isLight ? AppColors.surfaceLight : AppColors.surfaceDark,
+        backgroundColor: cs.surface,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(AppSpacing.radiusXl),
         ),
         elevation: 8,
-        titleTextStyle: GoogleFonts.inter(
-          fontSize: 18,
+        titleTextStyle: textTheme.titleLarge?.copyWith(
           fontWeight: FontWeight.w700,
-          color: isLight ? AppColors.textPrimaryLight : AppColors.textPrimaryDark,
+          color: cs.onSurface,
         ),
+        contentTextStyle: textTheme.bodyMedium?.copyWith(color: cs.onSurface),
       ),
 
       // ─── SnackBar ─────────────────────────────────────────────────────────
       snackBarTheme: SnackBarThemeData(
-        backgroundColor: isLight ? AppColors.textPrimaryLight : AppColors.surfaceElevatedDark,
-        contentTextStyle: GoogleFonts.inter(
-          fontSize: 13,
+        backgroundColor: isLight
+            ? AppColors.textPrimaryLight
+            : AppColors.surfaceElevatedDark,
+        contentTextStyle: textTheme.bodySmall?.copyWith(
           fontWeight: FontWeight.w500,
-          color: isLight ? AppColors.textPrimaryDark : AppColors.textPrimaryDark,
+          color: AppColors.textPrimaryDark,
         ),
         behavior: SnackBarBehavior.floating,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
         ),
         elevation: 4,
-        actionTextColor: AppColors.brandLight,
+        actionTextColor: cs.primary,
       ),
 
       // ─── Switch / Checkbox ────────────────────────────────────────────────
       switchTheme: SwitchThemeData(
         thumbColor: WidgetStateProperty.resolveWith((s) {
-          if (s.contains(WidgetState.selected)) return Colors.white;
-          return isLight ? AppColors.textSecondaryLight : AppColors.textSecondaryDark;
+          if (s.contains(WidgetState.selected)) return cs.onPrimary;
+          return cs.onSurfaceVariant;
         }),
         trackColor: WidgetStateProperty.resolveWith((s) {
-          if (s.contains(WidgetState.selected)) return AppColors.brand;
-          return isLight ? AppColors.borderLight : AppColors.borderDark;
+          if (s.contains(WidgetState.selected)) return cs.primary;
+          return cs.outline;
         }),
       ),
 
@@ -383,18 +551,17 @@ abstract class AppTheme {
         color: isLight ? AppColors.surfaceLight : AppColors.surfaceElevatedDark,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
-          side: BorderSide(
-            color: isLight ? AppColors.borderLight : AppColors.borderDark,
-          ),
+          side: BorderSide(color: cs.outline),
         ),
         elevation: 4,
-        textStyle: GoogleFonts.inter(fontSize: 14, fontWeight: FontWeight.w500),
+        textStyle: textTheme.bodyMedium?.copyWith(color: cs.onSurface),
       ),
 
       // ─── Progress Indicator ───────────────────────────────────────────────
-      progressIndicatorTheme: const ProgressIndicatorThemeData(
-        color: AppColors.brand,
-        linearTrackColor: AppColors.borderLight,
+      progressIndicatorTheme: ProgressIndicatorThemeData(
+        color: cs.primary,
+        linearTrackColor: cs.outline,
+        circularTrackColor: cs.outline.withValues(alpha: 0.35),
       ),
     );
   }

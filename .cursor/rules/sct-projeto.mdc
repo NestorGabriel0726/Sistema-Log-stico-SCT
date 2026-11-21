@@ -1,0 +1,68 @@
+---
+alwaysApply: true
+---
+# Sistema Logístico SCT — Regras do Projeto
+
+## 1. Contexto
+- O projeto é um aplicativo de gestão logística de transporte para eventos.
+- A tecnologia principal é Flutter/Dart.
+- A arquitetura utiliza Riverpod, GoRouter e repositórios.
+- O projeto possui persistência local e preparação para integração futura com Supabase.
+- O aplicativo deve funcionar em Android, iOS, Web, Windows e macOS, respeitando as limitações de cada plataforma.
+
+## 2. Proteção do projeto
+- Nunca apagar arquivos ou funcionalidades sem autorização.
+- Nunca executar git reset, git clean, git checkout para descartar alterações, git stash ou comandos destrutivos.
+- Nunca fazer commit, push, merge ou rebase sem autorização expressa.
+- Nunca recriar ou inicializar um repositório Git.
+- Nunca substituir o projeto principal por uma cópia temporária.
+- Antes de alterações importantes, inspecionar o estado atual dos arquivos.
+
+## 3. Regras de implementação
+- Respeitar a arquitetura e os padrões já existentes.
+- Reutilizar componentes, serviços, modelos e repositórios existentes.
+- Evitar duplicação de código.
+- Não criar abstrações desnecessárias.
+- Não alterar funcionalidades fora do escopo solicitado.
+- Preservar compatibilidade com os temas claro e escuro.
+- Garantir interfaces responsivas para dispositivos móveis, tablets e desktops.
+- Considerar acessibilidade, estados de carregamento, erros e dados vazios.
+
+## 4. Regras de negócio
+- A capacidade dos veículos é controlada por dia do evento.
+- Um passageiro pode utilizar veículos diferentes em dias diferentes.
+- Check-in de ida e volta são operações independentes.
+- A substituição de passageiros não pode duplicar pagamentos.
+- Histórico financeiro, pagador, valores, métodos e comprovantes devem ser preservados.
+- Capitães e ajudantes não podem acessar informações financeiras restritas.
+- Alterações de pontos de parada devem respeitar a alocação e o dia selecionados.
+
+## 5. Persistência e Supabase
+- Não conectar, modificar ou executar migrações em projetos Supabase remotos sem autorização expressa.
+- Não expor chaves, tokens, senhas ou segredos.
+- Não substituir a persistência local sem autorização.
+- Respeitar os contratos dos repositórios.
+
+## 6. Testes e validação
+- Antes de alterar, identificar os testes existentes relacionados à funcionalidade.
+- Criar testes para novas regras e comportamentos.
+- Executar dart format nos arquivos alterados.
+- Executar dart analyze .
+- Executar flutter test.
+- Não afirmar que testes passaram sem apresentar o resultado real.
+- Não inventar arquivos de teste, contagens ou resultados.
+- Não ignorar falhas preexistentes: identificá-las e separá-las das novas falhas.
+
+## 7. Processo obrigatório de trabalho
+1. Inspecionar os arquivos envolvidos.
+2. Explicar brevemente o que será alterado.
+3. Implementar somente o escopo solicitado.
+4. Revisar o diff e procurar regressões.
+5. Executar as validações possíveis.
+6. Apresentar os arquivos modificados e os resultados reais.
+
+## 8. Comunicação
+- Explicar decisões técnicas em português brasileiro.
+- Não presumir autorização para mudanças adicionais.
+- Informar limitações e riscos antes de executar ações destrutivas.
+- Priorizar estabilidade, integridade dos dados e manutenção do SCT.

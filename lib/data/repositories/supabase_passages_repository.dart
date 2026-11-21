@@ -47,8 +47,28 @@ class SupabasePassagesRepository implements PassagesRepository {
     required PaymentMethod method,
     required List<PassengerDraft> passengers,
     List<String> receiptNotes = const [],
+    List<String> receiptPaths = const [],
+    String? receiptPath,
+    String? receiptFileName,
     bool confirmBypass = false,
+    CivilDate? registrationDate,
+    CivilDate? paymentDate,
+    String? payerId,
+    String? payerNameSnapshot,
+    List<PaymentAllocationSpec>? paymentAllocations,
   }) async {
+    // Detalhamento financeiro (data civil, pagador, alocações) ainda não existe
+    // no RPC remoto — recusar para não apresentar sucesso parcial falso.
+    if (registrationDate != null ||
+        paymentDate != null ||
+        payerId != null ||
+        (payerNameSnapshot != null && payerNameSnapshot.trim().isNotEmpty) ||
+        (paymentAllocations != null && paymentAllocations.isNotEmpty)) {
+      return const StoreResult.error(
+        'O cadastro financeiro detalhado (data, pagador e alocações por '
+        'passageiro/dia) ainda não está disponível no modo remoto.',
+      );
+    }
     try {
       await _client.rpc(
         'create_passage_group',
@@ -81,7 +101,10 @@ class SupabasePassagesRepository implements PassagesRepository {
     required String buyerName,
     required PaymentMethod method,
     required List<PassengerDraft> passengers,
+    List<String>? receiptPaths,
   }) async {
+    // Modo Supabase: comprovantes de arquivo seguem o bucket/RPC próprios;
+    // receiptPaths locais são ignorados aqui (modo padrão do SCT = local).
     try {
       await _client.rpc(
         'update_passage_group',
@@ -105,7 +128,22 @@ class SupabasePassagesRepository implements PassagesRepository {
     required int extraCents,
     required PaymentMethod method,
     String? receiptNote,
+    String? receiptPath,
+    String? receiptFileName,
+    CivilDate? paymentDate,
+    String? payerId,
+    String? payerNameSnapshot,
+    List<PaymentAllocationSpec>? paymentAllocations,
   }) async {
+    if (paymentDate != null ||
+        payerId != null ||
+        (payerNameSnapshot != null && payerNameSnapshot.trim().isNotEmpty) ||
+        (paymentAllocations != null && paymentAllocations.isNotEmpty)) {
+      return const StoreResult.error(
+        'O registro financeiro detalhado (data, pagador e alocações por '
+        'passageiro/dia) ainda não está disponível no modo remoto.',
+      );
+    }
     try {
       await _client.rpc(
         'record_payment',
@@ -123,10 +161,73 @@ class SupabasePassagesRepository implements PassagesRepository {
   }
 
   @override
+  Future<StoreResult> addPassenger({
+    required String passageId,
+    required PassengerDraft newPassenger,
+  }) async {
+    return const StoreResult.error(
+      'A inclusão de COLO sem pagamento ainda não está disponível '
+      'no modo remoto.',
+    );
+  }
+
+  @override
+  Future<StoreResult> addPassengerAndPayment({
+    required String passageId,
+    required PassengerDraft newPassenger,
+    required int extraCents,
+    required PaymentMethod method,
+    String? receiptNote,
+    String? receiptPath,
+    String? receiptFileName,
+    CivilDate? paymentDate,
+    String? payerId,
+    String? payerNameSnapshot,
+    List<PaymentAllocationSpec>? paymentAllocations,
+  }) async {
+    // Sem RPC atômico remoto: bloquear antes de qualquer mutação parcial.
+    return const StoreResult.error(
+      'Adicionar passageiro junto com o pagamento ainda não está disponível '
+      'no modo remoto.',
+    );
+  }
+
+  @override
+  Future<({StoreResult result, List<String> orphanReceiptCandidates})>
+  removePassengerFromPassage({
+    required String passageId,
+    required String passengerId,
+  }) async {
+    return (
+      result: const StoreResult.error(
+        'A remoção segura de passageiros ainda não está disponível '
+        'no modo remoto.',
+      ),
+      orphanReceiptCandidates: const <String>[],
+    );
+  }
+
+  @override
+  Future<({StoreResult result, List<String> orphanReceiptCandidates})>
+  deletePassage({required String passageId}) async {
+    return (
+      result: const StoreResult.error(
+        'A exclusão segura de passagens ainda não está disponível '
+        'no modo remoto.',
+      ),
+      orphanReceiptCandidates: const <String>[],
+    );
+  }
+
+  @override
   Stream<List<PassageGroup>> watchPassages(String eventId) async* {
     yield await listPassages(eventId);
     final hub = SupabaseRealtimeHub(_client);
-    await for (final _ in hub.watchTables(['passages', 'payments', 'passage_passengers'])) {
+    await for (final _ in hub.watchTables([
+      'passages',
+      'payments',
+      'passage_passengers',
+    ])) {
       yield await listPassages(eventId);
     }
   }

@@ -11,6 +11,7 @@ import '../../core/widgets/ui_bits.dart';
 import '../../data/providers.dart';
 import '../../domain/models.dart';
 import 'event_form_page.dart';
+import 'events_visuals.dart';
 
 class EventsPage extends ConsumerWidget {
   const EventsPage({super.key});
@@ -42,8 +43,9 @@ class EventsPage extends ConsumerWidget {
                 SliverAppBar(
                   floating: true,
                   snap: true,
-                  backgroundColor:
-                      isDark ? AppColors.surfaceDark : AppColors.surfaceLight,
+                  backgroundColor: isDark
+                      ? AppColors.surfaceDark
+                      : AppColors.surfaceLight,
                   surfaceTintColor: Colors.transparent,
                   elevation: 0,
                   scrolledUnderElevation: 1,
@@ -65,7 +67,9 @@ class EventsPage extends ConsumerWidget {
                     child: Divider(
                       height: 1,
                       thickness: 1,
-                      color: isDark ? AppColors.borderDark : AppColors.borderLight,
+                      color: isDark
+                          ? AppColors.borderDark
+                          : AppColors.borderLight,
                     ),
                   ),
                 ),
@@ -73,15 +77,22 @@ class EventsPage extends ConsumerWidget {
                 // ─── Header de usuário ─────────────────────────────────────
                 SliverToBoxAdapter(
                   child: Container(
-                    color: isDark ? AppColors.surfaceDark : AppColors.surfaceLight,
+                    color: isDark
+                        ? AppColors.surfaceDark
+                        : AppColors.surfaceLight,
                     padding: const EdgeInsets.fromLTRB(
-                        AppSpacing.lg, AppSpacing.md, AppSpacing.lg, AppSpacing.lg),
+                      AppSpacing.lg,
+                      AppSpacing.md,
+                      AppSpacing.lg,
+                      AppSpacing.lg,
+                    ),
                     child: Row(
                       children: [
                         CircleAvatar(
                           radius: 20,
-                          backgroundColor:
-                              AppColors.brand.withValues(alpha: 0.1),
+                          backgroundColor: AppColors.brand.withValues(
+                            alpha: 0.1,
+                          ),
                           child: Text(
                             user.name.isNotEmpty
                                 ? user.name[0].toUpperCase()
@@ -98,12 +109,15 @@ class EventsPage extends ConsumerWidget {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Text(user.name,
-                                  style: theme.textTheme.titleSmall),
+                              Text(
+                                user.name,
+                                style: theme.textTheme.titleSmall,
+                              ),
                               Text(
                                 user.role.label,
-                                style: theme.textTheme.bodySmall
-                                    ?.copyWith(color: cs.onSurfaceVariant),
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  color: cs.onSurfaceVariant,
+                                ),
                               ),
                             ],
                           ),
@@ -126,13 +140,22 @@ class EventsPage extends ConsumerWidget {
                 SliverToBoxAdapter(
                   child: Divider(
                     height: 1,
-                    color: isDark ? AppColors.borderDark : AppColors.borderLight,
+                    color: isDark
+                        ? AppColors.borderDark
+                        : AppColors.borderLight,
                   ),
                 ),
 
                 // ─── Padding + conteúdo ───────────────────────────────────
                 SliverPadding(
-                  padding: const EdgeInsets.all(AppSpacing.lg),
+                  // Folga inferior para o FAB extended não cobrir métricas do
+                  // último card (lista curta ainda pode rolar até o fim).
+                  padding: EdgeInsets.fromLTRB(
+                    AppSpacing.lg,
+                    AppSpacing.lg,
+                    AppSpacing.lg,
+                    user.canManageEvent ? 120 : AppSpacing.lg,
+                  ),
                   sliver: events.isEmpty
                       ? const SliverFillRemaining(
                           child: EmptyState(
@@ -150,29 +173,29 @@ class EventsPage extends ConsumerWidget {
                             final event = events[index];
                             return _EventRow(
                               event: event,
-                              passengers:
-                                  store.passengersForEvent(event.id).length,
-                              vehicles:
-                                  store.vehiclesForEvent(event.id).length,
-                              passages:
-                                  store.passagesForEvent(event.id).length,
+                              passengers: store
+                                  .passengersForEvent(event.id)
+                                  .length,
+                              vehicles: store.vehiclesForEvent(event.id).length,
+                              passages: store.passagesForEvent(event.id).length,
                               onTap: () => context.go('/events/${event.id}'),
                               onEdit: user.canManageEvent
                                   ? () => Navigator.push(
-                                        context,
-                                        MaterialPageRoute(
-                                            builder: (_) =>
-                                                EventFormPage(existing: event)),
-                                      )
+                                      context,
+                                      MaterialPageRoute(
+                                        builder: (_) =>
+                                            EventFormPage(existing: event),
+                                      ),
+                                    )
                                   : null,
                               onDelete: user.canManageEvent
-                                  ? () => _confirmDeleteEvent(context, ref, event)
+                                  ? () =>
+                                        _confirmDeleteEvent(context, ref, event)
                                   : null,
                             );
                           },
                         ),
                 ),
-                const SliverToBoxAdapter(child: SizedBox(height: 96)),
               ],
             ),
           ),
@@ -180,6 +203,7 @@ class EventsPage extends ConsumerWidget {
       ),
       floatingActionButton: user.canManageEvent
           ? FloatingActionButton.extended(
+              key: const Key('events-fab-new'),
               onPressed: () => Navigator.push(
                 context,
                 MaterialPageRoute(builder: (_) => const EventFormPage()),
@@ -201,54 +225,88 @@ class EventsPage extends ConsumerWidget {
 
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Row(
-          children: [
-            Icon(Icons.warning_amber_rounded, color: AppColors.danger),
-            SizedBox(width: AppSpacing.sm),
-            Text('Excluir evento'),
-          ],
-        ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text('Tem certeza que deseja excluir "${event.theme}"?'),
-            const SizedBox(height: AppSpacing.md),
-            const Text('Impacto da exclusão:', style: TextStyle(fontWeight: FontWeight.bold)),
-            const SizedBox(height: AppSpacing.xs),
-            Text('• ${impact.passengerCount} passageiro(s) vinculado(s)'),
-            Text('• ${impact.vehicleCount} veículo(s) cadastrado(s)'),
-            Text('• ${impact.passageCount} passagem(ns) registrada(s)'),
-            if (impact.hasFinancialRecords) ...[
-              const SizedBox(height: AppSpacing.sm),
-              Container(
-                padding: const EdgeInsets.all(AppSpacing.sm),
-                decoration: BoxDecoration(
-                  color: AppColors.warningBg,
-                  borderRadius: BorderRadius.circular(AppSpacing.radiusSm),
-                  border: Border.all(color: AppColors.warning),
-                ),
+      builder: (ctx) {
+        final dialogTheme = Theme.of(ctx);
+        final cs = dialogTheme.colorScheme;
+        final isDark = dialogTheme.brightness == Brightness.dark;
+        final warning = eventDeletionWarningColors(isDark);
+
+        return AlertDialog(
+          title: Row(
+            children: [
+              Icon(Icons.warning_amber_rounded, color: cs.error),
+              const SizedBox(width: AppSpacing.sm),
+              const Expanded(
                 child: Text(
-                  'Este evento possui ${AppFormatters.cents(impact.paidCents)} recebidos. Para proteger a integridade financeira, o evento será arquivado (exclusão lógica).',
-                  style: const TextStyle(fontSize: 12, color: AppColors.warning),
+                  'Excluir evento',
+                  softWrap: true,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
                 ),
               ),
             ],
+          ),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Tem certeza que deseja excluir "${event.theme}"?',
+                  softWrap: true,
+                ),
+                const SizedBox(height: AppSpacing.md),
+                const Text(
+                  'Impacto da exclusão:',
+                  style: TextStyle(fontWeight: FontWeight.bold),
+                ),
+                const SizedBox(height: AppSpacing.xs),
+                Text('• ${impact.passengerCount} passageiro(s) vinculado(s)'),
+                Text('• ${impact.vehicleCount} veículo(s) cadastrado(s)'),
+                Text(
+                  impact.passageCount == 1
+                      ? '• 1 passagem registrada'
+                      : '• ${impact.passageCount} passagens registradas',
+                ),
+                if (impact.hasFinancialRecords) ...[
+                  const SizedBox(height: AppSpacing.sm),
+                  Container(
+                    key: const Key('event-deletion-financial-warning'),
+                    padding: const EdgeInsets.all(AppSpacing.sm),
+                    decoration: BoxDecoration(
+                      color: warning.background,
+                      borderRadius: BorderRadius.circular(AppSpacing.radiusSm),
+                      border: Border.all(color: warning.foreground),
+                    ),
+                    child: Text(
+                      'Este evento possui ${AppFormatters.cents(impact.paidCents)} recebidos. Para proteger a integridade financeira, o evento será arquivado (exclusão lógica).',
+                      style: dialogTheme.textTheme.labelMedium?.copyWith(
+                        color: warning.foreground,
+                        fontWeight: FontWeight.w600,
+                      ),
+                      softWrap: true,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancelar'),
+            ),
+            FilledButton(
+              style: FilledButton.styleFrom(
+                backgroundColor: cs.error,
+                foregroundColor: cs.onError,
+              ),
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Excluir'),
+            ),
           ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Cancelar'),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: AppColors.danger),
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Excluir'),
-          ),
-        ],
-      ),
+        );
+      },
     );
 
     if (confirmed == true && context.mounted) {
@@ -257,11 +315,13 @@ class EventsPage extends ConsumerWidget {
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text(res.ok
-                ? (impact.hasFinancialRecords
-                    ? 'Evento arquivado com segurança.'
-                    : 'Evento excluído.')
-                : res.message),
+            content: Text(
+              res.ok
+                  ? (impact.hasFinancialRecords
+                        ? 'Evento arquivado com segurança.'
+                        : 'Evento excluído.')
+                  : res.message,
+            ),
           ),
         );
       }
@@ -322,8 +382,9 @@ class _EventRow extends StatelessWidget {
                       children: [
                         StatusChip(
                           label: event.kind.label,
-                          background:
-                              isDark ? AppColors.infoBgDark : AppColors.infoBg,
+                          background: isDark
+                              ? AppColors.infoBgDark
+                              : AppColors.infoBg,
                           foreground: AppColors.info,
                           icon: Icons.event_outlined,
                         ),
@@ -341,8 +402,10 @@ class _EventRow extends StatelessWidget {
                             onPressed: onEdit,
                             icon: const Icon(Icons.edit_outlined, size: 18),
                             padding: const EdgeInsets.all(6),
-                            constraints:
-                                const BoxConstraints(minWidth: 32, minHeight: 32),
+                            constraints: const BoxConstraints(
+                              minWidth: 32,
+                              minHeight: 32,
+                            ),
                             color: cs.onSurfaceVariant,
                           ),
                         ),
@@ -353,8 +416,10 @@ class _EventRow extends StatelessWidget {
                             onPressed: onDelete,
                             icon: const Icon(Icons.delete_outline, size: 18),
                             padding: const EdgeInsets.all(6),
-                            constraints:
-                                const BoxConstraints(minWidth: 32, minHeight: 32),
+                            constraints: const BoxConstraints(
+                              minWidth: 32,
+                              minHeight: 32,
+                            ),
                             color: AppColors.danger,
                           ),
                         ),
@@ -362,10 +427,15 @@ class _EventRow extends StatelessWidget {
                         message: 'Abrir evento',
                         child: IconButton(
                           onPressed: onTap,
-                          icon: const Icon(Icons.arrow_forward_rounded, size: 18),
+                          icon: const Icon(
+                            Icons.arrow_forward_rounded,
+                            size: 18,
+                          ),
                           padding: const EdgeInsets.all(6),
-                          constraints:
-                              const BoxConstraints(minWidth: 32, minHeight: 32),
+                          constraints: const BoxConstraints(
+                            minWidth: 32,
+                            minHeight: 32,
+                          ),
                           color: AppColors.brand,
                         ),
                       ),
@@ -385,14 +455,18 @@ class _EventRow extends StatelessWidget {
               // Linha 3: datas
               Row(
                 children: [
-                  Icon(Icons.calendar_today_outlined,
-                      size: 14, color: cs.onSurfaceVariant),
+                  Icon(
+                    Icons.calendar_today_outlined,
+                    size: 14,
+                    color: cs.onSurfaceVariant,
+                  ),
                   const SizedBox(width: 4),
                   Expanded(
                     child: Text(
                       AppFormatters.dateRange(event.startDate, event.endDate),
-                      style: theme.textTheme.bodySmall
-                          ?.copyWith(color: cs.onSurfaceVariant),
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: cs.onSurfaceVariant,
+                      ),
                       overflow: TextOverflow.ellipsis,
                     ),
                   ),
@@ -401,30 +475,34 @@ class _EventRow extends StatelessWidget {
               const SizedBox(height: AppSpacing.md),
               // Linha 4: estatísticas
               Divider(
-                  height: 1,
-                  color: isDark ? AppColors.borderDark : AppColors.borderLight),
+                height: 1,
+                color: isDark ? AppColors.borderDark : AppColors.borderLight,
+              ),
               const SizedBox(height: AppSpacing.sm),
               Row(
                 children: [
                   Expanded(
                     child: _Stat(
-                        icon: Icons.people_outline,
-                        value: '$passengers',
-                        label: 'passag.'),
+                      icon: Icons.people_outline,
+                      value: '$passengers',
+                      label: 'passageiros',
+                    ),
                   ),
                   const SizedBox(width: AppSpacing.xs),
                   Expanded(
                     child: _Stat(
-                        icon: Icons.directions_bus_outlined,
-                        value: '$vehicles',
-                        label: 'veíc.'),
+                      icon: Icons.directions_bus_outlined,
+                      value: '$vehicles',
+                      label: 'veículos',
+                    ),
                   ),
                   const SizedBox(width: AppSpacing.xs),
                   Expanded(
                     child: _Stat(
-                        icon: Icons.receipt_long_outlined,
-                        value: '$passages',
-                        label: 'passagens'),
+                      icon: Icons.receipt_long_outlined,
+                      value: '$passages',
+                      label: 'passagens',
+                    ),
                   ),
                 ],
               ),
@@ -445,29 +523,35 @@ class _Stat extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    return Row(
-      mainAxisSize: MainAxisSize.min,
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Icon(icon, size: 14, color: cs.onSurfaceVariant),
-        const SizedBox(width: 4),
-        Flexible(
-          child: RichText(
-            overflow: TextOverflow.ellipsis,
-            text: TextSpan(
-              style: Theme.of(context).textTheme.bodySmall,
-              children: [
-                TextSpan(
-                  text: value,
-                  style: const TextStyle(fontWeight: FontWeight.w700),
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 14, color: cs.onSurfaceVariant),
+            const SizedBox(width: 4),
+            Flexible(
+              child: Text(
+                value,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  fontWeight: FontWeight.w700,
                 ),
-                TextSpan(
-                  text: ' $label',
-                  style: TextStyle(color: cs.onSurfaceVariant),
-                ),
-              ],
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
             ),
+          ],
+        ),
+        Text(
+          label,
+          style: theme.textTheme.labelSmall?.copyWith(
+            color: cs.onSurfaceVariant,
           ),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
         ),
       ],
     );

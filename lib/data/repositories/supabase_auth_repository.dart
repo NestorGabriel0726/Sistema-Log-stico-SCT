@@ -102,19 +102,13 @@ class SupabaseAuthRepository implements AuthRepository {
 
     final roles = <UserRole>[];
     String? assignedVehicleId;
-    if (staff is List) {
-      for (final row in staff) {
-        if (row is Map) {
-          roles.add(userRoleFromStaff(row['role']));
-          assignedVehicleId ??= row['assigned_vehicle_id'] as String?;
-        }
-      }
+    for (final row in staff) {
+      roles.add(userRoleFromStaff(row['role']));
+      assignedVehicleId ??= row['assigned_vehicle_id'] as String?;
     }
-    if (memberships is List) {
-      for (final row in memberships) {
-        if (row is Map && '${row['role']}'.toUpperCase() == 'COORDINATOR') {
-          roles.add(UserRole.coordinator);
-        }
+    for (final row in memberships) {
+      if ('${row['role']}'.toUpperCase() == 'COORDINATOR') {
+        roles.add(UserRole.coordinator);
       }
     }
 

@@ -14,7 +14,10 @@ class LocalEventsRepository implements EventsRepository {
   }
 
   @override
-  Future<TransportEvent?> getEvent(String id, {bool includeDeleted = false}) async {
+  Future<TransportEvent?> getEvent(
+    String id, {
+    bool includeDeleted = false,
+  }) async {
     return _store.eventById(id, includeDeleted: includeDeleted);
   }
 
@@ -30,7 +33,6 @@ class LocalEventsRepository implements EventsRepository {
     required DateTime start,
     required DateTime end,
     required int dailyFareCents,
-    int minimumPayingAge = 6,
     DateTime? passageDeadline,
     DateTime? preliminaryListDeadline,
     DateTime? finalListDeadline,
@@ -41,7 +43,6 @@ class LocalEventsRepository implements EventsRepository {
       start: start,
       end: end,
       dailyFareCents: dailyFareCents,
-      minimumPayingAge: minimumPayingAge,
       passageDeadline: passageDeadline,
       preliminaryListDeadline: preliminaryListDeadline,
       finalListDeadline: finalListDeadline,
@@ -61,6 +62,38 @@ class LocalEventsRepository implements EventsRepository {
   @override
   Future<StoreResult> deleteEvent(String id, {bool confirmed = false}) async {
     return _store.deleteEvent(id, confirmed: confirmed);
+  }
+
+  @override
+  Future<List<EventStaffMember>> getEventTeam(String eventId) async {
+    return _store.getEventTeam(eventId);
+  }
+
+  @override
+  Future<StoreResult> updateStaffPermissions(
+    String eventId,
+    String userId,
+    Map<String, bool> permissions,
+  ) async {
+    return _store.updateStaffPermissions(eventId, userId, permissions);
+  }
+
+  @override
+  Future<StoreResult> removeEventStaff(String eventId, String userId) async {
+    return _store.removeEventStaff(eventId, userId);
+  }
+
+  @override
+  Future<StoreResult> updateCheckInSettings({
+    required String eventId,
+    required bool captainCheckinEnabled,
+    required bool helperCheckinEnabled,
+  }) async {
+    return _store.updateEventCheckInSettings(
+      eventId: eventId,
+      captainCheckinEnabled: captainCheckinEnabled,
+      helperCheckinEnabled: helperCheckinEnabled,
+    );
   }
 
   @override

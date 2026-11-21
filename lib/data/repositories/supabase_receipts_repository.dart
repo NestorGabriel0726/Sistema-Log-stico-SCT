@@ -22,7 +22,9 @@ class SupabaseReceiptsRepository implements ReceiptsRepository {
   }) async {
     final path = '$eventId/$paymentId/$fileName';
     try {
-      await _client.storage.from(bucket).uploadBinary(
+      await _client.storage
+          .from(bucket)
+          .uploadBinary(
             path,
             Uint8List.fromList(bytes),
             fileOptions: FileOptions(contentType: mimeType, upsert: false),
@@ -43,10 +45,9 @@ class SupabaseReceiptsRepository implements ReceiptsRepository {
   @override
   Future<Uri?> signedDownloadUrl(String storagePath) async {
     try {
-      final url = await _client.storage.from(bucket).createSignedUrl(
-            storagePath,
-            60 * 10,
-          );
+      final url = await _client.storage
+          .from(bucket)
+          .createSignedUrl(storagePath, 60 * 10);
       return Uri.tryParse(url);
     } catch (_) {
       return null;

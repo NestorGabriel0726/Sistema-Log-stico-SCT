@@ -11,6 +11,10 @@ class SupabaseCheckInRepository implements CheckInRepository {
 
   final SupabaseClient _client;
 
+  static const _absenceRemoteUnsupported =
+      'O registro de não comparecimento (não embarcou / não retornou) '
+      'ainda não está disponível no modo remoto.';
+
   String _direction(String raw) =>
       raw.toUpperCase() == 'RETURN' ? 'RETURN' : 'OUTBOUND';
 
@@ -26,13 +30,18 @@ class SupabaseCheckInRepository implements CheckInRepository {
   }
 
   @override
-  Future<StoreResult> performCheckIn(String allocationId, String direction) async {
+  Future<StoreResult> performCheckIn(
+    String allocationId,
+    String direction, {
+    bool confirmEarly = false,
+  }) async {
     try {
       await _client.rpc(
         'perform_checkin',
         params: {
           'p_allocation_id': allocationId,
           'p_trip_direction': _direction(direction),
+          'p_confirm_early': confirmEarly,
         },
       );
       return const StoreResult.ok();
@@ -42,7 +51,24 @@ class SupabaseCheckInRepository implements CheckInRepository {
   }
 
   @override
-  Future<StoreResult> revertCheckIn(String allocationId, String direction) async {
+  Future<StoreResult> setCheckInOutcome(
+    String allocationId,
+    String direction,
+    CheckInOutcome outcome, {
+    bool confirmEarly = false,
+  }) async {
+    if (outcome == CheckInOutcome.absent) {
+      // Sem coluna/RPC de ausência no remoto — não simular sucesso.
+      return const StoreResult.error(_absenceRemoteUnsupported);
+    }
+    return performCheckIn(allocationId, direction, confirmEarly: confirmEarly);
+  }
+
+  @override
+  Future<StoreResult> revertCheckIn(
+    String allocationId,
+    String direction,
+  ) async {
     try {
       await _client.rpc(
         'revert_checkin',

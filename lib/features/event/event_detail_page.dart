@@ -57,22 +57,39 @@ class _EventDetailPageState extends ConsumerState<EventDetailPage>
 
     if (event == null) {
       return Scaffold(
-        appBar: AppBar(leading: BackButton(onPressed: () => context.go('/events'))),
-        body: const EmptyState(icon: Icons.error_outline, title: 'Evento não encontrado'),
+        appBar: AppBar(
+          leading: BackButton(onPressed: () => context.go('/events')),
+        ),
+        body: const EmptyState(
+          icon: Icons.error_outline,
+          title: 'Evento não encontrado',
+        ),
       );
     }
 
     final tabs = <_TabSpec>[
-      const _TabSpec('Visão geral', Icons.space_dashboard_outlined,
-          Icons.space_dashboard_rounded),
-      const _TabSpec('Ônibus', Icons.directions_bus_outlined,
-          Icons.directions_bus_rounded),
+      const _TabSpec(
+        'Visão geral',
+        Icons.space_dashboard_outlined,
+        Icons.space_dashboard_rounded,
+      ),
+      const _TabSpec(
+        'Ônibus',
+        Icons.directions_bus_outlined,
+        Icons.directions_bus_rounded,
+      ),
       const _TabSpec('Passageiros', Icons.people_outline, Icons.people_rounded),
       if (user.canViewFinance)
-        const _TabSpec('Passagens', Icons.receipt_long_outlined,
-            Icons.receipt_long_rounded),
-      const _TabSpec('Check-in', Icons.how_to_reg_outlined,
-          Icons.how_to_reg_rounded),
+        const _TabSpec(
+          'Passagens',
+          Icons.receipt_long_outlined,
+          Icons.receipt_long_rounded,
+        ),
+      const _TabSpec(
+        'Check-in',
+        Icons.how_to_reg_outlined,
+        Icons.how_to_reg_rounded,
+      ),
       const _TabSpec('Histórico', Icons.history_outlined, Icons.history),
       if (user.canManageEvent)
         const _TabSpec('Configurações', Icons.tune_outlined, Icons.tune),
@@ -124,7 +141,11 @@ class _EventDetailPageState extends ConsumerState<EventDetailPage>
                 // Barra de navegação superior
                 Padding(
                   padding: const EdgeInsets.fromLTRB(
-                      AppSpacing.xs, AppSpacing.sm, AppSpacing.sm, 0),
+                    AppSpacing.xs,
+                    AppSpacing.sm,
+                    AppSpacing.sm,
+                    0,
+                  ),
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
@@ -137,8 +158,7 @@ class _EventDetailPageState extends ConsumerState<EventDetailPage>
                       const SizedBox(width: AppSpacing.xs),
                       Expanded(
                         child: Padding(
-                          padding:
-                              const EdgeInsets.only(top: AppSpacing.sm),
+                          padding: const EdgeInsets.only(top: AppSpacing.sm),
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
@@ -148,15 +168,21 @@ class _EventDetailPageState extends ConsumerState<EventDetailPage>
                                   Text(
                                     'Eventos',
                                     style: theme.textTheme.bodySmall?.copyWith(
-                                        color: cs.onSurfaceVariant),
+                                      color: cs.onSurfaceVariant,
+                                    ),
                                   ),
-                                  Icon(Icons.chevron_right,
-                                      size: 14, color: cs.onSurfaceVariant),
+                                  Icon(
+                                    Icons.chevron_right,
+                                    size: 14,
+                                    color: cs.onSurfaceVariant,
+                                  ),
                                   Flexible(
                                     child: Text(
                                       event.kind.label,
-                                      style: theme.textTheme.bodySmall?.copyWith(
-                                          color: cs.onSurfaceVariant),
+                                      style: theme.textTheme.bodySmall
+                                          ?.copyWith(
+                                            color: cs.onSurfaceVariant,
+                                          ),
                                       overflow: TextOverflow.ellipsis,
                                     ),
                                   ),
@@ -164,7 +190,9 @@ class _EventDetailPageState extends ConsumerState<EventDetailPage>
                               ),
                               const SizedBox(height: 2),
                               Text(
-                                event.theme.isEmpty ? '(sem tema)' : event.theme,
+                                event.theme.isEmpty
+                                    ? '(sem tema)'
+                                    : event.theme,
                                 style: theme.textTheme.titleLarge,
                                 maxLines: 2,
                                 overflow: TextOverflow.ellipsis,
@@ -179,14 +207,21 @@ class _EventDetailPageState extends ConsumerState<EventDetailPage>
                                   Row(
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
-                                      Icon(Icons.calendar_today_outlined,
-                                          size: 12, color: cs.onSurfaceVariant),
+                                      Icon(
+                                        Icons.calendar_today_outlined,
+                                        size: 12,
+                                        color: cs.onSurfaceVariant,
+                                      ),
                                       const SizedBox(width: 4),
                                       Text(
                                         AppFormatters.dateRange(
-                                            event.startDate, event.endDate),
+                                          event.startDate,
+                                          event.endDate,
+                                        ),
                                         style: theme.textTheme.bodySmall
-                                            ?.copyWith(color: cs.onSurfaceVariant),
+                                            ?.copyWith(
+                                              color: cs.onSurfaceVariant,
+                                            ),
                                       ),
                                     ],
                                   ),
@@ -209,56 +244,75 @@ class _EventDetailPageState extends ConsumerState<EventDetailPage>
                 ),
                 const SizedBox(height: AppSpacing.sm),
                 // ─── TabBar ──────────────────────────────────────────────
-                TabBar(
-                  controller: _tabController,
-                  isScrollable: true,
-                  tabAlignment: TabAlignment.start,
-                  dividerColor:
-                      isDark ? AppColors.borderDark : AppColors.borderLight,
-                  indicatorColor: AppColors.brand,
-                  indicatorWeight: 2,
-                  labelColor: AppColors.brand,
-                  unselectedLabelColor: cs.onSurfaceVariant,
-                  labelStyle: theme.textTheme.labelMedium
-                      ?.copyWith(fontWeight: FontWeight.w600),
-                  unselectedLabelStyle: theme.textTheme.labelMedium,
-                  padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
-                  tabs: tabs
-                      .map(
-                        (t) => Tab(
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(
-                                _tab == tabs.indexOf(t) ? t.selectedIcon : t.icon,
-                                size: 16,
+                LayoutBuilder(
+                  builder: (context, tabConstraints) {
+                    final narrow = tabConstraints.maxWidth < 600;
+                    return TabBar(
+                      key: const Key('event-detail-tab-bar'),
+                      controller: _tabController,
+                      isScrollable: true,
+                      tabAlignment: TabAlignment.start,
+                      dividerColor: isDark
+                          ? AppColors.borderDark
+                          : AppColors.borderLight,
+                      indicatorColor: cs.primary,
+                      indicatorWeight: 2,
+                      labelColor: cs.primary,
+                      unselectedLabelColor: cs.onSurfaceVariant,
+                      labelStyle: theme.textTheme.labelMedium?.copyWith(
+                        fontWeight: FontWeight.w600,
+                      ),
+                      unselectedLabelStyle: theme.textTheme.labelMedium,
+                      // Menos padding lateral em telas estreitas para caber
+                      // mais abas na viewport sem remover rótulos.
+                      labelPadding: EdgeInsets.symmetric(
+                        horizontal: narrow ? 10 : 14,
+                      ),
+                      padding: EdgeInsets.symmetric(
+                        horizontal: narrow ? AppSpacing.sm : AppSpacing.md,
+                      ),
+                      tabs: tabs
+                          .map(
+                            (t) => Tab(
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    _tab == tabs.indexOf(t)
+                                        ? t.selectedIcon
+                                        : t.icon,
+                                    size: 16,
+                                  ),
+                                  const SizedBox(width: 4),
+                                  Text(t.label),
+                                ],
                               ),
-                              const SizedBox(width: 6),
-                              Text(t.label),
-                            ],
-                          ),
-                        ),
-                      )
-                      .toList(),
-                  onTap: (i) => setState(() => _tab = i),
+                            ),
+                          )
+                          .toList(),
+                      onTap: (i) => setState(() => _tab = i),
+                    );
+                  },
                 ),
               ],
             ),
           ),
           // ─── Conteúdo da aba ───────────────────────────────────────────
           Expanded(
-            child: IndexedStack(
-              index: currentTab,
-              children: panes,
-            ),
+            child: IndexedStack(index: currentTab, children: panes),
           ),
         ],
       ),
     );
   }
 
-  Widget? _fab(BuildContext context, WidgetRef ref, AppUser user,
-      TransportEvent event, String tab) {
+  Widget? _fab(
+    BuildContext context,
+    WidgetRef ref,
+    AppUser user,
+    TransportEvent event,
+    String tab,
+  ) {
     if (!user.canEditOperations) return null;
     if (tab == 'Ônibus') {
       return FloatingActionButton.extended(
@@ -271,8 +325,7 @@ class _EventDetailPageState extends ConsumerState<EventDetailPage>
       return FloatingActionButton.extended(
         onPressed: () => Navigator.push(
           context,
-          MaterialPageRoute(
-              builder: (_) => PassageFormPage(eventId: event.id)),
+          MaterialPageRoute(builder: (_) => PassageFormPage(eventId: event.id)),
         ),
         icon: const Icon(Icons.add),
         label: const Text('Passagem'),
@@ -282,8 +335,7 @@ class _EventDetailPageState extends ConsumerState<EventDetailPage>
       return FloatingActionButton.extended(
         onPressed: () => Navigator.push(
           context,
-          MaterialPageRoute(
-              builder: (_) => EventFormPage(existing: event)),
+          MaterialPageRoute(builder: (_) => EventFormPage(existing: event)),
         ),
         icon: const Icon(Icons.edit),
         label: const Text('Editar evento'),

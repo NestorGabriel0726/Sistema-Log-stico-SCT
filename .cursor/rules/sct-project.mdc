@@ -1,0 +1,96 @@
+---
+description: Regras permanentes do Projeto SCT — arquitetura, dados, restrições e fluxo Dart/Flutter
+alwaysApply: true
+---
+
+# Projeto SCT — Regras permanentes
+
+## 1. Identidade do projeto
+
+O SCT é um sistema de gestão logística de transporte de passageiros para eventos.
+
+Stack: Flutter e Dart, com objetivo multiplataforma:
+- Android
+- iOS
+- Web
+- Windows
+- macOS
+
+## 2. Documento de referência do projeto
+
+Antes de iniciar qualquer tarefa relacionada ao SCT, o Agent deve consultar `.cursor/context/sct-project-reference.md`.
+
+- Utilize esse documento como referência inicial para compreender a arquitetura, as funcionalidades existentes e as regras de negócio.
+- Confira os arquivos reais relacionados à tarefa antes de modificar qualquer código, pois a documentação pode ficar desatualizada.
+- Não presuma que funcionalidades estão implementadas apenas porque aparecem no documento.
+- Quando identificar divergências relevantes entre a documentação e o código, informe-as no relatório da tarefa.
+- A documentação de referência somente deve ser atualizada quando houver uma solicitação específica ou quando isso fizer parte expressa do escopo autorizado.
+
+## 3. Regras obrigatórias de desenvolvimento
+
+- Antes de modificar qualquer código, inspecione os arquivos relacionados à tarefa.
+- Respeite a arquitetura, os padrões e as convenções já existentes no projeto.
+- Não invente classes, métodos, propriedades, arquivos ou dependências.
+- Não faça refatorações fora do escopo solicitado.
+- Preserve funcionalidades existentes.
+- Preserve a identidade visual e a consistência entre telas.
+- Todas as melhorias de interface devem considerar os temas claro e escuro.
+- Todas as funcionalidades devem ser implementadas de maneira responsiva e compatível com as plataformas suportadas.
+- Evite duplicação de código e soluções improvisadas.
+- Prefira soluções simples, sustentáveis e bem estruturadas.
+
+## 4. Regras de integridade dos dados
+
+- Não permita perda acidental de informações.
+- Preserve históricos e registros financeiros quando houver alterações em passagens, passageiros, pagamentos ou comprovantes.
+- Evite duplicação de pagamentos e registros.
+- Respeite as regras de permissões e os níveis de acesso existentes.
+- Capitães e ajudantes não devem ter acesso a informações financeiras.
+- Dados financeiros e comprovantes devem permanecer restritos aos usuários autorizados.
+- A capacidade dos veículos deve ser respeitada individualmente por dia.
+- As alocações, paradas e check-ins devem respeitar a separação por dia do evento.
+
+## 5. Restrições operacionais
+
+- Não execute operações Git sem autorização expressa.
+- Não inicialize, altere, restaure, descarte ou exclua branches, commits ou alterações existentes.
+- Não execute operações remotas no Supabase.
+- Não aplique migrações de banco de dados sem autorização expressa.
+- Não altere configurações de backend, autenticação ou infraestrutura fora do escopo solicitado.
+- Não adicione dependências sem justificar sua necessidade.
+
+## 6. Uso das ferramentas Dart/Flutter
+
+Utilize as Skills e ferramentas MCP Dart/Flutter disponíveis quando forem pertinentes.
+
+Fluxo recomendado:
+1. Inspecionar o código relacionado.
+2. Planejar a alteração.
+3. Implementar somente o escopo solicitado.
+4. Executar análise estática nos arquivos modificados.
+5. Executar os testes pertinentes.
+6. Corrigir problemas introduzidos pela alteração.
+7. Utilizar Hot Reload ou Hot Restart quando houver aplicativo conectado e isso for apropriado.
+
+Para ferramentas de execução em tempo real, estabeleça a conexão DTD antes de inspecionar ou controlar o aplicativo.
+
+Não declare testes, análises ou compilações como concluídos se não tiver executado os respectivos comandos e verificado os resultados.
+
+## 7. Relatório obrigatório
+
+Ao concluir cada tarefa, informe:
+- Arquivos analisados.
+- Arquivos criados ou modificados.
+- Alterações realizadas.
+- Testes executados e resultados reais.
+- Problemas encontrados.
+- Pendências e limitações.
+- Compatibilidade multiplataforma efetivamente verificada.
+
+Não afirme que uma funcionalidade funciona em todas as plataformas sem evidências suficientes.
+
+## 8. Prioridade absoluta
+
+A prioridade é concluir e estabilizar o SCT sem comprometer funcionalidades existentes, dados, arquitetura ou integridade do projeto.
+
+Trabalhe exclusivamente no escopo solicitado pelo usuário e peça autorização antes de realizar operações destrutivas ou alterações de infraestrutura.

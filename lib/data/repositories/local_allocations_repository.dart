@@ -55,15 +55,56 @@ class LocalAllocationsRepository implements AllocationsRepository {
   }
 
   @override
+  Future<StoreResult> relocateGroup({
+    required List<String> allocationIds,
+    required String targetVehicleId,
+    String? targetStopId,
+    bool confirmed = false,
+  }) async {
+    return _store.relocateGroup(
+      allocationIds: allocationIds,
+      targetVehicleId: targetVehicleId,
+      targetStopId: targetStopId,
+      confirmed: confirmed,
+    );
+  }
+
+  @override
   Future<StoreResult> markDesisted({
     required String allocationId,
     PassengerDraft? substitute,
+    String? substituteStopId,
     bool confirmRelocate = false,
+    bool confirmGroup = false,
   }) async {
     return _store.markDesisted(
       allocationId: allocationId,
       substitute: substitute,
+      substituteStopId: substituteStopId,
       confirmRelocate: confirmRelocate,
+      confirmGroup: confirmGroup,
+    );
+  }
+
+  @override
+  Future<StoreResult> markDesistedGroup({
+    required List<String> allocationIds,
+    bool confirmed = false,
+  }) async {
+    return _store.markDesistedGroup(
+      allocationIds: allocationIds,
+      confirmed: confirmed,
+    );
+  }
+
+  @override
+  Future<StoreResult> updateAllocationStop({
+    required String allocationId,
+    required String? stopId,
+  }) async {
+    return _store.updateAllocationStop(
+      allocationId: allocationId,
+      stopId: stopId,
     );
   }
 

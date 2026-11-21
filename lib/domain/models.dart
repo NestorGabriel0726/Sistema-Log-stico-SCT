@@ -1,35 +1,39 @@
 import 'package:flutter/foundation.dart';
 
+import '../core/utils/civil_date.dart';
+
+export '../core/utils/civil_date.dart';
+
 enum UserRole { coordinator, coordinatorHelper, captain, captainHelper }
 
 extension UserRoleLabel on UserRole {
   String get label => switch (this) {
-        UserRole.coordinator => 'Coordenador',
-        UserRole.coordinatorHelper => 'Ajudante do coordenador',
-        UserRole.captain => 'Capitão de ônibus',
-        UserRole.captainHelper => 'Ajudante do capitão',
-      };
+    UserRole.coordinator => 'Coordenador',
+    UserRole.coordinatorHelper => 'Ajudante do coordenador',
+    UserRole.captain => 'Capitão de ônibus',
+    UserRole.captainHelper => 'Ajudante do capitão',
+  };
 }
 
 enum EventKind { circuitAssembly, regionalConvention, other }
 
 extension EventKindLabel on EventKind {
   String get label => switch (this) {
-        EventKind.circuitAssembly => 'Assembleia de circuito',
-        EventKind.regionalConvention => 'Congresso regional',
-        EventKind.other => 'Outro',
-      };
+    EventKind.circuitAssembly => 'Assembleia de circuito',
+    EventKind.regionalConvention => 'Congresso regional',
+    EventKind.other => 'Outro',
+  };
 }
 
 enum EventLifecycle { draft, open, inProgress, completed }
 
 extension EventLifecycleLabel on EventLifecycle {
   String get label => switch (this) {
-        EventLifecycle.draft => 'Rascunho',
-        EventLifecycle.open => 'Aberto',
-        EventLifecycle.inProgress => 'Em andamento',
-        EventLifecycle.completed => 'Concluído',
-      };
+    EventLifecycle.draft => 'Rascunho',
+    EventLifecycle.open => 'Aberto',
+    EventLifecycle.inProgress => 'Em andamento',
+    EventLifecycle.completed => 'Concluído',
+  };
 }
 
 enum VehicleType { bus, car }
@@ -38,15 +42,89 @@ extension VehicleTypeLabel on VehicleType {
   String get label => this == VehicleType.bus ? 'Ônibus' : 'Carro';
 }
 
-enum PassengerCategory { adult, student, minor, exempt }
+enum PassengerCategory { adult, student, minor, colo }
 
 extension PassengerCategoryLabel on PassengerCategory {
   String get label => switch (this) {
-        PassengerCategory.adult => 'Adulto',
-        PassengerCategory.student => 'Estudante',
-        PassengerCategory.minor => 'Menor',
-        PassengerCategory.exempt => 'Isento',
-      };
+    PassengerCategory.adult => 'Adulto',
+    PassengerCategory.student => 'Estudante',
+    PassengerCategory.minor => 'Menor',
+    PassengerCategory.colo => 'COLO',
+  };
+}
+
+/// Regras de domínio do passageiro (cobrança, assento e responsável).
+///
+/// Propriedades independentes: não usar um único flag genérico de “isento”.
+abstract class PassengerDomain {
+  static bool isPayingPassenger(PassengerCategory category) =>
+      category != PassengerCategory.colo;
+
+  static bool occupiesSeat(PassengerCategory category) =>
+      category != PassengerCategory.colo;
+
+  static bool needsResponsible(PassengerCategory category) =>
+      category == PassengerCategory.minor ||
+      category == PassengerCategory.student ||
+      category == PassengerCategory.colo;
+
+  /// Campos obrigatórios de cadastro COLO (nascimento e documento).
+  static String? validateColoRequiredFields({
+    required DateTime? birthDate,
+    required String? documentType,
+    required String? documentNumber,
+  }) {
+    if (birthDate == null) {
+      return 'COLO exige data de nascimento.';
+    }
+    if (documentType == null || documentType.trim().isEmpty) {
+      return 'COLO exige o tipo de documento.';
+    }
+    if (documentNumber == null || documentNumber.trim().isEmpty) {
+      return 'COLO exige o número do documento.';
+    }
+    return null;
+  }
+
+  /// Valida vínculo COLO ↔ responsável e `COLO.dayIds ⊆ responsável.dayIds`.
+  ///
+  /// Retorna mensagem de erro ou `null` se válido.
+  static String? validateColoResponsibleLink({
+    required String coloPassengerId,
+    required String? responsiblePassengerId,
+    required List<String> coloDayIds,
+    required Passenger? responsible,
+    String? expectedPassageId,
+  }) {
+    final rid = responsiblePassengerId?.trim();
+    if (rid == null || rid.isEmpty) {
+      return 'COLO exige um responsável cadastrado na mesma passagem.';
+    }
+    if (rid == coloPassengerId) {
+      return 'O responsável do COLO não pode ser o próprio passageiro.';
+    }
+    if (responsible == null) {
+      return 'Responsável do COLO não encontrado.';
+    }
+    if (responsible.id != rid) {
+      return 'Responsável do COLO inválido.';
+    }
+    if (expectedPassageId != null &&
+        expectedPassageId.isNotEmpty &&
+        responsible.passageId != expectedPassageId) {
+      return 'O responsável do COLO deve pertencer à mesma passagem.';
+    }
+    if (responsible.category == PassengerCategory.colo) {
+      return 'O responsável do COLO não pode ser outro COLO.';
+    }
+    for (final dayId in coloDayIds) {
+      if (!responsible.dayIds.contains(dayId)) {
+        return 'Todos os dias de transporte do COLO devem estar '
+            'nos dias do responsável.';
+      }
+    }
+    return null;
+  }
 }
 
 enum AllocationStatus { active, desisted, relocated }
@@ -57,38 +135,313 @@ extension PaymentMethodLabel on PaymentMethod {
   String get label => this == PaymentMethod.pix ? 'PIX' : 'Espécie';
 }
 
-/// Registro individual de um recebimento, com valor e método.
+/// Destinação individual de parte de um [PaymentRecord] a um passageiro/dia.
+///
+/// Não constitui uma nova transação: o valor total permanece em
+/// [PaymentRecord.amountCents].
 @immutable
-class PaymentRecord {
-  final int amountCents;
-  final PaymentMethod method;
+class PaymentAllocation {
+  final String passengerId;
+  final String passengerNameSnapshot;
+  final String dayId;
 
-  const PaymentRecord({required this.amountCents, required this.method});
+  /// Data civil do dia do evento (`YYYY-MM-DD`), snapshot histórico.
+  final CivilDate eventDate;
+  final int amountCents;
+
+  const PaymentAllocation({
+    required this.passengerId,
+    required this.passengerNameSnapshot,
+    required this.dayId,
+    required this.eventDate,
+    required this.amountCents,
+  });
+
+  PaymentAllocation copyWith({
+    String? passengerId,
+    String? passengerNameSnapshot,
+    String? dayId,
+    CivilDate? eventDate,
+    int? amountCents,
+  }) {
+    return PaymentAllocation(
+      passengerId: passengerId ?? this.passengerId,
+      passengerNameSnapshot:
+          passengerNameSnapshot ?? this.passengerNameSnapshot,
+      dayId: dayId ?? this.dayId,
+      eventDate: eventDate ?? this.eventDate,
+      amountCents: amountCents ?? this.amountCents,
+    );
+  }
 
   Map<String, dynamic> toJson() => {
-        'amountCents': amountCents,
-        'method': method.name,
-      };
+    'passengerId': passengerId,
+    'passengerNameSnapshot': passengerNameSnapshot,
+    'dayId': dayId,
+    'eventDate': eventDate.value,
+    'amountCents': amountCents,
+  };
 
-  factory PaymentRecord.fromJson(Map<String, dynamic> json) => PaymentRecord(
-        amountCents: (json['amountCents'] as num?)?.toInt() ?? 0,
-        method: PaymentMethod.values.firstWhere(
-          (m) => m.name == json['method'],
-          orElse: () => PaymentMethod.pix,
-        ),
+  factory PaymentAllocation.fromJson(Map<String, dynamic> json) {
+    final eventDate = CivilDate.tryParse(json['eventDate'] as String?);
+    if (eventDate == null) {
+      throw FormatException(
+        'PaymentAllocation.eventDate inválida ou ausente '
+        '(esperado YYYY-MM-DD).',
       );
+    }
+    return PaymentAllocation(
+      passengerId: json['passengerId'] as String? ?? '',
+      passengerNameSnapshot: json['passengerNameSnapshot'] as String? ?? '',
+      dayId: json['dayId'] as String? ?? '',
+      eventDate: eventDate,
+      amountCents: (json['amountCents'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
+
+/// Especificação de alocação enviada pela UI / repositório antes da resolução
+/// de snapshots e IDs finais no [LocalAppStore].
+@immutable
+class PaymentAllocationSpec {
+  /// Índice do draft de passageiro na criação da passagem.
+  final int? passengerDraftIndex;
+
+  /// ID estável do passageiro (obrigatório em pagamentos adicionais).
+  final String? passengerId;
+
+  final String dayId;
+  final int amountCents;
+
+  const PaymentAllocationSpec({
+    this.passengerDraftIndex,
+    this.passengerId,
+    required this.dayId,
+    required this.amountCents,
+  });
+}
+
+/// Agregações auxiliares sobre [PaymentRecord.allocations] (Etapa B+).
+abstract class PaymentAllocationTotals {
+  static String key(String passengerId, String dayId) => '$passengerId|$dayId';
+
+  /// Soma apenas alocações explícitas; ignora legado (`allocations == null`).
+  static Map<String, int> byPassengerDay(Iterable<PaymentRecord> records) {
+    final map = <String, int>{};
+    for (final r in records) {
+      final list = r.allocations;
+      if (list == null || list.isEmpty) continue;
+      for (final a in list) {
+        final k = key(a.passengerId, a.dayId);
+        map[k] = (map[k] ?? 0) + a.amountCents;
+      }
+    }
+    return map;
+  }
+}
+
+/// Registro individual de um recebimento (uma transação financeira).
+///
+/// [allocations]:
+/// - `null` → legado / destinação histórica desconhecida (não inventar rateio).
+/// - `[]` → transação nova ainda sem destinação individual explícita.
+/// - não vazia → destinações passageiro/dia da mesma transação.
+@immutable
+class PaymentRecord {
+  /// Identificador estável da transação; nulo em registros legados.
+  final String? id;
+  final int amountCents;
+  final PaymentMethod method;
+  final String? receiptPath;
+  final String? receiptFileName;
+  final String? notes;
+
+  /// Data civil do recebimento; nula quando legada / ainda não informada.
+  final CivilDate? paymentDate;
+
+  /// Referência opcional a membro cadastrado (quando houver vínculo estável).
+  final String? payerId;
+
+  /// Nome do pagador no momento da transação (snapshot histórico).
+  final String? payerNameSnapshot;
+
+  /// Ver documentação da classe sobre `null` vs lista vazia.
+  final List<PaymentAllocation>? allocations;
+
+  PaymentRecord({
+    this.id,
+    required this.amountCents,
+    required this.method,
+    this.receiptPath,
+    this.receiptFileName,
+    this.notes,
+    this.paymentDate,
+    this.payerId,
+    this.payerNameSnapshot,
+    this.allocations,
+  }) {
+    validateAllocations(amountCents, allocations);
+  }
+
+  /// Soma das alocações; `0` quando [allocations] é null ou vazia.
+  int get allocatedCents {
+    final list = allocations;
+    if (list == null || list.isEmpty) return 0;
+    return list.fold<int>(0, (sum, a) => sum + a.amountCents);
+  }
+
+  /// Valor da transação ainda sem destinação individual.
+  ///
+  /// Para legado (`allocations == null`), retorna o total da transação como
+  /// não discriminado (sem inventar rateio).
+  int get unallocatedCents {
+    if (allocations == null) return amountCents;
+    return amountCents - allocatedCents;
+  }
+
+  /// Destinação histórica desconhecida (JSON antigo sem o campo).
+  bool get hasUnknownAllocations => allocations == null;
+
+  /// Transação nova explicitamente sem destinação individual.
+  bool get hasExplicitEmptyAllocations =>
+      allocations != null && allocations!.isEmpty;
+
+  /// Possui ao menos uma destinação passageiro/dia.
+  bool get hasAllocations => allocations != null && allocations!.isNotEmpty;
+
+  /// Valida soma ≤ total e ausência de pares passageiro/dia duplicados.
+  static void validateAllocations(
+    int amountCents,
+    List<PaymentAllocation>? allocations,
+  ) {
+    if (allocations == null) return;
+    if (amountCents < 0) {
+      throw ArgumentError.value(amountCents, 'amountCents', 'deve ser ≥ 0');
+    }
+    final seen = <String>{};
+    var sum = 0;
+    for (final a in allocations) {
+      if (a.amountCents < 0) {
+        throw ArgumentError(
+          'Alocação com valor negativo não é permitida (${a.amountCents}).',
+        );
+      }
+      final key = '${a.passengerId}|${a.dayId}';
+      if (!seen.add(key)) {
+        throw ArgumentError(
+          'Combinação passageiro/dia duplicada na mesma transação: $key',
+        );
+      }
+      sum += a.amountCents;
+    }
+    if (sum > amountCents) {
+      throw ArgumentError(
+        'Soma das alocações ($sum) ultrapassa o valor da transação ($amountCents).',
+      );
+    }
+  }
+
+  PaymentRecord copyWith({
+    String? id,
+    int? amountCents,
+    PaymentMethod? method,
+    String? receiptPath,
+    String? receiptFileName,
+    String? notes,
+    CivilDate? paymentDate,
+    String? payerId,
+    String? payerNameSnapshot,
+    List<PaymentAllocation>? allocations,
+    bool clearReceipt = false,
+    bool clearPaymentDate = false,
+    bool clearPayerId = false,
+    bool clearPayerNameSnapshot = false,
+    bool clearAllocationsToUnknown = false,
+  }) {
+    return PaymentRecord(
+      id: id ?? this.id,
+      amountCents: amountCents ?? this.amountCents,
+      method: method ?? this.method,
+      receiptPath: clearReceipt ? null : (receiptPath ?? this.receiptPath),
+      receiptFileName: clearReceipt
+          ? null
+          : (receiptFileName ?? this.receiptFileName),
+      notes: notes ?? this.notes,
+      paymentDate: clearPaymentDate ? null : (paymentDate ?? this.paymentDate),
+      payerId: clearPayerId ? null : (payerId ?? this.payerId),
+      payerNameSnapshot: clearPayerNameSnapshot
+          ? null
+          : (payerNameSnapshot ?? this.payerNameSnapshot),
+      allocations: clearAllocationsToUnknown
+          ? null
+          : (allocations ?? this.allocations),
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    if (id != null) 'id': id,
+    'amountCents': amountCents,
+    'method': method.name,
+    if (receiptPath != null) 'receiptPath': receiptPath,
+    if (receiptFileName != null) 'receiptFileName': receiptFileName,
+    if (notes != null) 'notes': notes,
+    if (paymentDate != null) 'paymentDate': paymentDate!.value,
+    if (payerId != null) 'payerId': payerId,
+    if (payerNameSnapshot != null) 'payerNameSnapshot': payerNameSnapshot,
+    // Distingue legado (campo ausente) de nova sem alocação (lista vazia).
+    if (allocations != null)
+      'allocations': allocations!.map((a) => a.toJson()).toList(),
+  };
+
+  factory PaymentRecord.fromJson(Map<String, dynamic> json) {
+    List<PaymentAllocation>? allocations;
+    if (json.containsKey('allocations')) {
+      final raw = json['allocations'];
+      if (raw == null) {
+        allocations = null;
+      } else if (raw is List) {
+        allocations = raw
+            .whereType<Map>()
+            .map(
+              (e) => PaymentAllocation.fromJson(Map<String, dynamic>.from(e)),
+            )
+            .toList();
+      } else {
+        allocations = null;
+      }
+    } else {
+      // JSON legado: ausência do campo = destinação desconhecida.
+      allocations = null;
+    }
+
+    return PaymentRecord(
+      id: json['id'] as String?,
+      amountCents: (json['amountCents'] as num?)?.toInt() ?? 0,
+      method: PaymentMethod.values.firstWhere(
+        (m) => m.name == json['method'],
+        orElse: () => PaymentMethod.pix,
+      ),
+      receiptPath: json['receiptPath'] as String?,
+      receiptFileName: json['receiptFileName'] as String?,
+      notes: json['notes'] as String?,
+      paymentDate: CivilDate.tryParse(json['paymentDate'] as String?),
+      payerId: json['payerId'] as String?,
+      payerNameSnapshot: json['payerNameSnapshot'] as String?,
+      allocations: allocations,
+    );
+  }
 }
 
 enum FinancialStatus { unpaid, partial, paid, overpaid, notApplicable }
 
 extension FinancialStatusLabel on FinancialStatus {
   String get label => switch (this) {
-        FinancialStatus.unpaid => 'Pendente de pagamento',
-        FinancialStatus.partial => 'Pagamento parcial',
-        FinancialStatus.paid => 'Pago',
-        FinancialStatus.overpaid => 'Pago a mais',
-        FinancialStatus.notApplicable => 'Isento / N/A',
-      };
+    FinancialStatus.unpaid => 'Pendente de pagamento',
+    FinancialStatus.partial => 'Pagamento parcial',
+    FinancialStatus.paid => 'Pago',
+    FinancialStatus.overpaid => 'Pago a mais',
+    FinancialStatus.notApplicable => 'Isento / N/A',
+  };
 }
 
 @immutable
@@ -124,23 +477,23 @@ class AppUser {
   }
 
   Map<String, dynamic> toJson() => {
-        'id': id,
-        'name': name,
-        'email': email,
-        'role': role.name,
-        'assignedVehicleId': assignedVehicleId,
-      };
+    'id': id,
+    'name': name,
+    'email': email,
+    'role': role.name,
+    'assignedVehicleId': assignedVehicleId,
+  };
 
   factory AppUser.fromJson(Map<String, dynamic> json) => AppUser(
-        id: json['id'] as String? ?? 'local-user',
-        name: json['name'] as String? ?? '',
-        email: json['email'] as String? ?? '',
-        role: UserRole.values.firstWhere(
-          (r) => r.name == json['role'],
-          orElse: () => UserRole.coordinator,
-        ),
-        assignedVehicleId: json['assignedVehicleId'] as String?,
-      );
+    id: json['id'] as String? ?? 'local-user',
+    name: json['name'] as String? ?? '',
+    email: json['email'] as String? ?? '',
+    role: UserRole.values.firstWhere(
+      (r) => r.name == json['role'],
+      orElse: () => UserRole.coordinator,
+    ),
+    assignedVehicleId: json['assignedVehicleId'] as String?,
+  );
 }
 
 @immutable
@@ -152,7 +505,6 @@ class TransportEvent {
   final DateTime startDate;
   final DateTime endDate;
   final int dailyFareCents;
-  final int minimumPayingAge;
   final DateTime? passageDeadline;
   final DateTime? preliminaryListDeadline;
   final DateTime? finalListDeadline;
@@ -168,7 +520,6 @@ class TransportEvent {
     required this.startDate,
     required this.endDate,
     required this.dailyFareCents,
-    this.minimumPayingAge = 6,
     this.passageDeadline,
     this.preliminaryListDeadline,
     this.finalListDeadline,
@@ -181,8 +532,27 @@ class TransportEvent {
 
   bool get isDeleted => deletedAt != null;
 
+  /// Prazo de passagens como data civil (sem horário/fuso).
+  CivilDate? get passageDeadlineCivil => passageDeadline == null
+      ? null
+      : CivilDate.fromLocalDateTime(passageDeadline!);
+
+  /// Classifica se [asOf] está **após** o prazo de receber passagens.
+  ///
+  /// - Sem prazo configurado → `false`.
+  /// - Sem data confiável ([asOf] nulo) → `false` (não inventa conclusão).
+  /// - Data igual ao prazo → dentro do prazo (`false`).
+  bool isAfterPassageDeadline(CivilDate? asOf) {
+    final limit = passageDeadlineCivil;
+    if (limit == null || asOf == null) return false;
+    return asOf.isAfter(limit);
+  }
+
+  /// Indica se o calendário de **hoje** já passou do prazo operacional do evento.
+  /// Não use para classificar uma passagem/pagamento individual — use
+  /// [isAfterPassageDeadline] com `registrationDate`/`paymentDate`.
   bool get passageDeadlinePassed =>
-      passageDeadline != null && DateTime.now().isAfter(passageDeadline!);
+      isAfterPassageDeadline(CivilDate.fromLocalDateTime(DateTime.now()));
 
   TransportEvent copyWith({
     String? theme,
@@ -191,7 +561,6 @@ class TransportEvent {
     DateTime? startDate,
     DateTime? endDate,
     int? dailyFareCents,
-    int? minimumPayingAge,
     DateTime? passageDeadline,
     DateTime? preliminaryListDeadline,
     DateTime? finalListDeadline,
@@ -211,67 +580,69 @@ class TransportEvent {
       startDate: startDate ?? this.startDate,
       endDate: endDate ?? this.endDate,
       dailyFareCents: dailyFareCents ?? this.dailyFareCents,
-      minimumPayingAge: minimumPayingAge ?? this.minimumPayingAge,
-      passageDeadline:
-          clearPassageDeadline ? null : (passageDeadline ?? this.passageDeadline),
+      passageDeadline: clearPassageDeadline
+          ? null
+          : (passageDeadline ?? this.passageDeadline),
       preliminaryListDeadline: clearPreliminary
           ? null
           : (preliminaryListDeadline ?? this.preliminaryListDeadline),
-      finalListDeadline:
-          clearFinal ? null : (finalListDeadline ?? this.finalListDeadline),
-      captainCheckinEnabled: captainCheckinEnabled ?? this.captainCheckinEnabled,
+      finalListDeadline: clearFinal
+          ? null
+          : (finalListDeadline ?? this.finalListDeadline),
+      captainCheckinEnabled:
+          captainCheckinEnabled ?? this.captainCheckinEnabled,
       helperCheckinEnabled: helperCheckinEnabled ?? this.helperCheckinEnabled,
       deletedAt: clearDeletedAt ? null : (deletedAt ?? this.deletedAt),
     );
   }
 
   Map<String, dynamic> toJson() => {
-        'id': id,
-        'theme': theme,
-        'kind': kind.name,
-        'lifecycle': lifecycle.name,
-        'startDate': startDate.toIso8601String(),
-        'endDate': endDate.toIso8601String(),
-        'dailyFareCents': dailyFareCents,
-        'minimumPayingAge': minimumPayingAge,
-        'passageDeadline': passageDeadline?.toIso8601String(),
-        'preliminaryListDeadline': preliminaryListDeadline?.toIso8601String(),
-        'finalListDeadline': finalListDeadline?.toIso8601String(),
-        'captainCheckinEnabled': captainCheckinEnabled,
-        'helperCheckinEnabled': helperCheckinEnabled,
-        'deletedAt': deletedAt?.toIso8601String(),
-      };
+    'id': id,
+    'theme': theme,
+    'kind': kind.name,
+    'lifecycle': lifecycle.name,
+    'startDate': startDate.toIso8601String(),
+    'endDate': endDate.toIso8601String(),
+    'dailyFareCents': dailyFareCents,
+    'passageDeadline': passageDeadline?.toIso8601String(),
+    'preliminaryListDeadline': preliminaryListDeadline?.toIso8601String(),
+    'finalListDeadline': finalListDeadline?.toIso8601String(),
+    'captainCheckinEnabled': captainCheckinEnabled,
+    'helperCheckinEnabled': helperCheckinEnabled,
+    'deletedAt': deletedAt?.toIso8601String(),
+  };
 
   factory TransportEvent.fromJson(Map<String, dynamic> json) => TransportEvent(
-        id: json['id'] as String? ?? '',
-        theme: json['theme'] as String? ?? 'Evento sem tema',
-        kind: EventKind.values.firstWhere(
-          (k) => k.name == json['kind'],
-          orElse: () => EventKind.other,
-        ),
-        lifecycle: EventLifecycle.values.firstWhere(
-          (l) => l.name == json['lifecycle'],
-          orElse: () => EventLifecycle.open,
-        ),
-        startDate: DateTime.tryParse(json['startDate'] as String? ?? '') ?? DateTime.now(),
-        endDate: DateTime.tryParse(json['endDate'] as String? ?? '') ?? DateTime.now(),
-        dailyFareCents: (json['dailyFareCents'] as num?)?.toInt() ?? 0,
-        minimumPayingAge: (json['minimumPayingAge'] as num?)?.toInt() ?? 6,
-        passageDeadline: json['passageDeadline'] != null
-            ? DateTime.tryParse(json['passageDeadline'] as String)
-            : null,
-        preliminaryListDeadline: json['preliminaryListDeadline'] != null
-            ? DateTime.tryParse(json['preliminaryListDeadline'] as String)
-            : null,
-        finalListDeadline: json['finalListDeadline'] != null
-            ? DateTime.tryParse(json['finalListDeadline'] as String)
-            : null,
-        captainCheckinEnabled: json['captainCheckinEnabled'] as bool? ?? true,
-        helperCheckinEnabled: json['helperCheckinEnabled'] as bool? ?? false,
-        deletedAt: json['deletedAt'] != null
-            ? DateTime.tryParse(json['deletedAt'] as String)
-            : null,
-      );
+    id: json['id'] as String? ?? '',
+    theme: json['theme'] as String? ?? 'Evento sem tema',
+    kind: EventKind.values.firstWhere(
+      (k) => k.name == json['kind'],
+      orElse: () => EventKind.other,
+    ),
+    lifecycle: EventLifecycle.values.firstWhere(
+      (l) => l.name == json['lifecycle'],
+      orElse: () => EventLifecycle.open,
+    ),
+    startDate:
+        DateTime.tryParse(json['startDate'] as String? ?? '') ?? DateTime.now(),
+    endDate:
+        DateTime.tryParse(json['endDate'] as String? ?? '') ?? DateTime.now(),
+    dailyFareCents: (json['dailyFareCents'] as num?)?.toInt() ?? 0,
+    passageDeadline: json['passageDeadline'] != null
+        ? DateTime.tryParse(json['passageDeadline'] as String)
+        : null,
+    preliminaryListDeadline: json['preliminaryListDeadline'] != null
+        ? DateTime.tryParse(json['preliminaryListDeadline'] as String)
+        : null,
+    finalListDeadline: json['finalListDeadline'] != null
+        ? DateTime.tryParse(json['finalListDeadline'] as String)
+        : null,
+    captainCheckinEnabled: json['captainCheckinEnabled'] as bool? ?? true,
+    helperCheckinEnabled: json['helperCheckinEnabled'] as bool? ?? false,
+    deletedAt: json['deletedAt'] != null
+        ? DateTime.tryParse(json['deletedAt'] as String)
+        : null,
+  );
 }
 
 @immutable
@@ -289,18 +660,18 @@ class EventDay {
   });
 
   Map<String, dynamic> toJson() => {
-        'id': id,
-        'eventId': eventId,
-        'date': date.toIso8601String(),
-        'label': label,
-      };
+    'id': id,
+    'eventId': eventId,
+    'date': date.toIso8601String(),
+    'label': label,
+  };
 
   factory EventDay.fromJson(Map<String, dynamic> json) => EventDay(
-        id: json['id'] as String? ?? '',
-        eventId: json['eventId'] as String? ?? '',
-        date: DateTime.tryParse(json['date'] as String? ?? '') ?? DateTime.now(),
-        label: json['label'] as String? ?? '',
-      );
+    id: json['id'] as String? ?? '',
+    eventId: json['eventId'] as String? ?? '',
+    date: DateTime.tryParse(json['date'] as String? ?? '') ?? DateTime.now(),
+    label: json['label'] as String? ?? '',
+  );
 }
 
 @immutable
@@ -318,24 +689,20 @@ class VehicleStop {
   });
 
   Map<String, dynamic> toJson() => {
-        'id': id,
-        'name': name,
-        'reference': reference,
-        'sequence': sequence,
-      };
+    'id': id,
+    'name': name,
+    'reference': reference,
+    'sequence': sequence,
+  };
 
   factory VehicleStop.fromJson(Map<String, dynamic> json) => VehicleStop(
-        id: json['id'] as String? ?? '',
-        name: json['name'] as String? ?? '',
-        reference: json['reference'] as String?,
-        sequence: (json['sequence'] as num?)?.toInt() ?? 1,
-      );
+    id: json['id'] as String? ?? '',
+    name: json['name'] as String? ?? '',
+    reference: json['reference'] as String?,
+    sequence: (json['sequence'] as num?)?.toInt() ?? 1,
+  );
 
-  VehicleStop copyWith({
-    String? name,
-    String? reference,
-    int? sequence,
-  }) {
+  VehicleStop copyWith({String? name, String? reference, int? sequence}) {
     return VehicleStop(
       id: id,
       name: name ?? this.name,
@@ -344,6 +711,7 @@ class VehicleStop {
     );
   }
 }
+
 @immutable
 class Vehicle {
   final String id;
@@ -353,6 +721,10 @@ class Vehicle {
   final int physicalCapacity;
   final int localCapacity;
   final List<VehicleStop> stops;
+  final String? captainPassengerId;
+  final String? captainName;
+  final String? helperPassengerId;
+  final String? helperName;
 
   const Vehicle({
     required this.id,
@@ -362,6 +734,10 @@ class Vehicle {
     required this.physicalCapacity,
     required this.localCapacity,
     this.stops = const [],
+    this.captainPassengerId,
+    this.captainName,
+    this.helperPassengerId,
+    this.helperName,
   });
 
   int get capacity => localCapacity;
@@ -372,6 +748,12 @@ class Vehicle {
     int? physicalCapacity,
     int? localCapacity,
     List<VehicleStop>? stops,
+    String? captainPassengerId,
+    String? captainName,
+    String? helperPassengerId,
+    String? helperName,
+    bool clearCaptain = false,
+    bool clearHelper = false,
   }) {
     return Vehicle(
       id: id,
@@ -381,22 +763,35 @@ class Vehicle {
       physicalCapacity: physicalCapacity ?? this.physicalCapacity,
       localCapacity: localCapacity ?? this.localCapacity,
       stops: stops ?? this.stops,
+      captainPassengerId: clearCaptain
+          ? null
+          : (captainPassengerId ?? this.captainPassengerId),
+      captainName: clearCaptain ? null : (captainName ?? this.captainName),
+      helperPassengerId: clearHelper
+          ? null
+          : (helperPassengerId ?? this.helperPassengerId),
+      helperName: clearHelper ? null : (helperName ?? this.helperName),
     );
   }
 
   Map<String, dynamic> toJson() => {
-        'id': id,
-        'eventId': eventId,
-        'name': name,
-        'type': type.name,
-        'physicalCapacity': physicalCapacity,
-        'localCapacity': localCapacity,
-        'stops': stops.map((s) => s.toJson()).toList(),
-      };
+    'id': id,
+    'eventId': eventId,
+    'name': name,
+    'type': type.name,
+    'physicalCapacity': physicalCapacity,
+    'localCapacity': localCapacity,
+    'stops': stops.map((s) => s.toJson()).toList(),
+    'captainPassengerId': captainPassengerId,
+    'captainName': captainName,
+    'helperPassengerId': helperPassengerId,
+    'helperName': helperName,
+  };
 
   factory Vehicle.fromJson(Map<String, dynamic> json) {
     final rawStops = json['stops'] as List?;
-    final parsedStops = rawStops
+    final parsedStops =
+        rawStops
             ?.whereType<Map<String, dynamic>>()
             .map(VehicleStop.fromJson)
             .toList() ??
@@ -411,14 +806,130 @@ class Vehicle {
         (t) => t.name == json['type'],
         orElse: () => VehicleType.bus,
       ),
-      physicalCapacity: (json['physicalCapacity'] as num?)?.toInt() ??
+      physicalCapacity:
+          (json['physicalCapacity'] as num?)?.toInt() ??
           (json['capacity'] as num?)?.toInt() ??
           0,
-      localCapacity: (json['localCapacity'] as num?)?.toInt() ??
+      localCapacity:
+          (json['localCapacity'] as num?)?.toInt() ??
           (json['capacity'] as num?)?.toInt() ??
           0,
       stops: parsedStops,
+      captainPassengerId:
+          json['captainPassengerId'] as String? ??
+          json['captain_passenger_id'] as String?,
+      captainName:
+          json['captainName'] as String? ?? json['captain_name'] as String?,
+      helperPassengerId:
+          json['helperPassengerId'] as String? ??
+          json['helper_passenger_id'] as String?,
+      helperName:
+          json['helperName'] as String? ?? json['helper_name'] as String?,
     );
+  }
+}
+
+@immutable
+class EventStaffMember {
+  final String? userId;
+  final String fullName;
+  final String email;
+  final UserRole role;
+  final String? assignedVehicleId;
+  final String? assignedVehicleName;
+  final String? personId;
+  final bool canManageAllocations;
+  final bool canViewFinancial;
+
+  const EventStaffMember({
+    this.userId,
+    required this.fullName,
+    this.email = '',
+    required this.role,
+    this.assignedVehicleId,
+    this.assignedVehicleName,
+    this.personId,
+    this.canManageAllocations = true,
+    this.canViewFinancial = false,
+  });
+
+  EventStaffMember copyWith({
+    String? userId,
+    String? fullName,
+    String? email,
+    UserRole? role,
+    String? assignedVehicleId,
+    String? assignedVehicleName,
+    String? personId,
+    bool? canManageAllocations,
+    bool? canViewFinancial,
+  }) {
+    return EventStaffMember(
+      userId: userId ?? this.userId,
+      fullName: fullName ?? this.fullName,
+      email: email ?? this.email,
+      role: role ?? this.role,
+      assignedVehicleId: assignedVehicleId ?? this.assignedVehicleId,
+      assignedVehicleName: assignedVehicleName ?? this.assignedVehicleName,
+      personId: personId ?? this.personId,
+      canManageAllocations: canManageAllocations ?? this.canManageAllocations,
+      canViewFinancial: canViewFinancial ?? this.canViewFinancial,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    'userId': userId,
+    'fullName': fullName,
+    'email': email,
+    'role': role.name,
+    'assignedVehicleId': assignedVehicleId,
+    'assignedVehicleName': assignedVehicleName,
+    'personId': personId,
+    'canManageAllocations': canManageAllocations,
+    'canViewFinancial': canViewFinancial,
+  };
+
+  factory EventStaffMember.fromJson(Map<String, dynamic> json) {
+    return EventStaffMember(
+      userId: json['userId'] as String? ?? json['user_id'] as String?,
+      fullName:
+          json['fullName'] as String? ??
+          json['full_name'] as String? ??
+          'Membro',
+      email: json['email'] as String? ?? '',
+      role: parseRole(json['role']),
+      assignedVehicleId:
+          json['assignedVehicleId'] as String? ??
+          json['assigned_vehicle_id'] as String?,
+      assignedVehicleName:
+          json['assignedVehicleName'] as String? ??
+          json['assigned_vehicle_name'] as String?,
+      personId: json['personId'] as String? ?? json['person_id'] as String?,
+      canManageAllocations:
+          json['canManageAllocations'] as bool? ??
+          json['can_manage_allocations'] as bool? ??
+          true,
+      canViewFinancial:
+          json['canViewFinancial'] as bool? ??
+          json['can_view_financial'] as bool? ??
+          false,
+    );
+  }
+
+  static UserRole parseRole(dynamic role) {
+    final str = role.toString().toUpperCase().replaceAll('USERROLE.', '');
+    if (str.contains('COORDINATOR_HELPER') || str == 'COORDINATORHELPER') {
+      return UserRole.coordinatorHelper;
+    }
+    if (str.contains('BUS_CAPTAIN') || str == 'CAPTAIN') {
+      return UserRole.captain;
+    }
+    if (str.contains('CAPTAIN_HELPER') ||
+        str == 'CAPTAINHELPER' ||
+        str == 'HELPER') {
+      return UserRole.captainHelper;
+    }
+    return UserRole.coordinator;
   }
 }
 
@@ -439,22 +950,22 @@ class PersonMemory {
   });
 
   Map<String, dynamic> toJson() => {
-        'fullName': fullName,
-        'documentType': documentType,
-        'documentNumber': documentNumber,
-        'birthDate': birthDate?.toIso8601String(),
-        'responsibleName': responsibleName,
-      };
+    'fullName': fullName,
+    'documentType': documentType,
+    'documentNumber': documentNumber,
+    'birthDate': birthDate?.toIso8601String(),
+    'responsibleName': responsibleName,
+  };
 
   factory PersonMemory.fromJson(Map<String, dynamic> json) => PersonMemory(
-        fullName: json['fullName'] as String? ?? '',
-        documentType: json['documentType'] as String?,
-        documentNumber: json['documentNumber'] as String?,
-        birthDate: json['birthDate'] != null
-            ? DateTime.tryParse(json['birthDate'] as String)
-            : null,
-        responsibleName: json['responsibleName'] as String?,
-      );
+    fullName: json['fullName'] as String? ?? '',
+    documentType: json['documentType'] as String?,
+    documentNumber: json['documentNumber'] as String?,
+    birthDate: json['birthDate'] != null
+        ? DateTime.tryParse(json['birthDate'] as String)
+        : null,
+    responsibleName: json['responsibleName'] as String?,
+  );
 }
 
 @immutable
@@ -468,6 +979,9 @@ class Passenger {
   final DateTime? birthDate;
   final PassengerCategory category;
   final String? responsibleName;
+
+  /// Fonte de verdade do vínculo COLO → responsável (mesma passagem).
+  final String? responsiblePassengerId;
   final List<String> dayIds;
 
   const Passenger({
@@ -480,27 +994,37 @@ class Passenger {
     this.birthDate,
     this.category = PassengerCategory.adult,
     this.responsibleName,
+    this.responsiblePassengerId,
     required this.dayIds,
   });
 
-  bool get isExempt => category == PassengerCategory.exempt;
-  bool get needsResponsible =>
-      category == PassengerCategory.minor || category == PassengerCategory.student;
+  bool get isPayingPassenger => PassengerDomain.isPayingPassenger(category);
+  bool get occupiesSeat => PassengerDomain.occupiesSeat(category);
+  bool get needsResponsible => PassengerDomain.needsResponsible(category);
   bool get missingDocument =>
       documentNumber == null || documentNumber!.trim().isEmpty;
-  bool get missingResponsible =>
-      needsResponsible && (responsibleName == null || responsibleName!.trim().isEmpty);
+  bool get missingResponsible {
+    if (category == PassengerCategory.colo) {
+      return responsiblePassengerId == null ||
+          responsiblePassengerId!.trim().isEmpty;
+    }
+    return needsResponsible &&
+        (responsibleName == null || responsibleName!.trim().isEmpty);
+  }
+
   bool get hasDataPending => missingDocument || missingResponsible;
-  bool needsAgeReview(TransportEvent event) =>
-      category == PassengerCategory.exempt && birthDate == null;
 
   Passenger copyWith({
     String? name,
     String? documentType,
     String? documentNumber,
     DateTime? birthDate,
+    bool clearBirthDate = false,
     PassengerCategory? category,
     String? responsibleName,
+    bool clearResponsibleName = false,
+    String? responsiblePassengerId,
+    bool clearResponsiblePassengerId = false,
     List<String>? dayIds,
     String? passageId,
   }) {
@@ -511,43 +1035,60 @@ class Passenger {
       name: name ?? this.name,
       documentType: documentType ?? this.documentType,
       documentNumber: documentNumber ?? this.documentNumber,
-      birthDate: birthDate ?? this.birthDate,
+      birthDate: clearBirthDate ? null : (birthDate ?? this.birthDate),
       category: category ?? this.category,
-      responsibleName: responsibleName ?? this.responsibleName,
+      responsibleName: clearResponsibleName
+          ? null
+          : (responsibleName ?? this.responsibleName),
+      responsiblePassengerId: clearResponsiblePassengerId
+          ? null
+          : (responsiblePassengerId ?? this.responsiblePassengerId),
       dayIds: dayIds ?? this.dayIds,
     );
   }
 
   Map<String, dynamic> toJson() => {
-        'id': id,
-        'eventId': eventId,
-        'passageId': passageId,
-        'name': name,
-        'documentType': documentType,
-        'documentNumber': documentNumber,
-        'birthDate': birthDate?.toIso8601String(),
-        'category': category.name,
-        'responsibleName': responsibleName,
-        'dayIds': dayIds,
-      };
+    'id': id,
+    'eventId': eventId,
+    'passageId': passageId,
+    'name': name,
+    'documentType': documentType,
+    'documentNumber': documentNumber,
+    'birthDate': birthDate?.toIso8601String(),
+    'category': category.name,
+    'responsibleName': responsibleName,
+    'responsiblePassengerId': responsiblePassengerId,
+    'dayIds': dayIds,
+  };
 
-  factory Passenger.fromJson(Map<String, dynamic> json) => Passenger(
-        id: json['id'] as String? ?? '',
-        eventId: json['eventId'] as String? ?? '',
-        passageId: json['passageId'] as String? ?? '',
-        name: json['name'] as String? ?? '',
-        documentType: json['documentType'] as String?,
-        documentNumber: json['documentNumber'] as String?,
-        birthDate: json['birthDate'] != null
-            ? DateTime.tryParse(json['birthDate'] as String)
-            : null,
-        category: PassengerCategory.values.firstWhere(
-          (c) => c.name == json['category'],
-          orElse: () => PassengerCategory.adult,
-        ),
-        responsibleName: json['responsibleName'] as String?,
-        dayIds: (json['dayIds'] as List?)?.whereType<String>().toList() ?? const [],
-      );
+  factory Passenger.fromJson(Map<String, dynamic> json) {
+    final rawCategory = json['category'] as String?;
+    // Dados fictícios legados: "exempt" deixa de existir — trata como adulto
+    // pagante até reseed (schema v3). Não é caminho de produção remota.
+    final category = switch (rawCategory) {
+      'colo' => PassengerCategory.colo,
+      'minor' => PassengerCategory.minor,
+      'student' => PassengerCategory.student,
+      'exempt' => PassengerCategory.adult,
+      _ => PassengerCategory.adult,
+    };
+    return Passenger(
+      id: json['id'] as String? ?? '',
+      eventId: json['eventId'] as String? ?? '',
+      passageId: json['passageId'] as String? ?? '',
+      name: json['name'] as String? ?? '',
+      documentType: json['documentType'] as String?,
+      documentNumber: json['documentNumber'] as String?,
+      birthDate: json['birthDate'] != null
+          ? DateTime.tryParse(json['birthDate'] as String)
+          : null,
+      category: category,
+      responsibleName: json['responsibleName'] as String?,
+      responsiblePassengerId: json['responsiblePassengerId'] as String?,
+      dayIds:
+          (json['dayIds'] as List?)?.whereType<String>().toList() ?? const [],
+    );
+  }
 }
 
 @immutable
@@ -596,41 +1137,57 @@ class Allocation {
       position: position ?? this.position,
       status: status ?? this.status,
       relocatedToVehicleId: relocatedToVehicleId ?? this.relocatedToVehicleId,
-      substitutePassengerId: substitutePassengerId ?? this.substitutePassengerId,
+      substitutePassengerId:
+          substitutePassengerId ?? this.substitutePassengerId,
       replacedPassengerId: replacedPassengerId ?? this.replacedPassengerId,
       stopId: clearStopId ? null : (stopId ?? this.stopId),
     );
   }
 
   Map<String, dynamic> toJson() => {
-        'id': id,
-        'passengerId': passengerId,
-        'vehicleId': vehicleId,
-        'dayId': dayId,
-        'position': position,
-        'status': status.name,
-        'relocatedToVehicleId': relocatedToVehicleId,
-        'substitutePassengerId': substitutePassengerId,
-        'replacedPassengerId': replacedPassengerId,
-        'stopId': stopId,
-      };
+    'id': id,
+    'passengerId': passengerId,
+    'vehicleId': vehicleId,
+    'dayId': dayId,
+    'position': position,
+    'status': status.name,
+    'relocatedToVehicleId': relocatedToVehicleId,
+    'substitutePassengerId': substitutePassengerId,
+    'replacedPassengerId': replacedPassengerId,
+    'stopId': stopId,
+  };
 
   factory Allocation.fromJson(Map<String, dynamic> json) => Allocation(
-        id: json['id'] as String? ?? '',
-        passengerId: json['passengerId'] as String? ?? '',
-        vehicleId: json['vehicleId'] as String? ?? '',
-        dayId: json['dayId'] as String? ?? '',
-        position: (json['position'] as num?)?.toInt() ?? 0,
-        status: AllocationStatus.values.firstWhere(
-          (s) => s.name == json['status'],
-          orElse: () => AllocationStatus.active,
-        ),
-        relocatedToVehicleId: json['relocatedToVehicleId'] as String?,
-        substitutePassengerId: json['substitutePassengerId'] as String?,
-        replacedPassengerId: json['replacedPassengerId'] as String?,
-        stopId: json['stopId'] as String?,
-      );
+    id: json['id'] as String? ?? '',
+    passengerId: json['passengerId'] as String? ?? '',
+    vehicleId: json['vehicleId'] as String? ?? '',
+    dayId: json['dayId'] as String? ?? '',
+    position: (json['position'] as num?)?.toInt() ?? 0,
+    status: AllocationStatus.values.firstWhere(
+      (s) => s.name == json['status'],
+      orElse: () => AllocationStatus.active,
+    ),
+    relocatedToVehicleId: json['relocatedToVehicleId'] as String?,
+    substitutePassengerId: json['substitutePassengerId'] as String?,
+    replacedPassengerId: json['replacedPassengerId'] as String?,
+    stopId: json['stopId'] as String?,
+  );
 }
+
+/// Resultado explícito de um trecho de check-in (ida ou volta).
+///
+/// Ausência de [CheckInRecord] = pendente. Registros legados sem [outcome]
+/// no JSON são tratados como [attended] (nunca como ausência).
+enum CheckInOutcome {
+  /// Compareceu / retornou.
+  attended,
+
+  /// Não embarcou / não retornou.
+  absent,
+}
+
+/// Estado derivado do trecho para UI e regras.
+enum CheckInSegmentStatus { pending, attended, absent }
 
 @immutable
 class CheckInRecord {
@@ -638,23 +1195,42 @@ class CheckInRecord {
   final String direction;
   final DateTime at;
 
+  /// Comparecimento ou ausência. Padrão [attended] para compatibilidade.
+  final CheckInOutcome outcome;
+
   const CheckInRecord({
     required this.allocationId,
     required this.direction,
     required this.at,
+    this.outcome = CheckInOutcome.attended,
   });
 
-  Map<String, dynamic> toJson() => {
-        'allocationId': allocationId,
-        'direction': direction,
-        'at': at.toIso8601String(),
-      };
+  bool get isAttended => outcome == CheckInOutcome.attended;
+  bool get isAbsent => outcome == CheckInOutcome.absent;
 
-  factory CheckInRecord.fromJson(Map<String, dynamic> json) => CheckInRecord(
-        allocationId: json['allocationId'] as String? ?? '',
-        direction: json['direction'] as String? ?? 'OUTBOUND',
-        at: DateTime.tryParse(json['at'] as String? ?? '') ?? DateTime.now(),
-      );
+  CheckInSegmentStatus get segmentStatus =>
+      isAbsent ? CheckInSegmentStatus.absent : CheckInSegmentStatus.attended;
+
+  Map<String, dynamic> toJson() => {
+    'allocationId': allocationId,
+    'direction': direction,
+    'at': at.toIso8601String(),
+    'outcome': outcome.name,
+  };
+
+  factory CheckInRecord.fromJson(Map<String, dynamic> json) {
+    final rawOutcome = json['outcome'] as String?;
+    // Legado sem campo: sempre comparecimento confirmado (nunca ausência).
+    final outcome = rawOutcome == CheckInOutcome.absent.name
+        ? CheckInOutcome.absent
+        : CheckInOutcome.attended;
+    return CheckInRecord(
+      allocationId: json['allocationId'] as String? ?? '',
+      direction: json['direction'] as String? ?? 'OUTBOUND',
+      at: DateTime.tryParse(json['at'] as String? ?? '') ?? DateTime.now(),
+      outcome: outcome,
+    );
+  }
 }
 
 @immutable
@@ -667,11 +1243,17 @@ class PassageGroup {
   final PaymentMethod paymentMethod;
   final List<String> receiptNotes;
   final DateTime createdAt;
+
+  /// Data civil de cadastro informada pelo usuário (negócio).
+  /// Independente de [createdAt]. Nula em registros legados sem informação.
+  final CivilDate? registrationDate;
   final bool deadlineBypass;
+
   /// Registros individuais de recebimento (valor + método).
   /// Quando vazio, o recebimento foi registrado antes da funcionalidade de rastreamento
   /// por método e `paidCents` é a fonte de verdade sem método conhecido.
   final List<PaymentRecord> paymentRecords;
+  final List<String> receiptPaths;
 
   const PassageGroup({
     required this.id,
@@ -682,8 +1264,10 @@ class PassageGroup {
     this.paymentMethod = PaymentMethod.pix,
     this.receiptNotes = const [],
     required this.createdAt,
+    this.registrationDate,
     this.deadlineBypass = false,
     this.paymentRecords = const [],
+    this.receiptPaths = const [],
   });
 
   PassageGroup copyWith({
@@ -692,8 +1276,11 @@ class PassageGroup {
     int? paidCents,
     PaymentMethod? paymentMethod,
     List<String>? receiptNotes,
+    CivilDate? registrationDate,
     bool? deadlineBypass,
     List<PaymentRecord>? paymentRecords,
+    List<String>? receiptPaths,
+    bool clearRegistrationDate = false,
   }) {
     return PassageGroup(
       id: id,
@@ -704,43 +1291,59 @@ class PassageGroup {
       paymentMethod: paymentMethod ?? this.paymentMethod,
       receiptNotes: receiptNotes ?? this.receiptNotes,
       createdAt: createdAt,
+      registrationDate: clearRegistrationDate
+          ? null
+          : (registrationDate ?? this.registrationDate),
       deadlineBypass: deadlineBypass ?? this.deadlineBypass,
       paymentRecords: paymentRecords ?? this.paymentRecords,
+      receiptPaths: receiptPaths ?? this.receiptPaths,
     );
   }
 
   Map<String, dynamic> toJson() => {
-        'id': id,
-        'eventId': eventId,
-        'buyerName': buyerName,
-        'passengerIds': passengerIds,
-        'paidCents': paidCents,
-        'paymentMethod': paymentMethod.name,
-        'receiptNotes': receiptNotes,
-        'createdAt': createdAt.toIso8601String(),
-        'deadlineBypass': deadlineBypass,
-        'paymentRecords': paymentRecords.map((r) => r.toJson()).toList(),
-      };
+    'id': id,
+    'eventId': eventId,
+    'buyerName': buyerName,
+    'passengerIds': passengerIds,
+    'paidCents': paidCents,
+    'paymentMethod': paymentMethod.name,
+    'receiptNotes': receiptNotes,
+    'createdAt': createdAt.toIso8601String(),
+    if (registrationDate != null) 'registrationDate': registrationDate!.value,
+    'deadlineBypass': deadlineBypass,
+    'paymentRecords': paymentRecords.map((r) => r.toJson()).toList(),
+    if (receiptPaths.isNotEmpty) 'receiptPaths': receiptPaths,
+  };
 
   factory PassageGroup.fromJson(Map<String, dynamic> json) => PassageGroup(
-        id: json['id'] as String? ?? '',
-        eventId: json['eventId'] as String? ?? '',
-        buyerName: json['buyerName'] as String? ?? '',
-        passengerIds: (json['passengerIds'] as List?)?.whereType<String>().toList() ?? const [],
-        paidCents: (json['paidCents'] as num?)?.toInt() ?? 0,
-        paymentMethod: PaymentMethod.values.firstWhere(
-          (m) => m.name == json['paymentMethod'],
-          orElse: () => PaymentMethod.pix,
-        ),
-        receiptNotes: (json['receiptNotes'] as List?)?.whereType<String>().toList() ?? const [],
-        createdAt: DateTime.tryParse(json['createdAt'] as String? ?? '') ?? DateTime.now(),
-        deadlineBypass: json['deadlineBypass'] as bool? ?? false,
-        paymentRecords: (json['paymentRecords'] as List?)
-                ?.whereType<Map<String, dynamic>>()
-                .map(PaymentRecord.fromJson)
-                .toList() ??
-            const [],
-      );
+    id: json['id'] as String? ?? '',
+    eventId: json['eventId'] as String? ?? '',
+    buyerName: json['buyerName'] as String? ?? '',
+    passengerIds:
+        (json['passengerIds'] as List?)?.whereType<String>().toList() ??
+        const [],
+    paidCents: (json['paidCents'] as num?)?.toInt() ?? 0,
+    paymentMethod: PaymentMethod.values.firstWhere(
+      (m) => m.name == json['paymentMethod'],
+      orElse: () => PaymentMethod.pix,
+    ),
+    receiptNotes:
+        (json['receiptNotes'] as List?)?.whereType<String>().toList() ??
+        const [],
+    createdAt:
+        DateTime.tryParse(json['createdAt'] as String? ?? '') ?? DateTime.now(),
+    registrationDate: CivilDate.tryParse(json['registrationDate'] as String?),
+    deadlineBypass: json['deadlineBypass'] as bool? ?? false,
+    paymentRecords:
+        (json['paymentRecords'] as List?)
+            ?.whereType<Map>()
+            .map((e) => PaymentRecord.fromJson(Map<String, dynamic>.from(e)))
+            .toList() ??
+        const [],
+    receiptPaths:
+        (json['receiptPaths'] as List?)?.whereType<String>().toList() ??
+        const [],
+  );
 }
 
 @immutable
@@ -749,8 +1352,16 @@ class VehicleDayStats {
   final String vehicleName;
   final String dayId;
   final String dayLabel;
+
+  /// Vagas efetivamente ocupadas (`occupiesSeat`), não o total de pessoas.
   final int occupied;
   final int capacity;
+
+  /// Todos os passageiros com alocação ativa (inclui COLO).
+  final int peopleTransported;
+
+  /// Passageiros COLO com alocação ativa neste veículo/dia.
+  final int coloCount;
 
   const VehicleDayStats({
     required this.vehicleId,
@@ -759,9 +1370,141 @@ class VehicleDayStats {
     required this.dayLabel,
     required this.occupied,
     required this.capacity,
+    this.peopleTransported = 0,
+    this.coloCount = 0,
   });
 
+  int get availableSeats {
+    final free = capacity - occupied;
+    return free < 0 ? 0 : free;
+  }
+
   double get ratio => capacity == 0 ? 0 : occupied / capacity;
+}
+
+/// Grupo operacional responsável + COLOs ativos no mesmo dia (realocação/desistência).
+@immutable
+class AllocationTravelGroup {
+  final String dayId;
+  final String vehicleId;
+  final String responsiblePassengerId;
+  final String responsibleName;
+  final List<String> allocationIds;
+  final List<String> passengerIds;
+  final List<String> passengerNames;
+  final int seatsOccupied;
+  final int peopleCount;
+
+  const AllocationTravelGroup({
+    required this.dayId,
+    required this.vehicleId,
+    required this.responsiblePassengerId,
+    required this.responsibleName,
+    required this.allocationIds,
+    required this.passengerIds,
+    required this.passengerNames,
+    required this.seatsOccupied,
+    required this.peopleCount,
+  });
+}
+
+/// Programação de saída de um veículo em um dia específico do evento.
+///
+/// Unicidade lógica: no máximo um registro por (`vehicleId`, `dayId`).
+/// [departureMinutes] é o horário local de saída em minutos desde meia-noite
+/// (0–1439). Ausência de registro = horário não configurado (sem default).
+@immutable
+class VehicleDaySchedule {
+  static const int minDepartureMinutes = 0;
+  static const int maxDepartureMinutes = 1439;
+
+  final String vehicleId;
+  final String dayId;
+
+  /// Minutos desde meia-noite (ex.: 06:00 → 360).
+  final int departureMinutes;
+
+  const VehicleDaySchedule({
+    required this.vehicleId,
+    required this.dayId,
+    required this.departureMinutes,
+  }) : assert(
+         departureMinutes >= minDepartureMinutes &&
+             departureMinutes <= maxDepartureMinutes,
+       );
+
+  /// Rótulo `HH:mm` do horário configurado.
+  String get departureLabel => formatDepartureMinutes(departureMinutes);
+
+  static bool isValidDepartureMinutes(int minutes) =>
+      minutes >= minDepartureMinutes && minutes <= maxDepartureMinutes;
+
+  static String formatDepartureMinutes(int minutes) {
+    if (!isValidDepartureMinutes(minutes)) {
+      throw ArgumentError.value(
+        minutes,
+        'minutes',
+        'deve estar entre $minDepartureMinutes e $maxDepartureMinutes',
+      );
+    }
+    final h = minutes ~/ 60;
+    final m = minutes % 60;
+    return '${h.toString().padLeft(2, '0')}:${m.toString().padLeft(2, '0')}';
+  }
+
+  /// Converte `HH:mm` em minutos desde meia-noite, ou null se inválido.
+  static int? tryParseDepartureLabel(String raw) {
+    final trimmed = raw.trim();
+    final match = RegExp(r'^(\d{1,2}):(\d{2})$').firstMatch(trimmed);
+    if (match == null) return null;
+    final h = int.tryParse(match.group(1)!);
+    final m = int.tryParse(match.group(2)!);
+    if (h == null || m == null) return null;
+    if (h < 0 || h > 23 || m < 0 || m > 59) return null;
+    final minutes = h * 60 + m;
+    return isValidDepartureMinutes(minutes) ? minutes : null;
+  }
+
+  static int timeOfDayToMinutes(int hour, int minute) => hour * 60 + minute;
+
+  VehicleDaySchedule copyWith({int? departureMinutes}) {
+    return VehicleDaySchedule(
+      vehicleId: vehicleId,
+      dayId: dayId,
+      departureMinutes: departureMinutes ?? this.departureMinutes,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    'vehicleId': vehicleId,
+    'dayId': dayId,
+    'departureMinutes': departureMinutes,
+  };
+
+  factory VehicleDaySchedule.fromJson(Map<String, dynamic> json) {
+    final minutes = (json['departureMinutes'] as num?)?.toInt();
+    if (minutes == null || !isValidDepartureMinutes(minutes)) {
+      throw FormatException(
+        'departureMinutes inválido: ${json['departureMinutes']}',
+      );
+    }
+    return VehicleDaySchedule(
+      vehicleId: json['vehicleId'] as String? ?? '',
+      dayId: json['dayId'] as String? ?? '',
+      departureMinutes: minutes,
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is VehicleDaySchedule &&
+          vehicleId == other.vehicleId &&
+          dayId == other.dayId &&
+          departureMinutes == other.departureMinutes;
+
+  @override
+  int get hashCode => Object.hash(vehicleId, dayId, departureMinutes);
 }
 
 @immutable
@@ -770,7 +1513,11 @@ class DayCount {
   final String label;
   final int passengers;
 
-  const DayCount({required this.dayId, required this.label, required this.passengers});
+  const DayCount({
+    required this.dayId,
+    required this.label,
+    required this.passengers,
+  });
 }
 
 @immutable
@@ -788,6 +1535,7 @@ class FinanceSummary {
 class FinanceSummaryByMethod {
   final int pixCents;
   final int cashCents;
+
   /// Recebimentos sem método rastreado (passagens antigas ou criadas sem registro individual).
   final int unknownCents;
 
@@ -800,7 +1548,10 @@ class FinanceSummaryByMethod {
   int get totalCents => pixCents + cashCents + unknownCents;
   bool get hasUnknown => unknownCents > 0;
   bool get hasMultipleMethods =>
-      (pixCents > 0 ? 1 : 0) + (cashCents > 0 ? 1 : 0) + (unknownCents > 0 ? 1 : 0) > 1;
+      (pixCents > 0 ? 1 : 0) +
+          (cashCents > 0 ? 1 : 0) +
+          (unknownCents > 0 ? 1 : 0) >
+      1;
 }
 
 @immutable
@@ -820,20 +1571,20 @@ class ActivityEntry {
   });
 
   Map<String, dynamic> toJson() => {
-        'id': id,
-        'eventId': eventId,
-        'message': message,
-        'at': at.toIso8601String(),
-        'actorName': actorName,
-      };
+    'id': id,
+    'eventId': eventId,
+    'message': message,
+    'at': at.toIso8601String(),
+    'actorName': actorName,
+  };
 
   factory ActivityEntry.fromJson(Map<String, dynamic> json) => ActivityEntry(
-        id: json['id'] as String? ?? '',
-        eventId: json['eventId'] as String? ?? '',
-        message: json['message'] as String? ?? '',
-        at: DateTime.tryParse(json['at'] as String? ?? '') ?? DateTime.now(),
-        actorName: json['actorName'] as String? ?? 'Sistema',
-      );
+    id: json['id'] as String? ?? '',
+    eventId: json['eventId'] as String? ?? '',
+    message: json['message'] as String? ?? '',
+    at: DateTime.tryParse(json['at'] as String? ?? '') ?? DateTime.now(),
+    actorName: json['actorName'] as String? ?? 'Sistema',
+  );
 }
 
 class StoreResult {
@@ -841,17 +1592,11 @@ class StoreResult {
   final String message;
   final bool needsConfirm;
 
-  const StoreResult.ok([this.message = 'OK'])
-      : ok = true,
-        needsConfirm = false;
+  const StoreResult.ok([this.message = 'OK']) : ok = true, needsConfirm = false;
 
-  const StoreResult.error(this.message)
-      : ok = false,
-        needsConfirm = false;
+  const StoreResult.error(this.message) : ok = false, needsConfirm = false;
 
-  const StoreResult.confirm(this.message)
-      : ok = false,
-        needsConfirm = true;
+  const StoreResult.confirm(this.message) : ok = false, needsConfirm = true;
 }
 
 @immutable
@@ -887,6 +1632,7 @@ class PassengerDraft {
   final DateTime? birthDate;
   final PassengerCategory category;
   final String? responsibleName;
+  final String? responsiblePassengerId;
   final List<String> dayIds;
 
   const PassengerDraft({
@@ -897,6 +1643,11 @@ class PassengerDraft {
     this.birthDate,
     this.category = PassengerCategory.adult,
     this.responsibleName,
+    this.responsiblePassengerId,
     required this.dayIds,
   });
+
+  bool get isPayingPassenger => PassengerDomain.isPayingPassenger(category);
+  bool get occupiesSeat => PassengerDomain.occupiesSeat(category);
+  bool get needsResponsible => PassengerDomain.needsResponsible(category);
 }

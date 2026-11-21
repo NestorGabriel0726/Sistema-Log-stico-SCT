@@ -7,21 +7,67 @@ import '../../../core/theme/app_spacing.dart';
 import '../../../core/widgets/ui_bits.dart';
 import '../../../data/providers.dart';
 import '../../../domain/models.dart';
-class OverviewTab extends ConsumerWidget {
+import '../operational_typography.dart';
+import '../widgets/receipts_by_date_section.dart';
+import '../widgets/vehicle_capacity_section.dart';
+
+/// Largura mínima do conteúdo (já com padding) para duas colunas no Dashboard.
+/// Alinhado a [AppSpacing.breakpointTablet]: em 768px as colunas ficariam
+/// ~360px e comprimem recebimentos/lotação; a partir de 1024px há folga.
+const double kOverviewTwoColumnMinWidth = AppSpacing.breakpointTablet;
+
+/// Rótulo do gráfico Passageiros por dia (UX-D5): nome completo + data curta.
+///
+/// Não usa `split('-')` — em português isso cortaria "Sexta-feira" para "Sexta".
+({String name, String? date}) passengersDayChartLabelParts({
+  required String label,
+  DateTime? date,
+}) {
+  return (
+    name: label.trim(),
+    date: date == null ? null : AppFormatters.dayMonth(date),
+  );
+}
+
+class OverviewTab extends ConsumerStatefulWidget {
   final String eventId;
   final bool showFinance;
-  const OverviewTab({super.key, required this.eventId, required this.showFinance});
+  const OverviewTab({
+    super.key,
+    required this.eventId,
+    required this.showFinance,
+  });
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<OverviewTab> createState() => _OverviewTabState();
+}
+
+class _OverviewTabState extends ConsumerState<OverviewTab> {
+  /// UX-D4.1: GlobalKeys estáveis movem o Element/State entre os ramos
+  /// 1↔2 colunas sem descartar expansão, filtros ou detalhes.
+  final GlobalKey _receiptsSectionKey = GlobalKey(
+    debugLabel: 'overview-receipts-section',
+  );
+  final GlobalKey _capacitySectionKey = GlobalKey(
+    debugLabel: 'overview-capacity-section',
+  );
+
+  @override
+  Widget build(BuildContext context) {
     final store = ref.watch(localStoreProvider);
-    final event = store.eventById(eventId)!;
-    final finance = store.financeSummary(eventId);
-    final byMethod = store.financeSummaryByMethod(eventId);
-    final perDay = store.passengersPerDay(eventId);
-    final stats = store.vehicleDayStats(eventId);
-    final activity = store.activityForEvent(eventId).take(8).toList();
-    final maxDay = perDay.fold<int>(1, (m, d) => d.passengers > m ? d.passengers : m);
+    final event = store.eventById(widget.eventId)!;
+    final finance = store.financeSummary(widget.eventId);
+    final byMethod = store.financeSummaryByMethod(widget.eventId);
+    final perDay = store.passengersPerDay(widget.eventId);
+    final dayDatesById = {
+      for (final d in store.daysForEvent(widget.eventId)) d.id: d.date,
+    };
+    final stats = store.vehicleDayStats(widget.eventId);
+    final activity = store.activityForEvent(widget.eventId).take(8).toList();
+    final maxDay = perDay.fold<int>(
+      1,
+      (m, d) => d.passengers > m ? d.passengers : m,
+    );
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
     final isDark = theme.brightness == Brightness.dark;
@@ -29,173 +75,418 @@ class OverviewTab extends ConsumerWidget {
     return ListView(
       padding: const EdgeInsets.all(AppSpacing.lg),
       children: [
-        // Prazos
-        if (event.passageDeadline != null ||
-            event.preliminaryListDeadline != null ||
-            event.finalListDeadline != null) ...[
-          _DeadlineStrip(event: event),
-          const SizedBox(height: AppSpacing.lg),
-        ],
-
-        // Indicadores financeiros
-        if (showFinance) ...[
-          Row(
-            children: [
-              Expanded(
-                child: MetricCard(
-                  label: 'Esperado',
-                  value: AppFormatters.cents(finance.expectedCents),
-                  accentColor: AppColors.brand,
-                  icon: Icons.account_balance_wallet_outlined,
-                ),
-              ),
-              const SizedBox(width: AppSpacing.sm),
-              Expanded(
-                child: MetricCard(
-                  label: 'Recebido',
-                  value: AppFormatters.cents(finance.paidCents),
-                  accentColor: AppColors.success,
-                  icon: Icons.check_circle_outline_rounded,
-                ),
-              ),
-              const SizedBox(width: AppSpacing.sm),
-              Expanded(
-                child: MetricCard(
-                  label: 'Pendente',
-                  value: AppFormatters.cents(finance.pendingCents),
-                  accentColor: finance.pendingCents > 0
-                      ? AppColors.danger
-                      : AppColors.success,
-                  icon: finance.pendingCents > 0
-                      ? Icons.error_outline_rounded
-                      : Icons.done_all_rounded,
-                ),
-              ),
+        // ── Faixa superior (largura total) ────────────────────────────────
+        Column(
+          key: const ValueKey('overview-top-band'),
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (event.passageDeadline != null ||
+                event.preliminaryListDeadline != null ||
+                event.finalListDeadline != null) ...[
+              _DeadlineStrip(event: event),
+              const SizedBox(height: AppSpacing.lg),
             ],
-          ),
-          const SizedBox(height: AppSpacing.md),
-          // Detalhamento por método de pagamento
-          _FinanceByMethodCard(byMethod: byMethod, isDark: isDark, theme: theme, cs: cs),
-        ] else
-          Container(
-            padding: const EdgeInsets.all(AppSpacing.md),
-            decoration: BoxDecoration(
-              color: isDark ? AppColors.surfaceDark : AppColors.surfaceLight,
-              borderRadius: BorderRadius.circular(AppSpacing.radiusLg),
-              border: Border.all(
-                  color: isDark ? AppColors.borderDark : AppColors.borderLight),
-            ),
-            child: Row(
-              children: [
-                Icon(Icons.lock_outline, size: 18, color: cs.onSurfaceVariant),
-                const SizedBox(width: AppSpacing.sm),
-                Text(
-                  'Resumo financeiro restrito à coordenação.',
-                  style: theme.textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant),
-                ),
-              ],
-            ),
-          ),
-
+            if (widget.showFinance) ...[
+              _FinanceMetricsRow(finance: finance),
+              const SizedBox(height: AppSpacing.sm),
+              _FinanceByMethodCard(
+                byMethod: byMethod,
+                isDark: isDark,
+                theme: theme,
+                cs: cs,
+              ),
+            ] else
+              _FinanceRestrictedBanner(isDark: isDark, theme: theme, cs: cs),
+          ],
+        ),
         const SizedBox(height: AppSpacing.xl),
 
-        // Passageiros por dia
+        // ── Conteúdo principal (1 ou 2 colunas) ───────────────────────────
+        LayoutBuilder(
+          builder: (context, constraints) {
+            // Viewport ≥1024 e largura útil suficiente para duas colunas ~350px+.
+            final screenWide =
+                MediaQuery.sizeOf(context).width >= kOverviewTwoColumnMinWidth;
+            final twoColumns = screenWide && constraints.maxWidth >= 700;
+            final receipts = widget.showFinance
+                ? ReceiptsByDateSection(
+                    key: _receiptsSectionKey,
+                    eventId: widget.eventId,
+                  )
+                : null;
+            final passengers = _PassengersPerDaySection(
+              perDay: perDay,
+              dayDatesById: dayDatesById,
+              maxDay: maxDay,
+              isDark: isDark,
+              theme: theme,
+              cs: cs,
+            );
+            final capacity = stats.isNotEmpty
+                ? VehicleCapacitySection(key: _capacitySectionKey, stats: stats)
+                : null;
+            final recent = _RecentActivitySection(
+              activity: activity,
+              isDark: isDark,
+              theme: theme,
+              cs: cs,
+            );
+
+            if (!twoColumns) {
+              return Column(
+                key: const ValueKey('overview-main-single-column'),
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (receipts != null) ...[
+                    receipts,
+                    const SizedBox(height: AppSpacing.xl),
+                  ],
+                  passengers,
+                  const SizedBox(height: AppSpacing.xl),
+                  if (capacity != null) ...[
+                    capacity,
+                    const SizedBox(height: AppSpacing.xl),
+                  ],
+                  recent,
+                  const SizedBox(height: AppSpacing.xl),
+                ],
+              );
+            }
+
+            return Row(
+              key: const ValueKey('overview-main-two-column'),
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: Column(
+                    key: const ValueKey('overview-col-left'),
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (receipts != null) ...[
+                        receipts,
+                        const SizedBox(height: AppSpacing.xl),
+                      ],
+                      passengers,
+                    ],
+                  ),
+                ),
+                const SizedBox(width: AppSpacing.lg),
+                Expanded(
+                  child: Column(
+                    key: const ValueKey('overview-col-right'),
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (capacity != null) ...[
+                        capacity,
+                        const SizedBox(height: AppSpacing.xl),
+                      ],
+                      recent,
+                    ],
+                  ),
+                ),
+              ],
+            );
+          },
+        ),
+        const SizedBox(height: AppSpacing.xl),
+      ],
+    );
+  }
+}
+
+class _FinanceMetricsRow extends StatelessWidget {
+  final FinanceSummary finance;
+  const _FinanceMetricsRow({required this.finance});
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        // Empilha abaixo de ~480px: em 430px a Row de 3 cards deixa
+        // cada coluna estreita demais para rótulos + ícone.
+        final isVeryNarrow = constraints.maxWidth < 480;
+        if (isVeryNarrow) {
+          // stretch: cards usam a largura útil do Dashboard (não a intrínseca).
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              MetricCard(
+                key: const ValueKey('overview-metric-esperado'),
+                label: 'Esperado',
+                value: AppFormatters.cents(finance.expectedCents),
+                accentColor: AppColors.brand,
+                icon: Icons.account_balance_wallet_outlined,
+              ),
+              const SizedBox(height: AppSpacing.sm),
+              MetricCard(
+                key: const ValueKey('overview-metric-recebido'),
+                label: 'Recebido',
+                value: AppFormatters.cents(finance.paidCents),
+                accentColor: AppColors.success,
+                icon: Icons.check_circle_outline_rounded,
+              ),
+              const SizedBox(height: AppSpacing.sm),
+              MetricCard(
+                key: const ValueKey('overview-metric-pendente'),
+                label: 'Pendente',
+                value: AppFormatters.cents(finance.pendingCents),
+                accentColor: finance.pendingCents > 0
+                    ? AppColors.danger
+                    : AppColors.success,
+                icon: finance.pendingCents > 0
+                    ? Icons.error_outline_rounded
+                    : Icons.done_all_rounded,
+              ),
+            ],
+          );
+        }
+        return Row(
+          children: [
+            Expanded(
+              child: MetricCard(
+                key: const ValueKey('overview-metric-esperado'),
+                label: 'Esperado',
+                value: AppFormatters.cents(finance.expectedCents),
+                accentColor: AppColors.brand,
+                icon: Icons.account_balance_wallet_outlined,
+              ),
+            ),
+            const SizedBox(width: AppSpacing.sm),
+            Expanded(
+              child: MetricCard(
+                key: const ValueKey('overview-metric-recebido'),
+                label: 'Recebido',
+                value: AppFormatters.cents(finance.paidCents),
+                accentColor: AppColors.success,
+                icon: Icons.check_circle_outline_rounded,
+              ),
+            ),
+            const SizedBox(width: AppSpacing.sm),
+            Expanded(
+              child: MetricCard(
+                key: const ValueKey('overview-metric-pendente'),
+                label: 'Pendente',
+                value: AppFormatters.cents(finance.pendingCents),
+                accentColor: finance.pendingCents > 0
+                    ? AppColors.danger
+                    : AppColors.success,
+                icon: finance.pendingCents > 0
+                    ? Icons.error_outline_rounded
+                    : Icons.done_all_rounded,
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _FinanceRestrictedBanner extends StatelessWidget {
+  final bool isDark;
+  final ThemeData theme;
+  final ColorScheme cs;
+
+  const _FinanceRestrictedBanner({
+    required this.isDark,
+    required this.theme,
+    required this.cs,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(AppSpacing.md),
+      decoration: BoxDecoration(
+        color: isDark ? AppColors.surfaceDark : AppColors.surfaceLight,
+        borderRadius: BorderRadius.circular(AppSpacing.radiusLg),
+        border: Border.all(
+          color: isDark ? AppColors.borderDark : AppColors.borderLight,
+        ),
+      ),
+      child: Row(
+        children: [
+          Icon(Icons.lock_outline, size: 18, color: cs.onSurfaceVariant),
+          const SizedBox(width: AppSpacing.sm),
+          Expanded(
+            child: Text(
+              'Resumo financeiro restrito à coordenação.',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: cs.onSurfaceVariant,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _PassengersPerDaySection extends StatelessWidget {
+  final List<DayCount> perDay;
+  final Map<String, DateTime> dayDatesById;
+  final int maxDay;
+  final bool isDark;
+  final ThemeData theme;
+  final ColorScheme cs;
+
+  const _PassengersPerDaySection({
+    required this.perDay,
+    required this.dayDatesById,
+    required this.maxDay,
+    required this.isDark,
+    required this.theme,
+    required this.cs,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      key: const ValueKey('overview-passengers-section'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
         SectionHeader(
           title: 'Passageiros por dia',
           padding: const EdgeInsets.only(bottom: AppSpacing.md),
         ),
         if (perDay.isEmpty)
-          Padding(
-            padding: const EdgeInsets.only(bottom: AppSpacing.lg),
-            child: Text(
-              'Nenhum dia cadastrado.',
-              style: theme.textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+          Text(
+            'Nenhum dia cadastrado.',
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: cs.onSurfaceVariant,
             ),
           )
-        else ...[
+        else
           Container(
             padding: const EdgeInsets.all(AppSpacing.md),
             decoration: BoxDecoration(
               color: isDark ? AppColors.surfaceDark : AppColors.surfaceLight,
               borderRadius: BorderRadius.circular(AppSpacing.radiusLg),
               border: Border.all(
-                  color: isDark ? AppColors.borderDark : AppColors.borderLight),
+                color: isDark ? AppColors.borderDark : AppColors.borderLight,
+              ),
             ),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.end,
-              children: perDay
-                  .map(
-                    (d) => Expanded(
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 4),
-                        child: Column(
-                          children: [
-                            Text(
-                              '${d.passengers}',
-                              style: theme.textTheme.labelSmall?.copyWith(
-                                fontWeight: FontWeight.w700,
-                                color: AppColors.brand,
-                              ),
-                            ),
-                            const SizedBox(height: 4),
-                            AnimatedContainer(
-                              duration: const Duration(milliseconds: 300),
-                              height: 12 + (64 * (d.passengers / maxDay)),
-                              decoration: BoxDecoration(
-                                color: AppColors.brand.withValues(alpha: 0.75),
-                                borderRadius: BorderRadius.circular(AppSpacing.radiusSm),
-                              ),
-                            ),
-                            const SizedBox(height: 6),
-                            Text(
-                              d.label.split('-').first,
-                              textAlign: TextAlign.center,
-                              style: theme.textTheme.bodySmall?.copyWith(
-                                fontSize: 10,
-                                color: cs.onSurfaceVariant,
-                              ),
-                            ),
-                          ],
-                        ),
+              children: [
+                for (final d in perDay)
+                  Expanded(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 2),
+                      child: _PassengersDayBar(
+                        day: d,
+                        date: dayDatesById[d.dayId],
+                        maxDay: maxDay,
+                        isDark: isDark,
+                        theme: theme,
+                        cs: cs,
                       ),
                     ),
-                  )
-                  .toList(),
+                  ),
+              ],
             ),
           ),
-          const SizedBox(height: AppSpacing.xl),
-        ],
+      ],
+    );
+  }
+}
 
-        // Lotação dos veículos
-        if (stats.isNotEmpty) ...[
-          SectionHeader(
-            title: 'Lotação dos veículos',
-            padding: const EdgeInsets.only(bottom: AppSpacing.md),
+class _PassengersDayBar extends StatelessWidget {
+  final DayCount day;
+  final DateTime? date;
+  final int maxDay;
+  final bool isDark;
+  final ThemeData theme;
+  final ColorScheme cs;
+
+  const _PassengersDayBar({
+    required this.day,
+    required this.date,
+    required this.maxDay,
+    required this.isDark,
+    required this.theme,
+    required this.cs,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final parts = passengersDayChartLabelParts(label: day.label, date: date);
+    final semanticsLabel = [
+      parts.name,
+      if (parts.date != null) parts.date!,
+      '${day.passengers} passageiros',
+    ].join(', ');
+
+    return Semantics(
+      label: semanticsLabel,
+      child: Column(
+        key: ValueKey('overview-passengers-day-${day.dayId}'),
+        children: [
+          Text(
+            '${day.passengers}',
+            key: ValueKey('overview-passengers-count-${day.dayId}'),
+            style: OperationalTypography.chartValue(
+              theme.textTheme,
+              color: isDark ? AppColors.brandLight : AppColors.brand,
+            ),
           ),
-          Container(
-            padding: const EdgeInsets.all(AppSpacing.md),
+          const SizedBox(height: 4),
+          AnimatedContainer(
+            duration: const Duration(milliseconds: 300),
+            height: 12 + (64 * (day.passengers / maxDay)),
             decoration: BoxDecoration(
-              color: isDark ? AppColors.surfaceDark : AppColors.surfaceLight,
-              borderRadius: BorderRadius.circular(AppSpacing.radiusLg),
-              border: Border.all(
-                  color: isDark ? AppColors.borderDark : AppColors.borderLight),
-            ),
-            child: Column(
-              children: stats
-                  .map(
-                    (s) => CapacityBar(
-                      ratio: s.ratio,
-                      label: '${s.vehicleName} · ${s.dayLabel}',
-                      trailing: '${s.occupied}/${s.capacity}',
-                    ),
-                  )
-                  .toList(),
+              color: AppColors.brand.withValues(alpha: 0.75),
+              borderRadius: BorderRadius.circular(AppSpacing.radiusSm),
             ),
           ),
-          const SizedBox(height: AppSpacing.xl),
+          const SizedBox(height: 6),
+          // UX-D5: nome completo do dia + data curta (duas linhas).
+          Text(
+            parts.name,
+            key: ValueKey('overview-passengers-name-${day.dayId}'),
+            textAlign: TextAlign.center,
+            maxLines: 2,
+            softWrap: true,
+            overflow: TextOverflow.ellipsis,
+            style: OperationalTypography.chartLabel(theme.textTheme, cs),
+          ),
+          if (parts.date != null)
+            Text(
+              parts.date!,
+              key: ValueKey('overview-passengers-date-${day.dayId}'),
+              textAlign: TextAlign.center,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: OperationalTypography.meta(
+                theme.textTheme,
+                color: cs.onSurfaceVariant,
+              ),
+            ),
         ],
+      ),
+    );
+  }
+}
 
-        // Atividade recente
+class _RecentActivitySection extends StatelessWidget {
+  final List<ActivityEntry> activity;
+  final bool isDark;
+  final ThemeData theme;
+  final ColorScheme cs;
+
+  const _RecentActivitySection({
+    required this.activity,
+    required this.isDark,
+    required this.theme,
+    required this.cs,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      key: const ValueKey('overview-activity-section'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
         SectionHeader(
           title: 'Atividade recente',
           padding: const EdgeInsets.only(bottom: AppSpacing.sm),
@@ -203,7 +494,9 @@ class OverviewTab extends ConsumerWidget {
         if (activity.isEmpty)
           Text(
             'Nenhuma atividade registrada.',
-            style: theme.textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: cs.onSurfaceVariant,
+            ),
           )
         else
           Material(
@@ -211,7 +504,8 @@ class OverviewTab extends ConsumerWidget {
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(AppSpacing.radiusLg),
               side: BorderSide(
-                  color: isDark ? AppColors.borderDark : AppColors.borderLight),
+                color: isDark ? AppColors.borderDark : AppColors.borderLight,
+              ),
             ),
             clipBehavior: Clip.antiAlias,
             child: ListView.separated(
@@ -226,29 +520,38 @@ class OverviewTab extends ConsumerWidget {
                 final a = activity[i];
                 return ListTile(
                   contentPadding: const EdgeInsets.symmetric(
-                      horizontal: AppSpacing.md, vertical: AppSpacing.xs),
+                    horizontal: AppSpacing.md,
+                    vertical: AppSpacing.xs,
+                  ),
                   leading: CircleAvatar(
-                    radius: 14,
+                    radius: 15,
                     backgroundColor: AppColors.brand.withValues(alpha: 0.1),
                     child: Text(
-                      a.actorName.isNotEmpty ? a.actorName[0].toUpperCase() : '?',
-                      style: const TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w700,
-                          color: AppColors.brand),
+                      a.actorName.isNotEmpty
+                          ? a.actorName[0].toUpperCase()
+                          : '?',
+                      style: OperationalTypography.meta(
+                        theme.textTheme,
+                        color: isDark ? AppColors.brandLight : AppColors.brand,
+                        weight: FontWeight.w700,
+                      ),
                     ),
                   ),
-                  title: Text(a.message, style: theme.textTheme.bodySmall),
+                  title: Text(
+                    a.message,
+                    style: OperationalTypography.activityTitle(theme.textTheme),
+                  ),
                   subtitle: Text(
                     '${a.actorName} · ${AppFormatters.date(a.at)}',
-                    style: theme.textTheme.bodySmall
-                        ?.copyWith(color: cs.onSurfaceVariant, fontSize: 11),
+                    style: OperationalTypography.activityMeta(
+                      theme.textTheme,
+                      cs,
+                    ),
                   ),
                 );
               },
             ),
           ),
-        const SizedBox(height: AppSpacing.xl),
       ],
     );
   }
@@ -286,7 +589,7 @@ class _DeadlineStrip extends StatelessWidget {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Card de resumo financeiro por método de pagamento
+// Detalhe do recebido por método (UX-D1 — subordinado ao MetricCard Recebido)
 // ─────────────────────────────────────────────────────────────────────────────
 
 class _FinanceByMethodCard extends StatelessWidget {
@@ -306,92 +609,98 @@ class _FinanceByMethodCard extends StatelessWidget {
   Widget build(BuildContext context) {
     if (byMethod.totalCents == 0) return const SizedBox.shrink();
 
+    final methodRows = <Widget>[
+      if (byMethod.pixCents > 0)
+        _MethodRow(
+          icon: Icons.qr_code_rounded,
+          label: 'PIX',
+          amount: byMethod.pixCents,
+          color: AppColors.brand,
+          theme: theme,
+          cs: cs,
+        ),
+      if (byMethod.cashCents > 0)
+        _MethodRow(
+          icon: Icons.payments_outlined,
+          label: 'Espécie',
+          amount: byMethod.cashCents,
+          color: AppColors.success,
+          theme: theme,
+          cs: cs,
+        ),
+      if (byMethod.unknownCents > 0)
+        _MethodRow(
+          icon: Icons.help_outline_rounded,
+          label: 'Sem método',
+          amount: byMethod.unknownCents,
+          color: cs.onSurfaceVariant,
+          theme: theme,
+          cs: cs,
+          subtitle: 'Registros anteriores sem rastreamento por método',
+        ),
+    ];
+
     return Container(
-      padding: const EdgeInsets.all(AppSpacing.md),
+      key: const ValueKey('overview-finance-by-method'),
+      width: double.infinity,
       decoration: BoxDecoration(
-        color: isDark ? AppColors.surfaceDark : AppColors.surfaceLight,
-        borderRadius: BorderRadius.circular(AppSpacing.radiusLg),
+        color: isDark
+            ? AppColors.canvasDark.withValues(alpha: 0.55)
+            : AppColors.canvasLight.withValues(alpha: 0.85),
+        borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
         border: Border.all(
           color: isDark ? AppColors.borderDark : AppColors.borderLight,
         ),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      clipBehavior: Clip.antiAlias,
+      child: Stack(
         children: [
-          Row(
-            children: [
-              const Icon(Icons.receipt_long_outlined,
-                  size: 16, color: AppColors.success),
-              const SizedBox(width: AppSpacing.xs),
-              Expanded(
-                child: Text(
-                  'Recebimentos por método',
-                  style: theme.textTheme.labelMedium?.copyWith(
-                    fontWeight: FontWeight.w700,
-                    color: AppColors.success,
-                  ),
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-            ],
+          Positioned(
+            left: 0,
+            top: 0,
+            bottom: 0,
+            child: Container(
+              width: 3,
+              color: AppColors.success.withValues(alpha: 0.75),
+            ),
           ),
-          const SizedBox(height: AppSpacing.sm),
-          if (byMethod.pixCents > 0)
-            _MethodRow(
-              icon: Icons.qr_code_rounded,
-              label: 'PIX',
-              amount: byMethod.pixCents,
-              color: AppColors.brand,
-              theme: theme,
-              cs: cs,
-              isDark: isDark,
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              AppSpacing.sm + 3,
+              AppSpacing.sm,
+              AppSpacing.md,
+              AppSpacing.sm,
             ),
-          if (byMethod.cashCents > 0)
-            _MethodRow(
-              icon: Icons.payments_outlined,
-              label: 'Espécie',
-              amount: byMethod.cashCents,
-              color: AppColors.success,
-              theme: theme,
-              cs: cs,
-              isDark: isDark,
-            ),
-          if (byMethod.unknownCents > 0)
-            _MethodRow(
-              icon: Icons.help_outline_rounded,
-              label: 'Sem método',
-              amount: byMethod.unknownCents,
-              color: cs.onSurfaceVariant,
-              theme: theme,
-              cs: cs,
-              isDark: isDark,
-              subtitle: 'Registros anteriores sem rastreamento por método',
-            ),
-          if (byMethod.hasMultipleMethods) ...[
-            Divider(
-              height: AppSpacing.md,
-              color: isDark ? AppColors.borderDark : AppColors.borderLight,
-            ),
-            Row(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Expanded(
-                  child: Text(
-                    'Total recebido',
-                    style: theme.textTheme.labelMedium?.copyWith(
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ),
                 Text(
-                  AppFormatters.cents(byMethod.totalCents),
-                  style: theme.textTheme.titleSmall?.copyWith(
-                    fontWeight: FontWeight.w800,
-                    color: AppColors.success,
+                  'Detalhe do recebido',
+                  key: const ValueKey('overview-finance-by-method-title'),
+                  style: OperationalTypography.meta(
+                    theme.textTheme,
+                    color: cs.onSurfaceVariant,
+                    weight: FontWeight.w700,
                   ),
                 ),
+                const SizedBox(height: 2),
+                Text(
+                  'Composição por método de pagamento',
+                  style: OperationalTypography.meta(
+                    theme.textTheme,
+                    color: cs.onSurfaceVariant,
+                  ),
+                ),
+                const SizedBox(height: AppSpacing.xs),
+                ...[
+                  for (var i = 0; i < methodRows.length; i++) ...[
+                    if (i > 0) const SizedBox(height: 2),
+                    methodRows[i],
+                  ],
+                ],
               ],
             ),
-          ],
+          ),
         ],
       ),
     );
@@ -405,7 +714,6 @@ class _MethodRow extends StatelessWidget {
   final Color color;
   final ThemeData theme;
   final ColorScheme cs;
-  final bool isDark;
   final String? subtitle;
 
   const _MethodRow({
@@ -415,48 +723,52 @@ class _MethodRow extends StatelessWidget {
     required this.color,
     required this.theme,
     required this.cs,
-    required this.isDark,
     this.subtitle,
   });
 
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4),
+      padding: const EdgeInsets.symmetric(vertical: 2),
       child: Row(
         children: [
-          Container(
-            padding: const EdgeInsets.all(5),
-            decoration: BoxDecoration(
-              color: color.withValues(alpha: 0.1),
-              borderRadius: BorderRadius.circular(AppSpacing.radiusSm),
-            ),
-            child: Icon(icon, size: 14, color: color),
-          ),
+          Icon(icon, size: 14, color: color),
           const SizedBox(width: AppSpacing.sm),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(label,
-                    style:
-                        theme.textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w600)),
+                Text(
+                  label,
+                  style: OperationalTypography.secondary(
+                    theme.textTheme,
+                    color: cs.onSurface,
+                    weight: FontWeight.w600,
+                  ),
+                ),
                 if (subtitle != null)
                   Text(
                     subtitle!,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      fontSize: 10,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: OperationalTypography.meta(
+                      theme.textTheme,
                       color: cs.onSurfaceVariant,
                     ),
                   ),
               ],
             ),
           ),
-          Text(
-            AppFormatters.cents(amount),
-            style: theme.textTheme.bodyMedium?.copyWith(
-              fontWeight: FontWeight.w700,
-              color: color,
+          Flexible(
+            child: Text(
+              AppFormatters.cents(amount),
+              textAlign: TextAlign.end,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: OperationalTypography.financialValue(
+                theme.textTheme,
+                color: color,
+              ),
             ),
           ),
         ],
@@ -468,4 +780,3 @@ class _MethodRow extends StatelessWidget {
 // ─────────────────────────────────────────────────────────────────────────────
 // Veículos
 // ─────────────────────────────────────────────────────────────────────────────
-

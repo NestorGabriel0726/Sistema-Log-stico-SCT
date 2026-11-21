@@ -26,7 +26,15 @@ class LocalPassagesRepository implements PassagesRepository {
     required PaymentMethod method,
     required List<PassengerDraft> passengers,
     List<String> receiptNotes = const [],
+    List<String> receiptPaths = const [],
+    String? receiptPath,
+    String? receiptFileName,
     bool confirmBypass = false,
+    CivilDate? registrationDate,
+    CivilDate? paymentDate,
+    String? payerId,
+    String? payerNameSnapshot,
+    List<PaymentAllocationSpec>? paymentAllocations,
   }) async {
     return _store.createPassage(
       eventId: eventId,
@@ -35,7 +43,15 @@ class LocalPassagesRepository implements PassagesRepository {
       method: method,
       passengers: passengers,
       receiptNotes: receiptNotes,
+      receiptPaths: receiptPaths,
+      receiptPath: receiptPath,
+      receiptFileName: receiptFileName,
       confirmBypass: confirmBypass,
+      registrationDate: registrationDate,
+      paymentDate: paymentDate,
+      payerId: payerId,
+      payerNameSnapshot: payerNameSnapshot,
+      paymentAllocations: paymentAllocations,
     );
   }
 
@@ -46,6 +62,7 @@ class LocalPassagesRepository implements PassagesRepository {
     required String buyerName,
     required PaymentMethod method,
     required List<PassengerDraft> passengers,
+    List<String>? receiptPaths,
   }) async {
     return _store.updatePassage(
       passageId: passageId,
@@ -53,6 +70,7 @@ class LocalPassagesRepository implements PassagesRepository {
       buyerName: buyerName,
       method: method,
       passengers: passengers,
+      receiptPaths: receiptPaths,
     );
   }
 
@@ -62,13 +80,83 @@ class LocalPassagesRepository implements PassagesRepository {
     required int extraCents,
     required PaymentMethod method,
     String? receiptNote,
+    String? receiptPath,
+    String? receiptFileName,
+    CivilDate? paymentDate,
+    String? payerId,
+    String? payerNameSnapshot,
+    List<PaymentAllocationSpec>? paymentAllocations,
   }) async {
     return _store.addPayment(
       passageId: passageId,
       extraCents: extraCents,
       method: method,
       receiptNote: receiptNote,
+      receiptPath: receiptPath,
+      receiptFileName: receiptFileName,
+      paymentDate: paymentDate,
+      payerId: payerId,
+      payerNameSnapshot: payerNameSnapshot,
+      paymentAllocations: paymentAllocations,
     );
+  }
+
+  @override
+  Future<StoreResult> addPassenger({
+    required String passageId,
+    required PassengerDraft newPassenger,
+  }) async {
+    return _store.addPassenger(
+      passageId: passageId,
+      newPassenger: newPassenger,
+    );
+  }
+
+  @override
+  Future<StoreResult> addPassengerAndPayment({
+    required String passageId,
+    required PassengerDraft newPassenger,
+    required int extraCents,
+    required PaymentMethod method,
+    String? receiptNote,
+    String? receiptPath,
+    String? receiptFileName,
+    CivilDate? paymentDate,
+    String? payerId,
+    String? payerNameSnapshot,
+    List<PaymentAllocationSpec>? paymentAllocations,
+  }) async {
+    return _store.addPassengerAndPayment(
+      passageId: passageId,
+      newPassenger: newPassenger,
+      extraCents: extraCents,
+      method: method,
+      receiptNote: receiptNote,
+      receiptPath: receiptPath,
+      receiptFileName: receiptFileName,
+      paymentDate: paymentDate,
+      payerId: payerId,
+      payerNameSnapshot: payerNameSnapshot,
+      paymentAllocations: paymentAllocations,
+    );
+  }
+
+  @override
+  Future<({StoreResult result, List<String> orphanReceiptCandidates})>
+  removePassengerFromPassage({
+    required String passageId,
+    required String passengerId,
+  }) async {
+    return _store.removePassengerFromPassage(
+      passageId: passageId,
+      passengerId: passengerId,
+    );
+  }
+
+  @override
+  Future<({StoreResult result, List<String> orphanReceiptCandidates})>
+  deletePassage({required String passageId}) async {
+    return _store.deletePassage(passageId: passageId);
   }
 
   @override

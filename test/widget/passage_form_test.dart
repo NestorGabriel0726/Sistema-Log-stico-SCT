@@ -21,14 +21,9 @@ void main() {
 
     await tester.pumpWidget(
       ProviderScope(
-        overrides: [
-          localStoreProvider.overrideWith((ref) => store),
-        ],
+        overrides: [localStoreProvider.overrideWith((ref) => store)],
         child: MaterialApp(
-          home: PassageFormPage(
-            eventId: SeedData.eventId,
-            passageId: 'pass-1',
-          ),
+          home: PassageFormPage(eventId: SeedData.eventId, passageId: 'pass-1'),
         ),
       ),
     );
@@ -46,7 +41,11 @@ void main() {
     expect(find.text('Ana Silva'), findsWidgets);
 
     final saveButton = find.text('Salvar alterações');
-    await tester.scrollUntilVisible(saveButton, 200, scrollable: find.byType(Scrollable).first);
+    await tester.scrollUntilVisible(
+      saveButton,
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
     expect(saveButton, findsOneWidget);
   });
 
@@ -56,7 +55,10 @@ void main() {
     final store = await pumpEditForm(tester);
     final before = store.passageById('pass-1')!;
 
-    await tester.enterText(find.byType(TextField).first, 'Nome Que Não Deve Salvar');
+    await tester.enterText(
+      find.byType(TextField).first,
+      'Nome Que Não Deve Salvar',
+    );
     await tester.pump();
 
     final after = store.passageById('pass-1')!;
@@ -73,9 +75,7 @@ void main() {
 
     await tester.pumpWidget(
       ProviderScope(
-        overrides: [
-          localStoreProvider.overrideWith((ref) => store),
-        ],
+        overrides: [localStoreProvider.overrideWith((ref) => store)],
         child: const MaterialApp(
           home: PassageFormPage(eventId: SeedData.eventId),
         ),
@@ -84,11 +84,17 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Nova passagem'), findsOneWidget);
-    expect(find.text('Registrar passagem'), findsOneWidget);
     expect(find.text('Histórico financeiro'), findsNothing);
+    final register = find.text('Registrar passagem');
+    await tester.scrollUntilVisible(
+      register,
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(register, findsOneWidget);
   });
 
-  testWidgets('exibe mensagem de elegibilidade e calcula isenção por data de nascimento', (tester) async {
+  testWidgets('resumo de criação exibe contagem de COLO (E1)', (tester) async {
     await tester.binding.setSurfaceSize(const Size(1280, 1600));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     final store = LocalAppStore();
@@ -96,9 +102,7 @@ void main() {
 
     await tester.pumpWidget(
       ProviderScope(
-        overrides: [
-          localStoreProvider.overrideWith((ref) => store),
-        ],
+        overrides: [localStoreProvider.overrideWith((ref) => store)],
         child: const MaterialApp(
           home: PassageFormPage(eventId: SeedData.eventId),
         ),
@@ -106,7 +110,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // Mensagem inicial de data não informada
-    expect(find.textContaining('o cálculo da isenção ainda não pode ser realizado'), findsOneWidget);
+    expect(find.text('Passageiros COLO'), findsOneWidget);
+    expect(find.text('Valor esperado'), findsOneWidget);
   });
 }

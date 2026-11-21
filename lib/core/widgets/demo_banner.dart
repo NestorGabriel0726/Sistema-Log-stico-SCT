@@ -8,10 +8,49 @@ import '../theme/app_spacing.dart';
 class DemoBanner extends ConsumerWidget {
   const DemoBanner({super.key});
 
+  /// Cores do strip de erro de persistência — pares coerentes por tema.
+  static ({Color background, Color foreground}) persistErrorColors(
+    bool isDark,
+  ) {
+    return (
+      background: isDark ? AppColors.dangerBgDark : AppColors.dangerBg,
+      foreground: isDark ? AppColors.dangerLight : AppColors.danger,
+    );
+  }
+
+  /// Cores do aviso de modo local.
+  static ({Color background, Color foreground, Color border}) localModeColors(
+    bool isDark,
+  ) {
+    return (
+      background: isDark
+          ? AppColors.brandLight.withValues(alpha: 0.12)
+          : AppColors.brandSubtle,
+      foreground: isDark ? AppColors.brandLight : AppColors.brandDark,
+      border: isDark
+          ? AppColors.brandLight.withValues(alpha: 0.28)
+          : AppColors.brand.withValues(alpha: 0.12),
+    );
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final persistError = ref.watch(localStoreProvider.select((s) => s.lastPersistError));
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final persistError = ref.watch(
+      localStoreProvider.select((s) => s.lastPersistError),
+    );
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final local = localModeColors(isDark);
+    final bodyStyle =
+        theme.textTheme.bodySmall?.copyWith(
+          fontWeight: FontWeight.w500,
+          height: 1.35,
+        ) ??
+        const TextStyle(
+          fontSize: 13,
+          fontWeight: FontWeight.w500,
+          height: 1.35,
+        );
 
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -19,68 +58,73 @@ class DemoBanner extends ConsumerWidget {
         Container(
           width: double.infinity,
           padding: const EdgeInsets.symmetric(
-              horizontal: AppSpacing.md, vertical: AppSpacing.xs + 2),
+            horizontal: AppSpacing.md,
+            vertical: AppSpacing.sm,
+          ),
           decoration: BoxDecoration(
-            color: isDark
-                ? AppColors.brand.withValues(alpha: 0.08)
-                : AppColors.brandSubtle,
-            border: Border(
-              bottom: BorderSide(
-                color: isDark
-                    ? AppColors.brand.withValues(alpha: 0.15)
-                    : AppColors.brand.withValues(alpha: 0.12),
-              ),
-            ),
+            color: local.background,
+            border: Border(bottom: BorderSide(color: local.border)),
           ),
           child: Row(
             children: [
               Icon(
                 Icons.offline_bolt_rounded,
-                size: 14,
-                color: isDark ? AppColors.brandLight : AppColors.brand,
+                size: 16,
+                color: local.foreground,
               ),
               const SizedBox(width: AppSpacing.sm),
               Expanded(
                 child: Text(
                   'Modo local — dados neste dispositivo (sem sincronização com nuvem)',
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: isDark ? AppColors.brandLight : AppColors.brandDark,
-                        fontWeight: FontWeight.w500,
-                      ),
+                  style: bodyStyle.copyWith(color: local.foreground),
                 ),
               ),
             ],
           ),
         ),
         if (persistError != null)
-          Container(
-            color: isDark
-                ? AppColors.dangerBgDark
-                : AppColors.dangerBg,
-            padding: const EdgeInsets.symmetric(
-                horizontal: AppSpacing.md, vertical: AppSpacing.xs),
-            child: Row(
-              children: [
-                const Icon(Icons.save_outlined, color: AppColors.danger, size: 16),
-                const SizedBox(width: AppSpacing.sm),
-                Expanded(
-                  child: Text(
-                    persistError,
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                          color: AppColors.danger,
-                          fontWeight: FontWeight.w500,
-                        ),
-                  ),
+          Builder(
+            builder: (context) {
+              final error = persistErrorColors(isDark);
+              return Container(
+                color: error.background,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppSpacing.md,
+                  vertical: AppSpacing.sm,
                 ),
-                IconButton(
-                  tooltip: 'Dispensar',
-                  icon: const Icon(Icons.close, size: 16, color: AppColors.danger),
-                  padding: const EdgeInsets.all(4),
-                  constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
-                  onPressed: () => ref.read(localStoreProvider).clearPersistError(),
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.save_outlined,
+                      color: error.foreground,
+                      size: 16,
+                    ),
+                    const SizedBox(width: AppSpacing.sm),
+                    Expanded(
+                      child: Text(
+                        persistError,
+                        style: bodyStyle.copyWith(color: error.foreground),
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'Dispensar',
+                      icon: Icon(
+                        Icons.close,
+                        size: 16,
+                        color: error.foreground,
+                      ),
+                      padding: const EdgeInsets.all(4),
+                      constraints: const BoxConstraints(
+                        minWidth: 28,
+                        minHeight: 28,
+                      ),
+                      onPressed: () =>
+                          ref.read(localStoreProvider).clearPersistError(),
+                    ),
+                  ],
                 ),
-              ],
-            ),
+              );
+            },
           ),
       ],
     );

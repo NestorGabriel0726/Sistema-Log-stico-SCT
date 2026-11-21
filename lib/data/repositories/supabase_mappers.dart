@@ -1,10 +1,10 @@
 import '../../domain/models.dart';
 
 String pgEventType(EventKind kind) => switch (kind) {
-      EventKind.circuitAssembly => 'CIRCUIT_ASSEMBLY',
-      EventKind.regionalConvention => 'REGIONAL_CONVENTION',
-      EventKind.other => 'OTHER',
-    };
+  EventKind.circuitAssembly => 'CIRCUIT_ASSEMBLY',
+  EventKind.regionalConvention => 'REGIONAL_CONVENTION',
+  EventKind.other => 'OTHER',
+};
 
 EventKind eventKindFromPg(Object? value) {
   switch ('$value'.toUpperCase()) {
@@ -53,22 +53,49 @@ VehicleType vehicleTypeFromPg(Object? value) =>
     '$value'.toUpperCase() == 'CAR' ? VehicleType.car : VehicleType.bus;
 
 String pgPassengerCategory(PassengerCategory c) => switch (c) {
-      PassengerCategory.adult => 'ADULT',
-      PassengerCategory.student => 'STUDENT',
-      PassengerCategory.minor => 'MINOR',
-      PassengerCategory.exempt => 'EXEMPT',
-    };
+  PassengerCategory.adult => 'ADULT',
+  PassengerCategory.student => 'STUDENT',
+  PassengerCategory.minor => 'MINOR',
+  PassengerCategory.colo => 'COLO',
+};
+
+/// Indica schema/dados remotos incompatíveis com o domínio local atual.
+///
+/// Impede conversões silenciosas (ex.: `EXEMPT` → adulto pagante) enquanto o
+/// backend Supabase não for atualizado para COLO.
+class RemoteSchemaIncompatibleException implements Exception {
+  final String message;
+
+  const RemoteSchemaIncompatibleException(this.message);
+
+  static const code = 'REMOTE_SCHEMA_INCOMPATIBLE';
+
+  @override
+  String toString() => '$code: $message';
+}
 
 PassengerCategory passengerCategoryFromPg(Object? value) {
   switch ('$value'.toUpperCase()) {
+    case 'ADULT':
+      return PassengerCategory.adult;
     case 'STUDENT':
       return PassengerCategory.student;
     case 'MINOR':
       return PassengerCategory.minor;
+    case 'COLO':
+      return PassengerCategory.colo;
     case 'EXEMPT':
-      return PassengerCategory.exempt;
+      throw const RemoteSchemaIncompatibleException(
+        'Categoria remota EXEMPT não é compatível com o domínio atual '
+        '(COLO é o único não pagante). O schema Supabase precisa ser '
+        'atualizado antes de usar o backend remoto. '
+        'EXEMPT não é reinterpretado como adulto pagante.',
+      );
     default:
-      return PassengerCategory.adult;
+      throw RemoteSchemaIncompatibleException(
+        'Categoria remota desconhecida "$value". '
+        'Atualize o schema Supabase ou corrija o registro antes de continuar.',
+      );
   }
 }
 
@@ -79,10 +106,10 @@ PaymentMethod paymentMethodFromPg(Object? value) =>
     '$value'.toUpperCase() == 'CASH' ? PaymentMethod.cash : PaymentMethod.pix;
 
 String pgAllocationStatus(AllocationStatus status) => switch (status) {
-      AllocationStatus.active => 'ACTIVE',
-      AllocationStatus.relocated => 'RELOCATED',
-      AllocationStatus.desisted => 'DESISTED',
-    };
+  AllocationStatus.active => 'ACTIVE',
+  AllocationStatus.relocated => 'RELOCATED',
+  AllocationStatus.desisted => 'DESISTED',
+};
 
 AllocationStatus allocationStatusFromPg(Object? value) {
   switch ('$value'.toUpperCase()) {
@@ -143,7 +170,6 @@ TransportEvent eventFromRow(Map<String, dynamic> row) {
     startDate: parseDate(row['start_date']) ?? DateTime.now(),
     endDate: parseDate(row['end_date']) ?? DateTime.now(),
     dailyFareCents: (row['daily_fare_cents'] as num?)?.toInt() ?? 0,
-    minimumPayingAge: (row['minimum_paying_age'] as num?)?.toInt() ?? 6,
     passageDeadline: parseDate(row['passage_deadline']),
     preliminaryListDeadline: parseDate(row['preliminary_list_deadline']),
     finalListDeadline: parseDate(row['final_list_deadline']),
@@ -190,6 +216,10 @@ Vehicle vehicleFromRow(Map<String, dynamic> row) {
     physicalCapacity: (row['physical_capacity'] as num?)?.toInt() ?? 0,
     localCapacity: (row['local_capacity'] as num?)?.toInt() ?? 0,
     stops: stops,
+    captainPassengerId: row['captain_passenger_id'] as String?,
+    captainName: row['captain_name'] as String?,
+    helperPassengerId: row['helper_passenger_id'] as String?,
+    helperName: row['helper_name'] as String?,
   );
 }
 
@@ -218,6 +248,7 @@ Passenger passengerFromRow(Map<String, dynamic> row) {
     birthDate: parseDate(row['birth_date_snapshot']),
     category: passengerCategoryFromPg(row['category']),
     responsibleName: row['responsible_name_snapshot'] as String?,
+    responsiblePassengerId: row['responsible_passenger_id'] as String?,
     dayIds: days,
   );
 }
@@ -250,7 +281,9 @@ PassageGroup passageFromRow(Map<String, dynamic> row) {
   final notes = <String>[];
   if (payments is List) {
     for (final item in payments) {
-      if (item is Map && item['notes'] is String && '${item['notes']}'.isNotEmpty) {
+      if (item is Map &&
+          item['notes'] is String &&
+          '${item['notes']}'.isNotEmpty) {
         notes.add('${item['notes']}');
       }
     }
@@ -295,10 +328,12 @@ Allocation allocationFromRow(Map<String, dynamic> row) {
 }
 
 CheckInRecord checkInFromRow(Map<String, dynamic> row) {
+  // Remoto só persiste comparecimento; ausência não existe no schema atual.
   return CheckInRecord(
     allocationId: '${row['passenger_allocation_id']}',
     direction: '${row['trip_direction'] ?? 'OUTBOUND'}',
     at: parseDate(row['checked_in_at']) ?? DateTime.now(),
+    outcome: CheckInOutcome.attended,
   );
 }
 
@@ -311,6 +346,8 @@ Map<String, dynamic> passengerDraftToRpc(PassengerDraft draft) {
     'birth_date': draft.birthDate?.toIso8601String().split('T').first,
     'category': pgPassengerCategory(draft.category),
     'responsible_name': draft.responsibleName,
+    if (draft.responsiblePassengerId != null)
+      'responsible_passenger_id': draft.responsiblePassengerId,
     'day_ids': draft.dayIds,
   };
 }

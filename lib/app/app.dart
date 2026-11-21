@@ -2,8 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../core/config/app_config.dart';
 import '../core/theme/app_theme.dart';
 import '../core/theme/theme_mode_provider.dart';
+import 'backend_configuration_error_page.dart';
 import 'router.dart';
 
 class TransportApp extends ConsumerWidget {
@@ -11,8 +13,24 @@ class TransportApp extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final router = ref.watch(routerProvider);
     final themeMode = ref.watch(themeModeProvider);
+
+    // Se o backend remoto foi explicitamente solicitado mas falhou, impede
+    // que o aplicativo alterne silenciosamente para gravação local.
+    if (AppConfig.hasBackendConfigurationError) {
+      return MaterialApp(
+        title: 'Transporte SCT — Erro de Configuração',
+        debugShowCheckedModeBanner: false,
+        theme: AppTheme.light,
+        darkTheme: AppTheme.dark,
+        themeMode: themeMode,
+        home: BackendConfigurationErrorPage(
+          message: AppConfig.backendErrorMessage,
+        ),
+      );
+    }
+
+    final router = ref.watch(routerProvider);
 
     return MaterialApp.router(
       title: 'Transporte SCT',

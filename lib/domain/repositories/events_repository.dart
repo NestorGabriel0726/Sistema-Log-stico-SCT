@@ -13,7 +13,6 @@ abstract class EventsRepository {
     required DateTime start,
     required DateTime end,
     required int dailyFareCents,
-    int minimumPayingAge = 6,
     DateTime? passageDeadline,
     DateTime? preliminaryListDeadline,
     DateTime? finalListDeadline,
@@ -24,6 +23,22 @@ abstract class EventsRepository {
   Future<EventDeletionImpact> describeDeletionImpact(String eventId);
 
   Future<StoreResult> deleteEvent(String id, {bool confirmed = false});
+
+  Future<List<EventStaffMember>> getEventTeam(String eventId);
+
+  Future<StoreResult> updateStaffPermissions(
+    String eventId,
+    String userId,
+    Map<String, bool> permissions,
+  );
+
+  Future<StoreResult> removeEventStaff(String eventId, String userId);
+
+  Future<StoreResult> updateCheckInSettings({
+    required String eventId,
+    required bool captainCheckinEnabled,
+    required bool helperCheckinEnabled,
+  });
 
   Stream<List<TransportEvent>> watchEvents({bool includeDeleted = false});
 }

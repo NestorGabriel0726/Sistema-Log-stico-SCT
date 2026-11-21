@@ -1,32 +1,58 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/config/backend_mode.dart';
 import '../../../core/formatters.dart';
+import '../../../core/services/receipt_storage_service.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_spacing.dart';
+import '../../../core/utils/passage_deletion_impact.dart';
+import '../../../core/widgets/receipt_view_modal.dart';
 import '../../../core/widgets/ui_bits.dart';
+import '../../../data/local_app_store.dart';
 import '../../../data/providers.dart';
 import '../../../domain/models.dart';
+import '../../../domain/repositories/repositories_provider.dart';
+import '../operational_typography.dart';
 import '../passage_form_page.dart';
+import '../passages_query.dart';
+import '../register_payment_page.dart';
+import '../widgets/civil_date_field.dart';
 
 class PassagesTab extends ConsumerStatefulWidget {
   final String eventId;
-  const PassagesTab({super.key, required this.eventId});
+
+  /// Filtro inicial por data (útil em testes e deep-links futuros).
+  final CivilDate? initialDateFilter;
+
+  const PassagesTab({super.key, required this.eventId, this.initialDateFilter});
 
   @override
   ConsumerState<PassagesTab> createState() => _PassagesTabState();
 }
 
-enum _PassFilter { all, finance, data, ok }
-
 class _PassagesTabState extends ConsumerState<PassagesTab> {
-  _PassFilter _filter = _PassFilter.all;
+  PassagesStatusFilter _filter = PassagesStatusFilter.all;
+  CivilDate? _dateFilter;
   final _search = TextEditingController();
+
+  @override
+  void initState() {
+    super.initState();
+    _dateFilter = widget.initialDateFilter;
+  }
 
   @override
   void dispose() {
     _search.dispose();
     super.dispose();
+  }
+
+  List<Passenger> _passengersOf(LocalAppStore store, PassageGroup g) {
+    return g.passengerIds
+        .map(store.passengerById)
+        .whereType<Passenger>()
+        .toList();
   }
 
   @override
@@ -35,42 +61,69 @@ class _PassagesTabState extends ConsumerState<PassagesTab> {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
     final canEdit = store.user?.canEditOperations == true;
+    final eventPassages = store.passagesForEvent(widget.eventId);
 
-    var groups = store.passagesForEvent(widget.eventId).where((g) {
-      final pax =
-          g.passengerIds.map(store.passengerById).whereType<Passenger>();
-      final dataPending = pax.any((p) => p.hasDataPending);
-      final st = store.financialStatus(g);
-      final financePending =
-          st == FinancialStatus.unpaid || st == FinancialStatus.partial;
-      return switch (_filter) {
-        _PassFilter.all => true,
-        _PassFilter.finance => financePending,
-        _PassFilter.data => dataPending,
-        _PassFilter.ok => !financePending && !dataPending,
-      };
+    // Base: busca (+ data, quando ativa) — mesma lógica da lista.
+    var base = eventPassages.where((g) {
+      return PassagesQuery.matchesSearch(
+        passage: g,
+        query: _search.text,
+        passengers: _passengersOf(store, g),
+      );
     }).toList();
 
-    final q = _search.text.toLowerCase();
-    if (q.isNotEmpty) {
-      groups = groups.where((g) {
-        if (g.buyerName.toLowerCase().contains(q)) return true;
-        final paxNames = g.passengerIds
-            .map(store.passengerById)
-            .whereType<Passenger>()
-            .any((p) => p.name.toLowerCase().contains(q));
-        return paxNames;
-      }).toList();
+    PassagesDateQueryResult? dateResult;
+    if (_dateFilter != null) {
+      dateResult = PassagesQuery.queryByDate(
+        passages: base,
+        date: _dateFilter!,
+      );
+      final ids = dateResult.items.map((i) => i.passage.id).toSet();
+      base = base.where((g) => ids.contains(g.id)).toList();
     }
+
+    final counts = PassagesQuery.countByStatus(
+      passages: base,
+      financialStatusOf: store.financialStatus,
+      passengersOf: (g) => _passengersOf(store, g),
+    );
+
+    final statusFiltered = base.where((g) {
+      return PassagesQuery.matchesStatusFilter(
+        filter: _filter,
+        financialStatus: store.financialStatus(g),
+        passengers: _passengersOf(store, g),
+      );
+    }).toList();
+
+    final dateOccurrencesById = <String, PassageDateOccurrence>{
+      if (dateResult != null)
+        for (final item in dateResult.items) item.passage.id: item,
+    };
+
+    final dateList = _dateFilter == null
+        ? const <PassageDateOccurrence>[]
+        : statusFiltered
+              .map((g) => dateOccurrencesById[g.id])
+              .whereType<PassageDateOccurrence>()
+              .toList();
+
+    final undatedHint =
+        _dateFilter != null &&
+        eventPassages.any(PassagesQuery.hasUndatedReceivedValue);
 
     return Column(
       children: [
-        // Barra de filtros
         Container(
           color: isDark ? AppColors.surfaceDark : AppColors.surfaceLight,
           padding: const EdgeInsets.fromLTRB(
-              AppSpacing.md, AppSpacing.sm, AppSpacing.md, 0),
+            AppSpacing.md,
+            AppSpacing.sm,
+            AppSpacing.md,
+            0,
+          ),
           child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               TextField(
                 controller: _search,
@@ -88,45 +141,95 @@ class _PassagesTabState extends ConsumerState<PassagesTab> {
                         )
                       : null,
                   contentPadding: const EdgeInsets.symmetric(
-                      horizontal: AppSpacing.md, vertical: AppSpacing.sm),
+                    horizontal: AppSpacing.md,
+                    vertical: AppSpacing.sm,
+                  ),
                   isDense: true,
                 ),
               ),
               const SizedBox(height: AppSpacing.sm),
-              SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(
+              Align(
+                alignment: Alignment.centerLeft,
+                child: Wrap(
+                  spacing: AppSpacing.sm,
+                  runSpacing: AppSpacing.xs,
                   children: [
                     _FilterBtn(
                       label: 'Todas',
-                      selected: _filter == _PassFilter.all,
-                      onTap: () => setState(() => _filter = _PassFilter.all),
+                      count: counts.all,
+                      selected: _filter == PassagesStatusFilter.all,
+                      onTap: () =>
+                          setState(() => _filter = PassagesStatusFilter.all),
                     ),
                     _FilterBtn(
                       label: 'Pend. financeira',
+                      count: counts.finance,
                       icon: Icons.error_outline,
                       color: AppColors.danger,
-                      selected: _filter == _PassFilter.finance,
-                      onTap: () =>
-                          setState(() => _filter = _PassFilter.finance),
+                      selected: _filter == PassagesStatusFilter.finance,
+                      onTap: () => setState(
+                        () => _filter = PassagesStatusFilter.finance,
+                      ),
                     ),
                     _FilterBtn(
                       label: 'Pend. de dados',
+                      count: counts.data,
                       icon: Icons.warning_amber_rounded,
                       color: AppColors.warning,
-                      selected: _filter == _PassFilter.data,
-                      onTap: () => setState(() => _filter = _PassFilter.data),
+                      selected: _filter == PassagesStatusFilter.data,
+                      onTap: () =>
+                          setState(() => _filter = PassagesStatusFilter.data),
                     ),
                     _FilterBtn(
                       label: 'Tudo OK',
+                      count: counts.ok,
                       icon: Icons.check_circle_outline,
                       color: AppColors.success,
-                      selected: _filter == _PassFilter.ok,
-                      onTap: () => setState(() => _filter = _PassFilter.ok),
+                      selected: _filter == PassagesStatusFilter.ok,
+                      onTap: () =>
+                          setState(() => _filter = PassagesStatusFilter.ok),
                     ),
                   ],
                 ),
               ),
+              const SizedBox(height: AppSpacing.sm),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: CivilDateField(
+                      label: 'Filtrar por data',
+                      value: _dateFilter,
+                      helperText: _dateFilter == null
+                          ? 'Visão consolidada'
+                          : 'Cadastros e pagamentos nesta data',
+                      onChanged: (d) => setState(() => _dateFilter = d),
+                    ),
+                  ),
+                  if (_dateFilter != null) ...[
+                    const SizedBox(width: AppSpacing.xs),
+                    IconButton(
+                      tooltip: 'Limpar filtro de data',
+                      onPressed: () => setState(() => _dateFilter = null),
+                      icon: const Icon(Icons.event_busy_outlined),
+                    ),
+                  ],
+                ],
+              ),
+              if (_dateFilter != null && dateResult != null) ...[
+                const SizedBox(height: AppSpacing.sm),
+                _DateCountersBanner(result: dateResult),
+              ],
+              if (undatedHint) ...[
+                const SizedBox(height: AppSpacing.xs),
+                Text(
+                  'Há recebimentos históricos sem data registrada; '
+                  'eles não entram nesta consulta cronológica.',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
               const SizedBox(height: AppSpacing.sm),
             ],
           ),
@@ -135,22 +238,26 @@ class _PassagesTabState extends ConsumerState<PassagesTab> {
           height: 1,
           color: isDark ? AppColors.borderDark : AppColors.borderLight,
         ),
-
-        // Lista de passagens
         Expanded(
-          child: groups.isEmpty
+          child:
+              (_dateFilter == null ? statusFiltered.isEmpty : dateList.isEmpty)
               ? EmptyState(
                   icon: Icons.receipt_long_outlined,
-                  title: 'Nenhuma passagem',
-                  subtitle:
-                      'Registre quem pagou e quem viaja — o valor é dias × diária.',
-                  action: canEdit
+                  title: _dateFilter == null
+                      ? 'Nenhuma passagem'
+                      : 'Nenhum registro nesta data',
+                  subtitle: _dateFilter == null
+                      ? 'Registre quem pagou e quem viaja — o valor é dias × diária.'
+                      : 'Nenhuma passagem cadastrada ou paga em '
+                            '${AppFormatters.date(_dateFilter!.asLocalDateTime)}.',
+                  action: canEdit && _dateFilter == null
                       ? FilledButton.icon(
                           onPressed: () => Navigator.push(
                             context,
                             MaterialPageRoute(
-                                builder: (_) =>
-                                    PassageFormPage(eventId: widget.eventId)),
+                              builder: (_) =>
+                                  PassageFormPage(eventId: widget.eventId),
+                            ),
                           ),
                           icon: const Icon(Icons.add, size: 18),
                           label: const Text('Nova passagem'),
@@ -159,31 +266,47 @@ class _PassagesTabState extends ConsumerState<PassagesTab> {
                 )
               : ListView.separated(
                   padding: const EdgeInsets.all(AppSpacing.md),
-                  itemCount: groups.length,
+                  itemCount: _dateFilter == null
+                      ? statusFiltered.length
+                      : dateList.length,
                   separatorBuilder: (_, __) =>
                       const SizedBox(height: AppSpacing.sm),
                   itemBuilder: (context, i) {
-                    final g = groups[i];
-                    final expected = store.expectedCentsForPassage(g);
-                    final paid = g.paidCents;
-                    final pending = expected - paid;
-                    final st = store.financialStatus(g);
-                    final names = g.passengerIds
-                        .map(store.passengerById)
-                        .whereType<Passenger>()
-                        .map((p) => p.name)
-                        .join(', ');
+                    if (_dateFilter == null) {
+                      final g = statusFiltered[i];
+                      final expected = store.expectedCentsForPassage(g);
+                      final paid = g.paidCents;
+                      final pending = expected - paid;
+                      final st = store.financialStatus(g);
+                      final names = _passengersOf(
+                        store,
+                        g,
+                      ).map((p) => p.name).join(', ');
+                      return _PassageCard(
+                        group: g,
+                        expected: expected,
+                        paid: paid,
+                        pending: pending,
+                        status: st,
+                        passengerNames: names,
+                        canEdit: canEdit,
+                        onAction: () => _openPassageActions(context, ref, g),
+                      );
+                    }
 
-                    return _PassageCard(
-                      group: g,
+                    final occ = dateList[i];
+                    final g = occ.passage;
+                    final expected = store.expectedCentsForPassage(g);
+                    final names = _passengersOf(
+                      store,
+                      g,
+                    ).map((p) => p.name).join(', ');
+                    return _PassageDateCard(
+                      occurrence: occ,
                       expected: expected,
-                      paid: paid,
-                      pending: pending,
-                      status: st,
                       passengerNames: names,
                       canEdit: canEdit,
-                      onAction: () =>
-                          _openPassageActions(context, ref, g),
+                      onAction: () => _openPassageActions(context, ref, g),
                     );
                   },
                 ),
@@ -205,19 +328,30 @@ class _PassagesTabState extends ConsumerState<PassagesTab> {
           children: [
             Padding(
               padding: const EdgeInsets.fromLTRB(
-                  AppSpacing.lg, AppSpacing.md, AppSpacing.lg, AppSpacing.sm),
+                AppSpacing.lg,
+                AppSpacing.md,
+                AppSpacing.lg,
+                AppSpacing.sm,
+              ),
               child: Row(
                 children: [
-                  const Icon(Icons.receipt_long_outlined, color: AppColors.brand),
+                  const Icon(
+                    Icons.receipt_long_outlined,
+                    color: AppColors.brand,
+                  ),
                   const SizedBox(width: AppSpacing.sm),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(group.buyerName,
-                            style: Theme.of(ctx).textTheme.titleSmall),
-                        Text('Escolha uma ação',
-                            style: Theme.of(ctx).textTheme.bodySmall),
+                        Text(
+                          group.buyerName,
+                          style: Theme.of(ctx).textTheme.titleSmall,
+                        ),
+                        Text(
+                          'Escolha uma ação',
+                          style: Theme.of(ctx).textTheme.bodySmall,
+                        ),
                       ],
                     ),
                   ),
@@ -232,11 +366,16 @@ class _PassagesTabState extends ConsumerState<PassagesTab> {
                   color: AppColors.brand.withValues(alpha: 0.1),
                   borderRadius: BorderRadius.circular(AppSpacing.radiusSm),
                 ),
-                child: const Icon(Icons.edit_outlined,
-                    size: 18, color: AppColors.brand),
+                child: const Icon(
+                  Icons.edit_outlined,
+                  size: 18,
+                  color: AppColors.brand,
+                ),
               ),
               title: const Text('Editar passagem'),
-              subtitle: const Text('Comprador, forma de pagamento e passageiros'),
+              subtitle: const Text(
+                'Comprador, forma de pagamento e passageiros',
+              ),
               onTap: () => Navigator.pop(ctx, 'edit'),
             ),
             ListTile(
@@ -246,13 +385,36 @@ class _PassagesTabState extends ConsumerState<PassagesTab> {
                   color: AppColors.success.withValues(alpha: 0.1),
                   borderRadius: BorderRadius.circular(AppSpacing.radiusSm),
                 ),
-                child: const Icon(Icons.payments_outlined,
-                    size: 18, color: AppColors.success),
+                child: const Icon(
+                  Icons.payments_outlined,
+                  size: 18,
+                  color: AppColors.success,
+                ),
               ),
               title: const Text('Registrar pagamento'),
-              subtitle:
-                  const Text('Soma ao valor recebido sem apagar o histórico'),
+              subtitle: const Text(
+                'Soma ao valor recebido sem apagar o histórico',
+              ),
               onTap: () => Navigator.pop(ctx, 'pay'),
+            ),
+            ListTile(
+              leading: Container(
+                padding: const EdgeInsets.all(6),
+                decoration: BoxDecoration(
+                  color: AppColors.danger.withValues(alpha: 0.1),
+                  borderRadius: BorderRadius.circular(AppSpacing.radiusSm),
+                ),
+                child: const Icon(
+                  Icons.delete_outline,
+                  size: 18,
+                  color: AppColors.danger,
+                ),
+              ),
+              title: const Text('Excluir passagem'),
+              subtitle: const Text(
+                'Remove a passagem, passageiros e histórico financeiro',
+              ),
+              onTap: () => Navigator.pop(ctx, 'delete'),
             ),
             const SizedBox(height: AppSpacing.md),
           ],
@@ -264,123 +426,194 @@ class _PassagesTabState extends ConsumerState<PassagesTab> {
       await Navigator.push(
         context,
         MaterialPageRoute(
-          builder: (_) => PassageFormPage(
-            eventId: widget.eventId,
-            passageId: group.id,
-          ),
+          builder: (_) =>
+              PassageFormPage(eventId: widget.eventId, passageId: group.id),
         ),
       );
       return;
     }
     if (action == 'pay') {
-      await _addPayment(context, ref, group);
+      await Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) =>
+              RegisterPaymentPage(eventId: widget.eventId, passageId: group.id),
+        ),
+      );
+      return;
+    }
+    if (action == 'delete') {
+      await _onDeletePassagePressed(group);
     }
   }
 
-  Future<void> _addPayment(
-      BuildContext context, WidgetRef ref, PassageGroup group) async {
-    final amount = TextEditingController();
-    final note = TextEditingController();
-    PaymentMethod selectedMethod = PaymentMethod.pix;
-
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDialogState) {
-          final theme = Theme.of(ctx);
-          final isDark = theme.brightness == Brightness.dark;
-          return AlertDialog(
-            title: Text('Pagamento — ${group.buyerName}'),
-            content: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(AppSpacing.sm),
-                  decoration: BoxDecoration(
-                    color: isDark ? AppColors.infoBgDark : AppColors.infoBg,
-                    borderRadius: BorderRadius.circular(AppSpacing.radiusSm),
-                    border: Border.all(
-                      color: AppColors.info.withValues(alpha: 0.3),
-                    ),
-                  ),
-                  child: Row(
-                    children: [
-                      const Icon(Icons.info_outline, size: 16, color: AppColors.info),
-                      const SizedBox(width: AppSpacing.sm),
-                      Text(
-                        'Já recebido: ${AppFormatters.cents(group.paidCents)}',
-                        style: theme.textTheme.bodySmall
-                            ?.copyWith(color: AppColors.info),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: AppSpacing.md),
-                TextField(
-                  controller: amount,
-                  keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(
-                    labelText: 'Valor adicional (R\$)',
-                    prefixIcon: Icon(Icons.attach_money_rounded, size: 20),
-                  ),
-                  autofocus: true,
-                ),
-                const SizedBox(height: AppSpacing.sm),
-                // Seleção de método de pagamento
-                DropdownButtonFormField<PaymentMethod>(
-                  value: selectedMethod,
-                  isExpanded: true,
-                  decoration: const InputDecoration(
-                    labelText: 'Forma de pagamento',
-                    prefixIcon: Icon(Icons.payment_outlined, size: 20),
-                  ),
-                  items: PaymentMethod.values
-                      .map((m) => DropdownMenuItem(
-                            value: m,
-                            child: Text(m.label),
-                          ))
-                      .toList(),
-                  onChanged: (v) =>
-                      setDialogState(() => selectedMethod = v ?? selectedMethod),
-                ),
-                const SizedBox(height: AppSpacing.sm),
-                TextField(
-                  controller: note,
-                  decoration: InputDecoration(
-                    labelText: 'Comprovante / nota',
-                    hintText: selectedMethod == PaymentMethod.pix
-                        ? 'Ex.: PIX 14/10'
-                        : 'Ex.: dinheiro entregue em maos',
-                    prefixIcon: const Icon(Icons.note_outlined, size: 20),
-                  ),
-                ),
-              ],
+  Future<void> _onDeletePassagePressed(PassageGroup group) async {
+    final isLocal = ref.read(backendModeProvider) == BackendMode.local;
+    if (!isLocal) {
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Exclusão indisponível'),
+          content: const Text(
+            'A exclusão segura de passagens ainda não está disponível '
+            'no modo remoto.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Entendi'),
             ),
-            actions: [
-              TextButton(
-                  onPressed: () => Navigator.pop(ctx, false),
-                  child: const Text('Cancelar')),
-              FilledButton.icon(
-                onPressed: () => Navigator.pop(ctx, true),
-                icon: const Icon(Icons.check_rounded, size: 16),
-                label: const Text('Registrar'),
-              ),
-            ],
-          );
-        },
+          ],
+        ),
+      );
+      return;
+    }
+
+    final store = ref.read(localStoreProvider);
+    final impact = store.describePassageDeletionImpact(passageId: group.id);
+    if (impact == null) {
+      await showStoreMessage(
+        context,
+        const StoreResult.error('Passagem não encontrada.'),
+      );
+      return;
+    }
+
+    if (!impact.canDelete) {
+      await _showDeletionBlockedDialog(impact);
+      return;
+    }
+
+    final confirmed = await _showDeletionConfirmDialog(impact);
+    if (!confirmed || !mounted) return;
+
+    final passageBefore = store.passageById(group.id);
+    if (passageBefore == null) return;
+    final passengersBefore = passageBefore.passengerIds
+        .map(store.passengerById)
+        .whereType<Passenger>()
+        .toList();
+    final passengerIds = passageBefore.passengerIds.toSet();
+    final allocationsBefore = store
+        .allocationsForEvent(widget.eventId, activeOnly: false)
+        .where((a) => passengerIds.contains(a.passengerId))
+        .toList();
+    final allocationIds = allocationsBefore.map((a) => a.id).toSet();
+    final checkInsBefore = store.checkIns
+        .where((c) => allocationIds.contains(c.allocationId))
+        .toList();
+
+    final outcome = await ref
+        .read(passagesRepositoryProvider)
+        .deletePassage(passageId: group.id);
+
+    if (!outcome.result.ok) {
+      if (mounted) await showStoreMessage(context, outcome.result);
+      return;
+    }
+
+    await store.flushPersist();
+    if (!mounted) return;
+
+    if (store.lastPersistError != null) {
+      store.restoreDeletedPassageInMemory(
+        passage: passageBefore,
+        passengersSnapshot: passengersBefore,
+        allocationsToRestore: allocationsBefore,
+        checkInsToRestore: checkInsBefore,
+      );
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            store.lastPersistError ??
+                'Não foi possível gravar a exclusão. Nada foi confirmado.',
+          ),
+        ),
+      );
+      return;
+    }
+
+    final failedDeletes = <String>[];
+    for (final path in outcome.orphanReceiptCandidates) {
+      if (store.isReceiptPathReferenced(path)) continue;
+      try {
+        await ReceiptStorageService.deleteReceipt(path);
+      } catch (_) {
+        failedDeletes.add(path.split(RegExp(r'[\\/]')).last);
+      }
+    }
+
+    if (!mounted) return;
+    await showStoreMessage(context, outcome.result);
+    if (failedDeletes.isNotEmpty && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Passagem excluída, mas a limpeza de arquivos ficou pendente: '
+            '${failedDeletes.join(', ')}.',
+          ),
+        ),
+      );
+    }
+  }
+
+  Future<void> _showDeletionBlockedDialog(PassageDeletionImpact impact) async {
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Exclusão bloqueada'),
+        content: SingleChildScrollView(
+          child: Text(impact.blockMessages.join('\n\n')),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Entendi'),
+          ),
+        ],
       ),
     );
-    if (ok != true || !context.mounted) return;
-    final reais = double.tryParse(amount.text.replaceAll(',', '.')) ?? 0;
-    final store = ref.read(localStoreProvider);
-    final result = store.addPayment(
-      passageId: group.id,
-      extraCents: (reais * 100).round(),
-      method: selectedMethod,
-      receiptNote: note.text,
+  }
+
+  Future<bool> _showDeletionConfirmDialog(PassageDeletionImpact impact) async {
+    final passengers = impact.passengerNames.isEmpty
+        ? 'nenhum'
+        : impact.passengerNames.join(', ');
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Excluir passagem'),
+        content: SingleChildScrollView(
+          child: Text(
+            'Comprador: ${impact.buyerName}\n'
+            'Evento: ${impact.eventTheme}\n'
+            'Passageiros (${impact.passengerCount}): $passengers\n'
+            'Valor esperado: ${AppFormatters.cents(impact.expectedCents)}\n'
+            'Total recebido: ${AppFormatters.cents(impact.paidCents)}\n'
+            'Transações financeiras: ${impact.paymentRecordCount}\n'
+            'Comprovantes associados: ${impact.receiptPaths.length}\n'
+            '\n'
+            'Tem certeza de que deseja excluir esta passagem? '
+            'A operação removerá a passagem, seus passageiros vinculados '
+            'e o histórico financeiro associado. '
+            'Os valores recebidos deixarão de integrar os totais do evento. '
+            'Esta ação não poderá ser desfeita.',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: AppColors.danger),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Excluir passagem'),
+          ),
+        ],
+      ),
     );
-    if (context.mounted) await showStoreMessage(context, result);
+    return ok ?? false;
   }
 }
 
@@ -429,35 +662,52 @@ class _PassageCard extends StatelessWidget {
             children: [
               // Cabeçalho
               Padding(
-                padding: const EdgeInsets.fromLTRB(AppSpacing.md, AppSpacing.md,
-                    AppSpacing.sm, AppSpacing.sm),
+                padding: const EdgeInsets.fromLTRB(
+                  AppSpacing.md,
+                  AppSpacing.md,
+                  AppSpacing.sm,
+                  AppSpacing.sm,
+                ),
                 child: Row(
                   children: [
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(group.buyerName,
-                              style: theme.textTheme.titleSmall),
+                          Text(
+                            group.buyerName,
+                            style: OperationalTypography.passengerName(
+                              theme.textTheme,
+                            ),
+                            maxLines: 2,
+                            softWrap: true,
+                          ),
                           const SizedBox(height: 2),
                           Text(
                             [
                               group.paymentMethod.label,
                               if (group.deadlineBypass) 'após prazo',
                             ].join(' · '),
-                            style: theme.textTheme.bodySmall
-                                ?.copyWith(color: cs.onSurfaceVariant),
+                            style: OperationalTypography.secondary(
+                              theme.textTheme,
+                              color: cs.onSurfaceVariant,
+                            ),
+                            maxLines: 2,
+                            softWrap: true,
                           ),
                         ],
                       ),
                     ),
-                    StatusChip.finance(status),
+                    // Flexible: status longo (ex.: "Pagamento parcial") + text
+                    // scale não estoura a Row do cabeçalho em ~360px.
+                    Flexible(child: StatusChip.finance(status)),
                     if (canEdit)
                       IconButton(
                         onPressed: onAction,
                         icon: const Icon(Icons.more_vert, size: 18),
                         color: cs.onSurfaceVariant,
                         tooltip: 'Ações',
+                        visualDensity: VisualDensity.compact,
                       ),
                   ],
                 ),
@@ -466,17 +716,23 @@ class _PassageCard extends StatelessWidget {
               if (passengerNames.isNotEmpty)
                 Padding(
                   padding: const EdgeInsets.symmetric(
-                      horizontal: AppSpacing.md),
+                    horizontal: AppSpacing.md,
+                  ),
                   child: Row(
                     children: [
-                      Icon(Icons.people_outline,
-                          size: 13, color: cs.onSurfaceVariant),
+                      Icon(
+                        Icons.people_outline,
+                        size: 13,
+                        color: cs.onSurfaceVariant,
+                      ),
                       const SizedBox(width: 4),
                       Expanded(
                         child: Text(
                           passengerNames,
-                          style: theme.textTheme.bodySmall
-                              ?.copyWith(color: cs.onSurfaceVariant),
+                          style: OperationalTypography.content(
+                            theme.textTheme,
+                            color: cs.onSurfaceVariant,
+                          ),
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
                         ),
@@ -487,38 +743,168 @@ class _PassageCard extends StatelessWidget {
               const SizedBox(height: AppSpacing.sm),
               // Divisor
               Divider(
-                  height: 1,
-                  color: isDark ? AppColors.borderDark : AppColors.borderLight),
+                height: 1,
+                color: isDark ? AppColors.borderDark : AppColors.borderLight,
+              ),
               // Valores financeiros
               Padding(
                 padding: const EdgeInsets.symmetric(
-                    horizontal: AppSpacing.md, vertical: AppSpacing.sm),
-                child: Row(
-                  children: [
-                    _FinValue(
+                  horizontal: AppSpacing.md,
+                  vertical: AppSpacing.sm,
+                ),
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    // Row intrínseca estourava ~110px em 360 e ~40px em 430.
+                    final narrow = constraints.maxWidth < 420;
+                    final items = <Widget>[
+                      _FinValue(
                         label: 'Esperado',
-                        value: AppFormatters.cents(expected)),
-                    const SizedBox(width: AppSpacing.lg),
-                    _FinValue(
-                      label: 'Recebido',
-                      value: AppFormatters.cents(paid),
-                      color: AppColors.success,
-                    ),
-                    const SizedBox(width: AppSpacing.lg),
-                    _FinValue(
-                      label: 'Pendente',
-                      value: pending > 0
-                          ? AppFormatters.cents(pending)
-                          : (pending < 0
-                              ? '+ ${AppFormatters.cents(-pending)}'
-                              : 'Quitado'),
-                      color: pending > 0
-                          ? AppColors.danger
-                          : (pending < 0 ? AppColors.info : AppColors.success),
-                    ),
-                  ],
+                        value: AppFormatters.cents(expected),
+                      ),
+                      _FinValue(
+                        label: 'Recebido',
+                        value: AppFormatters.cents(paid),
+                        color: AppColors.success,
+                      ),
+                      _FinValue(
+                        label: 'Pendente',
+                        value: pending > 0
+                            ? AppFormatters.cents(pending)
+                            : (pending < 0
+                                  ? '+ ${AppFormatters.cents(-pending)}'
+                                  : 'Quitado'),
+                        color: pending > 0
+                            ? AppColors.danger
+                            : (pending < 0
+                                  ? AppColors.info
+                                  : AppColors.success),
+                      ),
+                    ];
+                    if (narrow) {
+                      return Wrap(
+                        spacing: AppSpacing.lg,
+                        runSpacing: AppSpacing.sm,
+                        children: items,
+                      );
+                    }
+                    return Row(
+                      children: [
+                        for (var i = 0; i < items.length; i++) ...[
+                          if (i > 0) const SizedBox(width: AppSpacing.md),
+                          Expanded(child: items[i]),
+                        ],
+                      ],
+                    );
+                  },
                 ),
               ),
+              if (group.receiptPaths.isNotEmpty) ...[
+                Divider(
+                  height: 1,
+                  color: isDark ? AppColors.borderDark : AppColors.borderLight,
+                ),
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.md,
+                    vertical: 6,
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(
+                        Icons.attach_file_rounded,
+                        size: 14,
+                        color: AppColors.primary,
+                      ),
+                      const SizedBox(width: 4),
+                      Text(
+                        '${group.receiptPaths.length} comprovante${group.receiptPaths.length > 1 ? 's' : ''}:',
+                        style: OperationalTypography.secondary(
+                          theme.textTheme,
+                          weight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: Row(
+                            children: group.receiptPaths.map((path) {
+                              final fileName = path
+                                  .split(RegExp(r'[\\/]'))
+                                  .last;
+                              final isPdf = fileName.toLowerCase().endsWith(
+                                '.pdf',
+                              );
+                              return Padding(
+                                padding: const EdgeInsets.only(right: 6),
+                                child: InkWell(
+                                  onTap: () {
+                                    ReceiptViewModal.show(
+                                      context: context,
+                                      filePath: path,
+                                      fileName: fileName,
+                                    );
+                                  },
+                                  borderRadius: BorderRadius.circular(4),
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 6,
+                                      vertical: 2,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: isPdf
+                                          ? AppColors.danger.withValues(
+                                              alpha: 0.1,
+                                            )
+                                          : AppColors.primary.withValues(
+                                              alpha: 0.1,
+                                            ),
+                                      borderRadius: BorderRadius.circular(4),
+                                      border: Border.all(
+                                        color:
+                                            (isPdf
+                                                    ? AppColors.danger
+                                                    : AppColors.primary)
+                                                .withValues(alpha: 0.3),
+                                        width: 0.5,
+                                      ),
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Icon(
+                                          isPdf
+                                              ? Icons.picture_as_pdf
+                                              : Icons.image,
+                                          size: 12,
+                                          color: isPdf
+                                              ? AppColors.danger
+                                              : AppColors.primary,
+                                        ),
+                                        const SizedBox(width: 4),
+                                        Text(
+                                          fileName,
+                                          style: OperationalTypography.meta(
+                                            theme.textTheme,
+                                            color: isPdf
+                                                ? AppColors.danger
+                                                : AppColors.primary,
+                                            weight: FontWeight.w500,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              );
+                            }).toList(),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
             ],
           ),
         ),
@@ -536,23 +922,24 @@ class _FinValue extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
       children: [
         Text(
           label,
-          style: Theme.of(context)
-              .textTheme
-              .bodySmall
-              ?.copyWith(color: cs.onSurfaceVariant, fontSize: 10),
+          style: OperationalTypography.financialLabel(theme.textTheme, cs),
+          softWrap: true,
         ),
         Text(
           value,
-          style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                fontWeight: FontWeight.w700,
-                color: color ?? cs.onSurface,
-              ),
+          style: OperationalTypography.financialValue(
+            theme.textTheme,
+            color: color ?? cs.onSurface,
+          ),
+          softWrap: true,
         ),
       ],
     );
@@ -561,6 +948,7 @@ class _FinValue extends StatelessWidget {
 
 class _FilterBtn extends StatelessWidget {
   final String label;
+  final int count;
   final IconData? icon;
   final Color? color;
   final bool selected;
@@ -568,6 +956,7 @@ class _FilterBtn extends StatelessWidget {
 
   const _FilterBtn({
     required this.label,
+    required this.count,
     this.icon,
     this.color,
     required this.selected,
@@ -576,28 +965,264 @@ class _FilterBtn extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(right: AppSpacing.sm),
-      child: FilterChip(
-        label: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (icon != null) ...[
-              Icon(icon, size: 12, color: selected ? (color ?? AppColors.brand) : null),
-              const SizedBox(width: 4),
-            ],
-            Text(label),
-          ],
-        ),
-        selected: selected,
-        onSelected: (_) => onTap(),
-        visualDensity: VisualDensity.compact,
+    // Ícone via avatar + Text no label: evita truncar o rótulo quando um Row
+    // interno compete por espaço sob as restrições do RawChip (maxLines: 1).
+    return FilterChip(
+      avatar: icon != null
+          ? Icon(
+              icon,
+              size: 16,
+              color: selected ? (color ?? AppColors.brand) : null,
+            )
+          : null,
+      label: Text('$label ($count)'),
+      selected: selected,
+      onSelected: (_) => onTap(),
+      visualDensity: VisualDensity.compact,
+      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+    );
+  }
+}
+
+class _DateCountersBanner extends StatelessWidget {
+  final PassagesDateQueryResult result;
+
+  const _DateCountersBanner({required this.result});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(AppSpacing.sm),
+      decoration: BoxDecoration(
+        color: isDark ? AppColors.infoBgDark : AppColors.infoBg,
+        borderRadius: BorderRadius.circular(AppSpacing.radiusSm),
+        border: Border.all(color: AppColors.info.withValues(alpha: 0.3)),
+      ),
+      child: Wrap(
+        spacing: AppSpacing.md,
+        runSpacing: AppSpacing.xs,
+        children: [
+          Text(
+            '${result.uniquePassageCount} passagem${result.uniquePassageCount == 1 ? '' : 'ns'}',
+            style: theme.textTheme.bodySmall?.copyWith(
+              fontWeight: FontWeight.w700,
+              color: AppColors.info,
+            ),
+          ),
+          Text(
+            '${result.registeredCount} cadastro${result.registeredCount == 1 ? '' : 's'}',
+            style: theme.textTheme.bodySmall?.copyWith(color: AppColors.info),
+          ),
+          Text(
+            '${result.withPaymentsCount} c/ pagamento',
+            style: theme.textTheme.bodySmall?.copyWith(color: AppColors.info),
+          ),
+          Text(
+            '${result.transactionCount} transaç${result.transactionCount == 1 ? 'ão' : 'ões'}',
+            style: theme.textTheme.bodySmall?.copyWith(color: AppColors.info),
+          ),
+          Text(
+            'Recebido: ${AppFormatters.cents(result.receivedCents)}',
+            style: theme.textTheme.bodySmall?.copyWith(
+              fontWeight: FontWeight.w700,
+              color: AppColors.info,
+            ),
+          ),
+        ],
       ),
     );
   }
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Check-in
-// ─────────────────────────────────────────────────────────────────────────────
+class _PassageDateCard extends StatelessWidget {
+  final PassageDateOccurrence occurrence;
+  final int expected;
+  final String passengerNames;
+  final bool canEdit;
+  final VoidCallback onAction;
 
+  const _PassageDateCard({
+    required this.occurrence,
+    required this.expected,
+    required this.passengerNames,
+    required this.canEdit,
+    required this.onAction,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final cs = theme.colorScheme;
+    final g = occurrence.passage;
+
+    return Material(
+      color: isDark ? AppColors.surfaceDark : AppColors.surfaceLight,
+      borderRadius: BorderRadius.circular(AppSpacing.radiusLg),
+      child: InkWell(
+        onTap: canEdit ? onAction : null,
+        borderRadius: BorderRadius.circular(AppSpacing.radiusLg),
+        child: Container(
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(AppSpacing.radiusLg),
+            border: Border.all(
+              color: isDark ? AppColors.borderDark : AppColors.borderLight,
+            ),
+          ),
+          padding: const EdgeInsets.all(AppSpacing.md),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      g.buyerName,
+                      style: OperationalTypography.passengerName(
+                        theme.textTheme,
+                      ),
+                    ),
+                  ),
+                  if (canEdit)
+                    IconButton(
+                      onPressed: onAction,
+                      icon: const Icon(Icons.more_vert, size: 18),
+                      color: cs.onSurfaceVariant,
+                      visualDensity: VisualDensity.compact,
+                    ),
+                ],
+              ),
+              if (passengerNames.isNotEmpty) ...[
+                Text(
+                  'Passageiros: $passengerNames',
+                  style: OperationalTypography.content(
+                    theme.textTheme,
+                    color: cs.onSurfaceVariant,
+                  ),
+                ),
+                const SizedBox(height: AppSpacing.xs),
+              ],
+              Text(
+                'Esperado (passagem): ${AppFormatters.cents(expected)}',
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              Text(
+                'Recebido nesta data: ${AppFormatters.cents(occurrence.receivedOnDateCents)}',
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: AppColors.success,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(height: AppSpacing.sm),
+              Text(
+                'Acontecimentos',
+                style: theme.textTheme.labelMedium?.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              if (occurrence.registeredOnDate)
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Text(
+                    '• Cadastro nesta data'
+                    '${g.registrationDate != null ? ' (${AppFormatters.date(g.registrationDate!.asLocalDateTime)})' : ''}',
+                    style: theme.textTheme.bodySmall,
+                  ),
+                ),
+              ...occurrence.paymentsOnDate.map((r) {
+                final payer = r.payerNameSnapshot ?? 'Pagador não informado';
+                final allocs = r.allocations;
+                String beneficiaries;
+                String daysPaid;
+                if (allocs == null) {
+                  beneficiaries = 'Destinação histórica desconhecida';
+                  daysPaid = '—';
+                } else if (allocs.isEmpty) {
+                  beneficiaries = 'Sem destinação individual';
+                  daysPaid = '—';
+                } else {
+                  beneficiaries = allocs
+                      .map(
+                        (a) =>
+                            '${a.passengerNameSnapshot} (${AppFormatters.cents(a.amountCents)})',
+                      )
+                      .join('; ');
+                  daysPaid = allocs
+                      .map(
+                        (a) =>
+                            '${a.passengerNameSnapshot}: ${AppFormatters.date(a.eventDate.asLocalDateTime)}',
+                      )
+                      .join('; ');
+                }
+                return Padding(
+                  padding: const EdgeInsets.only(top: AppSpacing.sm),
+                  child: Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(AppSpacing.sm),
+                    decoration: BoxDecoration(
+                      color: isDark
+                          ? AppColors.surfaceElevatedDark
+                          : AppColors.canvasLight,
+                      borderRadius: BorderRadius.circular(AppSpacing.radiusSm),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Pagamento · ${AppFormatters.cents(r.amountCents)} · ${r.method.label}',
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        Text(
+                          'Pagador: $payer',
+                          style: theme.textTheme.bodySmall,
+                        ),
+                        Text(
+                          'Beneficiários: $beneficiaries',
+                          style: theme.textTheme.bodySmall,
+                        ),
+                        Text(
+                          'Dias do evento: $daysPaid',
+                          style: theme.textTheme.bodySmall,
+                        ),
+                        if (r.receiptPath != null) ...[
+                          const SizedBox(height: 4),
+                          InkWell(
+                            onTap: () {
+                              final path = r.receiptPath!;
+                              final fileName = path
+                                  .split(RegExp(r'[\\/]'))
+                                  .last;
+                              ReceiptViewModal.show(
+                                context: context,
+                                filePath: path,
+                                fileName: r.receiptFileName ?? fileName,
+                              );
+                            },
+                            child: Text(
+                              'Comprovante: ${r.receiptFileName ?? r.receiptPath!.split(RegExp(r'[\\/]')).last}',
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: AppColors.primary,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                );
+              }),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

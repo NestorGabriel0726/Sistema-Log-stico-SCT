@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/formatters.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
+import '../../core/widgets/money_cents_field.dart';
 import '../../core/widgets/ui_bits.dart';
 import '../../data/providers.dart';
 import '../../domain/models.dart';
@@ -22,11 +23,7 @@ class _EventFormPageState extends ConsumerState<EventFormPage> {
   late DateTime _start = widget.existing?.startDate ?? DateTime.now();
   late DateTime _end =
       widget.existing?.endDate ?? DateTime.now().add(const Duration(days: 2));
-  late final _fare = TextEditingController(
-    text: ((widget.existing?.dailyFareCents ?? 5000) / 100).toStringAsFixed(2),
-  );
-  late final _age =
-      TextEditingController(text: '${widget.existing?.minimumPayingAge ?? 6}');
+  late int _fareCents = widget.existing?.dailyFareCents ?? 5000;
   DateTime? _passageDl;
   DateTime? _preDl;
   DateTime? _finalDl;
@@ -43,8 +40,6 @@ class _EventFormPageState extends ConsumerState<EventFormPage> {
   @override
   void dispose() {
     _theme.dispose();
-    _fare.dispose();
-    _age.dispose();
     super.dispose();
   }
 
@@ -61,9 +56,6 @@ class _EventFormPageState extends ConsumerState<EventFormPage> {
     if (_saving) return;
     setState(() => _saving = true);
     try {
-      final fare = double.tryParse(_fare.text.replaceAll(',', '.')) ?? 0;
-      final cents = (fare * 100).round();
-      final age = int.tryParse(_age.text) ?? 6;
       final store = ref.read(localStoreProvider);
       final existing = widget.existing;
       final result = existing == null
@@ -72,8 +64,7 @@ class _EventFormPageState extends ConsumerState<EventFormPage> {
               kind: _kind,
               start: _start,
               end: _end,
-              dailyFareCents: cents,
-              minimumPayingAge: age,
+              dailyFareCents: _fareCents,
               passageDeadline: _passageDl,
               preliminaryListDeadline: _preDl,
               finalListDeadline: _finalDl,
@@ -84,8 +75,7 @@ class _EventFormPageState extends ConsumerState<EventFormPage> {
                 kind: _kind,
                 startDate: _start,
                 endDate: _end,
-                dailyFareCents: cents,
-                minimumPayingAge: age,
+                dailyFareCents: _fareCents,
                 passageDeadline: _passageDl,
                 preliminaryListDeadline: _preDl,
                 finalListDeadline: _finalDl,
@@ -114,8 +104,9 @@ class _EventFormPageState extends ConsumerState<EventFormPage> {
       backgroundColor: isDark ? AppColors.canvasDark : AppColors.canvasLight,
       appBar: AppBar(
         title: Text(isEdit ? 'Editar evento' : 'Novo evento'),
-        backgroundColor:
-            isDark ? AppColors.surfaceDark : AppColors.surfaceLight,
+        backgroundColor: isDark
+            ? AppColors.surfaceDark
+            : AppColors.surfaceLight,
         surfaceTintColor: Colors.transparent,
         bottom: PreferredSize(
           preferredSize: const Size.fromHeight(1),
@@ -127,8 +118,7 @@ class _EventFormPageState extends ConsumerState<EventFormPage> {
       ),
       body: Center(
         child: ConstrainedBox(
-          constraints:
-              const BoxConstraints(maxWidth: AppSpacing.formMaxWidth),
+          constraints: const BoxConstraints(maxWidth: AppSpacing.formMaxWidth),
           child: ListView(
             padding: const EdgeInsets.all(AppSpacing.lg),
             children: [
@@ -147,16 +137,30 @@ class _EventFormPageState extends ConsumerState<EventFormPage> {
                   ),
                   const SizedBox(height: AppSpacing.md),
                   DropdownButtonFormField<EventKind>(
-                    value: _kind,
+                    key: const ValueKey('event-kind-dropdown'),
+                    initialValue: _kind,
+                    isExpanded: true,
                     decoration: const InputDecoration(
                       labelText: 'Tipo de evento',
                       prefixIcon: Icon(Icons.category_outlined, size: 20),
                     ),
                     items: EventKind.values
-                        .map((k) => DropdownMenuItem(
-                            value: k, child: Text(k.label)))
+                        .map(
+                          (k) => DropdownMenuItem(
+                            value: k,
+                            child: Text(
+                              k.label,
+                              softWrap: true,
+                              overflow: TextOverflow.ellipsis,
+                              maxLines: 2,
+                            ),
+                          ),
+                        )
                         .toList(),
-                    onChanged: (v) => setState(() => _kind = v ?? _kind),
+                    onChanged: (v) {
+                      if (v == null) return;
+                      setState(() => _kind = v);
+                    },
                   ),
                 ],
               ),
@@ -193,24 +197,12 @@ class _EventFormPageState extends ConsumerState<EventFormPage> {
                 title: 'Configurações financeiras',
                 icon: Icons.payments_outlined,
                 children: [
-                  TextField(
-                    controller: _fare,
-                    keyboardType: TextInputType.number,
-                    decoration: const InputDecoration(
-                      labelText: 'Valor da diária (R\$)',
-                      hintText: '50,00',
-                      prefixIcon: Icon(Icons.attach_money_rounded, size: 20),
-                    ),
-                  ),
-                  const SizedBox(height: AppSpacing.md),
-                  TextField(
-                    controller: _age,
-                    keyboardType: TextInputType.number,
-                    decoration: const InputDecoration(
-                      labelText: 'Idade mínima para cobrança',
-                      hintText: '6',
-                      prefixIcon: Icon(Icons.child_care_outlined, size: 20),
-                    ),
+                  MoneyCentsField(
+                    valueCents: _fareCents,
+                    enabled: !_saving,
+                    labelText: 'Valor da diária',
+                    helperText: 'Tarifa cobrada por passageiro em cada dia',
+                    onChanged: (cents) => setState(() => _fareCents = cents),
                   ),
                 ],
               ),
@@ -270,8 +262,9 @@ class _EventFormPageState extends ConsumerState<EventFormPage> {
                             width: 16,
                             height: 16,
                             child: CircularProgressIndicator(
-                                strokeWidth: 2,
-                                color: Colors.white),
+                              strokeWidth: 2,
+                              color: Colors.white,
+                            ),
                           )
                         : const Icon(Icons.save_rounded, size: 18),
                     label: Text(isEdit ? 'Salvar alterações' : 'Criar evento'),
@@ -310,23 +303,34 @@ class _SectionCard extends StatelessWidget {
         color: isDark ? AppColors.surfaceDark : AppColors.surfaceLight,
         borderRadius: BorderRadius.circular(AppSpacing.radiusLg),
         border: Border.all(
-            color: isDark ? AppColors.borderDark : AppColors.borderLight),
+          color: isDark ? AppColors.borderDark : AppColors.borderLight,
+        ),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Padding(
             padding: const EdgeInsets.fromLTRB(
-                AppSpacing.md, AppSpacing.md, AppSpacing.md, AppSpacing.sm),
+              AppSpacing.md,
+              AppSpacing.md,
+              AppSpacing.md,
+              AppSpacing.sm,
+            ),
             child: Row(
               children: [
                 Icon(icon, size: 18, color: AppColors.brand),
                 const SizedBox(width: AppSpacing.sm),
-                Text(title,
-                    style: Theme.of(context)
-                        .textTheme
-                        .titleSmall
-                        ?.copyWith(color: AppColors.brand)),
+                Expanded(
+                  child: Text(
+                    title,
+                    style: Theme.of(
+                      context,
+                    ).textTheme.titleSmall?.copyWith(color: AppColors.brand),
+                    softWrap: true,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
               ],
             ),
           ),
@@ -366,33 +370,42 @@ class _DateField extends StatelessWidget {
       borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
       child: Container(
         padding: const EdgeInsets.symmetric(
-            horizontal: AppSpacing.md, vertical: AppSpacing.md),
+          horizontal: AppSpacing.md,
+          vertical: AppSpacing.md,
+        ),
         decoration: BoxDecoration(
           color: isDark ? AppColors.surfaceElevatedDark : AppColors.canvasLight,
           borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
           border: Border.all(
-              color: isDark ? AppColors.borderDark : AppColors.borderLight),
+            color: isDark ? AppColors.borderDark : AppColors.borderLight,
+          ),
         ),
         child: Row(
           children: [
-            const Icon(Icons.calendar_today_outlined,
-                size: 18, color: AppColors.brand),
+            const Icon(
+              Icons.calendar_today_outlined,
+              size: 18,
+              color: AppColors.brand,
+            ),
             const SizedBox(width: AppSpacing.md),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(label,
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                          color: Theme.of(context).colorScheme.onSurfaceVariant)),
-                  Text(AppFormatters.date(date),
-                      style: Theme.of(context).textTheme.bodyMedium),
+                  Text(
+                    label,
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                  Text(
+                    AppFormatters.date(date),
+                    style: Theme.of(context).textTheme.bodyMedium,
+                  ),
                 ],
               ),
             ),
-            const Icon(Icons.chevron_right,
-                size: 18,
-                color: AppColors.brand),
+            const Icon(Icons.chevron_right, size: 18, color: AppColors.brand),
           ],
         ),
       ),
@@ -421,12 +434,9 @@ class _DeadlineField extends StatelessWidget {
     final isLate = isSet && now.isAfter(date!);
 
     return ListTile(
-      contentPadding:
-          const EdgeInsets.symmetric(horizontal: AppSpacing.xs),
+      contentPadding: const EdgeInsets.symmetric(horizontal: AppSpacing.xs),
       leading: Icon(
-        isLate
-            ? Icons.warning_amber_rounded
-            : Icons.event_available_outlined,
+        isLate ? Icons.warning_amber_rounded : Icons.event_available_outlined,
         size: 18,
         color: isLate ? AppColors.warning : cs.onSurfaceVariant,
       ),
@@ -434,11 +444,11 @@ class _DeadlineField extends StatelessWidget {
       subtitle: Text(
         isSet ? AppFormatters.date(date!) : 'Não definido',
         style: Theme.of(context).textTheme.bodySmall?.copyWith(
-              color: isLate
-                  ? AppColors.warning
-                  : (isSet ? AppColors.brand : cs.onSurfaceVariant),
-              fontWeight: isSet ? FontWeight.w600 : FontWeight.w400,
-            ),
+          color: isLate
+              ? AppColors.warning
+              : (isSet ? AppColors.brand : cs.onSurfaceVariant),
+          fontWeight: isSet ? FontWeight.w600 : FontWeight.w400,
+        ),
       ),
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
@@ -449,8 +459,7 @@ class _DeadlineField extends StatelessWidget {
               icon: const Icon(Icons.clear, size: 16),
               tooltip: 'Remover prazo',
               color: cs.onSurfaceVariant,
-              constraints:
-                  const BoxConstraints(minWidth: 32, minHeight: 32),
+              constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
               padding: EdgeInsets.zero,
             ),
           IconButton(
@@ -458,8 +467,7 @@ class _DeadlineField extends StatelessWidget {
             icon: const Icon(Icons.edit_calendar_outlined, size: 16),
             tooltip: 'Definir prazo',
             color: AppColors.brand,
-            constraints:
-                const BoxConstraints(minWidth: 32, minHeight: 32),
+            constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
             padding: EdgeInsets.zero,
           ),
         ],

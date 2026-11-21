@@ -4,9 +4,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/widgets/ui_bits.dart';
-import '../../../data/local_app_store.dart';
 import '../../../data/providers.dart';
 import '../../../domain/models.dart';
+import '../../../domain/repositories/repositories_provider.dart';
+import '../colo_responsible_display.dart';
+import '../export/passenger_list_export_service.dart';
+import '../export/passenger_list_export_sheet.dart';
 import 'vehicle_sheet.dart';
 
 class VehiclesTab extends ConsumerStatefulWidget {
@@ -20,7 +23,12 @@ class VehiclesTab extends ConsumerStatefulWidget {
 class _VehiclesTabState extends ConsumerState<VehiclesTab> {
   String? _dayId;
 
-  void _showStopsDialog(BuildContext context, WidgetRef ref, Vehicle vehicle, String? dayId) {
+  void _showStopsDialog(
+    BuildContext context,
+    WidgetRef ref,
+    Vehicle vehicle,
+    String? dayId,
+  ) {
     final store = ref.read(localStoreProvider);
     showDialog<void>(
       context: context,
@@ -35,12 +43,16 @@ class _VehiclesTabState extends ConsumerState<VehiclesTab> {
                     shrinkWrap: true,
                     itemCount: vehicle.stops.length,
                     separatorBuilder: (_, __) => const Divider(),
-                    itemBuilder: (_, idx) {
+                    itemBuilder: (itemCtx, idx) {
                       final s = vehicle.stops[idx];
+                      final stopCs = Theme.of(itemCtx).colorScheme;
                       final paxs = store
                           .allocationsForStop(vehicle.id, s.id)
                           .where((a) => dayId == null || a.dayId == dayId)
-                          .map((a) => store.passengerById(a.passengerId)?.name ?? '')
+                          .map(
+                            (a) =>
+                                store.passengerById(a.passengerId)?.name ?? '',
+                          )
                           .where((name) => name.isNotEmpty)
                           .toList();
                       return Column(
@@ -50,19 +62,36 @@ class _VehiclesTabState extends ConsumerState<VehiclesTab> {
                             children: [
                               CircleAvatar(
                                 radius: 12,
-                                child: Text('${s.sequence}', style: const TextStyle(fontSize: 11)),
+                                child: Text(
+                                  '${s.sequence}',
+                                  style: const TextStyle(fontSize: 11),
+                                ),
                               ),
                               const SizedBox(width: 8),
                               Expanded(
-                                child: Text(s.name, style: const TextStyle(fontWeight: FontWeight.bold)),
+                                child: Text(
+                                  s.name,
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
                               ),
-                              Text('${paxs.length} passageiro(s)', style: const TextStyle(fontSize: 12)),
+                              Text(
+                                '${paxs.length} passageiro(s)',
+                                style: const TextStyle(fontSize: 12),
+                              ),
                             ],
                           ),
                           if (s.reference != null)
                             Padding(
                               padding: const EdgeInsets.only(left: 32, top: 2),
-                              child: Text(s.reference!, style: const TextStyle(fontSize: 12, color: Colors.grey)),
+                              child: Text(
+                                s.reference!,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: stopCs.onSurfaceVariant,
+                                ),
+                              ),
                             ),
                           if (paxs.isNotEmpty)
                             Padding(
@@ -71,10 +100,15 @@ class _VehiclesTabState extends ConsumerState<VehiclesTab> {
                                 spacing: 4,
                                 runSpacing: 4,
                                 children: paxs
-                                    .map((name) => Chip(
-                                          label: Text(name, style: const TextStyle(fontSize: 11)),
-                                          visualDensity: VisualDensity.compact,
-                                        ))
+                                    .map(
+                                      (name) => Chip(
+                                        label: Text(
+                                          name,
+                                          style: const TextStyle(fontSize: 11),
+                                        ),
+                                        visualDensity: VisualDensity.compact,
+                                      ),
+                                    )
                                     .toList(),
                               ),
                             ),
@@ -84,8 +118,173 @@ class _VehiclesTabState extends ConsumerState<VehiclesTab> {
                   ),
           ),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Fechar')),
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Fechar'),
+            ),
           ],
+        );
+      },
+    );
+  }
+
+  void _manageVehicleStaff(
+    BuildContext context,
+    WidgetRef ref,
+    String eventId,
+    Vehicle vehicle,
+  ) {
+    final store = ref.read(localStoreProvider);
+    final vehicleAllocations = store
+        .allocationsForEvent(eventId)
+        .where((a) => a.vehicleId == vehicle.id && a.isActive)
+        .toList();
+    final passengerIds = vehicleAllocations.map((a) => a.passengerId).toSet();
+    final vehiclePassengers =
+        passengerIds
+            .map((pid) => store.passengerById(pid))
+            .whereType<Passenger>()
+            .toList()
+          ..sort((a, b) => a.name.compareTo(b.name));
+
+    String? selectedCaptainId = vehicle.captainPassengerId;
+    String? selectedHelperId = vehicle.helperPassengerId;
+
+    showDialog<void>(
+      context: context,
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (dCtx, setDialogState) {
+            final theme = Theme.of(dCtx);
+            final hasConflict =
+                selectedCaptainId != null &&
+                selectedHelperId != null &&
+                selectedCaptainId == selectedHelperId;
+
+            return AlertDialog(
+              title: Text('Equipe: ${vehicle.name}'),
+              content: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 450),
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      const Text(
+                        'Selecione o Capitão e o Ajudante a partir dos passageiros alocados neste veículo.',
+                        style: TextStyle(fontSize: 13),
+                      ),
+                      const SizedBox(height: AppSpacing.md),
+                      DropdownButtonFormField<String?>(
+                        value: selectedCaptainId,
+                        isExpanded: true,
+                        decoration: InputDecoration(
+                          labelText: 'Capitão de ônibus',
+                          prefixIcon: Icon(
+                            Icons.shield_rounded,
+                            color: StaffBadge.colorsFor(
+                              UserRole.captain,
+                              isDark: theme.brightness == Brightness.dark,
+                            ).foreground,
+                          ),
+                        ),
+                        items: [
+                          const DropdownMenuItem<String?>(
+                            value: null,
+                            child: Text('Nenhum capitão definido'),
+                          ),
+                          ...vehiclePassengers.map(
+                            (p) => DropdownMenuItem<String?>(
+                              value: p.id,
+                              child: Text(
+                                p.name,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          ),
+                        ],
+                        onChanged: (val) {
+                          setDialogState(() {
+                            selectedCaptainId = val;
+                          });
+                        },
+                      ),
+                      const SizedBox(height: AppSpacing.md),
+                      DropdownButtonFormField<String?>(
+                        value: selectedHelperId,
+                        isExpanded: true,
+                        decoration: InputDecoration(
+                          labelText: 'Ajudante do capitão',
+                          prefixIcon: Icon(
+                            Icons.support_agent_rounded,
+                            color: StaffBadge.colorsFor(
+                              UserRole.captainHelper,
+                              isDark: theme.brightness == Brightness.dark,
+                            ).foreground,
+                          ),
+                        ),
+                        items: [
+                          const DropdownMenuItem<String?>(
+                            value: null,
+                            child: Text('Nenhum ajudante definido'),
+                          ),
+                          ...vehiclePassengers.map(
+                            (p) => DropdownMenuItem<String?>(
+                              value: p.id,
+                              child: Text(
+                                p.name,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          ),
+                        ],
+                        onChanged: (val) {
+                          setDialogState(() {
+                            selectedHelperId = val;
+                          });
+                        },
+                      ),
+                      if (hasConflict)
+                        Padding(
+                          padding: const EdgeInsets.only(top: AppSpacing.sm),
+                          child: Text(
+                            'O capitão e o ajudante não podem ser o mesmo passageiro.',
+                            style: TextStyle(
+                              color: theme.colorScheme.error,
+                              fontSize: 12,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  child: const Text('Cancelar'),
+                ),
+                FilledButton(
+                  onPressed: hasConflict
+                      ? null
+                      : () async {
+                          final repo = ref.read(vehiclesRepositoryProvider);
+                          final result = await repo.assignVehicleStaff(
+                            eventId: eventId,
+                            vehicleId: vehicle.id,
+                            captainPassengerId: selectedCaptainId,
+                            helperPassengerId: selectedHelperId,
+                          );
+                          if (ctx.mounted) Navigator.pop(ctx);
+                          if (context.mounted) {
+                            await showStoreMessage(context, result);
+                          }
+                        },
+                  child: const Text('Salvar equipe'),
+                ),
+              ],
+            );
+          },
         );
       },
     );
@@ -106,10 +305,13 @@ class _VehiclesTabState extends ConsumerState<VehiclesTab> {
     final cs = theme.colorScheme;
 
     if (vehicles.isEmpty) {
-      final isCaptain = user.role == UserRole.captain || user.role == UserRole.captainHelper;
+      final isCaptain =
+          user.role == UserRole.captain || user.role == UserRole.captainHelper;
       return EmptyState(
         icon: Icons.directions_bus_outlined,
-        title: isCaptain ? 'Nenhum veículo atribuído' : 'Nenhum veículo cadastrado',
+        title: isCaptain
+            ? 'Nenhum veículo atribuído'
+            : 'Nenhum veículo cadastrado',
         subtitle: isCaptain
             ? 'Você ainda não possui veículo designado para este evento. Contate o coordenador.'
             : 'Adicione ônibus ou carros conforme a demanda das passagens.',
@@ -134,7 +336,9 @@ class _VehiclesTabState extends ConsumerState<VehiclesTab> {
                 SingleChildScrollView(
                   scrollDirection: Axis.horizontal,
                   padding: const EdgeInsets.symmetric(
-                      horizontal: AppSpacing.md, vertical: AppSpacing.sm),
+                    horizontal: AppSpacing.md,
+                    vertical: AppSpacing.sm,
+                  ),
                   child: Row(
                     children: days.map((d) {
                       final selected = _dayId == d.id;
@@ -169,18 +373,36 @@ class _VehiclesTabState extends ConsumerState<VehiclesTab> {
               final rows = dayId == null
                   ? <Allocation>[]
                   : store.allocationsForVehicleDay(v.id, dayId);
-              final active = rows.where((a) => a.isActive).length;
-              final ratio = v.localCapacity == 0 ? 0.0 : active / v.localCapacity;
+              final activeRows = rows.where((a) => a.isActive).toList();
+              final occupiedSeats = activeRows.where((a) {
+                final p = store.passengerById(a.passengerId);
+                return p != null && p.occupiesSeat;
+              }).length;
+              final peopleTransported = activeRows.length;
+              final coloCount = activeRows.where((a) {
+                final p = store.passengerById(a.passengerId);
+                return p?.category == PassengerCategory.colo;
+              }).length;
+              final availableSeats = v.localCapacity <= occupiedSeats
+                  ? 0
+                  : v.localCapacity - occupiedSeats;
+              final ratio = v.localCapacity == 0
+                  ? 0.0
+                  : occupiedSeats / v.localCapacity;
               final isFull = ratio >= 1.0;
 
               return Container(
                 decoration: BoxDecoration(
-                  color: isDark ? AppColors.surfaceDark : AppColors.surfaceLight,
+                  color: isDark
+                      ? AppColors.surfaceDark
+                      : AppColors.surfaceLight,
                   borderRadius: BorderRadius.circular(AppSpacing.radiusLg),
                   border: Border.all(
                     color: isFull
                         ? AppColors.danger.withValues(alpha: 0.3)
-                        : (isDark ? AppColors.borderDark : AppColors.borderLight),
+                        : (isDark
+                              ? AppColors.borderDark
+                              : AppColors.borderLight),
                   ),
                 ),
                 child: Column(
@@ -189,23 +411,31 @@ class _VehiclesTabState extends ConsumerState<VehiclesTab> {
                     // Cabeçalho do veículo
                     Padding(
                       padding: const EdgeInsets.fromLTRB(
-                          AppSpacing.md, AppSpacing.md, AppSpacing.sm, AppSpacing.sm),
+                        AppSpacing.md,
+                        AppSpacing.md,
+                        AppSpacing.sm,
+                        AppSpacing.sm,
+                      ),
                       child: Row(
                         children: [
                           Container(
                             padding: const EdgeInsets.all(8),
                             decoration: BoxDecoration(
-                              color: (isFull ? AppColors.danger : AppColors.brand)
-                                  .withValues(alpha: 0.08),
-                              borderRadius:
-                                  BorderRadius.circular(AppSpacing.radiusSm),
+                              color:
+                                  (isFull ? AppColors.danger : AppColors.brand)
+                                      .withValues(alpha: 0.08),
+                              borderRadius: BorderRadius.circular(
+                                AppSpacing.radiusSm,
+                              ),
                             ),
                             child: Icon(
                               v.type == VehicleType.bus
                                   ? Icons.directions_bus_rounded
                                   : Icons.directions_car_rounded,
                               size: 18,
-                              color: isFull ? AppColors.danger : AppColors.brand,
+                              color: isFull
+                                  ? AppColors.danger
+                                  : AppColors.brand,
                             ),
                           ),
                           const SizedBox(width: AppSpacing.sm),
@@ -216,8 +446,9 @@ class _VehiclesTabState extends ConsumerState<VehiclesTab> {
                                 Text(v.name, style: theme.textTheme.titleSmall),
                                 Text(
                                   '${v.type.label} · Fís. ${v.physicalCapacity} · Local ${v.localCapacity}',
-                                  style: theme.textTheme.bodySmall
-                                      ?.copyWith(color: cs.onSurfaceVariant),
+                                  style: theme.textTheme.bodySmall?.copyWith(
+                                    color: cs.onSurfaceVariant,
+                                  ),
                                 ),
                               ],
                             ),
@@ -233,10 +464,50 @@ class _VehiclesTabState extends ConsumerState<VehiclesTab> {
                             ),
                           if (v.stops.isNotEmpty)
                             IconButton(
-                              icon: const Icon(Icons.pin_drop_outlined, size: 18),
+                              icon: const Icon(
+                                Icons.pin_drop_outlined,
+                                size: 18,
+                              ),
                               tooltip: 'Ver passageiros por parada',
                               color: AppColors.brand,
-                              onPressed: () => _showStopsDialog(context, ref, v, dayId),
+                              onPressed: () =>
+                                  _showStopsDialog(context, ref, v, dayId),
+                            ),
+                          if (PassengerListExportService.canExport(user) &&
+                              dayId != null)
+                            IconButton(
+                              icon: const Icon(
+                                Icons.file_download_outlined,
+                                size: 18,
+                              ),
+                              tooltip: 'Exportar lista',
+                              color: AppColors.brand,
+                              onPressed: () {
+                                final day = days.firstWhere(
+                                  (d) => d.id == dayId,
+                                );
+                                showPassengerListExportSheet(
+                                  context: context,
+                                  ref: ref,
+                                  eventId: widget.eventId,
+                                  vehicleId: v.id,
+                                  dayId: dayId,
+                                  dayLabel: day.label,
+                                  vehicleName: v.name,
+                                );
+                              },
+                            ),
+                          if (user.canManageEvent)
+                            IconButton(
+                              icon: const Icon(Icons.people_outline, size: 18),
+                              tooltip: 'Gerenciar equipe do veículo',
+                              color: AppColors.primary,
+                              onPressed: () => _manageVehicleStaff(
+                                context,
+                                ref,
+                                widget.eventId,
+                                v,
+                              ),
                             ),
                           if (user.canEditOperations)
                             IconButton(
@@ -244,27 +515,37 @@ class _VehiclesTabState extends ConsumerState<VehiclesTab> {
                               tooltip: 'Editar veículo',
                               color: cs.onSurfaceVariant,
                               onPressed: () => showVehicleSheet(
-                                  context, ref, widget.eventId,
-                                  existing: v),
+                                context,
+                                ref,
+                                widget.eventId,
+                                existing: v,
+                              ),
                             ),
                         ],
                       ),
                     ),
 
-                    // Barra de lotação
+                    // Lotação por vagas (occupiesSeat); pessoas/COLO explícitos.
                     Padding(
                       padding: const EdgeInsets.symmetric(
-                          horizontal: AppSpacing.md),
+                        horizontal: AppSpacing.md,
+                      ),
                       child: CapacityBar(
                         ratio: ratio,
-                        label: 'Ocupação do dia',
-                        trailing: '$active/${v.localCapacity} vagas',
+                        label:
+                            'Pessoas $peopleTransported · COLO $coloCount · '
+                            'livres $availableSeats',
+                        trailing: '$occupiedSeats/${v.localCapacity} vagas',
                       ),
                     ),
                     if (v.stops.isNotEmpty)
                       Padding(
                         padding: const EdgeInsets.fromLTRB(
-                            AppSpacing.md, 0, AppSpacing.md, AppSpacing.xs),
+                          AppSpacing.md,
+                          0,
+                          AppSpacing.md,
+                          AppSpacing.xs,
+                        ),
                         child: Text(
                           'Itinerário: ${v.stops.map((s) => s.name).join(' → ')}',
                           style: theme.textTheme.bodySmall?.copyWith(
@@ -279,20 +560,30 @@ class _VehiclesTabState extends ConsumerState<VehiclesTab> {
                     // Lista de passageiros
                     if (rows.isNotEmpty) ...[
                       Divider(
-                          height: 1,
-                          color: isDark
-                              ? AppColors.borderDark
-                              : AppColors.borderLight),
-                      ...rows.map((a) =>
-                          _AllocationTile(allocation: a, eventId: widget.eventId)),
+                        height: 1,
+                        color: isDark
+                            ? AppColors.borderDark
+                            : AppColors.borderLight,
+                      ),
+                      ...rows.map(
+                        (a) => _AllocationTile(
+                          allocation: a,
+                          eventId: widget.eventId,
+                        ),
+                      ),
                     ] else if (dayId != null)
                       Padding(
-                        padding: const EdgeInsets.fromLTRB(AppSpacing.md,
-                            AppSpacing.sm, AppSpacing.md, AppSpacing.sm),
+                        padding: const EdgeInsets.fromLTRB(
+                          AppSpacing.md,
+                          AppSpacing.sm,
+                          AppSpacing.md,
+                          AppSpacing.sm,
+                        ),
                         child: Text(
                           'Nenhum passageiro neste dia.',
-                          style: theme.textTheme.bodySmall
-                              ?.copyWith(color: cs.onSurfaceVariant),
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: cs.onSurfaceVariant,
+                          ),
                         ),
                       ),
 
@@ -300,11 +591,18 @@ class _VehiclesTabState extends ConsumerState<VehiclesTab> {
                     if (user.canEditOperations && dayId != null)
                       Padding(
                         padding: const EdgeInsets.fromLTRB(
-                            AppSpacing.xs, AppSpacing.xs, AppSpacing.xs, AppSpacing.sm),
+                          AppSpacing.xs,
+                          AppSpacing.xs,
+                          AppSpacing.xs,
+                          AppSpacing.sm,
+                        ),
                         child: TextButton.icon(
                           onPressed: () =>
                               _allocateSheet(context, ref, v, dayId),
-                          icon: const Icon(Icons.person_add_alt_rounded, size: 16),
+                          icon: const Icon(
+                            Icons.person_add_alt_rounded,
+                            size: 16,
+                          ),
                           label: const Text('Alocar passageiro'),
                         ),
                       ),
@@ -319,13 +617,19 @@ class _VehiclesTabState extends ConsumerState<VehiclesTab> {
   }
 
   Future<void> _allocateSheet(
-      BuildContext context, WidgetRef ref, Vehicle vehicle, String dayId) async {
+    BuildContext context,
+    WidgetRef ref,
+    Vehicle vehicle,
+    String dayId,
+  ) async {
     final store = ref.read(localStoreProvider);
     final options = store.unallocatedOnDay(widget.eventId, dayId);
     if (options.isEmpty) {
       if (context.mounted) {
-        await showStoreMessage(context,
-            const StoreResult.error('Não há passageiros livres neste dia.'));
+        await showStoreMessage(
+          context,
+          const StoreResult.error('Não há passageiros livres neste dia.'),
+        );
       }
       return;
     }
@@ -346,7 +650,10 @@ class _VehiclesTabState extends ConsumerState<VehiclesTab> {
                 child: Text(
                   p.name.isNotEmpty ? p.name[0].toUpperCase() : '?',
                   style: const TextStyle(
-                      fontSize: 11, color: AppColors.brand, fontWeight: FontWeight.w700),
+                    fontSize: 11,
+                    color: AppColors.brand,
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
               ),
               title: Text(p.name),
@@ -379,7 +686,10 @@ class _VehiclesTabState extends ConsumerState<VehiclesTab> {
                   child: Text(
                     '${s.sequence}',
                     style: const TextStyle(
-                        fontSize: 11, color: AppColors.brand, fontWeight: FontWeight.w700),
+                      fontSize: 11,
+                      color: AppColors.brand,
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
                 ),
                 title: Text(s.name),
@@ -394,7 +704,8 @@ class _VehiclesTabState extends ConsumerState<VehiclesTab> {
       if (chosenStop == null || !context.mounted) return;
     }
 
-    final result = store.allocate(
+    final repo = ref.read(allocationsRepositoryProvider);
+    final result = await repo.allocate(
       passengerId: chosen.id,
       vehicleId: vehicle.id,
       dayId: dayId,
@@ -413,6 +724,9 @@ class _AllocationTile extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final store = ref.watch(localStoreProvider);
     final p = store.passengerById(allocation.passengerId);
+    final vehicle = store.vehicleById(allocation.vehicleId);
+    final isCaptain = p != null && vehicle?.captainPassengerId == p.id;
+    final isHelper = p != null && vehicle?.helperPassengerId == p.id;
     final stop = allocation.stopId != null
         ? store.stopById(allocation.vehicleId, allocation.stopId!)
         : null;
@@ -432,6 +746,13 @@ class _AllocationTile extends ConsumerWidget {
 
     final isDesisted = allocation.status == AllocationStatus.desisted;
     final isRelocated = allocation.status == AllocationStatus.relocated;
+    final coloResponsible = p?.category == PassengerCategory.colo
+        ? ColoResponsibleDisplay.resolve(
+            colo: p!,
+            passengerById: store.passengerById,
+            prefix: 'Resp',
+          )
+        : null;
 
     Widget nameWidget;
     Color? dotColor;
@@ -441,19 +762,21 @@ class _AllocationTile extends ConsumerWidget {
       dotColor = AppColors.warning;
       statusLabel = 'Substituído por ${sub.name}';
       nameWidget = Text.rich(
-        TextSpan(children: [
-          TextSpan(
-            text: name,
-            style: TextStyle(
-              decoration: TextDecoration.lineThrough,
-              color: cs.onSurfaceVariant,
+        TextSpan(
+          children: [
+            TextSpan(
+              text: name,
+              style: TextStyle(
+                decoration: TextDecoration.lineThrough,
+                color: cs.onSurfaceVariant,
+              ),
             ),
-          ),
-          TextSpan(
-            text: '  →  ${sub.name}',
-            style: const TextStyle(fontWeight: FontWeight.w600),
-          ),
-        ]),
+            TextSpan(
+              text: '  →  ${sub.name}',
+              style: const TextStyle(fontWeight: FontWeight.w600),
+            ),
+          ],
+        ),
         style: theme.textTheme.bodyMedium,
       );
     } else if (isDesisted) {
@@ -486,7 +809,9 @@ class _AllocationTile extends ConsumerWidget {
 
     return Container(
       padding: const EdgeInsets.symmetric(
-          horizontal: AppSpacing.md, vertical: AppSpacing.sm),
+        horizontal: AppSpacing.md,
+        vertical: AppSpacing.sm,
+      ),
       decoration: BoxDecoration(
         border: Border(
           bottom: BorderSide(
@@ -525,16 +850,36 @@ class _AllocationTile extends ConsumerWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                nameWidget,
+                Row(
+                  children: [
+                    Flexible(child: nameWidget),
+                    if (isCaptain) ...[
+                      const SizedBox(width: AppSpacing.xs),
+                      const StaffBadge(role: UserRole.captain, compact: true),
+                    ],
+                    if (isHelper) ...[
+                      const SizedBox(width: AppSpacing.xs),
+                      const StaffBadge(
+                        role: UserRole.captainHelper,
+                        compact: true,
+                      ),
+                    ],
+                  ],
+                ),
                 if (statusLabel != null || p?.category != null || stop != null)
                   Text(
                     [
-                      if (p?.category != null) p!.category.label,
+                      if (p?.category != null)
+                        p!.category == PassengerCategory.colo
+                            ? 'COLO'
+                            : p.category.label,
+                      if (coloResponsible != null) coloResponsible.label,
                       if (stop != null) 'Parada: ${stop.name}',
                       if (statusLabel != null) statusLabel,
                     ].join(' · '),
-                    style: theme.textTheme.bodySmall
-                        ?.copyWith(color: cs.onSurfaceVariant),
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: cs.onSurfaceVariant,
+                    ),
                   ),
               ],
             ),
@@ -544,28 +889,44 @@ class _AllocationTile extends ConsumerWidget {
             PopupMenuButton<String>(
               onSelected: (value) async {
                 if (value == 'desist') {
-                  await _desistFlow(context, ref, allocation);
+                  await _desistFlow(context, ref, allocation, vehicle);
                 } else if (value == 'move') {
                   await _relocateFlow(context, ref, allocation);
+                } else if (value == 'edit_stop' && vehicle != null) {
+                  await _editStopFlow(context, ref, allocation, vehicle);
                 }
               },
               tooltip: 'Ações',
               itemBuilder: (_) => const [
                 PopupMenuItem(
                   value: 'desist',
-                  child: Row(children: [
-                    Icon(Icons.exit_to_app_outlined, size: 16),
-                    SizedBox(width: 8),
-                    Text('Registrar desistência'),
-                  ]),
+                  child: Row(
+                    children: [
+                      Icon(Icons.exit_to_app_outlined, size: 16),
+                      SizedBox(width: 8),
+                      Text('Registrar desistência'),
+                    ],
+                  ),
                 ),
                 PopupMenuItem(
                   value: 'move',
-                  child: Row(children: [
-                    Icon(Icons.swap_horiz_rounded, size: 16),
-                    SizedBox(width: 8),
-                    Text('Realocar para outro veículo'),
-                  ]),
+                  child: Row(
+                    children: [
+                      Icon(Icons.swap_horiz_rounded, size: 16),
+                      SizedBox(width: 8),
+                      Text('Realocar para outro veículo'),
+                    ],
+                  ),
+                ),
+                PopupMenuItem(
+                  value: 'edit_stop',
+                  child: Row(
+                    children: [
+                      Icon(Icons.edit_location_alt_outlined, size: 16),
+                      SizedBox(width: 8),
+                      Text('Editar ponto de parada'),
+                    ],
+                  ),
                 ),
               ],
               child: const Icon(Icons.more_vert, size: 18),
@@ -577,7 +938,10 @@ class _AllocationTile extends ConsumerWidget {
 }
 
 Future<void> _relocateFlow(
-    BuildContext context, WidgetRef ref, Allocation allocation) async {
+  BuildContext context,
+  WidgetRef ref,
+  Allocation allocation,
+) async {
   final store = ref.read(localStoreProvider);
   final passenger = store.passengerById(allocation.passengerId);
   final vehicles = store
@@ -622,7 +986,10 @@ Future<void> _relocateFlow(
                 child: Text(
                   '${s.sequence}',
                   style: const TextStyle(
-                      fontSize: 11, color: AppColors.brand, fontWeight: FontWeight.w700),
+                    fontSize: 11,
+                    color: AppColors.brand,
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
               ),
               title: Text(s.name),
@@ -637,7 +1004,8 @@ Future<void> _relocateFlow(
     if (chosenStop == null || !context.mounted) return;
   }
 
-  var result = store.relocate(
+  final repo = ref.read(allocationsRepositoryProvider);
+  var result = await repo.relocate(
     allocationId: allocation.id,
     targetVehicleId: dest.id,
     targetStopId: chosenStop?.id,
@@ -645,7 +1013,7 @@ Future<void> _relocateFlow(
   if (result.needsConfirm) {
     final ok = await confirmDialog(context, result.message);
     if (ok) {
-      result = store.relocate(
+      result = await repo.relocate(
         allocationId: allocation.id,
         targetVehicleId: dest.id,
         targetStopId: chosenStop?.id,
@@ -659,67 +1027,134 @@ Future<void> _relocateFlow(
 }
 
 Future<void> _desistFlow(
-    BuildContext context, WidgetRef ref, Allocation allocation) async {
+  BuildContext context,
+  WidgetRef ref,
+  Allocation allocation,
+  Vehicle? vehicle,
+) async {
   final choice = await showDialog<String>(
     context: context,
     builder: (ctx) => AlertDialog(
       title: const Text('Registrar desistência'),
-      content: const Text(
-          'Esta posição terá um substituto ou ficará vaga?'),
+      content: const Text('Esta posição terá um substituto ou ficará vaga?'),
       actions: [
         TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancelar')),
+          onPressed: () => Navigator.pop(ctx),
+          child: const Text('Cancelar'),
+        ),
         OutlinedButton(
-            onPressed: () => Navigator.pop(ctx, 'none'),
-            child: const Text('Vaga seca')),
+          onPressed: () => Navigator.pop(ctx, 'none'),
+          child: const Text('Vaga seca'),
+        ),
         FilledButton(
-            onPressed: () => Navigator.pop(ctx, 'sub'),
-            child: const Text('Com substituto')),
+          onPressed: () => Navigator.pop(ctx, 'sub'),
+          child: const Text('Com substituto'),
+        ),
       ],
     ),
   );
   if (choice == null || !context.mounted) return;
+  final repo = ref.read(allocationsRepositoryProvider);
   final store = ref.read(localStoreProvider);
   if (choice == 'none') {
-    final result = store.markDesisted(allocationId: allocation.id);
+    var result = await repo.markDesisted(allocationId: allocation.id);
+    if (!result.ok &&
+        !result.needsConfirm &&
+        result.message.contains('desistência coletiva')) {
+      final group = store.travelGroupForAllocation(allocation.id);
+      if (group != null && group.allocationIds.length > 1) {
+        final okGroup = await confirmDialog(
+          context,
+          'Desistência coletiva do grupo (${group.passengerNames.join(', ')})?\n'
+          'O histórico individual de cada passageiro será preservado.',
+        );
+        if (okGroup) {
+          result = await repo.markDesistedGroup(
+            allocationIds: group.allocationIds,
+            confirmed: true,
+          );
+        } else {
+          return;
+        }
+      }
+    }
     if (context.mounted) await showStoreMessage(context, result);
     return;
   }
   final name = TextEditingController();
+  String? chosenStopId = allocation.stopId;
+
   final ok = await showDialog<bool>(
     context: context,
-    builder: (ctx) => AlertDialog(
-      title: const Text('Dados do substituto'),
-      content: TextField(
-        controller: name,
-        decoration: const InputDecoration(
-          labelText: 'Nome completo',
-          prefixIcon: Icon(Icons.person_outline_rounded, size: 20),
+    builder: (ctx) => StatefulBuilder(
+      builder: (context, setState) => AlertDialog(
+        title: const Text('Dados do substituto'),
+        content: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 420),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: name,
+                decoration: const InputDecoration(
+                  labelText: 'Nome completo',
+                  prefixIcon: Icon(Icons.person_outline_rounded, size: 20),
+                ),
+                textInputAction: TextInputAction.done,
+              ),
+              if (vehicle != null && vehicle.stops.isNotEmpty) ...[
+                const SizedBox(height: AppSpacing.md),
+                DropdownButtonFormField<String?>(
+                  value: chosenStopId,
+                  decoration: const InputDecoration(
+                    labelText: 'Ponto de embarque',
+                    prefixIcon: Icon(Icons.pin_drop_outlined, size: 20),
+                  ),
+                  items: [
+                    const DropdownMenuItem(
+                      value: null,
+                      child: Text('Nenhum ponto específico'),
+                    ),
+                    for (final s in vehicle.stops)
+                      DropdownMenuItem(
+                        value: s.id,
+                        child: Text(
+                          '${s.name}${s.reference != null && s.reference!.isNotEmpty ? ' (${s.reference})' : ''}',
+                        ),
+                      ),
+                  ],
+                  onChanged: (val) => setState(() => chosenStopId = val),
+                ),
+              ],
+            ],
+          ),
         ),
-        textInputAction: TextInputAction.done,
-      ),
-      actions: [
-        TextButton(
+        actions: [
+          TextButton(
             onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Cancelar')),
-        FilledButton(
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
             onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Confirmar')),
-      ],
+            child: const Text('Confirmar'),
+          ),
+        ],
+      ),
     ),
   );
   if (ok != true || name.text.trim().isEmpty || !context.mounted) return;
-  var result = store.markDesisted(
+  var result = await repo.markDesisted(
     allocationId: allocation.id,
     substitute: PassengerDraft(name: name.text, dayIds: [allocation.dayId]),
+    substituteStopId: chosenStopId,
   );
   if (result.needsConfirm) {
     final yes = await confirmDialog(context, result.message);
     if (yes) {
-      result = store.markDesisted(
+      result = await repo.markDesisted(
         allocationId: allocation.id,
         substitute: PassengerDraft(name: name.text, dayIds: [allocation.dayId]),
+        substituteStopId: chosenStopId,
         confirmRelocate: true,
       );
     } else {
@@ -729,7 +1164,97 @@ Future<void> _desistFlow(
   if (context.mounted) await showStoreMessage(context, result);
 }
 
+Future<void> _editStopFlow(
+  BuildContext context,
+  WidgetRef ref,
+  Allocation allocation,
+  Vehicle vehicle,
+) async {
+  if (vehicle.stops.isEmpty) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Este veículo não possui pontos de parada cadastrados. Cadastre paradas no botão de itinerário do ônibus.',
+          ),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    }
+    return;
+  }
+
+  VehicleStop? selectedStop = allocation.stopId != null
+      ? vehicle.stops.cast<VehicleStop?>().firstWhere(
+          (s) => s?.id == allocation.stopId,
+          orElse: () => null,
+        )
+      : null;
+
+  final confirmed = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => StatefulBuilder(
+      builder: (context, setState) {
+        return AlertDialog(
+          title: const Text('Editar ponto de parada'),
+          content: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 420),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Selecione o ponto de embarque do passageiro em "${vehicle.name}":',
+                  style: Theme.of(context).textTheme.bodyMedium,
+                ),
+                const SizedBox(height: AppSpacing.md),
+                RadioListTile<String?>(
+                  title: const Text('Nenhum ponto específico'),
+                  value: null,
+                  groupValue: selectedStop?.id,
+                  onChanged: (val) {
+                    setState(() => selectedStop = null);
+                  },
+                ),
+                for (final st in vehicle.stops)
+                  RadioListTile<String?>(
+                    title: Text(st.name),
+                    subtitle: (st.reference != null && st.reference!.isNotEmpty)
+                        ? Text(st.reference!)
+                        : null,
+                    value: st.id,
+                    groupValue: selectedStop?.id,
+                    onChanged: (val) {
+                      setState(() => selectedStop = st);
+                    },
+                  ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancelar'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Salvar'),
+            ),
+          ],
+        );
+      },
+    ),
+  );
+
+  if (confirmed != true || !context.mounted) return;
+  final repo = ref.read(allocationsRepositoryProvider);
+  final result = await repo.updateAllocationStop(
+    allocationId: allocation.id,
+    stopId: selectedStop?.id,
+  );
+  if (context.mounted) await showStoreMessage(context, result);
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Passageiros
 // ─────────────────────────────────────────────────────────────────────────────
-

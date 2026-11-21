@@ -46,6 +46,23 @@ class LocalVehiclesRepository implements VehiclesRepository {
   }
 
   @override
+  Future<StoreResult> assignVehicleStaff({
+    required String eventId,
+    required String vehicleId,
+    String? captainPassengerId,
+    String? captainUserId,
+    String? helperPassengerId,
+    String? helperUserId,
+  }) async {
+    return _store.assignVehicleStaff(
+      eventId: eventId,
+      vehicleId: vehicleId,
+      captainPassengerId: captainPassengerId,
+      helperPassengerId: helperPassengerId,
+    );
+  }
+
+  @override
   Stream<List<Vehicle>> watchVehicles(String eventId) {
     return storeChangeStream(_store, () => _store.vehiclesForEvent(eventId));
   }

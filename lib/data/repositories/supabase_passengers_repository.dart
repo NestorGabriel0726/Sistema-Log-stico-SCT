@@ -47,10 +47,7 @@ class SupabasePassengersRepository implements PassengersRepository {
     try {
       await _client.rpc(
         'replace_passenger_days',
-        params: {
-          'p_event_passenger_id': passengerId,
-          'p_day_ids': dayIds,
-        },
+        params: {'p_event_passenger_id': passengerId, 'p_day_ids': dayIds},
       );
       return const StoreResult.ok();
     } catch (e) {
@@ -62,9 +59,11 @@ class SupabasePassengersRepository implements PassengersRepository {
   Stream<List<Passenger>> watchPassengers(String eventId) async* {
     yield await listPassengers(eventId);
     final hub = SupabaseRealtimeHub(_client);
-    await for (final _ in hub.watchTables(
-      ['event_passengers', 'passenger_days', 'passage_passengers'],
-    )) {
+    await for (final _ in hub.watchTables([
+      'event_passengers',
+      'passenger_days',
+      'passage_passengers',
+    ])) {
       yield await listPassengers(eventId);
     }
   }

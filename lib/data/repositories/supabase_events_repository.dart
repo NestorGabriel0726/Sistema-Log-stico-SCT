@@ -25,9 +25,15 @@ class SupabaseEventsRepository implements EventsRepository {
   }
 
   @override
-  Future<TransportEvent?> getEvent(String id, {bool includeDeleted = false}) async {
-    final row =
-        await _client.from('events').select().eq('id', id).maybeSingle();
+  Future<TransportEvent?> getEvent(
+    String id, {
+    bool includeDeleted = false,
+  }) async {
+    final row = await _client
+        .from('events')
+        .select()
+        .eq('id', id)
+        .maybeSingle();
     if (row == null) return null;
     final event = eventFromRow(row);
     if (!includeDeleted && event.isDeleted) return null;
@@ -54,7 +60,6 @@ class SupabaseEventsRepository implements EventsRepository {
     required DateTime start,
     required DateTime end,
     required int dailyFareCents,
-    int minimumPayingAge = 6,
     DateTime? passageDeadline,
     DateTime? preliminaryListDeadline,
     DateTime? finalListDeadline,
@@ -68,10 +73,9 @@ class SupabaseEventsRepository implements EventsRepository {
           'p_start_date': start.toIso8601String().split('T').first,
           'p_end_date': end.toIso8601String().split('T').first,
           'p_daily_fare_cents': dailyFareCents,
-          'p_minimum_paying_age': minimumPayingAge,
           'p_passage_deadline': passageDeadline?.toIso8601String(),
-          'p_preliminary_list_deadline':
-              preliminaryListDeadline?.toIso8601String(),
+          'p_preliminary_list_deadline': preliminaryListDeadline
+              ?.toIso8601String(),
           'p_final_list_deadline': finalListDeadline?.toIso8601String(),
         },
       );
@@ -94,10 +98,9 @@ class SupabaseEventsRepository implements EventsRepository {
           'p_start_date': event.startDate.toIso8601String().split('T').first,
           'p_end_date': event.endDate.toIso8601String().split('T').first,
           'p_daily_fare_cents': event.dailyFareCents,
-          'p_minimum_paying_age': event.minimumPayingAge,
           'p_passage_deadline': event.passageDeadline?.toIso8601String(),
-          'p_preliminary_list_deadline':
-              event.preliminaryListDeadline?.toIso8601String(),
+          'p_preliminary_list_deadline': event.preliminaryListDeadline
+              ?.toIso8601String(),
           'p_final_list_deadline': event.finalListDeadline?.toIso8601String(),
           'p_captain_checkin_enabled': event.captainCheckinEnabled,
           'p_helper_checkin_enabled': event.helperCheckinEnabled,
@@ -117,21 +120,21 @@ class SupabaseEventsRepository implements EventsRepository {
         .from('event_passengers')
         .select('id')
         .eq('event_id', eventId);
-    final passages =
-        await _client.from('passages').select('id').eq('event_id', eventId);
-    final vehicles =
-        await _client.from('vehicles').select('id').eq('event_id', eventId);
+    final passages = await _client
+        .from('passages')
+        .select('id')
+        .eq('event_id', eventId);
+    final vehicles = await _client
+        .from('vehicles')
+        .select('id')
+        .eq('event_id', eventId);
     final payments = await _client
         .from('payments')
         .select('amount_cents, passages!inner(event_id)')
         .eq('passages.event_id', eventId);
     var paid = 0;
-    if (payments is List) {
-      for (final row in payments) {
-        if (row is Map) {
-          paid += (row['amount_cents'] as num?)?.toInt() ?? 0;
-        }
-      }
+    for (final row in payments) {
+      paid += (row['amount_cents'] as num?)?.toInt() ?? 0;
     }
     return EventDeletionImpact(
       eventTheme: event?.theme ?? '',
@@ -164,7 +167,79 @@ class SupabaseEventsRepository implements EventsRepository {
   }
 
   @override
-  Stream<List<TransportEvent>> watchEvents({bool includeDeleted = false}) async* {
+  Future<List<EventStaffMember>> getEventTeam(String eventId) async {
+    try {
+      final rows = await _client.rpc(
+        'get_event_team_details',
+        params: {'p_event_id': eventId},
+      );
+      return (rows as List)
+          .whereType<Map<String, dynamic>>()
+          .map(EventStaffMember.fromJson)
+          .toList();
+    } catch (e) {
+      return [];
+    }
+  }
+
+  @override
+  Future<StoreResult> updateStaffPermissions(
+    String eventId,
+    String userId,
+    Map<String, bool> permissions,
+  ) async {
+    try {
+      await _client.rpc(
+        'update_staff_permissions',
+        params: {
+          'p_event_id': eventId,
+          'p_user_id': userId,
+          'p_permissions': permissions,
+        },
+      );
+      return const StoreResult.ok();
+    } catch (e) {
+      return mapSupabaseError(e);
+    }
+  }
+
+  @override
+  Future<StoreResult> removeEventStaff(String eventId, String userId) async {
+    try {
+      await _client.rpc(
+        'remove_event_staff',
+        params: {'p_event_id': eventId, 'p_user_id': userId},
+      );
+      return const StoreResult.ok();
+    } catch (e) {
+      return mapSupabaseError(e);
+    }
+  }
+
+  @override
+  Future<StoreResult> updateCheckInSettings({
+    required String eventId,
+    required bool captainCheckinEnabled,
+    required bool helperCheckinEnabled,
+  }) async {
+    try {
+      await _client
+          .from('events')
+          .update({
+            'captain_checkin_enabled': captainCheckinEnabled,
+            'helper_checkin_enabled': helperCheckinEnabled,
+          })
+          .eq('id', eventId);
+      return const StoreResult.ok();
+    } catch (e) {
+      return mapSupabaseError(e);
+    }
+  }
+
+  @override
+  Stream<List<TransportEvent>> watchEvents({
+    bool includeDeleted = false,
+  }) async* {
     yield await listEvents(includeDeleted: includeDeleted);
     final hub = SupabaseRealtimeHub(_client);
     await for (final _ in hub.watchTables(['events', 'event_days'])) {

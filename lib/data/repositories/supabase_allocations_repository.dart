@@ -49,9 +49,7 @@ class SupabaseAllocationsRepository implements AllocationsRepository {
   ) async {
     final rows = await _client
         .from('passenger_allocations')
-        .select(
-          '*, passenger_days!inner(event_day_id, event_passenger_id)',
-        )
+        .select('*, passenger_days!inner(event_day_id, event_passenger_id)')
         .eq('vehicle_id', vehicleId)
         .eq('passenger_days.event_day_id', dayId)
         .order('position');
@@ -61,6 +59,10 @@ class SupabaseAllocationsRepository implements AllocationsRepository {
         .toList();
   }
 
+  static const _financialGateRemoteUnsupported =
+      'A validação financeira de alocação (quitação por passageiro/dia) '
+      'ainda não está disponível no modo remoto.';
+
   @override
   Future<StoreResult> allocate({
     required String passengerId,
@@ -68,23 +70,8 @@ class SupabaseAllocationsRepository implements AllocationsRepository {
     required String dayId,
     String? stopId,
   }) async {
-    try {
-      final passengerDayId = await _passengerDayId(passengerId, dayId);
-      if (passengerDayId == null) {
-        return const StoreResult.error('Este passageiro não viaja neste dia.');
-      }
-      await _client.rpc(
-        'allocate_passenger',
-        params: {
-          'p_passenger_day_id': passengerDayId,
-          'p_vehicle_id': vehicleId,
-          'p_stop_id': stopId,
-        },
-      );
-      return const StoreResult.ok();
-    } catch (e) {
-      return mapSupabaseError(e);
-    }
+    // Etapa G: sem garantia remota equivalente — não contornar o bloqueio.
+    return const StoreResult.error(_financialGateRemoteUnsupported);
   }
 
   @override
@@ -97,14 +84,40 @@ class SupabaseAllocationsRepository implements AllocationsRepository {
     if (!confirmed) {
       return const StoreResult.confirm('Confirmar a realocação do passageiro?');
     }
+    return const StoreResult.error(_financialGateRemoteUnsupported);
+  }
+
+  @override
+  Future<StoreResult> relocateGroup({
+    required List<String> allocationIds,
+    required String targetVehicleId,
+    String? targetStopId,
+    bool confirmed = false,
+  }) async {
+    if (!confirmed) {
+      return const StoreResult.confirm(
+        'Confirmar a realocação em grupo dos passageiros?',
+      );
+    }
+    return const StoreResult.error(_financialGateRemoteUnsupported);
+  }
+
+  @override
+  Future<StoreResult> markDesisted({
+    required String allocationId,
+    PassengerDraft? substitute,
+    String? substituteStopId,
+    bool confirmRelocate = false,
+    bool confirmGroup = false,
+  }) async {
+    // Desistência pura não cria alocação; substituição remota sem gate seguro.
+    if (substitute != null || confirmGroup) {
+      return const StoreResult.error(_financialGateRemoteUnsupported);
+    }
     try {
       await _client.rpc(
-        'relocate_passenger',
-        params: {
-          'p_current_allocation_id': allocationId,
-          'p_target_vehicle_id': targetVehicleId,
-          'p_stop_id': targetStopId,
-        },
+        'mark_passenger_desisted',
+        params: {'p_allocation_id': allocationId, 'p_reason': 'Desistência'},
       );
       return const StoreResult.ok();
     } catch (e) {
@@ -113,19 +126,28 @@ class SupabaseAllocationsRepository implements AllocationsRepository {
   }
 
   @override
-  Future<StoreResult> markDesisted({
+  Future<StoreResult> markDesistedGroup({
+    required List<String> allocationIds,
+    bool confirmed = false,
+  }) async {
+    if (!confirmed) {
+      return const StoreResult.confirm(
+        'Confirmar a desistência coletiva do grupo?',
+      );
+    }
+    return const StoreResult.error(_financialGateRemoteUnsupported);
+  }
+
+  @override
+  Future<StoreResult> updateAllocationStop({
     required String allocationId,
-    PassengerDraft? substitute,
-    bool confirmRelocate = false,
+    required String? stopId,
   }) async {
     try {
-      await _client.rpc(
-        'mark_passenger_desisted',
-        params: {
-          'p_allocation_id': allocationId,
-          'p_reason': substitute == null ? 'Desistência' : 'Substituição',
-        },
-      );
+      await _client
+          .from('passenger_allocations')
+          .update({'stop_id': stopId})
+          .eq('id', allocationId);
       return const StoreResult.ok();
     } catch (e) {
       return mapSupabaseError(e);

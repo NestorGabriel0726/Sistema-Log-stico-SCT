@@ -23,29 +23,44 @@ void main() {
     final store = signedStore();
 
     expect(store.listEvents().single.id, SeedData.eventId);
-    expect(store.passengersForEvent(SeedData.eventId).length, 6);
+    expect(store.passengersForEvent(SeedData.eventId).length, 7);
 
     final result = store.performCheckIn('a1', 'OUTBOUND');
     expect(result.ok, isTrue);
     expect(store.hasCheckIn('a1', 'OUTBOUND'), isTrue);
 
-    final before =
-        store.allocationsForVehicleDay('bus-1', 'day-1').where((a) => a.isActive).length;
+    final before = store
+        .allocationsForVehicleDay('bus-1', 'day-1')
+        .where((a) => a.isActive)
+        .length;
     store.markDesisted(allocationId: 'a1');
-    final after =
-        store.allocationsForVehicleDay('bus-1', 'day-1').where((a) => a.isActive).length;
+    final after = store
+        .allocationsForVehicleDay('bus-1', 'day-1')
+        .where((a) => a.isActive)
+        .length;
     expect(after, before - 1);
   });
 
-  test('isenção inválida é recusada na passagem', () {
+  test('COLO sem responsável é recusado na passagem', () {
     final store = signedStore();
-    final event = store.eventById(SeedData.eventId)!;
-    final err = store.validateExemption(
-      category: PassengerCategory.exempt,
-      birthDate: DateTime(2018, 1, 1),
-      event: event,
+    final dayId = store.daysForEvent(SeedData.eventId).first.id;
+    final result = store.createPassage(
+      eventId: SeedData.eventId,
+      buyerName: 'Família COLO',
+      paidCents: 0,
+      method: PaymentMethod.pix,
+      confirmBypass: true,
+      registrationDate: CivilDate.parse('2026-11-15'),
+      passengers: [
+        PassengerDraft(
+          name: 'Bebê sem vínculo',
+          category: PassengerCategory.colo,
+          dayIds: [dayId],
+        ),
+      ],
     );
-    expect(err, isNotNull);
+    expect(result.ok, isFalse);
+    expect(result.message, contains('COLO'));
   });
 
   group('integridade de dias do evento', () {
@@ -70,13 +85,19 @@ void main() {
       expect(after.firstWhere((d) => d.date.day == 16).id, idDay1);
       expect(after.firstWhere((d) => d.date.day == 17).id, idDay2);
       expect(after.any((d) => d.date.day == 19), isTrue);
-      expect(after.where((d) => d.date.day == 19).single.id, isNot(anyOf(idDay1, idDay2, 'day-3')));
+      expect(
+        after.where((d) => d.date.day == 19).single.id,
+        isNot(anyOf(idDay1, idDay2, 'day-3')),
+      );
     });
 
     test('bloqueia remoção de dia com passageiros ou alocações', () {
       final store = signedStore();
       final event = store.eventById(SeedData.eventId)!;
-      final day1Before = store.daysForEvent(SeedData.eventId).map((d) => d.id).toSet();
+      final day1Before = store
+          .daysForEvent(SeedData.eventId)
+          .map((d) => d.id)
+          .toSet();
 
       // Tenta encolher para só domingo (18) — remove sex/sáb com dependências.
       final result = store.updateEvent(
@@ -88,9 +109,15 @@ void main() {
       expect(result.ok, isFalse);
       expect(result.message, contains('Não é possível remover'));
 
-      final day1After = store.daysForEvent(SeedData.eventId).map((d) => d.id).toSet();
+      final day1After = store
+          .daysForEvent(SeedData.eventId)
+          .map((d) => d.id)
+          .toSet();
       expect(day1After, day1Before);
-      expect(store.eventById(SeedData.eventId)!.startDate, DateTime(2026, 10, 16));
+      expect(
+        store.eventById(SeedData.eventId)!.startDate,
+        DateTime(2026, 10, 16),
+      );
     });
 
     test('permite remover dia sem dependências', () {
@@ -155,13 +182,14 @@ void main() {
             documentNumber: p3.documentNumber,
             birthDate: p3.birthDate,
             category: p3.category,
-            responsibleName: p3.responsibleName,
-            dayIds: p3.dayIds,
+            responsiblePassengerId: p3.responsiblePassengerId,
+            // COLO deve permanecer ⊆ dias do responsável.
+            dayIds: const ['day-1', 'day-2'],
           ),
         ],
       );
 
-      expect(result.ok, isTrue);
+      expect(result.ok, isTrue, reason: result.message);
       final updated = store.passageById('pass-1')!;
       expect(updated.id, 'pass-1');
       expect(updated.buyerName, 'Ana Silva Atualizada');
@@ -173,7 +201,7 @@ void main() {
 
       final expectedAfter = store.expectedCentsForPassage(updated);
       expect(expectedAfter, lessThan(expectedBefore));
-      expect(expectedAfter, 10000); // 2 dias × 50 para Ana; Lucas isento
+      expect(expectedAfter, 10000); // 2 dias × tarifa para Ana; Lucas COLO = 0
     });
 
     test('addPayment soma sem confundir com edição', () {
@@ -189,8 +217,14 @@ void main() {
       expect(store.passageById('pass-3')!.paidCents, before + 2500);
       expect(store.passageById('pass-3')!.receiptNotes, contains('PIX extra'));
       expect(store.passageById('pass-3')!.paymentRecords.length, 1);
-      expect(store.passageById('pass-3')!.paymentRecords.first.method, PaymentMethod.pix);
-      expect(store.passageById('pass-3')!.paymentRecords.first.amountCents, 2500);
+      expect(
+        store.passageById('pass-3')!.paymentRecords.first.method,
+        PaymentMethod.pix,
+      );
+      expect(
+        store.passageById('pass-3')!.paymentRecords.first.amountCents,
+        2500,
+      );
 
       final edit = store.updatePassage(
         passageId: 'pass-3',
@@ -259,6 +293,13 @@ void main() {
             category: PassengerCategory.adult,
             dayIds: ['day-1', 'day-2'],
           ),
+          PassengerDraft(
+            id: 'p7',
+            name: 'Camila Rocha',
+            category: PassengerCategory.minor,
+            responsibleName: 'Bruno Costa',
+            dayIds: ['day-1'],
+          ),
         ],
       );
       expect(edit.ok, isTrue);
@@ -268,7 +309,7 @@ void main() {
       final reloaded = LocalAppStore();
       await reloaded.hydrate();
       expect(reloaded.passageById('pass-2')!.buyerName, 'Bruno Persistido');
-      expect(reloaded.passageById('pass-2')!.paidCents, 5000);
+      expect(reloaded.passageById('pass-2')!.paidCents, 10000);
     });
   });
 
@@ -292,80 +333,95 @@ void main() {
       expect(store.lastPersistError, isNull);
     });
 
-    test('JSON corrompido no storage bloqueia sobrescrita e preserva arquivo original e backup', () async {
-      SharedPreferences.setMockInitialValues({
-        'sct_local_state_v2': '{este json esta completamente corrompido!!!',
-      });
-      final store = LocalAppStore();
-      await store.hydrate();
+    test(
+      'JSON corrompido no storage bloqueia sobrescrita e preserva arquivo original e backup',
+      () async {
+        SharedPreferences.setMockInitialValues({
+          'sct_local_state_v3': '{este json esta completamente corrompido!!!',
+        });
+        final store = LocalAppStore();
+        await store.hydrate();
 
-      expect(store.storageCorrupted, isTrue);
-      expect(store.persistenceBlocked, isTrue);
-      expect(store.lastPersistError, contains('bloqueada'));
-      expect(store.loadErrors, isNotEmpty);
-      expect(store.listEvents(), isEmpty); // Não mascara com SeedData
+        expect(store.storageCorrupted, isTrue);
+        expect(store.persistenceBlocked, isTrue);
+        expect(store.lastPersistError, contains('bloqueada'));
+        expect(store.loadErrors, isNotEmpty);
+        expect(store.listEvents(), isEmpty); // Não mascara com SeedData
 
-      final prefs = await SharedPreferences.getInstance();
-      expect(prefs.getString('sct_local_state_v2_backup'), '{este json esta completamente corrompido!!!');
+        final prefs = await SharedPreferences.getInstance();
+        expect(
+          prefs.getString('sct_local_state_v3_backup'),
+          '{este json esta completamente corrompido!!!',
+        );
 
-      // Tenta alterar dados (ex: login ou edição) — a gravação deve ser bloqueada
-      store.signIn(name: 'Tentativa De Login', role: UserRole.coordinator);
-      await store.flushPersist();
+        // Tenta alterar dados (ex: login ou edição) — a gravação deve ser bloqueada
+        store.signIn(name: 'Tentativa De Login', role: UserRole.coordinator);
+        await store.flushPersist();
 
-      expect(store.lastPersistError, contains('bloqueada'));
-      // O dado no SharedPreferences NÃO foi sobrescrito!
-      expect(prefs.getString('sct_local_state_v2'), '{este json esta completamente corrompido!!!');
-    });
+        expect(store.lastPersistError, contains('bloqueada'));
+        // O dado no SharedPreferences NÃO foi sobrescrito!
+        expect(
+          prefs.getString('sct_local_state_v3'),
+          '{este json esta completamente corrompido!!!',
+        );
+      },
+    );
 
-    test('JSON com campos ausentes ou nulos recupera com segurança sem descartar dados', () async {
-      SharedPreferences.setMockInitialValues({
-        'sct_local_state_v2': jsonEncode({
-          'events': [
-            {
-              'id': 'ev-recuperado',
-              'theme': 'Evento Parcial Recuperado',
-            }
-          ],
-          'passengers': [
-            {
-              'id': 'p-rec',
-              'eventId': 'ev-recuperado',
-              'name': 'Passageiro Sem Categoria',
-            }
-          ],
-        }),
-      });
-      final store = LocalAppStore();
-      await store.hydrate();
+    test(
+      'JSON com campos ausentes ou nulos recupera com segurança sem descartar dados',
+      () async {
+        SharedPreferences.setMockInitialValues({
+          'sct_local_state_v3': jsonEncode({
+            'events': [
+              {'id': 'ev-recuperado', 'theme': 'Evento Parcial Recuperado'},
+            ],
+            'passengers': [
+              {
+                'id': 'p-rec',
+                'eventId': 'ev-recuperado',
+                'name': 'Passageiro Sem Categoria',
+              },
+            ],
+          }),
+        });
+        final store = LocalAppStore();
+        await store.hydrate();
 
-      expect(store.eventById('ev-recuperado')?.theme, 'Evento Parcial Recuperado');
-      final p = store.passengerById('p-rec');
-      expect(p, isNotNull);
-      expect(p!.name, 'Passageiro Sem Categoria');
-      expect(p.category, PassengerCategory.adult); // Fallback seguro
-      expect(p.dayIds, isEmpty); // Fallback seguro
-      expect(store.persistenceBlocked, isFalse);
-    });
+        expect(
+          store.eventById('ev-recuperado')?.theme,
+          'Evento Parcial Recuperado',
+        );
+        final p = store.passengerById('p-rec');
+        expect(p, isNotNull);
+        expect(p!.name, 'Passageiro Sem Categoria');
+        expect(p.category, PassengerCategory.adult); // Fallback seguro
+        expect(p.dayIds, isEmpty); // Fallback seguro
+        expect(store.persistenceBlocked, isFalse);
+      },
+    );
 
-    test('item inválido na lista registra erro explícito e bloqueia gravação contra perda silenciosa', () async {
-      SharedPreferences.setMockInitialValues({
-        'sct_local_state_v2': jsonEncode({
-          'events': 'isso nao e uma lista de eventos',
-        }),
-      });
-      final store = LocalAppStore();
-      await store.hydrate();
+    test(
+      'item inválido na lista registra erro explícito e bloqueia gravação contra perda silenciosa',
+      () async {
+        SharedPreferences.setMockInitialValues({
+          'sct_local_state_v3': jsonEncode({
+            'events': 'isso nao e uma lista de eventos',
+          }),
+        });
+        final store = LocalAppStore();
+        await store.hydrate();
 
-      expect(store.storageCorrupted, isTrue);
-      expect(store.persistenceBlocked, isTrue);
-      expect(store.loadErrors, isNotEmpty);
-      expect(store.loadErrors.any((e) => e.contains('events')), isTrue);
-      expect(store.lastPersistError, contains('bloqueada'));
-    });
+        expect(store.storageCorrupted, isTrue);
+        expect(store.persistenceBlocked, isTrue);
+        expect(store.loadErrors, isNotEmpty);
+        expect(store.loadErrors.any((e) => e.contains('events')), isTrue);
+        expect(store.lastPersistError, contains('bloqueada'));
+      },
+    );
 
     test('resetDemo desbloqueia persistência e re-aplica seed', () async {
       SharedPreferences.setMockInitialValues({
-        'sct_local_state_v2': '{corrompido}',
+        'sct_local_state_v3': '{corrompido}',
       });
       final store = LocalAppStore();
       await store.hydrate();
@@ -377,12 +433,12 @@ void main() {
       expect(store.listEvents().single.id, SeedData.eventId);
 
       final prefs = await SharedPreferences.getInstance();
-      expect(prefs.getString('sct_local_state_v2'), isNot('{corrompido}'));
+      expect(prefs.getString('sct_local_state_v3'), isNot('{corrompido}'));
     });
 
     test('unblockPersistence limpa bloqueio de gravação', () async {
       SharedPreferences.setMockInitialValues({
-        'sct_local_state_v2': '{corrompido}',
+        'sct_local_state_v3': '{corrompido}',
       });
       final store = LocalAppStore();
       await store.hydrate();
@@ -398,14 +454,14 @@ void main() {
   group('financeSummaryByMethod', () {
     test('totais corretos com PIX e Espécie do seed', () {
       final store = signedStore();
-      // pass-1: PIX R\$150, pass-2: Espécie R\$50, pass-3/5: sem pagamento, pass-4: PIX R\$50
-      // pass-1 tem paymentRecords=[{150,pix}], pass-2=[{50,cash}], pass-4=[{50,pix}]
+      // pass-1: PIX R\$150, pass-2: Espécie R\$100 (Bruno+Camila), pass-4: PIX R\$50
+      // pass-1 tem paymentRecords=[{150,pix}], pass-2=[{100,cash}], pass-4=[{50,pix}]
       // pass-3 e pass-5 têm paidCents=0 → não aparecem
       final s = store.financeSummaryByMethod(SeedData.eventId);
       expect(s.pixCents, 15000 + 5000); // pass-1 + pass-4
-      expect(s.cashCents, 5000); // pass-2
+      expect(s.cashCents, 10000); // pass-2
       expect(s.unknownCents, 0); // seed novo tem paymentRecords
-      expect(s.totalCents, 25000);
+      expect(s.totalCents, 30000);
     });
 
     test('pagamentos parciais acumulam por método', () {
@@ -431,8 +487,8 @@ void main() {
       final s = store.financeSummaryByMethod(SeedData.eventId);
       // PIX do seed (15000+5000) + 3000 da pass-3 = 23000
       expect(s.pixCents, 15000 + 5000 + 3000);
-      // Espécie do seed (5000) + 2000 da pass-3 = 7000
-      expect(s.cashCents, 5000 + 2000);
+      // Espécie do seed (10000) + 2000 da pass-3 = 12000
+      expect(s.cashCents, 10000 + 2000);
     });
 
     test('passagens sem paymentRecords ficam em unknownCents', () {
@@ -447,7 +503,7 @@ void main() {
       );
       final s = store.financeSummaryByMethod(SeedData.eventId);
       expect(s.unknownCents, 0); // Nenhuma passagem antiga sem paymentRecords
-      expect(s.cashCents, 5000 + 1000); // seed pass-2 + novo
+      expect(s.cashCents, 10000 + 1000); // seed pass-2 + novo
     });
 
     test('evento diferente não interfere nos totais', () {
@@ -462,8 +518,18 @@ void main() {
     test('veículo aceita pontos de parada e valida alocação com ponto', () {
       final store = signedStore();
       final stops = [
-        const VehicleStop(id: 's1', name: 'Terminal Central', reference: 'Plataforma A', sequence: 1),
-        const VehicleStop(id: 's2', name: 'Praça das Flores', reference: 'Em frente à igreja', sequence: 2),
+        const VehicleStop(
+          id: 's1',
+          name: 'Terminal Central',
+          reference: 'Plataforma A',
+          sequence: 1,
+        ),
+        const VehicleStop(
+          id: 's2',
+          name: 'Praça das Flores',
+          reference: 'Em frente à igreja',
+          sequence: 2,
+        ),
       ];
 
       final res = store.addVehicle(
@@ -476,10 +542,32 @@ void main() {
       );
       expect(res.ok, isTrue);
 
-      final v = store.vehiclesForEvent(SeedData.eventId).firstWhere((x) => x.name == 'Ônibus 03');
+      final v = store
+          .vehiclesForEvent(SeedData.eventId)
+          .firstWhere((x) => x.name == 'Ônibus 03');
       expect(v.stops.length, 2);
       expect(v.stops[0].name, 'Terminal Central');
       expect(v.stops[1].name, 'Praça das Flores');
+
+      // Quitação explícita do dia (Etapa G) antes da alocação operacional.
+      final fare = store.eventById(SeedData.eventId)!.dailyFareCents;
+      expect(
+        store
+            .addPayment(
+              passageId: 'pass-5',
+              extraCents: fare,
+              method: PaymentMethod.pix,
+              paymentAllocations: [
+                PaymentAllocationSpec(
+                  passengerId: 'p6',
+                  dayId: 'day-3',
+                  amountCents: fare,
+                ),
+              ],
+            )
+            .ok,
+        isTrue,
+      );
 
       // Tenta alocar passageiro sem informar ponto num veículo que possui pontos cadastrados
       final allocResNoStop = store.allocate(
@@ -499,7 +587,9 @@ void main() {
       );
       expect(allocRes.ok, isTrue);
 
-      final alloc = store.allocationsForVehicleDay(v.id, 'day-3').firstWhere((a) => a.passengerId == 'p6');
+      final alloc = store
+          .allocationsForVehicleDay(v.id, 'day-3')
+          .firstWhere((a) => a.passengerId == 'p6');
       expect(alloc.stopId, 's1');
       expect(store.stopById(v.id, 's1')?.name, 'Terminal Central');
     });
@@ -522,7 +612,9 @@ void main() {
         stops: stops1,
       );
       expect(res1.ok, isTrue);
-      final v1 = store.vehiclesForEvent(SeedData.eventId).firstWhere((x) => x.name == 'Ônibus R1');
+      final v1 = store
+          .vehiclesForEvent(SeedData.eventId)
+          .firstWhere((x) => x.name == 'Ônibus R1');
 
       final res2 = store.addVehicle(
         eventId: SeedData.eventId,
@@ -533,7 +625,28 @@ void main() {
         stops: stops2,
       );
       expect(res2.ok, isTrue);
-      final v2 = store.vehiclesForEvent(SeedData.eventId).firstWhere((x) => x.name == 'Ônibus R2');
+      final v2 = store
+          .vehiclesForEvent(SeedData.eventId)
+          .firstWhere((x) => x.name == 'Ônibus R2');
+
+      final fare = store.eventById(SeedData.eventId)!.dailyFareCents;
+      expect(
+        store
+            .addPayment(
+              passageId: 'pass-5',
+              extraCents: fare,
+              method: PaymentMethod.pix,
+              paymentAllocations: [
+                PaymentAllocationSpec(
+                  passengerId: 'p6',
+                  dayId: 'day-3',
+                  amountCents: fare,
+                ),
+              ],
+            )
+            .ok,
+        isTrue,
+      );
 
       final allocRes = store.allocate(
         passengerId: 'p6',
@@ -542,7 +655,9 @@ void main() {
         stopId: 's1',
       );
       expect(allocRes.ok, isTrue);
-      final alloc = store.allocationsForVehicleDay(v1.id, 'day-3').firstWhere((a) => a.passengerId == 'p6');
+      final alloc = store
+          .allocationsForVehicleDay(v1.id, 'day-3')
+          .firstWhere((a) => a.passengerId == 'p6');
       expect(alloc.stopId, 's1');
 
       // Realoca para v2 escolhendo s2
@@ -554,7 +669,9 @@ void main() {
       );
       expect(relocRes.ok, isTrue);
 
-      final active = store.allocationsForVehicleDay(v2.id, 'day-3').firstWhere((a) => a.passengerId == 'p6');
+      final active = store
+          .allocationsForVehicleDay(v2.id, 'day-3')
+          .firstWhere((a) => a.passengerId == 'p6');
       expect(active.stopId, 's2');
       expect(active.vehicleId, v2.id);
     });
@@ -575,7 +692,28 @@ void main() {
         stops: stops,
       );
       expect(res.ok, isTrue);
-      final v = store.vehiclesForEvent(SeedData.eventId).firstWhere((x) => x.name == 'Ônibus Seguro');
+      final v = store
+          .vehiclesForEvent(SeedData.eventId)
+          .firstWhere((x) => x.name == 'Ônibus Seguro');
+
+      final fare = store.eventById(SeedData.eventId)!.dailyFareCents;
+      expect(
+        store
+            .addPayment(
+              passageId: 'pass-5',
+              extraCents: fare,
+              method: PaymentMethod.pix,
+              paymentAllocations: [
+                PaymentAllocationSpec(
+                  passengerId: 'p6',
+                  dayId: 'day-3',
+                  amountCents: fare,
+                ),
+              ],
+            )
+            .ok,
+        isTrue,
+      );
 
       store.allocate(
         passengerId: 'p6',
@@ -585,9 +723,7 @@ void main() {
       );
 
       // Tenta remover 'st-a' sem reatribuir
-      final failRes = store.updateVehicle(
-        v.copyWith(stops: [stops[1]]),
-      );
+      final failRes = store.updateVehicle(v.copyWith(stops: [stops[1]]));
       expect(failRes.ok, isFalse);
       expect(failRes.message, contains('associado'));
 
@@ -598,7 +734,9 @@ void main() {
       );
       expect(successRes.ok, isTrue);
 
-      final reallocated = store.allocationsForVehicleDay(v.id, 'day-3').firstWhere((a) => a.passengerId == 'p6');
+      final reallocated = store
+          .allocationsForVehicleDay(v.id, 'day-3')
+          .firstWhere((a) => a.passengerId == 'p6');
       expect(reallocated.stopId, 'st-b');
     });
   });
@@ -618,19 +756,18 @@ void main() {
     });
   });
 
-  group('Cálculo financeiro dinâmico por data de nascimento', () {
-    test('passageiro com menos de 6 anos é isento mesmo sem categoria isento manual', () {
+  group('Cálculo financeiro E1 — COLO e pagantes', () {
+    test('Lucas COLO esperado zero; Camila menor sem birth paga', () {
       final store = signedStore();
       final event = store.eventById(SeedData.eventId)!;
-      // p3 nasceu em 2021 -> tem 5 anos em out/2026 -> isento
-      final p3 = store.passengerById('p3')!;
-      final expected = store.expectedCentsForPassenger(p3, event);
-      expect(expected, 0);
+      final lucas = store.passengerById('p3')!;
+      expect(lucas.category, PassengerCategory.colo);
+      expect(store.expectedCentsForPassenger(lucas, event), 0);
 
-      // p1 é adulto -> pagante
-      final p1 = store.passengerById('p1')!;
-      final expectedP1 = store.expectedCentsForPassenger(p1, event);
-      expect(expectedP1, greaterThan(0));
+      final camila = store.passengerById('p7')!;
+      expect(camila.category, PassengerCategory.minor);
+      expect(camila.birthDate, isNull);
+      expect(store.expectedCentsForPassenger(camila, event), greaterThan(0));
     });
   });
 }

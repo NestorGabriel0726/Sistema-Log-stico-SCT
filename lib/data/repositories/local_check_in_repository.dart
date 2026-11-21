@@ -14,12 +14,38 @@ class LocalCheckInRepository implements CheckInRepository {
   }
 
   @override
-  Future<StoreResult> performCheckIn(String allocationId, String direction) async {
-    return _store.performCheckIn(allocationId, direction);
+  Future<StoreResult> performCheckIn(
+    String allocationId,
+    String direction, {
+    bool confirmEarly = false,
+  }) async {
+    return _store.performCheckIn(
+      allocationId,
+      direction,
+      confirmEarly: confirmEarly,
+    );
   }
 
   @override
-  Future<StoreResult> revertCheckIn(String allocationId, String direction) async {
+  Future<StoreResult> setCheckInOutcome(
+    String allocationId,
+    String direction,
+    CheckInOutcome outcome, {
+    bool confirmEarly = false,
+  }) async {
+    return _store.setCheckInOutcome(
+      allocationId: allocationId,
+      direction: direction,
+      outcome: outcome,
+      confirmEarly: confirmEarly,
+    );
+  }
+
+  @override
+  Future<StoreResult> revertCheckIn(
+    String allocationId,
+    String direction,
+  ) async {
     return _store.revertCheckIn(allocationId, direction);
   }
 

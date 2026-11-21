@@ -56,12 +56,14 @@ class SupabaseVehiclesRepository implements VehiclesRepository {
           'p_physical_capacity': physicalCapacity,
           'p_local_capacity': localCapacity,
           'p_stops': stops
-              .map((s) => {
-                    'id': s.id,
-                    'name': s.name,
-                    'reference': s.reference,
-                    'sequence': s.sequence,
-                  })
+              .map(
+                (s) => {
+                  'id': s.id,
+                  'name': s.name,
+                  'reference': s.reference,
+                  'sequence': s.sequence,
+                },
+              )
               .toList(),
           'p_reassign_stops': <String, String>{},
         },
@@ -88,14 +90,43 @@ class SupabaseVehiclesRepository implements VehiclesRepository {
           'p_physical_capacity': vehicle.physicalCapacity,
           'p_local_capacity': vehicle.localCapacity,
           'p_stops': vehicle.stops
-              .map((s) => {
-                    'id': s.id,
-                    'name': s.name,
-                    'reference': s.reference,
-                    'sequence': s.sequence,
-                  })
+              .map(
+                (s) => {
+                  'id': s.id,
+                  'name': s.name,
+                  'reference': s.reference,
+                  'sequence': s.sequence,
+                },
+              )
               .toList(),
           'p_reassign_stops': reassignStops ?? <String, String>{},
+        },
+      );
+      return const StoreResult.ok();
+    } catch (e) {
+      return mapSupabaseError(e);
+    }
+  }
+
+  @override
+  Future<StoreResult> assignVehicleStaff({
+    required String eventId,
+    required String vehicleId,
+    String? captainPassengerId,
+    String? captainUserId,
+    String? helperPassengerId,
+    String? helperUserId,
+  }) async {
+    try {
+      await _client.rpc(
+        'assign_vehicle_staff',
+        params: {
+          'p_event_id': eventId,
+          'p_vehicle_id': vehicleId,
+          'p_captain_user_id': captainUserId,
+          'p_helper_user_id': helperUserId,
+          'p_captain_person_id': captainPassengerId,
+          'p_helper_person_id': helperPassengerId,
         },
       );
       return const StoreResult.ok();

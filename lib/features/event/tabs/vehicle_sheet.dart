@@ -1,12 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:uuid/uuid.dart';
 
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/widgets/ui_bits.dart';
 import '../../../data/providers.dart';
 import '../../../domain/models.dart';
-import 'package:uuid/uuid.dart';
+import '../../../domain/repositories/repositories_provider.dart';
+import '../widgets/vehicle_departure_schedule_section.dart';
 
 Future<void> showVehicleSheet(
   BuildContext context,
@@ -17,9 +19,9 @@ Future<void> showVehicleSheet(
   const uuid = Uuid();
   final name = TextEditingController(text: existing?.name ?? '');
   final physical = TextEditingController(
-      text: '${existing?.physicalCapacity ?? 46}');
-  final local =
-      TextEditingController(text: '${existing?.localCapacity ?? 30}');
+    text: '${existing?.physicalCapacity ?? 46}',
+  );
+  final local = TextEditingController(text: '${existing?.localCapacity ?? 30}');
   var type = existing?.type ?? VehicleType.bus;
   final stops = <VehicleStop>[...(existing?.stops ?? const [])];
   final reassignStops = <String, String>{};
@@ -79,8 +81,10 @@ Future<void> showVehicleSheet(
                       prefixIcon: Icon(Icons.category_outlined, size: 20),
                     ),
                     items: VehicleType.values
-                        .map((t) =>
-                            DropdownMenuItem(value: t, child: Text(t.label)))
+                        .map(
+                          (t) =>
+                              DropdownMenuItem(value: t, child: Text(t.label)),
+                        )
                         .toList(),
                     onChanged: (v) => setLocal(() => type = v ?? type),
                   ),
@@ -115,17 +119,28 @@ Future<void> showVehicleSheet(
                   // Seção de Pontos de Parada
                   Row(
                     children: [
-                      const Icon(Icons.pin_drop_outlined, size: 18, color: AppColors.brand),
-                      const SizedBox(width: AppSpacing.xs),
-                      Text(
-                        'Pontos de Parada (${stops.length})',
-                        style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
+                      const Icon(
+                        Icons.pin_drop_outlined,
+                        size: 18,
+                        color: AppColors.brand,
                       ),
-                      const Spacer(),
+                      const SizedBox(width: AppSpacing.xs),
+                      Expanded(
+                        child: Text(
+                          'Pontos de Parada (${stops.length})',
+                          style: theme.textTheme.titleSmall?.copyWith(
+                            fontWeight: FontWeight.w700,
+                          ),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
                       FilledButton.tonalIcon(
                         style: FilledButton.styleFrom(
                           visualDensity: VisualDensity.compact,
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 4,
+                          ),
                         ),
                         onPressed: () async {
                           final stopNameCtrl = TextEditingController();
@@ -149,7 +164,8 @@ Future<void> showVehicleSheet(
                                   TextField(
                                     controller: stopRefCtrl,
                                     decoration: const InputDecoration(
-                                      labelText: 'Referência / Endereço (opcional)',
+                                      labelText:
+                                          'Referência / Endereço (opcional)',
                                       hintText: 'Ex.: Ao lado da igreja',
                                     ),
                                   ),
@@ -157,24 +173,31 @@ Future<void> showVehicleSheet(
                               ),
                               actions: [
                                 TextButton(
-                                  onPressed: () => Navigator.pop(dialogCtx, false),
+                                  onPressed: () =>
+                                      Navigator.pop(dialogCtx, false),
                                   child: const Text('Cancelar'),
                                 ),
                                 FilledButton(
-                                  onPressed: () => Navigator.pop(dialogCtx, true),
+                                  onPressed: () =>
+                                      Navigator.pop(dialogCtx, true),
                                   child: const Text('Adicionar'),
                                 ),
                               ],
                             ),
                           );
-                          if (added == true && stopNameCtrl.text.trim().isNotEmpty) {
+                          if (added == true &&
+                              stopNameCtrl.text.trim().isNotEmpty) {
                             setLocal(() {
-                              final newSeq = stops.isEmpty ? 1 : stops.length + 1;
+                              final newSeq = stops.isEmpty
+                                  ? 1
+                                  : stops.length + 1;
                               stops.add(
                                 VehicleStop(
                                   id: uuid.v4(),
                                   name: stopNameCtrl.text.trim(),
-                                  reference: stopRefCtrl.text.trim().isEmpty ? null : stopRefCtrl.text.trim(),
+                                  reference: stopRefCtrl.text.trim().isEmpty
+                                      ? null
+                                      : stopRefCtrl.text.trim(),
                                   sequence: newSeq,
                                 ),
                               );
@@ -189,7 +212,9 @@ Future<void> showVehicleSheet(
                   const SizedBox(height: AppSpacing.xs),
                   Text(
                     'Cadastre e ordene os pontos de embarque do trajeto deste veículo.',
-                    style: theme.textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: cs.onSurfaceVariant,
+                    ),
                   ),
                   const SizedBox(height: AppSpacing.sm),
 
@@ -197,13 +222,23 @@ Future<void> showVehicleSheet(
                     Container(
                       padding: const EdgeInsets.all(AppSpacing.md),
                       decoration: BoxDecoration(
-                        color: isDark ? AppColors.surfaceElevatedDark : AppColors.canvasLight,
-                        borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
-                        border: Border.all(color: isDark ? AppColors.borderDark : AppColors.borderLight),
+                        color: isDark
+                            ? AppColors.surfaceElevatedDark
+                            : AppColors.canvasLight,
+                        borderRadius: BorderRadius.circular(
+                          AppSpacing.radiusMd,
+                        ),
+                        border: Border.all(
+                          color: isDark
+                              ? AppColors.borderDark
+                              : AppColors.borderLight,
+                        ),
                       ),
                       child: Text(
                         'Nenhum ponto cadastrado. Clique em "+ Adicionar parada" para definir o itinerário.',
-                        style: theme.textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: cs.onSurfaceVariant,
+                        ),
                         textAlign: TextAlign.center,
                       ),
                     )
@@ -212,11 +247,22 @@ Future<void> showVehicleSheet(
                       final s = stops[idx];
                       return Container(
                         margin: const EdgeInsets.only(bottom: 6),
-                        padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm, vertical: 6),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: AppSpacing.sm,
+                          vertical: 6,
+                        ),
                         decoration: BoxDecoration(
-                          color: isDark ? AppColors.surfaceElevatedDark : AppColors.surfaceLight,
-                          borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
-                          border: Border.all(color: isDark ? AppColors.borderDark : AppColors.borderLight),
+                          color: isDark
+                              ? AppColors.surfaceElevatedDark
+                              : AppColors.surfaceLight,
+                          borderRadius: BorderRadius.circular(
+                            AppSpacing.radiusMd,
+                          ),
+                          border: Border.all(
+                            color: isDark
+                                ? AppColors.borderDark
+                                : AppColors.borderLight,
+                          ),
                         ),
                         child: Row(
                           children: [
@@ -242,19 +288,34 @@ Future<void> showVehicleSheet(
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  Text(s.name, style: theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600)),
-                                  if (s.reference != null && s.reference!.isNotEmpty)
+                                  Text(
+                                    s.name,
+                                    style: theme.textTheme.bodyMedium?.copyWith(
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                  if (s.reference != null &&
+                                      s.reference!.isNotEmpty)
                                     Text(
                                       s.reference!,
-                                      style: theme.textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+                                      style: theme.textTheme.bodySmall
+                                          ?.copyWith(
+                                            color: cs.onSurfaceVariant,
+                                          ),
                                     ),
                                 ],
                               ),
                             ),
                             IconButton(
-                              icon: const Icon(Icons.arrow_upward_rounded, size: 16),
+                              icon: const Icon(
+                                Icons.arrow_upward_rounded,
+                                size: 16,
+                              ),
                               padding: EdgeInsets.zero,
-                              constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                              constraints: const BoxConstraints(
+                                minWidth: 28,
+                                minHeight: 28,
+                              ),
                               tooltip: 'Mover para cima',
                               onPressed: idx > 0
                                   ? () {
@@ -262,16 +323,24 @@ Future<void> showVehicleSheet(
                                         final item = stops.removeAt(idx);
                                         stops.insert(idx - 1, item);
                                         for (var k = 0; k < stops.length; k++) {
-                                          stops[k] = stops[k].copyWith(sequence: k + 1);
+                                          stops[k] = stops[k].copyWith(
+                                            sequence: k + 1,
+                                          );
                                         }
                                       });
                                     }
                                   : null,
                             ),
                             IconButton(
-                              icon: const Icon(Icons.arrow_downward_rounded, size: 16),
+                              icon: const Icon(
+                                Icons.arrow_downward_rounded,
+                                size: 16,
+                              ),
                               padding: EdgeInsets.zero,
-                              constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                              constraints: const BoxConstraints(
+                                minWidth: 28,
+                                minHeight: 28,
+                              ),
                               tooltip: 'Mover para baixo',
                               onPressed: idx < stops.length - 1
                                   ? () {
@@ -279,7 +348,9 @@ Future<void> showVehicleSheet(
                                         final item = stops.removeAt(idx);
                                         stops.insert(idx + 1, item);
                                         for (var k = 0; k < stops.length; k++) {
-                                          stops[k] = stops[k].copyWith(sequence: k + 1);
+                                          stops[k] = stops[k].copyWith(
+                                            sequence: k + 1,
+                                          );
                                         }
                                       });
                                     }
@@ -288,11 +359,18 @@ Future<void> showVehicleSheet(
                             IconButton(
                               icon: const Icon(Icons.edit_outlined, size: 16),
                               padding: EdgeInsets.zero,
-                              constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                              constraints: const BoxConstraints(
+                                minWidth: 28,
+                                minHeight: 28,
+                              ),
                               tooltip: 'Editar parada',
                               onPressed: () async {
-                                final editName = TextEditingController(text: s.name);
-                                final editRef = TextEditingController(text: s.reference ?? '');
+                                final editName = TextEditingController(
+                                  text: s.name,
+                                );
+                                final editRef = TextEditingController(
+                                  text: s.reference ?? '',
+                                );
                                 final updated = await showDialog<bool>(
                                   context: ctx,
                                   builder: (dialogCtx) => AlertDialog(
@@ -302,54 +380,82 @@ Future<void> showVehicleSheet(
                                       children: [
                                         TextField(
                                           controller: editName,
-                                          decoration: const InputDecoration(labelText: 'Nome do ponto *'),
+                                          decoration: const InputDecoration(
+                                            labelText: 'Nome do ponto *',
+                                          ),
                                         ),
                                         const SizedBox(height: AppSpacing.sm),
                                         TextField(
                                           controller: editRef,
-                                          decoration: const InputDecoration(labelText: 'Referência (opcional)'),
+                                          decoration: const InputDecoration(
+                                            labelText: 'Referência (opcional)',
+                                          ),
                                         ),
                                       ],
                                     ),
                                     actions: [
-                                      TextButton(onPressed: () => Navigator.pop(dialogCtx, false), child: const Text('Cancelar')),
-                                      FilledButton(onPressed: () => Navigator.pop(dialogCtx, true), child: const Text('Salvar')),
+                                      TextButton(
+                                        onPressed: () =>
+                                            Navigator.pop(dialogCtx, false),
+                                        child: const Text('Cancelar'),
+                                      ),
+                                      FilledButton(
+                                        onPressed: () =>
+                                            Navigator.pop(dialogCtx, true),
+                                        child: const Text('Salvar'),
+                                      ),
                                     ],
                                   ),
                                 );
-                                if (updated == true && editName.text.trim().isNotEmpty) {
+                                if (updated == true &&
+                                    editName.text.trim().isNotEmpty) {
                                   setLocal(() {
                                     stops[idx] = s.copyWith(
                                       name: editName.text.trim(),
-                                      reference: editRef.text.trim().isEmpty ? null : editRef.text.trim(),
+                                      reference: editRef.text.trim().isEmpty
+                                          ? null
+                                          : editRef.text.trim(),
                                     );
                                   });
                                 }
                               },
                             ),
                             IconButton(
-                              icon: const Icon(Icons.delete_outline, size: 16, color: AppColors.error),
+                              icon: const Icon(
+                                Icons.delete_outline,
+                                size: 16,
+                                color: AppColors.error,
+                              ),
                               padding: EdgeInsets.zero,
-                              constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                              constraints: const BoxConstraints(
+                                minWidth: 28,
+                                minHeight: 28,
+                              ),
                               tooltip: 'Remover parada',
                               onPressed: () async {
                                 if (existing != null) {
                                   final store = ref.read(localStoreProvider);
-                                  final activeWithStop = store.allocationsForStop(existing.id, s.id);
+                                  final activeWithStop = store
+                                      .allocationsForStop(existing.id, s.id);
                                   if (activeWithStop.isNotEmpty) {
-                                    final otherStops = stops.where((other) => other.id != s.id).toList();
+                                    final otherStops = stops
+                                        .where((other) => other.id != s.id)
+                                        .toList();
                                     if (otherStops.isEmpty) {
                                       await showDialog<void>(
                                         context: ctx,
                                         builder: (dCtx) => AlertDialog(
-                                          title: const Text('Parada com passageiros'),
+                                          title: const Text(
+                                            'Parada com passageiros',
+                                          ),
                                           content: Text(
                                             'A parada "${s.name}" possui ${activeWithStop.length} passageiro(s) ativo(s) associado(s). '
                                             'Cadastre outra parada antes de removê-la para reatribuir os passageiros.',
                                           ),
                                           actions: [
                                             FilledButton(
-                                              onPressed: () => Navigator.pop(dCtx),
+                                              onPressed: () =>
+                                                  Navigator.pop(dCtx),
                                               child: const Text('Entendido'),
                                             ),
                                           ],
@@ -363,40 +469,72 @@ Future<void> showVehicleSheet(
                                       context: ctx,
                                       builder: (dCtx) => StatefulBuilder(
                                         builder: (dCtx, setDCtx) => AlertDialog(
-                                          title: const Text('Reatribuir passageiros da parada'),
+                                          title: const Text(
+                                            'Reatribuir passageiros da parada',
+                                          ),
                                           content: Column(
                                             mainAxisSize: MainAxisSize.min,
-                                            crossAxisAlignment: CrossAxisAlignment.start,
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
                                             children: [
                                               Text(
                                                 'A parada "${s.name}" possui ${activeWithStop.length} passageiro(s) ativo(s) associado(s). '
                                                 'Selecione para qual parada esses passageiros serão transferidos:',
                                               ),
-                                              const SizedBox(height: AppSpacing.md),
-                                              DropdownButtonFormField<VehicleStop>(
+                                              const SizedBox(
+                                                height: AppSpacing.md,
+                                              ),
+                                              DropdownButtonFormField<
+                                                VehicleStop
+                                              >(
                                                 value: targetStop,
                                                 isExpanded: true,
-                                                items: otherStops.map((os) => DropdownMenuItem(value: os, child: Text(os.name))).toList(),
-                                                onChanged: (val) => setDCtx(() => targetStop = val),
-                                                decoration: const InputDecoration(labelText: 'Nova parada'),
+                                                items: otherStops
+                                                    .map(
+                                                      (os) => DropdownMenuItem(
+                                                        value: os,
+                                                        child: Text(os.name),
+                                                      ),
+                                                    )
+                                                    .toList(),
+                                                onChanged: (val) => setDCtx(
+                                                  () => targetStop = val,
+                                                ),
+                                                decoration:
+                                                    const InputDecoration(
+                                                      labelText: 'Nova parada',
+                                                    ),
                                               ),
                                             ],
                                           ),
                                           actions: [
-                                            TextButton(onPressed: () => Navigator.pop(dCtx, false), child: const Text('Cancelar')),
-                                            FilledButton(onPressed: () => Navigator.pop(dCtx, true), child: const Text('Confirmar e remover')),
+                                            TextButton(
+                                              onPressed: () =>
+                                                  Navigator.pop(dCtx, false),
+                                              child: const Text('Cancelar'),
+                                            ),
+                                            FilledButton(
+                                              onPressed: () =>
+                                                  Navigator.pop(dCtx, true),
+                                              child: const Text(
+                                                'Confirmar e remover',
+                                              ),
+                                            ),
                                           ],
                                         ),
                                       ),
                                     );
-                                    if (confirmed != true || targetStop == null) return;
+                                    if (confirmed != true || targetStop == null)
+                                      return;
                                     reassignStops[s.id] = targetStop!.id;
                                   }
                                 }
                                 setLocal(() {
                                   stops.removeAt(idx);
                                   for (var k = 0; k < stops.length; k++) {
-                                    stops[k] = stops[k].copyWith(sequence: k + 1);
+                                    stops[k] = stops[k].copyWith(
+                                      sequence: k + 1,
+                                    );
                                   }
                                 });
                               },
@@ -407,28 +545,48 @@ Future<void> showVehicleSheet(
                     }),
 
                   const SizedBox(height: AppSpacing.lg),
+                  if (existing != null) ...[
+                    VehicleDepartureScheduleSection(
+                      eventId: eventId,
+                      vehicleId: existing.id,
+                      vehicleName: name.text.trim().isEmpty
+                          ? existing.name
+                          : name.text.trim(),
+                      canEdit:
+                          ref.read(localStoreProvider).user?.canManageEvent ==
+                          true,
+                    ),
+                    const SizedBox(height: AppSpacing.lg),
+                  ] else ...[
+                    Text(
+                      'Após salvar o veículo, edite-o novamente para configurar '
+                      'os horários de saída por dia do evento.',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: cs.onSurfaceVariant,
+                      ),
+                    ),
+                    const SizedBox(height: AppSpacing.lg),
+                  ],
                   FilledButton.icon(
                     onPressed: () async {
-                      final store = ref.read(localStoreProvider);
+                      final vehiclesRepo = ref.read(vehiclesRepositoryProvider);
                       final result = existing == null
-                          ? store.addVehicle(
+                          ? await vehiclesRepo.addVehicle(
                               eventId: eventId,
                               name: name.text,
                               type: type,
                               physicalCapacity:
                                   int.tryParse(physical.text) ?? 0,
-                              localCapacity:
-                                  int.tryParse(local.text) ?? 0,
+                              localCapacity: int.tryParse(local.text) ?? 0,
                               stops: stops,
                             )
-                          : store.updateVehicle(
+                          : await vehiclesRepo.updateVehicle(
                               existing.copyWith(
                                 name: name.text.trim(),
                                 type: type,
                                 physicalCapacity:
                                     int.tryParse(physical.text) ?? 0,
-                                localCapacity:
-                                    int.tryParse(local.text) ?? 0,
+                                localCapacity: int.tryParse(local.text) ?? 0,
                                 stops: stops,
                               ),
                               reassignStops: reassignStops,

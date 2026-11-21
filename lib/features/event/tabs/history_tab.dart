@@ -6,6 +6,8 @@ import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/widgets/ui_bits.dart';
 import '../../../data/providers.dart';
+import '../operational_typography.dart';
+
 class HistoryTab extends ConsumerWidget {
   final String eventId;
   const HistoryTab({super.key, required this.eventId});
@@ -37,32 +39,31 @@ class HistoryTab extends ConsumerWidget {
         final a = items[i];
         return ListTile(
           contentPadding: const EdgeInsets.symmetric(
-              horizontal: AppSpacing.md, vertical: AppSpacing.xs),
+            horizontal: AppSpacing.md,
+            vertical: AppSpacing.sm,
+          ),
           leading: CircleAvatar(
-            radius: 15,
+            radius: 16,
             backgroundColor: AppColors.brand.withValues(alpha: 0.1),
             child: Text(
               a.actorName.isNotEmpty ? a.actorName[0].toUpperCase() : '?',
-              style: const TextStyle(
-                fontSize: 11,
-                fontWeight: FontWeight.w700,
-                color: AppColors.brand,
+              style: OperationalTypography.meta(
+                theme.textTheme,
+                color: isDark ? AppColors.brandLight : AppColors.brand,
+                weight: FontWeight.w700,
               ),
             ),
           ),
-          title: Text(a.message, style: theme.textTheme.bodySmall),
+          title: Text(
+            a.message,
+            style: OperationalTypography.activityTitle(theme.textTheme),
+          ),
           subtitle: Text(
             '${a.actorName} · ${AppFormatters.date(a.at)}',
-            style: theme.textTheme.bodySmall?.copyWith(
-                color: cs.onSurfaceVariant, fontSize: 11),
+            style: OperationalTypography.activityMeta(theme.textTheme, cs),
           ),
         );
       },
     );
   }
 }
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Configurações
-// ─────────────────────────────────────────────────────────────────────────────
-

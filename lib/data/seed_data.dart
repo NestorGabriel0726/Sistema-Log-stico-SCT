@@ -11,7 +11,6 @@ class SeedData {
     startDate: DateTime(2026, 10, 16),
     endDate: DateTime(2026, 10, 18),
     dailyFareCents: 5000,
-    minimumPayingAge: 6,
     passageDeadline: DateTime(2026, 10, 10),
     preliminaryListDeadline: DateTime(2026, 10, 12),
     finalListDeadline: DateTime(2026, 10, 15),
@@ -20,9 +19,24 @@ class SeedData {
   );
 
   static final days = <EventDay>[
-    EventDay(id: 'day-1', eventId: eventId, date: DateTime(2026, 10, 16), label: 'Sexta-feira'),
-    EventDay(id: 'day-2', eventId: eventId, date: DateTime(2026, 10, 17), label: 'Sábado'),
-    EventDay(id: 'day-3', eventId: eventId, date: DateTime(2026, 10, 18), label: 'Domingo'),
+    EventDay(
+      id: 'day-1',
+      eventId: eventId,
+      date: DateTime(2026, 10, 16),
+      label: 'Sexta-feira',
+    ),
+    EventDay(
+      id: 'day-2',
+      eventId: eventId,
+      date: DateTime(2026, 10, 17),
+      label: 'Sábado',
+    ),
+    EventDay(
+      id: 'day-3',
+      eventId: eventId,
+      date: DateTime(2026, 10, 18),
+      label: 'Domingo',
+    ),
   ];
 
   static final vehicles = <Vehicle>[
@@ -81,8 +95,8 @@ class SeedData {
       documentType: 'Certidão',
       documentNumber: '12345',
       birthDate: DateTime(2021, 3, 10),
-      category: PassengerCategory.exempt,
-      responsibleName: 'Ana Silva',
+      category: PassengerCategory.colo,
+      responsiblePassengerId: 'p1',
       dayIds: ['day-1', 'day-2', 'day-3'],
     ),
     Passenger(
@@ -112,14 +126,53 @@ class SeedData {
       category: PassengerCategory.adult,
       dayIds: ['day-3'],
     ),
+    Passenger(
+      id: 'p7',
+      eventId: eventId,
+      passageId: 'pass-2',
+      name: 'Camila Rocha',
+      category: PassengerCategory.minor,
+      responsibleName: 'Bruno Costa',
+      dayIds: ['day-1'],
+    ),
   ];
 
   static final allocations = <Allocation>[
-    Allocation(id: 'a1', passengerId: 'p1', vehicleId: 'bus-1', dayId: 'day-1', position: 1),
-    Allocation(id: 'a2', passengerId: 'p2', vehicleId: 'bus-1', dayId: 'day-1', position: 2),
-    Allocation(id: 'a3', passengerId: 'p4', vehicleId: 'bus-2', dayId: 'day-1', position: 1),
-    Allocation(id: 'a4', passengerId: 'p1', vehicleId: 'bus-1', dayId: 'day-2', position: 1),
-    Allocation(id: 'a5', passengerId: 'p5', vehicleId: 'bus-2', dayId: 'day-2', position: 1),
+    Allocation(
+      id: 'a1',
+      passengerId: 'p1',
+      vehicleId: 'bus-1',
+      dayId: 'day-1',
+      position: 1,
+    ),
+    Allocation(
+      id: 'a2',
+      passengerId: 'p2',
+      vehicleId: 'bus-1',
+      dayId: 'day-1',
+      position: 2,
+    ),
+    Allocation(
+      id: 'a3',
+      passengerId: 'p4',
+      vehicleId: 'bus-2',
+      dayId: 'day-1',
+      position: 1,
+    ),
+    Allocation(
+      id: 'a4',
+      passengerId: 'p1',
+      vehicleId: 'bus-1',
+      dayId: 'day-2',
+      position: 1,
+    ),
+    Allocation(
+      id: 'a5',
+      passengerId: 'p5',
+      vehicleId: 'bus-2',
+      dayId: 'day-2',
+      position: 1,
+    ),
   ];
 
   static final passages = <PassageGroup>[
@@ -132,17 +185,21 @@ class SeedData {
       paymentMethod: PaymentMethod.pix,
       receiptNotes: ['PIX Banco do Brasil 12/10'],
       createdAt: DateTime(2026, 10, 8, 10),
-      paymentRecords: [PaymentRecord(amountCents: 15000, method: PaymentMethod.pix)],
+      paymentRecords: [
+        PaymentRecord(amountCents: 15000, method: PaymentMethod.pix),
+      ],
     ),
     PassageGroup(
       id: 'pass-2',
       eventId: eventId,
       buyerName: 'Bruno Costa',
-      passengerIds: ['p2'],
-      paidCents: 5000,
+      passengerIds: ['p2', 'p7'],
+      paidCents: 10000,
       paymentMethod: PaymentMethod.cash,
       createdAt: DateTime(2026, 10, 8, 11),
-      paymentRecords: [PaymentRecord(amountCents: 5000, method: PaymentMethod.cash)],
+      paymentRecords: [
+        PaymentRecord(amountCents: 10000, method: PaymentMethod.cash),
+      ],
     ),
     PassageGroup(
       id: 'pass-3',
@@ -160,7 +217,9 @@ class SeedData {
       paidCents: 5000,
       paymentMethod: PaymentMethod.pix,
       createdAt: DateTime(2026, 10, 9, 15),
-      paymentRecords: [PaymentRecord(amountCents: 5000, method: PaymentMethod.pix)],
+      paymentRecords: [
+        PaymentRecord(amountCents: 5000, method: PaymentMethod.pix),
+      ],
     ),
     PassageGroup(
       id: 'pass-5',
