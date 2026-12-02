@@ -25,8 +25,7 @@ class OperationAuthResult {
 /// - Com [AuthorizationContext] autenticado: usa [PermissionResolver].
 /// - Sem contexto (modo local/demo clássico): preserva gates de [AppUser].
 class OperationGuard {
-  OperationGuard({PermissionResolver resolver = const PermissionResolver()})
-    : _resolver = resolver;
+  OperationGuard({this._resolver = const PermissionResolver()});
 
   final PermissionResolver _resolver;
 

@@ -207,23 +207,26 @@ class _PassengerListExportSheetState
     required List<(T, String, String)> options,
     required ValueChanged<T> onChanged,
   }) {
-    return Column(
-      children: [
-        for (final opt in options)
-          RadioListTile<T>(
-            value: opt.$1,
-            groupValue: value,
-            onChanged: _busy
-                ? null
-                : (v) {
-                    if (v != null) onChanged(v);
-                  },
-            title: Text(opt.$2),
-            subtitle: Text(opt.$3),
-            contentPadding: EdgeInsets.zero,
-            dense: true,
-          ),
-      ],
+    return RadioGroup<T>(
+      groupValue: value,
+      onChanged: (v) {
+        if (_busy || v == null) return;
+        onChanged(v);
+      },
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (final opt in options)
+            RadioListTile<T>(
+              value: opt.$1,
+              enabled: !_busy,
+              title: Text(opt.$2),
+              subtitle: Text(opt.$3),
+              contentPadding: EdgeInsets.zero,
+              dense: true,
+            ),
+        ],
+      ),
     );
   }
 

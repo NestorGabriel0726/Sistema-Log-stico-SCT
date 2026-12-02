@@ -772,6 +772,7 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
     // Modo Supabase: RPC remoto ainda não persiste arquivos locais.
     var skipReceiptPersistence = false;
     if (!isLocal && hasReceiptOps) {
+      if (!mounted) return;
       final continueWithoutReceipts = await confirmDialog(
         context,
         'O gerenciamento remoto de comprovantes (anexar/excluir arquivos) '
@@ -862,6 +863,7 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
           paymentAllocations: allocations,
         );
         if (result.needsConfirm) {
+          if (!mounted) return;
           final ok = await confirmDialog(context, result.message);
           if (ok) {
             result = await passagesRepo.createPassage(
@@ -1496,7 +1498,7 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
                       if (widget.isEditing) ...[
                         const SizedBox(height: AppSpacing.sm),
                         DropdownButtonFormField<PaymentMethod>(
-                          value: _method,
+                          initialValue: _method,
                           isExpanded: true,
                           decoration: const InputDecoration(
                             labelText: 'Forma de pagamento',
@@ -1873,7 +1875,7 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
                         ],
                         const SizedBox(height: AppSpacing.sm),
                         DropdownButtonFormField<PassengerCategory>(
-                          value: d.category,
+                          initialValue: d.category,
                           isExpanded: true,
                           decoration: const InputDecoration(
                             labelText: 'Categoria',
@@ -1908,7 +1910,7 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
                             Expanded(
                               flex: 2,
                               child: DropdownButtonFormField<String>(
-                                value: d.documentType,
+                                initialValue: d.documentType,
                                 isExpanded: true,
                                 decoration: const InputDecoration(
                                   labelText: 'Tipo Doc.',
@@ -2122,7 +2124,7 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
                                 );
                               }
                               return DropdownButtonFormField<String>(
-                                value:
+                                initialValue:
                                     eligible.any(
                                       (e) => e.id == d.responsiblePassengerId,
                                     )
@@ -2273,7 +2275,7 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
                         ),
                         const SizedBox(height: AppSpacing.sm),
                         DropdownButtonFormField<PaymentMethod>(
-                          value: _method,
+                          initialValue: _method,
                           isExpanded: true,
                           decoration: const InputDecoration(
                             labelText: 'Forma de pagamento',

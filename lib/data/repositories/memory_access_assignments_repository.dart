@@ -7,12 +7,10 @@ import 'package:transport_logistics/domain/repositories/access_assignments_repos
 /// Repositório em memória para testes e AuthMode sem Supabase Auth.
 class MemoryAccessAssignmentsRepository implements AccessAssignmentsRepository {
   MemoryAccessAssignmentsRepository({
-    String? actorUserId,
-    bool actorIsAdmin = false,
-    Set<String> actorCoordinatorEventIds = const {},
-  }) : _actorUserId = actorUserId,
-       _actorIsAdmin = actorIsAdmin,
-       _actorCoordinatorEventIds = actorCoordinatorEventIds;
+    this._actorUserId,
+    this._actorIsAdmin = false,
+    this._actorCoordinatorEventIds = const {},
+  });
 
   String? _actorUserId;
   bool _actorIsAdmin;

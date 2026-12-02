@@ -593,7 +593,7 @@ class _PaymentBeneficiariesEditorState
               Expanded(
                 child: DropdownButtonFormField<String>(
                   key: ValueKey('payment-passenger-dropdown-$slotIndex'),
-                  value: slot.passengerRef,
+                  initialValue: slot.passengerRef,
                   isExpanded: true,
                   decoration: InputDecoration(
                     labelText: 'Passageiro ${slotIndex + 1}',

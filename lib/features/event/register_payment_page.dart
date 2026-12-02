@@ -661,6 +661,7 @@ class RegisterPaymentPageState extends ConsumerState<RegisterPaymentPage> {
         passengersSnapshot: beforePassengers,
       );
       await _discardOrphanReceipt();
+      if (!mounted) return;
       setState(() => _saving = false);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -794,35 +795,33 @@ class RegisterPaymentPageState extends ConsumerState<RegisterPaymentPage> {
                   ),
                 ),
                 const SizedBox(height: AppSpacing.xs),
-                RadioListTile<bool>(
-                  key: const ValueKey('add-passenger-option-no'),
-                  // ignore: deprecated_member_use
+                RadioGroup<bool>(
                   groupValue: _addNewPassenger,
-                  value: false,
-                  title: const Text('Não'),
-                  dense: true,
-                  contentPadding: EdgeInsets.zero,
-                  onChanged: _saving
-                      ? null
-                      : (v) {
-                          if (v == null) return;
-                          _setAddNewPassenger(v, days);
-                        },
-                ),
-                RadioListTile<bool>(
-                  key: const ValueKey('add-passenger-option-yes'),
-                  // ignore: deprecated_member_use
-                  groupValue: _addNewPassenger,
-                  value: true,
-                  title: const Text('Sim, adicionar passageiro'),
-                  dense: true,
-                  contentPadding: EdgeInsets.zero,
-                  onChanged: _saving
-                      ? null
-                      : (v) {
-                          if (v == null) return;
-                          _setAddNewPassenger(v, days);
-                        },
+                  onChanged: (v) {
+                    if (_saving || v == null) return;
+                    _setAddNewPassenger(v, days);
+                  },
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      RadioListTile<bool>(
+                        key: const ValueKey('add-passenger-option-no'),
+                        value: false,
+                        enabled: !_saving,
+                        title: const Text('Não'),
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                      ),
+                      RadioListTile<bool>(
+                        key: const ValueKey('add-passenger-option-yes'),
+                        value: true,
+                        enabled: !_saving,
+                        title: const Text('Sim, adicionar passageiro'),
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                      ),
+                    ],
+                  ),
                 ),
                 if (_addNewPassenger && draft != null) ...[
                   const SizedBox(height: AppSpacing.sm),
@@ -940,7 +939,7 @@ class RegisterPaymentPageState extends ConsumerState<RegisterPaymentPage> {
                 ),
                 const SizedBox(height: AppSpacing.sm),
                 DropdownButtonFormField<PaymentMethod>(
-                  value: _method,
+                  initialValue: _method,
                   isExpanded: true,
                   decoration: const InputDecoration(
                     labelText: 'Forma de pagamento',

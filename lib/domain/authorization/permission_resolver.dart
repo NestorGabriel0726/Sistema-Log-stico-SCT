@@ -335,9 +335,7 @@ class PermissionResolver {
 
 /// Serviço fino sobre [PermissionResolver] para providers futuros.
 class AuthorizationService {
-  AuthorizationService({
-    PermissionResolver resolver = const PermissionResolver(),
-  }) : _resolver = resolver;
+  AuthorizationService({this._resolver = const PermissionResolver()});
 
   final PermissionResolver _resolver;
 

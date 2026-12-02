@@ -75,7 +75,7 @@ Future<void> showVehicleSheet(
                   ),
                   const SizedBox(height: AppSpacing.md),
                   DropdownButtonFormField<VehicleType>(
-                    value: type,
+                    initialValue: type,
                     decoration: const InputDecoration(
                       labelText: 'Tipo',
                       prefixIcon: Icon(Icons.category_outlined, size: 20),
@@ -487,7 +487,7 @@ Future<void> showVehicleSheet(
                                               DropdownButtonFormField<
                                                 VehicleStop
                                               >(
-                                                value: targetStop,
+                                                initialValue: targetStop,
                                                 isExpanded: true,
                                                 items: otherStops
                                                     .map(
@@ -524,8 +524,10 @@ Future<void> showVehicleSheet(
                                         ),
                                       ),
                                     );
-                                    if (confirmed != true || targetStop == null)
+                                    if (confirmed != true ||
+                                        targetStop == null) {
                                       return;
+                                    }
                                     reassignStops[s.id] = targetStop!.id;
                                   }
                                 }
@@ -591,7 +593,7 @@ Future<void> showVehicleSheet(
                               ),
                               reassignStops: reassignStops,
                             );
-                      Navigator.pop(ctx);
+                      if (ctx.mounted) Navigator.pop(ctx);
                       if (context.mounted) {
                         await showStoreMessage(context, result);
                       }

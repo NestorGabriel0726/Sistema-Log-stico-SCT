@@ -1269,8 +1269,9 @@ class LocalAppStore extends ChangeNotifier {
     if (!_usesRemoteAuthGates && !_canEdit()) {
       return const StoreResult.error('Sem permissão.');
     }
-    if (name.trim().isEmpty)
+    if (name.trim().isEmpty) {
       return const StoreResult.error('Informe o nome do veículo.');
+    }
     if (localCapacity <= 0 || physicalCapacity <= 0) {
       return const StoreResult.error('Capacidade inválida.');
     }
@@ -1640,8 +1641,9 @@ class LocalAppStore extends ChangeNotifier {
       (s) => s?.userId == userId || s?.personId == userId,
       orElse: () => null,
     );
-    if (member == null)
+    if (member == null) {
       return const StoreResult.error('Membro não encontrado.');
+    }
     if (member.role == UserRole.coordinator) {
       final coordinators = staff
           .where((s) => s.role == UserRole.coordinator)
@@ -1693,10 +1695,12 @@ class LocalAppStore extends ChangeNotifier {
     CivilDate? registrationDate,
     String? passageId,
   }) {
-    if (buyerName.trim().isEmpty)
+    if (buyerName.trim().isEmpty) {
       return const StoreResult.error('Informe o comprador.');
-    if (passengers.isEmpty)
+    }
+    if (passengers.isEmpty) {
       return const StoreResult.error('Inclua ao menos um passageiro.');
+    }
     // Etapa 2.5: o prazo usa a data civil informada (registrationDate),
     // não DateTime.now() do dispositivo.
     if (enforceDeadline &&
@@ -3226,8 +3230,9 @@ class LocalAppStore extends ChangeNotifier {
     if (i < 0) return const StoreResult.error('Alocação não encontrada.');
     final current = _allocations[i];
     final vehicle = vehicleById(current.vehicleId);
-    if (vehicle == null)
+    if (vehicle == null) {
       return const StoreResult.error('Veículo não encontrado.');
+    }
     if (stopId != null && !vehicle.stops.any((s) => s.id == stopId)) {
       return const StoreResult.error(
         'Ponto de parada inválido para este veículo.',
@@ -3263,8 +3268,9 @@ class LocalAppStore extends ChangeNotifier {
     if (i < 0) return const StoreResult.error('Alocação não encontrada.');
     final current = _allocations[i];
     final passenger = passengerById(current.passengerId);
-    if (passenger == null)
+    if (passenger == null) {
       return const StoreResult.error('Passageiro não encontrado.');
+    }
     final event = eventById(passenger.eventId)!;
     final vehicle = vehicleById(current.vehicleId)!;
 

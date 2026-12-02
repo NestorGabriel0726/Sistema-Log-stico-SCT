@@ -39,15 +39,15 @@ class _WelcomePageState extends ConsumerState<WelcomePage> {
   }
 
   String get _roleDescription => switch (_role) {
-        UserRole.coordinator =>
-          'Acesso completo: eventos, finanças, veículos, check-in e histórico.',
-        UserRole.coordinatorHelper =>
-          'Apoio operacional: passagens, listas e check-in. Sem excluir eventos.',
-        UserRole.captain =>
-          'Lista do seu ônibus e leitura dos demais. Check-in conforme permissão.',
-        UserRole.captainHelper =>
-          'Apoio ao capitão. Check-in apenas com permissão do coordenador.',
-      };
+    UserRole.coordinator =>
+      'Acesso completo: eventos, finanças, veículos, check-in e histórico.',
+    UserRole.coordinatorHelper =>
+      'Apoio operacional: passagens, listas e check-in. Sem excluir eventos.',
+    UserRole.captain =>
+      'Lista do seu ônibus e leitura dos demais. Check-in conforme permissão.',
+    UserRole.captainHelper =>
+      'Apoio ao capitão. Check-in apenas com permissão do coordenador.',
+  };
 
   @override
   Widget build(BuildContext context) {
@@ -63,7 +63,8 @@ class _WelcomePageState extends ConsumerState<WelcomePage> {
             child: Row(
               children: [
                 // Painel esquerdo — identidade (visível apenas em telas largas)
-                if (MediaQuery.of(context).size.width >= AppSpacing.breakpointTablet)
+                if (MediaQuery.of(context).size.width >=
+                    AppSpacing.breakpointTablet)
                   Expanded(
                     child: Container(
                       decoration: BoxDecoration(
@@ -80,12 +81,18 @@ class _WelcomePageState extends ConsumerState<WelcomePage> {
                                   Container(
                                     padding: const EdgeInsets.all(8),
                                     decoration: BoxDecoration(
-                                      color: Colors.white.withValues(alpha: 0.15),
-                                      borderRadius:
-                                          BorderRadius.circular(AppSpacing.radiusSm),
+                                      color: Colors.white.withValues(
+                                        alpha: 0.15,
+                                      ),
+                                      borderRadius: BorderRadius.circular(
+                                        AppSpacing.radiusSm,
+                                      ),
                                     ),
-                                    child: const Icon(Icons.directions_bus_rounded,
-                                        color: Colors.white, size: 24),
+                                    child: const Icon(
+                                      Icons.directions_bus_rounded,
+                                      color: Colors.white,
+                                      size: 24,
+                                    ),
                                   ),
                                   const SizedBox(width: AppSpacing.sm),
                                   Text(
@@ -120,16 +127,21 @@ class _WelcomePageState extends ConsumerState<WelcomePage> {
                                 runSpacing: AppSpacing.sm,
                                 children: [
                                   _FeatureChip(
-                                      icon: Icons.receipt_long_outlined,
-                                      label: 'Passagens'),
+                                    icon: Icons.receipt_long_outlined,
+                                    label: 'Passagens',
+                                  ),
                                   _FeatureChip(
-                                      icon: Icons.directions_bus_outlined,
-                                      label: 'Veículos'),
+                                    icon: Icons.directions_bus_outlined,
+                                    label: 'Veículos',
+                                  ),
                                   _FeatureChip(
-                                      icon: Icons.how_to_reg_outlined,
-                                      label: 'Check-in'),
+                                    icon: Icons.how_to_reg_outlined,
+                                    label: 'Check-in',
+                                  ),
                                   _FeatureChip(
-                                      icon: Icons.people_outline, label: 'Passageiros'),
+                                    icon: Icons.people_outline,
+                                    label: 'Passageiros',
+                                  ),
                                 ],
                               ),
                             ],
@@ -141,7 +153,9 @@ class _WelcomePageState extends ConsumerState<WelcomePage> {
                 // Painel direito — formulário
                 Expanded(
                   child: Container(
-                    color: isDark ? AppColors.canvasDark : AppColors.canvasLight,
+                    color: isDark
+                        ? AppColors.canvasDark
+                        : AppColors.canvasLight,
                   ),
                 ),
               ],
@@ -156,23 +170,30 @@ class _WelcomePageState extends ConsumerState<WelcomePage> {
                   vertical: AppSpacing.lg,
                 ),
                 child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: AppSpacing.narrowMaxWidth),
+                  constraints: const BoxConstraints(
+                    maxWidth: AppSpacing.narrowMaxWidth,
+                  ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       // Header mobile (quando painel esquerdo não aparece)
-                      if (MediaQuery.of(context).size.width < AppSpacing.breakpointTablet) ...[
+                      if (MediaQuery.of(context).size.width <
+                          AppSpacing.breakpointTablet) ...[
                         Row(
                           children: [
                             Container(
                               padding: const EdgeInsets.all(8),
                               decoration: BoxDecoration(
                                 color: AppColors.brand,
-                                borderRadius:
-                                    BorderRadius.circular(AppSpacing.radiusSm),
+                                borderRadius: BorderRadius.circular(
+                                  AppSpacing.radiusSm,
+                                ),
                               ),
-                              child: const Icon(Icons.directions_bus_rounded,
-                                  color: Colors.white, size: 20),
+                              child: const Icon(
+                                Icons.directions_bus_rounded,
+                                color: Colors.white,
+                                size: 20,
+                              ),
                             ),
                             const SizedBox(width: AppSpacing.sm),
                             Expanded(
@@ -181,15 +202,15 @@ class _WelcomePageState extends ConsumerState<WelcomePage> {
                                 children: [
                                   Text(
                                     'Transporte SCT',
-                                    style: theme.textTheme.titleMedium?.copyWith(
-                                      fontWeight: FontWeight.w700,
-                                    ),
+                                    style: theme.textTheme.titleMedium
+                                        ?.copyWith(fontWeight: FontWeight.w700),
                                     overflow: TextOverflow.ellipsis,
                                   ),
                                   Text(
                                     'Gestão Logística',
-                                    style: theme.textTheme.bodySmall
-                                        ?.copyWith(color: cs.onSurfaceVariant),
+                                    style: theme.textTheme.bodySmall?.copyWith(
+                                      color: cs.onSurfaceVariant,
+                                    ),
                                     overflow: TextOverflow.ellipsis,
                                   ),
                                 ],
@@ -212,10 +233,16 @@ class _WelcomePageState extends ConsumerState<WelcomePage> {
                       Container(
                         padding: const EdgeInsets.all(AppSpacing.lg),
                         decoration: BoxDecoration(
-                          color: isDark ? AppColors.surfaceDark : AppColors.surfaceLight,
-                          borderRadius: BorderRadius.circular(AppSpacing.radiusXl),
+                          color: isDark
+                              ? AppColors.surfaceDark
+                              : AppColors.surfaceLight,
+                          borderRadius: BorderRadius.circular(
+                            AppSpacing.radiusXl,
+                          ),
                           border: Border.all(
-                            color: isDark ? AppColors.borderDark : AppColors.borderLight,
+                            color: isDark
+                                ? AppColors.borderDark
+                                : AppColors.borderLight,
                           ),
                         ),
                         child: Column(
@@ -228,8 +255,9 @@ class _WelcomePageState extends ConsumerState<WelcomePage> {
                             const SizedBox(height: AppSpacing.xs),
                             Text(
                               'Selecione seu perfil de acesso para continuar.',
-                              style: theme.textTheme.bodyMedium
-                                  ?.copyWith(color: cs.onSurfaceVariant),
+                              style: theme.textTheme.bodyMedium?.copyWith(
+                                color: cs.onSurfaceVariant,
+                              ),
                             ),
                             const SizedBox(height: AppSpacing.xl),
                             // Nome
@@ -239,29 +267,42 @@ class _WelcomePageState extends ConsumerState<WelcomePage> {
                               controller: _nameController,
                               decoration: const InputDecoration(
                                 hintText: 'Como aparece para a equipe',
-                                prefixIcon: Icon(Icons.person_outline_rounded, size: 20),
+                                prefixIcon: Icon(
+                                  Icons.person_outline_rounded,
+                                  size: 20,
+                                ),
                               ),
                               textInputAction: TextInputAction.next,
                             ),
                             const SizedBox(height: AppSpacing.lg),
                             // Perfil
-                            Text('Perfil de acesso', style: theme.textTheme.labelLarge),
+                            Text(
+                              'Perfil de acesso',
+                              style: theme.textTheme.labelLarge,
+                            ),
                             const SizedBox(height: AppSpacing.sm),
                             DropdownButtonFormField<UserRole>(
-                              value: _role,
+                              initialValue: _role,
                               isExpanded: true,
                               decoration: const InputDecoration(
-                                prefixIcon: Icon(Icons.shield_outlined, size: 20),
+                                prefixIcon: Icon(
+                                  Icons.shield_outlined,
+                                  size: 20,
+                                ),
                               ),
                               items: UserRole.values
-                                  .map((r) => DropdownMenuItem(
+                                  .map(
+                                    (r) => DropdownMenuItem(
                                       value: r,
                                       child: Text(
                                         r.label,
                                         overflow: TextOverflow.ellipsis,
-                                      )))
+                                      ),
+                                    ),
+                                  )
                                   .toList(),
-                              onChanged: (v) => setState(() => _role = v ?? _role),
+                              onChanged: (v) =>
+                                  setState(() => _role = v ?? _role),
                             ),
                             const SizedBox(height: AppSpacing.sm),
                             // Descrição do perfil
@@ -272,11 +313,13 @@ class _WelcomePageState extends ConsumerState<WelcomePage> {
                                 color: isDark
                                     ? AppColors.surfaceElevatedDark
                                     : AppColors.canvasLight,
-                                borderRadius:
-                                    BorderRadius.circular(AppSpacing.radiusMd),
+                                borderRadius: BorderRadius.circular(
+                                  AppSpacing.radiusMd,
+                                ),
                                 border: Border.all(
-                                  color:
-                                      isDark ? AppColors.borderDark : AppColors.borderLight,
+                                  color: isDark
+                                      ? AppColors.borderDark
+                                      : AppColors.borderLight,
                                 ),
                               ),
                               child: Row(
@@ -291,8 +334,10 @@ class _WelcomePageState extends ConsumerState<WelcomePage> {
                                   Expanded(
                                     child: Text(
                                       _roleDescription,
-                                      style: theme.textTheme.bodySmall?.copyWith(
-                                          color: cs.onSurfaceVariant),
+                                      style: theme.textTheme.bodySmall
+                                          ?.copyWith(
+                                            color: cs.onSurfaceVariant,
+                                          ),
                                     ),
                                   ),
                                 ],

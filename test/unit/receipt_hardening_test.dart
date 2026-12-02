@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:transport_logistics/core/services/receipt_storage_service.dart';
+import '../helpers/receipt_deletion_lock.dart';
 import 'package:transport_logistics/data/local_app_store.dart';
 import 'package:transport_logistics/data/seed_data.dart';
 import 'package:transport_logistics/domain/models.dart';
@@ -197,20 +198,8 @@ void main() {
         '${dir.path}${Platform.pathSeparator}locked_receipt.jpg',
       );
       await file.writeAsBytes(const [1, 2, 3, 4]);
-
-      if (Platform.isWindows) {
-        final attrib = await Process.run('attrib', ['+R', file.path]);
-        expect(attrib.exitCode, 0);
-        addTearDown(() async {
-          await Process.run('attrib', ['-R', file.path]);
-        });
-      } else {
-        final chmod = await Process.run('chmod', ['444', file.path]);
-        expect(chmod.exitCode, 0);
-        addTearDown(() async {
-          await Process.run('chmod', ['644', file.path]);
-        });
-      }
+      final unlock = await lockReceiptAgainstDeletion(file);
+      addTearDown(unlock);
 
       await expectLater(
         ReceiptStorageService.deleteReceipt(file.path),

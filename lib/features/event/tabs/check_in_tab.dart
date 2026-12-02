@@ -142,6 +142,7 @@ class _CheckInTabState extends ConsumerState<CheckInTab> {
   }) async {
     final repo = ref.read(checkInRepositoryProvider);
     var r = await repo.setCheckInOutcome(allocationId, direction, outcome);
+    if (!context.mounted) return;
     if (outcome == CheckInOutcome.attended &&
         (r.needsConfirm ||
             r.message.contains('CHECKIN_EARLY_REQUIRES_CONFIRMATION') ||

@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:transport_logistics/core/services/receipt_storage_service.dart';
+import '../helpers/receipt_deletion_lock.dart';
 import 'package:transport_logistics/core/utils/passenger_removal_impact.dart';
 import 'package:transport_logistics/data/local_app_store.dart';
 import 'package:transport_logistics/data/repositories/supabase_passages_repository.dart';
@@ -698,19 +699,13 @@ void main() {
         final dir = await Directory.systemTemp.createTemp('sct_e2_unit_');
         final file = File('${dir.path}${Platform.pathSeparator}locked_e2.jpg');
         await file.writeAsBytes(const [1, 2, 3, 4]);
+        final unlock = await lockReceiptAgainstDeletion(file);
         addTearDown(() async {
           try {
-            if (Platform.isWindows) {
-              await Process.run('attrib', ['-R', file.path]);
-            }
+            await unlock();
             if (await dir.exists()) await dir.delete(recursive: true);
           } catch (_) {}
         });
-        if (Platform.isWindows) {
-          expect((await Process.run('attrib', ['+R', file.path])).exitCode, 0);
-        } else {
-          expect((await Process.run('chmod', ['444', file.path])).exitCode, 0);
-        }
 
         expect(
           store

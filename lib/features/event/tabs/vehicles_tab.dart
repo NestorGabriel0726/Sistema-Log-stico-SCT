@@ -178,7 +178,7 @@ class _VehiclesTabState extends ConsumerState<VehiclesTab> {
                       ),
                       const SizedBox(height: AppSpacing.md),
                       DropdownButtonFormField<String?>(
-                        value: selectedCaptainId,
+                        initialValue: selectedCaptainId,
                         isExpanded: true,
                         decoration: InputDecoration(
                           labelText: 'Capitão de ônibus',
@@ -213,7 +213,7 @@ class _VehiclesTabState extends ConsumerState<VehiclesTab> {
                       ),
                       const SizedBox(height: AppSpacing.md),
                       DropdownButtonFormField<String?>(
-                        value: selectedHelperId,
+                        initialValue: selectedHelperId,
                         isExpanded: true,
                         decoration: InputDecoration(
                           labelText: 'Ajudante do capitão',
@@ -1021,6 +1021,7 @@ Future<void> _relocateFlow(
     targetStopId: chosenStop?.id,
   );
   if (result.needsConfirm) {
+    if (!context.mounted) return;
     final ok = await confirmDialog(context, result.message);
     if (ok) {
       result = await repo.relocate(
@@ -1073,6 +1074,7 @@ Future<void> _desistFlow(
         result.message.contains('desistência coletiva')) {
       final group = store.travelGroupForAllocation(allocation.id);
       if (group != null && group.allocationIds.length > 1) {
+        if (!context.mounted) return;
         final okGroup = await confirmDialog(
           context,
           'Desistência coletiva do grupo (${group.passengerNames.join(', ')})?\n'
@@ -1115,7 +1117,7 @@ Future<void> _desistFlow(
               if (vehicle != null && vehicle.stops.isNotEmpty) ...[
                 const SizedBox(height: AppSpacing.md),
                 DropdownButtonFormField<String?>(
-                  value: chosenStopId,
+                  initialValue: chosenStopId,
                   decoration: const InputDecoration(
                     labelText: 'Ponto de embarque',
                     prefixIcon: Icon(Icons.pin_drop_outlined, size: 20),
@@ -1159,6 +1161,7 @@ Future<void> _desistFlow(
     substituteStopId: chosenStopId,
   );
   if (result.needsConfirm) {
+    if (!context.mounted) return;
     final yes = await confirmDialog(context, result.message);
     if (yes) {
       result = await repo.markDesisted(
@@ -1218,26 +1221,34 @@ Future<void> _editStopFlow(
                   style: Theme.of(context).textTheme.bodyMedium,
                 ),
                 const SizedBox(height: AppSpacing.md),
-                RadioListTile<String?>(
-                  title: const Text('Nenhum ponto específico'),
-                  value: null,
+                RadioGroup<String?>(
                   groupValue: selectedStop?.id,
                   onChanged: (val) {
-                    setState(() => selectedStop = null);
+                    setState(() {
+                      selectedStop = val == null
+                          ? null
+                          : vehicle.stops.firstWhere((s) => s.id == val);
+                    });
                   },
-                ),
-                for (final st in vehicle.stops)
-                  RadioListTile<String?>(
-                    title: Text(st.name),
-                    subtitle: (st.reference != null && st.reference!.isNotEmpty)
-                        ? Text(st.reference!)
-                        : null,
-                    value: st.id,
-                    groupValue: selectedStop?.id,
-                    onChanged: (val) {
-                      setState(() => selectedStop = st);
-                    },
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      RadioListTile<String?>(
+                        title: const Text('Nenhum ponto específico'),
+                        value: null,
+                      ),
+                      for (final st in vehicle.stops)
+                        RadioListTile<String?>(
+                          title: Text(st.name),
+                          subtitle:
+                              (st.reference != null && st.reference!.isNotEmpty)
+                              ? Text(st.reference!)
+                              : null,
+                          value: st.id,
+                        ),
+                    ],
                   ),
+                ),
               ],
             ),
           ),

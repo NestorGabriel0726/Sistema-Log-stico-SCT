@@ -17,7 +17,7 @@ void main() {
     return store;
   }
 
-  List<PassengerDraft> _pass2Drafts(LocalAppStore store) {
+  List<PassengerDraft> pass2Drafts(LocalAppStore store) {
     final p2 = store.passengerById('p2')!;
     final p7 = store.passengerById('p7')!;
     return [
@@ -39,7 +39,7 @@ void main() {
     ];
   }
 
-  List<PassengerDraft> _pass1Drafts(LocalAppStore store) {
+  List<PassengerDraft> pass1Drafts(LocalAppStore store) {
     final p1 = store.passengerById('p1')!;
     final p3 = store.passengerById('p3')!;
     return [
@@ -111,7 +111,7 @@ void main() {
         eventId: SeedData.eventId,
         buyerName: 'Ana Silva',
         method: PaymentMethod.pix,
-        passengers: _pass1Drafts(store),
+        passengers: pass1Drafts(store),
         receiptPaths: const ['path/a.jpg', 'path/b.pdf'],
       );
       expect(first.ok, isTrue);
@@ -125,7 +125,7 @@ void main() {
         eventId: SeedData.eventId,
         buyerName: 'Ana Silva',
         method: PaymentMethod.pix,
-        passengers: _pass1Drafts(store),
+        passengers: pass1Drafts(store),
         receiptPaths: const ['path/a.jpg', 'path/b.pdf', 'path/c.png'],
       );
       expect(second.ok, isTrue);
@@ -143,7 +143,7 @@ void main() {
         eventId: SeedData.eventId,
         buyerName: 'Ana Silva',
         method: PaymentMethod.pix,
-        passengers: _pass1Drafts(store),
+        passengers: pass1Drafts(store),
         receiptPaths: const ['keep/me.jpg'],
       );
       final edit = store.updatePassage(
@@ -151,7 +151,7 @@ void main() {
         eventId: SeedData.eventId,
         buyerName: 'Ana Silva Editada',
         method: PaymentMethod.cash,
-        passengers: _pass1Drafts(store),
+        passengers: pass1Drafts(store),
       );
       expect(edit.ok, isTrue);
       expect(store.passageById('pass-1')!.receiptPaths, ['keep/me.jpg']);
@@ -185,7 +185,7 @@ void main() {
           eventId: SeedData.eventId,
           buyerName: before.buyerName,
           method: before.paymentMethod,
-          passengers: _pass1Drafts(store),
+          passengers: pass1Drafts(store),
           receiptPaths: before.receiptPaths
               .where((p) => p != 'shared/recibo.png')
               .toList(),
@@ -220,7 +220,7 @@ void main() {
           eventId: SeedData.eventId,
           buyerName: before.buyerName,
           method: before.paymentMethod,
-          passengers: _pass1Drafts(store),
+          passengers: pass1Drafts(store),
           receiptPaths: const ['novo.jpg'],
         );
 
@@ -241,7 +241,7 @@ void main() {
         eventId: SeedData.eventId,
         buyerName: 'Ana Silva',
         method: PaymentMethod.pix,
-        passengers: _pass1Drafts(store),
+        passengers: pass1Drafts(store),
         receiptPaths: const ['comum/arquivo.pdf'],
       );
       store.updatePassage(
@@ -249,7 +249,7 @@ void main() {
         eventId: SeedData.eventId,
         buyerName: 'Bruno Costa',
         method: PaymentMethod.pix,
-        passengers: _pass2Drafts(store),
+        passengers: pass2Drafts(store),
         receiptPaths: const ['comum/arquivo.pdf'],
       );
 
@@ -260,7 +260,7 @@ void main() {
         eventId: SeedData.eventId,
         buyerName: 'Ana Silva',
         method: PaymentMethod.pix,
-        passengers: _pass1Drafts(store),
+        passengers: pass1Drafts(store),
         receiptPaths: const [],
       );
       // Ainda referenciado por pass-2 — não deve excluir fisicamente.
@@ -294,7 +294,7 @@ void main() {
         eventId: SeedData.eventId,
         buyerName: p.buyerName,
         method: p.paymentMethod,
-        passengers: _pass2Drafts(store),
+        passengers: pass2Drafts(store),
         receiptPaths: const [],
       );
       expect(store.isReceiptPathReferenced('somente-pagamento.jpg'), isFalse);
@@ -311,7 +311,7 @@ void main() {
           eventId: SeedData.eventId,
           buyerName: 'Ana Silva',
           method: PaymentMethod.pix,
-          passengers: _pass1Drafts(store),
+          passengers: pass1Drafts(store),
           receiptPaths: const ['original.jpg'],
         );
         // Simula cancelamento da edição: nenhum updatePassage com lista vazia.
