@@ -1,0 +1,297 @@
+name: Supabase Database Validation
+
+on:
+  push:
+    branches:
+      - teste-cursor
+    paths:
+      - "supabase/**"
+      - ".github/workflows/supabase-database-validation.yml"
+  pull_request:
+    branches:
+      - teste-cursor
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: supabase-db-validation-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate-migrations-and-rls:
+    name: PostgreSQL 17 Migrations & pgTAP Security Suite
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Supabase CLI (pinned stable version compatible with config.toml & PG17)
+        uses: supabase/setup-cli@689adcfb80d947100a1eab127289b97d1fb07b13 # v3.2.0
+        with:
+          # v3.2.0 (2026-11-16): suporta [local_smtp], [storage.analytics],
+          # [storage.vector], [auth.oauth_server], [experimental.pgdelta],
+          # supabase config validate, supabase test db fail-on-zero e PostgreSQL 17.
+          version: "3.2.0"
+
+      - name: Validate supabase/config.toml against CLI schema
+        run: supabase config validate
+
+      - name: Start isolated local Supabase stack (excluding non-SQL services)
+        run: |
+          # Mantém ativos: db (PostgreSQL 17), gotrue (schema auth),
+          # storage-api (schema storage), postgrest e kong.
+          # Exclui serviços desnecessários para migrations e testes pgTAP
+          # (sem alterar supabase/config.toml).
+          # Toda a saída bruta permanece exclusivamente no arquivo temporário
+          # /tmp/supabase-start.log (nunca impresso nem publicado como artefato).
+          LOG_FILE="/tmp/supabase-start.log"
+          set +e
+          supabase start \
+            --exclude studio,imgproxy,mailpit,edge-runtime,logflare,vector,realtime,postgres-meta,supavisor \
+            > "$LOG_FILE" 2>&1
+          EXIT_CODE=$?
+          set -e
+
+          if [ "$EXIT_CODE" -ne 0 ]; then
+            echo "::error::Falha ao iniciar stack local do Supabase (exit code: $EXIT_CODE). Conteúdo bruto do log omitido para impedir exposição de chaves, JWTs, tokens ou URLs."
+            echo "=== Diagnóstico seguro (sem conteúdo bruto de log) ==="
+            echo "Linhas registradas em arquivo temporário local: $(wc -l < "$LOG_FILE" 2>/dev/null || echo 0)"
+            for pattern in \
+              "config_error:config\.toml|unknown field|invalid config|parse" \
+              "docker_error:docker|daemon|image|pull|container" \
+              "port_conflict:address already in use|port is already allocated" \
+              "healthcheck_timeout:unhealthy|timeout|timed out|context deadline" \
+              "migration_error:ERROR:|migration|SQLSTATE"
+            do
+              label="${pattern%%:*}"
+              regex="${pattern#*:}"
+              if grep -Eqi "$regex" "$LOG_FILE" 2>/dev/null; then
+                echo "Categoria detectada: $label=true"
+              else
+                echo "Categoria detectada: $label=false"
+              fi
+            done
+            echo "=== Estado dos containers Docker (apenas nome e status) ==="
+            docker ps -a --format 'table {{.Names}}\t{{.Status}}' || true
+            exit "$EXIT_CODE"
+          fi
+          echo "Stack local Supabase iniciada com sucesso (saída bruta mantida apenas em arquivo temporário efêmero)."
+
+      - name: Reset local database and apply all migrations (no seed)
+        run: supabase db reset --no-seed
+
+      - name: Inspect PostgreSQL version, pgcrypto schema and ensure pgTAP
+        env:
+          PGHOST: "127.0.0.1"
+          PGPORT: "54322"
+          PGDATABASE: "postgres"
+          PGUSER: "postgres"
+          PGPASSWORD: "postgres"
+        run: |
+          psql -v ON_ERROR_STOP=1 <<'SQL'
+          \echo '=== Versão real do PostgreSQL ==='
+          SELECT version();
+
+          \echo '=== Habilitando pgTAP no schema extensions (idempotente) ==='
+          CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;
+
+          \echo '=== Schema real de pgcrypto e pgtap ==='
+          SELECT e.extname, n.nspname AS extension_schema, e.extversion
+          FROM pg_catalog.pg_extension e
+          JOIN pg_catalog.pg_namespace n ON n.oid = e.extnamespace
+          WHERE e.extname IN ('pgcrypto', 'pgtap')
+          ORDER BY e.extname;
+
+          \echo '=== Quantidade de migrations aplicadas localmente ==='
+          SELECT count(*) AS applied_migrations
+          FROM supabase_migrations.schema_migrations;
+          SQL
+
+      - name: Run full pgTAP database test suite
+        run: supabase test db
+
+      - name: Run hardened SECURITY DEFINER, RLS, policies & ACL audit
+        env:
+          PGHOST: "127.0.0.1"
+          PGPORT: "54322"
+          PGDATABASE: "postgres"
+          PGUSER: "postgres"
+          PGPASSWORD: "postgres"
+        run: |
+          psql -v ON_ERROR_STOP=1 <<'SQL'
+          DO $$
+          DECLARE
+              v_bad TEXT;
+              v_documented_public_role_tables CONSTANT TEXT[] := ARRAY[
+                  -- Exceções documentadas das Etapas B/C (migrations históricas preservadas):
+                  -- protegidas por REVOKE ALL ON ALL TABLES IN SCHEMA public FROM PUBLIC, anon
+                  -- e predicates restritos a auth.uid() / false.
+                  'invitations',
+                  'access_assignments',
+                  'access_assignment_events',
+                  'access_assignment_permissions',
+                  'access_assignment_vehicles'
+              ];
+              v_critical_no_for_all_tables CONSTANT TEXT[] := ARRAY[
+                  'people',
+                  'events',
+                  'event_passengers',
+                  'passenger_days',
+                  'passages',
+                  'passage_passengers',
+                  'payments',
+                  'payment_receipts',
+                  'access_assignments',
+                  'congregation_members'
+              ];
+          BEGIN
+              -- 1. Nenhuma tabela em public sem RLS habilitado
+              SELECT string_agg(c.relname, ', ' ORDER BY c.relname) INTO v_bad
+              FROM pg_catalog.pg_class c
+              JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+              WHERE n.nspname = 'public'
+                AND c.relkind = 'r'
+                AND NOT c.relrowsecurity;
+              IF v_bad IS NOT NULL THEN
+                  RAISE EXCEPTION '[AUDIT-1] Tabelas em public sem RLS ativo: %', v_bad;
+              END IF;
+
+              -- 2. Toda função SECURITY DEFINER em public deve possuir search_path vazio ('')
+              --    e nunca conter pg_temp nem search_path=public.
+              SELECT string_agg(p.proname || '(' || pg_catalog.pg_get_function_identity_arguments(p.oid) || ')', ', ')
+              INTO v_bad
+              FROM pg_catalog.pg_proc p
+              JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
+              WHERE n.nspname = 'public'
+                AND p.prosecdef = true
+                AND (
+                    p.proconfig IS NULL
+                    OR NOT EXISTS (
+                        SELECT 1
+                        FROM unnest(p.proconfig) AS cfg
+                        WHERE cfg ~ '^search_path=(""|''''|)$'
+                    )
+                    OR array_to_string(p.proconfig, ',') ILIKE '%pg_temp%'
+                );
+              IF v_bad IS NOT NULL THEN
+                  RAISE EXCEPTION '[AUDIT-2] Funções SECURITY DEFINER sem search_path='''' estrito: %', v_bad;
+              END IF;
+
+              -- 3. Nenhuma view em public sem security_invoker=true
+              SELECT string_agg(c.relname, ', ' ORDER BY c.relname) INTO v_bad
+              FROM pg_catalog.pg_class c
+              JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+              WHERE n.nspname = 'public'
+                AND c.relkind = 'v'
+                AND NOT ('security_invoker=true' = ANY(COALESCE(c.reloptions, ARRAY[]::TEXT[])));
+              IF v_bad IS NOT NULL THEN
+                  RAISE EXCEPTION '[AUDIT-3] Views em public sem security_invoker=true: %', v_bad;
+              END IF;
+
+              -- 4. Role anon sem NENHUM privilégio em tabelas/views de public
+              SELECT string_agg(c.relname, ', ' ORDER BY c.relname) INTO v_bad
+              FROM pg_catalog.pg_class c
+              JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+              WHERE n.nspname = 'public'
+                AND c.relkind IN ('r', 'v')
+                AND (
+                    has_table_privilege('anon', format('%I.%I', n.nspname, c.relname), 'SELECT')
+                    OR has_table_privilege('anon', format('%I.%I', n.nspname, c.relname), 'INSERT')
+                    OR has_table_privilege('anon', format('%I.%I', n.nspname, c.relname), 'UPDATE')
+                    OR has_table_privilege('anon', format('%I.%I', n.nspname, c.relname), 'DELETE')
+                );
+              IF v_bad IS NOT NULL THEN
+                  RAISE EXCEPTION '[AUDIT-4a] Role anon possui privilégio indevido em tabelas/views de public: %', v_bad;
+              END IF;
+
+              -- 4b. Role anon sem EXECUTE em nenhuma função SECURITY DEFINER de public
+              SELECT string_agg(p.proname || '(' || pg_catalog.pg_get_function_identity_arguments(p.oid) || ')', ', ')
+              INTO v_bad
+              FROM pg_catalog.pg_proc p
+              JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
+              WHERE n.nspname = 'public'
+                AND p.prosecdef = true
+                AND has_function_privilege('anon', p.oid, 'EXECUTE');
+              IF v_bad IS NOT NULL THEN
+                  RAISE EXCEPTION '[AUDIT-4b] Role anon possui EXECUTE em função SECURITY DEFINER de public: %', v_bad;
+              END IF;
+
+              -- 4c. PUBLIC sem EXECUTE direto em funções SECURITY DEFINER de public
+              SELECT string_agg(p.proname || '(' || pg_catalog.pg_get_function_identity_arguments(p.oid) || ')', ', ')
+              INTO v_bad
+              FROM pg_catalog.pg_proc p
+              JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
+              WHERE n.nspname = 'public'
+                AND p.prosecdef = true
+                AND (
+                    p.proacl IS NULL
+                    OR EXISTS (
+                        SELECT 1
+                        FROM pg_catalog.aclexplode(p.proacl) a
+                        WHERE a.grantee = 0 AND a.privilege_type = 'EXECUTE'
+                    )
+                );
+              IF v_bad IS NOT NULL THEN
+                  RAISE EXCEPTION '[AUDIT-4c] PUBLIC possui EXECUTE indevido em função SECURITY DEFINER: %', v_bad;
+              END IF;
+
+              -- 5. Nenhuma policy permissiva irrestrita (USING true / WITH CHECK true) em public
+              SELECT string_agg(tablename || '.' || policyname, ', ' ORDER BY tablename, policyname)
+              INTO v_bad
+              FROM pg_catalog.pg_policies
+              WHERE schemaname = 'public'
+                AND (
+                    lower(btrim(COALESCE(qual, ''))) IN ('true', '(true)')
+                    OR lower(btrim(COALESCE(with_check, ''))) IN ('true', '(true)')
+                );
+              IF v_bad IS NOT NULL THEN
+                  RAISE EXCEPTION '[AUDIT-5] Policies permissivas irrestritas (true) detectadas em public: %', v_bad;
+              END IF;
+
+              -- 6. Nenhuma policy FOR ALL nas 10 tabelas críticas de public nem em storage.objects (payment-receipts)
+              SELECT string_agg(schemaname || '.' || tablename || '.' || policyname, ', ')
+              INTO v_bad
+              FROM pg_catalog.pg_policies
+              WHERE (
+                    schemaname = 'public'
+                    AND tablename = ANY(v_critical_no_for_all_tables)
+                    AND cmd = 'ALL'
+                )
+                OR (
+                    schemaname = 'storage'
+                    AND tablename = 'objects'
+                    AND cmd = 'ALL'
+                    AND (
+                        COALESCE(qual, '') ILIKE '%payment-receipts%'
+                        OR COALESCE(with_check, '') ILIKE '%payment-receipts%'
+                    )
+                );
+              IF v_bad IS NOT NULL THEN
+                  RAISE EXCEPTION '[AUDIT-6] Policies FOR ALL proibidas detectadas em tabelas críticas: %', v_bad;
+              END IF;
+
+              -- 7. Nenhuma policy atribuída a PUBLIC fora da lista restrita de exceções documentadas
+              SELECT string_agg(tablename || '.' || policyname, ', ' ORDER BY tablename, policyname)
+              INTO v_bad
+              FROM pg_catalog.pg_policies
+              WHERE schemaname = 'public'
+                AND 'public' = ANY(roles)
+                AND NOT (tablename = ANY(v_documented_public_role_tables));
+              IF v_bad IS NOT NULL THEN
+                  RAISE EXCEPTION '[AUDIT-7] Policies atribuídas a PUBLIC fora das exceções documentadas: %', v_bad;
+              END IF;
+
+              RAISE NOTICE 'Auditoria complementar (7/7 critérios) aprovada com sucesso.';
+          END;
+          $$;
+          SQL
+
+      - name: Stop local Supabase stack and clean up resources
+        if: always()
+        run: |
+          rm -f /tmp/supabase-start.log
+          supabase stop --no-backup
