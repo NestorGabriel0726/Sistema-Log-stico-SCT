@@ -288,7 +288,7 @@ BEGIN
             WHEN public.congregation_members.role = 'COORDINATOR' THEN 'COORDINATOR'
             WHEN public.congregation_members.role = 'CAPTAIN' THEN 'CAPTAIN'
             ELSE 'MEMBER'
-        END,
+        END::public.member_role,
         status = 'ACTIVE',
         updated_at = now();
 

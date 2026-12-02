@@ -45,6 +45,10 @@ DECLARE
     alloc_2 UUID;
     aa_capt UUID;
     aa_capt_noveh UUID;
+
+    -- set_checkin_outcome bloqueia (EARLY_CHECKIN_BLOCKED) eventos posteriores à data
+    -- local de events.timezone (padrão 'America/Bahia'); CURRENT_DATE do contêiner é UTC.
+    v_event_today DATE := (pg_catalog.now() AT TIME ZONE 'America/Bahia')::DATE;
 BEGIN
     INSERT INTO auth.users (id, email, aud, role, encrypted_password, email_confirmed_at, created_at, updated_at)
     VALUES
@@ -82,7 +86,7 @@ BEGIN
     -- Criar dois eventos via RPC (ADMIN)
     v_res := public.create_transport_event(
         'Assembleia BSI 2026', 'CIRCUIT_ASSEMBLY',
-        CURRENT_DATE, CURRENT_DATE + 1, 3500, 6, NULL, NULL, NULL, cong_id
+        v_event_today, v_event_today + 1, 3500, 6, NULL, NULL, NULL, cong_id
     );
     ev_1 := (v_res->>'event_id')::UUID;
     SELECT id INTO day_1 FROM public.event_days WHERE event_id = ev_1 AND sequence_order = 1;
@@ -189,10 +193,10 @@ SELECT ok(
         public.assign_vehicle_staff(
             (SELECT v FROM _bsi_ids WHERE k = 'ev_1'),
             (SELECT v FROM _bsi_ids WHERE k = 'veh_1'),
-            (SELECT v FROM _bsi_ids WHERE k = 'p_capt'),
-            (SELECT v FROM _bsi_ids WHERE k = 'p_help'),
             NULL,
-            NULL
+            NULL,
+            (SELECT v FROM _bsi_ids WHERE k = 'p_capt'),
+            (SELECT v FROM _bsi_ids WHERE k = 'p_help')
         )->>'event_staff_created'
     )::BOOLEAN = false,
     '1. assign_vehicle_staff (6 UUIDs) grava designação operacional sem conceder event_staff'

@@ -23,7 +23,7 @@ SELECT is(
         WHERE n.nspname = 'public'
           AND p.proname = 'assign_vehicle_staff'
           AND pg_catalog.pg_get_function_identity_arguments(p.oid) =
-              'p_event_id uuid, p_vehicle_id uuid, p_captain_person_id uuid, p_helper_person_id uuid, p_captain_user_id uuid, p_helper_user_id uuid'
+              'p_event_id uuid, p_vehicle_id uuid, p_captain_user_id uuid, p_helper_user_id uuid, p_captain_person_id uuid, p_helper_person_id uuid'
     ),
     1,
     '1. assign_vehicle_staff possui exatamente 1 assinatura canônica de 6 UUIDs'
@@ -215,6 +215,10 @@ DECLARE
     aa_cap_helper_v1 UUID := '80000000-0000-4000-8000-000000000004';
     aa_all_events UUID := '80000000-0000-4000-8000-000000000005';
     aa_multi_events UUID := '80000000-0000-4000-8000-000000000006';
+
+    -- set_checkin_outcome bloqueia (EARLY_CHECKIN_BLOCKED) eventos posteriores à data
+    -- local de events.timezone (padrão 'America/Bahia'); CURRENT_DATE do contêiner é UTC.
+    v_event_today DATE := (pg_catalog.now() AT TIME ZONE 'America/Bahia')::DATE;
 BEGIN
     INSERT INTO auth.users (id, email, aud, role, encrypted_password, email_confirmed_at, created_at, updated_at)
     VALUES
@@ -261,13 +265,13 @@ BEGIN
         daily_fare_cents, minimum_paying_age, status,
         captain_checkin_enabled, helper_checkin_enabled, created_by
     ) VALUES
-        (ev_a1, cong_a, 'CIRCUIT_ASSEMBLY', 'Assembleia A1', CURRENT_DATE, CURRENT_DATE, 5000, 6, 'OPEN', true, false, u_admin_a),
+        (ev_a1, cong_a, 'CIRCUIT_ASSEMBLY', 'Assembleia A1', v_event_today, v_event_today, 5000, 6, 'OPEN', true, false, u_admin_a),
         (ev_a2, cong_a, 'REGIONAL_CONVENTION', 'Congresso A2', CURRENT_DATE, CURRENT_DATE, 6000, 6, 'OPEN', true, false, u_admin_a),
         (ev_b1, cong_b, 'CIRCUIT_ASSEMBLY', 'Assembleia B1', CURRENT_DATE, CURRENT_DATE, 5000, 6, 'OPEN', true, false, u_admin_b);
 
     INSERT INTO public.event_days (id, event_id, event_date, label, sequence_order)
     VALUES
-        (day_a1, ev_a1, CURRENT_DATE, 'Dia 1 A1', 1),
+        (day_a1, ev_a1, v_event_today, 'Dia 1 A1', 1),
         (day_a2, ev_a2, CURRENT_DATE, 'Dia 1 A2', 1);
 
     INSERT INTO public.vehicles (id, event_id, name, type, physical_capacity, local_capacity, created_by)
@@ -403,10 +407,8 @@ SELECT pg_temp._set_jwt('10000000-0000-4000-8000-000000000001'::UUID, 'f1.admin.
 SELECT is(
     (
         SELECT count(*)::INTEGER
-        FROM jsonb_array_elements(
-            public.list_environment_members('20000000-0000-4000-8000-000000000001'::UUID)->'members'
-        ) m
-        WHERE (m->>'user_id')::UUID = '10000000-0000-4000-8000-000000000007'::UUID
+        FROM public.list_environment_members('20000000-0000-4000-8000-000000000001'::UUID) AS member
+        WHERE member.user_id = '10000000-0000-4000-8000-000000000007'::UUID
     ),
     0,
     '12. list_environment_members de cong_a não vaza membros de cong_b'

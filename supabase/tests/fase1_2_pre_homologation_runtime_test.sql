@@ -2,9 +2,11 @@
 -- FASE 1.2 — TESTES COMPORTAMENTAIS DE PRÉ-HOMOLOGAÇÃO POSTGRESQL 17
 --
 -- Objetivo:
--- Exercitar em runtime (com fixtures isoladas em auth.users e
--- SET LOCAL search_path = '' para impedir qualquer mascaramento por
--- search_path permissivo da sessão) as funções críticas corrigidas:
+-- Exercitar em runtime (com fixtures isoladas em auth.users e chamadas
+-- executadas por helpers pg_temp com SET search_path = '' no nível da
+-- função, restaurado automaticamente ao sair, inclusive em erro, para
+-- impedir mascaramento por search_path permissivo sem quebrar o pgTAP)
+-- as funções críticas corrigidas:
 --   1. public.can_operate_vehicle_check(UUID, UUID, TEXT)
 --   2. public.perform_checkin(UUID, public.trip_direction, BOOLEAN)
 --   3. public.set_checkin_outcome(UUID, public.trip_direction, public.check_in_outcome, BOOLEAN)
@@ -39,6 +41,40 @@ BEGIN
         )::TEXT,
         true
     );
+END;
+$$;
+
+-- O pgTAP (schema extensions) não fixa search_path próprio: um
+-- set_config('search_path', '', true) na sessão quebra as asserções
+-- seguintes (_todo() inexistente). Os helpers abaixo isolam o
+-- search_path vazio no escopo da função.
+CREATE OR REPLACE FUNCTION pg_temp._f12_can_operate_isolated(
+    p_event_id UUID,
+    p_vehicle_id UUID,
+    p_operation TEXT
+)
+RETURNS BOOLEAN
+LANGUAGE plpgsql
+SET search_path = ''
+AS $$
+BEGIN
+    IF pg_catalog.current_setting('search_path') NOT IN ('', '""') THEN
+        RAISE EXCEPTION 'F12_SEARCH_PATH_NOT_ISOLATED';
+    END IF;
+    RETURN public.can_operate_vehicle_check(p_event_id, p_vehicle_id, p_operation);
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION pg_temp._f12_exec_isolated(p_sql TEXT)
+RETURNS VOID
+LANGUAGE plpgsql
+SET search_path = ''
+AS $$
+BEGIN
+    IF pg_catalog.current_setting('search_path') NOT IN ('', '""') THEN
+        RAISE EXCEPTION 'F12_SEARCH_PATH_NOT_ISOLATED';
+    END IF;
+    EXECUTE p_sql;
 END;
 $$;
 
@@ -91,6 +127,10 @@ DECLARE
     aa_helper_chk    UUID := '98000000-0000-4000-8000-000000000003';
     aa_captain_v1    UUID := '98000000-0000-4000-8000-000000000004';
     aa_cap_helper_v1 UUID := '98000000-0000-4000-8000-000000000005';
+
+    -- set_checkin_outcome bloqueia (EARLY_CHECKIN_BLOCKED) eventos posteriores à data
+    -- local de events.timezone (padrão 'America/Bahia'); CURRENT_DATE do contêiner é UTC.
+    v_event_today    DATE := (pg_catalog.now() AT TIME ZONE 'America/Bahia')::DATE;
 BEGIN
     INSERT INTO auth.users (id, email, aud, role, encrypted_password, email_confirmed_at, created_at, updated_at)
     VALUES
@@ -136,11 +176,11 @@ BEGIN
         daily_fare_cents, minimum_paying_age, status,
         captain_checkin_enabled, helper_checkin_enabled, created_by
     ) VALUES
-        (ev_a1, cong_a, 'CIRCUIT_ASSEMBLY', 'Assembleia F12 A1', CURRENT_DATE + 10, CURRENT_DATE + 10, 4500, 6, 'OPEN', true, true, u_admin),
+        (ev_a1, cong_a, 'CIRCUIT_ASSEMBLY', 'Assembleia F12 A1', v_event_today, v_event_today, 4500, 6, 'OPEN', true, true, u_admin),
         (ev_a2, cong_a, 'CIRCUIT_ASSEMBLY', 'Assembleia F12 A2', CURRENT_DATE + 20, CURRENT_DATE + 20, 4500, 6, 'OPEN', true, true, u_admin);
 
     INSERT INTO public.event_days (id, event_id, event_date, label, sequence_order)
-    VALUES (day_a1, ev_a1, CURRENT_DATE + 10, 'Dia Único F12', 1);
+    VALUES (day_a1, ev_a1, v_event_today, 'Dia Único F12', 1);
 
     INSERT INTO public.people (id, congregation_id, full_name, document_type, document_number, birth_date)
     VALUES
@@ -232,22 +272,39 @@ $$;
 SET LOCAL ROLE authenticated;
 
 -- 1. Capitão no veículo vinculado: check-in e check-out permitidos sob search_path=''
+--    (chamada real isolada) + as 6 funções críticas são SECURITY DEFINER com
+--    proconfig search_path vazio.
 SELECT pg_temp._f12_set_jwt('91000000-0000-4000-8000-000000000005'::UUID, 'f12.capt.v1@sct.test');
 SELECT ok(
-    (
-        WITH s AS (SELECT pg_catalog.set_config('search_path', '', true))
-        SELECT public.can_operate_vehicle_check(
-            '93000000-0000-4000-8000-000000000001'::UUID,
-            '94000000-0000-4000-8000-000000000001'::UUID,
-            'perform_checkin'
-        ) = true
-        AND public.can_operate_vehicle_check(
-            '93000000-0000-4000-8000-000000000001'::UUID,
-            '94000000-0000-4000-8000-000000000001'::UUID,
-            'perform_checkout'
-        ) = true
-        FROM s
-    ),
+    pg_temp._f12_can_operate_isolated(
+        '93000000-0000-4000-8000-000000000001'::UUID,
+        '94000000-0000-4000-8000-000000000001'::UUID,
+        'perform_checkin'
+    ) = true
+    AND pg_temp._f12_can_operate_isolated(
+        '93000000-0000-4000-8000-000000000001'::UUID,
+        '94000000-0000-4000-8000-000000000001'::UUID,
+        'perform_checkout'
+    ) = true
+    AND (
+        SELECT pg_catalog.count(*)
+        FROM (
+            VALUES
+                ('public.can_operate_vehicle_check(uuid, uuid, text)'),
+                ('public.perform_checkin(uuid, public.trip_direction, boolean)'),
+                ('public.set_checkin_outcome(uuid, public.trip_direction, public.check_in_outcome, boolean)'),
+                ('public.revert_checkin(uuid, public.trip_direction)'),
+                ('public.remove_event_staff(uuid, uuid)'),
+                ('public.can_view_person(uuid, uuid)')
+        ) AS f(signature)
+        JOIN pg_catalog.pg_proc p ON p.oid = pg_catalog.to_regprocedure(f.signature)
+        WHERE p.prosecdef
+          AND EXISTS (
+              SELECT 1
+              FROM pg_catalog.unnest(p.proconfig) AS c(setting)
+              WHERE c.setting ~ '^search_path=(""|'''')?$'
+          )
+    ) = 6,
     '1. can_operate_vehicle_check compila/executa sob search_path='''' (public.invitation_role) e autoriza Capitão no veículo vinculado'
 );
 
@@ -334,9 +391,9 @@ SELECT is(
     '7. Membro comum sem atribuição recebe false em can_operate_vehicle_check'
 );
 
--- Restaurar search_path apenas do pgTAP (sem public) para as asserções abaixo;
--- cada RPC executa internamente com SET search_path = '' e cada chamada de teste
--- força search_path = '' no bloco executado.
+-- Sessão sem public (somente pgTAP e catálogo) até o ROLLBACK final; cada RPC
+-- executa com SET search_path = '' próprio e as chamadas que devem falhar passam
+-- por pg_temp._f12_exec_isolated (search_path vazio restaurado ao sair).
 SET LOCAL search_path = extensions, pg_catalog;
 
 -- ---------------------------------------------------------------------
@@ -347,16 +404,13 @@ SET LOCAL search_path = extensions, pg_catalog;
 SELECT pg_temp._f12_set_jwt('91000000-0000-4000-8000-000000000003'::UUID, 'f12.helper0@sct.test');
 SELECT throws_like(
     $$
-    DO $t8$
-    BEGIN
-        PERFORM pg_catalog.set_config('search_path', '', true);
-        PERFORM public.perform_checkin(
+    SELECT pg_temp._f12_exec_isolated($t8$
+        SELECT public.perform_checkin(
             '97000000-0000-4000-8000-000000000001'::UUID,
             'OUTBOUND'::public.trip_direction,
             false
-        );
-    END;
-    $t8$;
+        )
+    $t8$)
     $$,
     '%PERMISSION_DENIED%',
     '8. perform_checkin bloqueia Ajudante do Coordenador (0/10 flags) sob search_path='''''
@@ -379,16 +433,13 @@ SELECT is(
 -- 10. perform_checkin por Capitão em outro veículo (veh_2) falha com PERMISSION_DENIED
 SELECT throws_like(
     $$
-    DO $t10$
-    BEGIN
-        PERFORM pg_catalog.set_config('search_path', '', true);
-        PERFORM public.perform_checkin(
+    SELECT pg_temp._f12_exec_isolated($t10$
+        SELECT public.perform_checkin(
             '97000000-0000-4000-8000-000000000002'::UUID,
             'OUTBOUND'::public.trip_direction,
             false
-        );
-    END;
-    $t10$;
+        )
+    $t10$)
     $$,
     '%PERMISSION_DENIED%',
     '10. perform_checkin bloqueia Capitão do Ônibus 1 ao tentar operar no Ônibus 2'
@@ -419,15 +470,12 @@ SELECT ok(
 SELECT pg_temp._f12_set_jwt('91000000-0000-4000-8000-000000000006'::UUID, 'f12.caphlp@sct.test');
 SELECT throws_like(
     $$
-    DO $t12$
-    BEGIN
-        PERFORM pg_catalog.set_config('search_path', '', true);
-        PERFORM public.revert_checkin(
+    SELECT pg_temp._f12_exec_isolated($t12$
+        SELECT public.revert_checkin(
             '97000000-0000-4000-8000-000000000001'::UUID,
             'OUTBOUND'::public.trip_direction
-        );
-    END;
-    $t12$;
+        )
+    $t12$)
     $$,
     '%PERMISSION_DENIED%',
     '12. revert_checkin bloqueia Ajudante do Capitão sem check_out_authorized'
@@ -464,15 +512,12 @@ SELECT ok(
 SELECT pg_temp._f12_set_jwt('91000000-0000-4000-8000-000000000003'::UUID, 'f12.helper0@sct.test');
 SELECT throws_like(
     $$
-    DO $t14$
-    BEGIN
-        PERFORM pg_catalog.set_config('search_path', '', true);
-        PERFORM public.remove_event_staff(
+    SELECT pg_temp._f12_exec_isolated($t14$
+        SELECT public.remove_event_staff(
             '93000000-0000-4000-8000-000000000001'::UUID,
             '91000000-0000-4000-8000-000000000005'::UUID
-        );
-    END;
-    $t14$;
+        )
+    $t14$)
     $$,
     '%PERMISSION_DENIED%',
     '14. remove_event_staff compila/executa sob search_path='''' e bloqueia não-coordenador'
@@ -482,15 +527,12 @@ SELECT throws_like(
 SELECT pg_temp._f12_set_jwt('91000000-0000-4000-8000-000000000002'::UUID, 'f12.coord@sct.test');
 SELECT throws_like(
     $$
-    DO $t15$
-    BEGIN
-        PERFORM pg_catalog.set_config('search_path', '', true);
-        PERFORM public.remove_event_staff(
+    SELECT pg_temp._f12_exec_isolated($t15$
+        SELECT public.remove_event_staff(
             '93000000-0000-4000-8000-000000000001'::UUID,
             '91000000-0000-4000-8000-000000000002'::UUID
-        );
-    END;
-    $t15$;
+        )
+    $t15$)
     $$,
     '%CANNOT_REMOVE_LAST_COORDINATOR%',
     '15. remove_event_staff resolve public.invitation_role e impede remover o último coordenador'
@@ -511,15 +553,12 @@ SELECT is(
 -- 17. Segunda tentativa de remover o mesmo staff retorna STAFF_MEMBER_NOT_FOUND
 SELECT throws_like(
     $$
-    DO $t17$
-    BEGIN
-        PERFORM pg_catalog.set_config('search_path', '', true);
-        PERFORM public.remove_event_staff(
+    SELECT pg_temp._f12_exec_isolated($t17$
+        SELECT public.remove_event_staff(
             '93000000-0000-4000-8000-000000000001'::UUID,
             '91000000-0000-4000-8000-000000000005'::UUID
-        );
-    END;
-    $t17$;
+        )
+    $t17$)
     $$,
     '%STAFF_MEMBER_NOT_FOUND%',
     '17. remove_event_staff retorna STAFF_MEMBER_NOT_FOUND após remoção efetiva'
