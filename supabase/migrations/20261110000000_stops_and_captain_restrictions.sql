@@ -2107,7 +2107,7 @@ REVOKE ALL ON FUNCTION public.allocate_passenger(UUID, UUID, UUID) FROM PUBLIC, 
 REVOKE ALL ON FUNCTION public.relocate_passenger(UUID, UUID, UUID) FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.perform_checkin(UUID, trip_direction, BOOLEAN) FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.revert_checkin(UUID, trip_direction) FROM PUBLIC, anon;
-REVOKE ALL ON FUNCTION public.assign_vehicle_staff(UUID, UUID, UUID, UUID) FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.assign_vehicle_staff(UUID, UUID, UUID, UUID, UUID, UUID) FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.get_event_team_details(UUID) FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.update_staff_permissions(UUID, UUID, JSONB) FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.remove_event_staff(UUID, UUID) FROM PUBLIC, anon;
@@ -2124,7 +2124,7 @@ GRANT EXECUTE ON FUNCTION public.allocate_passenger(UUID, UUID, UUID) TO authent
 GRANT EXECUTE ON FUNCTION public.relocate_passenger(UUID, UUID, UUID) TO authenticated, service_role;
 GRANT EXECUTE ON FUNCTION public.perform_checkin(UUID, trip_direction, BOOLEAN) TO authenticated, service_role;
 GRANT EXECUTE ON FUNCTION public.revert_checkin(UUID, trip_direction) TO authenticated, service_role;
-GRANT EXECUTE ON FUNCTION public.assign_vehicle_staff(UUID, UUID, UUID, UUID) TO authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.assign_vehicle_staff(UUID, UUID, UUID, UUID, UUID, UUID) TO authenticated, service_role;
 GRANT EXECUTE ON FUNCTION public.get_event_team_details(UUID) TO authenticated, service_role;
 GRANT EXECUTE ON FUNCTION public.update_staff_permissions(UUID, UUID, JSONB) TO authenticated, service_role;
 GRANT EXECUTE ON FUNCTION public.remove_event_staff(UUID, UUID) TO authenticated, service_role;
