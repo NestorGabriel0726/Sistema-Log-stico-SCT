@@ -16,7 +16,7 @@ CREATE TEMP TABLE _dbsec_vars (
     k TEXT PRIMARY KEY,
     v TEXT NOT NULL
 );
-GRANT SELECT ON TABLE _dbsec_vars TO authenticated;
+GRANT SELECT, INSERT, UPDATE ON TABLE _dbsec_vars TO authenticated;
 
 DO $$
 DECLARE
@@ -109,13 +109,21 @@ BEGIN
 END;
 $$;
 
+-- A RPC grava em instrução própria: no PostgreSQL o restante da mesma
+-- sentença ainda enxerga o snapshot anterior e não veria o vínculo novo.
+INSERT INTO _dbsec_vars (k, v)
+SELECT 'accept_result',
+       public.accept_environment_invitation(
+           (SELECT v::UUID FROM _dbsec_vars WHERE k = 'inv_valid_id'),
+           (SELECT v FROM _dbsec_vars WHERE k = 'inv_valid_token')
+       )::TEXT;
+
 SELECT ok(
     (
-        public.accept_environment_invitation(
-            (SELECT v::UUID FROM _dbsec_vars WHERE k = 'inv_valid_id'),
-            (SELECT v FROM _dbsec_vars WHERE k = 'inv_valid_token')
-        )->>'success'
-    )::BOOLEAN = true
+        SELECT (v::JSONB ->> 'success')::BOOLEAN
+        FROM _dbsec_vars
+        WHERE k = 'accept_result'
+    )
     AND EXISTS (
         SELECT 1
         FROM public.congregation_members
@@ -135,7 +143,7 @@ SELECT throws_like(
         (SELECT v FROM _dbsec_vars WHERE k = 'inv_valid_token')
     )
     $$,
-    '%INVITATION_NOT_PENDING%',
+    '%INVITATION_ALREADY_ACCEPTED%',
     '4. Convite já aceito não pode ser reutilizado'
 );
 
@@ -151,22 +159,38 @@ SELECT throws_like(
     '5. Convite destinado a outro e-mail rejeitado (EMAIL_MISMATCH)'
 );
 
--- 6. Auto-promoção de role em congregation_members bloqueada por RLS
+-- 6. Auto-promoção direta é negada: authenticated só tem SELECT em
+-- congregation_members (sem política de UPDATE). O papel permanece MEMBER.
+DO $$
+DECLARE
+    v_state TEXT := 'NO_ERROR';
+BEGIN
+    BEGIN
+        UPDATE public.congregation_members
+        SET role = 'ADMIN'::public.member_role
+        WHERE user_id = '77777777-7777-4777-8777-777777777777'::UUID;
+    EXCEPTION
+        WHEN insufficient_privilege THEN
+            v_state := '42501';
+        WHEN OTHERS THEN
+            GET STACKED DIAGNOSTICS v_state = RETURNED_SQLSTATE;
+    END;
+    INSERT INTO _dbsec_vars (k, v) VALUES ('promote_attempt', v_state);
+END;
+$$;
+
 SELECT ok(
-    (
-        WITH upd AS (
-            UPDATE public.congregation_members
-            SET role = 'ADMIN'::public.member_role
-            WHERE user_id = '77777777-7777-4777-8777-777777777777'::UUID
-            RETURNING id
-        )
-        SELECT count(*) = 0 FROM upd
-    )
+    (SELECT v FROM _dbsec_vars WHERE k = 'promote_attempt') = '42501'
     AND (
         SELECT role FROM public.congregation_members
         WHERE user_id = '77777777-7777-4777-8777-777777777777'::UUID
-    ) = 'MEMBER'::public.member_role,
-    '6. Tentativa de auto-promoção para ADMIN bloqueada via RLS'
+    ) = 'MEMBER'::public.member_role
+    AND (
+        SELECT count(*) FROM public.congregation_members
+        WHERE user_id = '77777777-7777-4777-8777-777777777777'::UUID
+          AND role = 'ADMIN'::public.member_role
+    ) = 0,
+    '6. Tentativa de auto-promoção para ADMIN bloqueada (42501) e papel permanece MEMBER'
 );
 
 -- 7. Usuário sem membership não visualiza congregações

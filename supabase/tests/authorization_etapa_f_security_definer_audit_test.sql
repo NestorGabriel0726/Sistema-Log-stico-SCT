@@ -4,7 +4,7 @@
 -- Após 180000: search_path='' nas DEFINER restantes (anti pg_temp).
 
 BEGIN;
-SELECT plan(18);
+SELECT plan(21);
 
 -- A. search_path controlado nos helpers críticos
 SELECT ok(
@@ -200,6 +200,55 @@ SELECT ok(
         false
     ),
     '18. perform_checkin (3 args) é SECURITY DEFINER com search_path='''' e sem pg_temp'
+);
+
+SELECT ok(
+    COALESCE(
+        (
+            SELECT p.prosecdef
+              AND EXISTS (
+                  SELECT 1 FROM unnest(p.proconfig) AS cfg
+                  WHERE cfg ~ '^search_path=(""|''''|)$'
+              )
+              AND array_to_string(p.proconfig, ',') NOT ILIKE '%pg_temp%'
+            FROM pg_catalog.pg_proc p
+            JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
+            WHERE n.nspname = 'public'
+              AND p.proname = 'revoke_invitation'
+              AND pg_catalog.pg_get_function_identity_arguments(p.oid) = 'p_invitation_id uuid'
+        ),
+        false
+    ),
+    '19. revoke_invitation legado é SECURITY DEFINER com search_path='''' (argumentos nomeados)'
+);
+
+SELECT ok(
+    NOT has_function_privilege('anon', 'public.revoke_invitation(uuid)', 'EXECUTE')
+    AND NOT has_function_privilege('authenticated', 'public.revoke_invitation(uuid)', 'EXECUTE')
+    AND NOT EXISTS (
+        SELECT 1
+        FROM pg_catalog.pg_proc p
+        JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
+        CROSS JOIN LATERAL pg_catalog.aclexplode(p.proacl) a
+        WHERE n.nspname = 'public'
+          AND p.proname = 'revoke_invitation'
+          AND a.grantee = 0
+          AND a.privilege_type = 'EXECUTE'
+    ),
+    '20. revoke_invitation legado não concede EXECUTE a PUBLIC, anon nem authenticated'
+);
+
+SELECT is(
+    (
+        SELECT coalesce(string_agg(p.proname, ',' ORDER BY p.proname), '')
+        FROM pg_catalog.pg_proc p
+        JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
+        WHERE n.nspname = 'public'
+          AND p.prosecdef
+          AND has_function_privilege('anon', p.oid, 'EXECUTE')
+    ),
+    'peek_environment_invitation',
+    '21. anon só executa peek_environment_invitation entre as funções SECURITY DEFINER'
 );
 
 SELECT * FROM finish();

@@ -393,6 +393,18 @@ $$;
 -- BLOCO 2 (Testes 11..16): profiles e audit_logs
 -- ---------------------------------------------------------------------
 
+CREATE TEMP TABLE _f1_rpc (
+    k TEXT PRIMARY KEY,
+    result JSONB
+);
+GRANT SELECT, INSERT, UPDATE ON TABLE _f1_rpc TO authenticated;
+
+CREATE TEMP TABLE _f1_n (
+    k TEXT PRIMARY KEY,
+    n INTEGER NOT NULL
+);
+GRANT SELECT, INSERT, UPDATE ON TABLE _f1_n TO authenticated;
+
 SET LOCAL ROLE authenticated;
 SELECT pg_temp._set_jwt('10000000-0000-4000-8000-000000000006'::UUID, 'f1.member.a@sct.test');
 
@@ -439,15 +451,19 @@ SELECT ok(
     '15. Admin de cong_a vê log global de cong_a, mas não de cong_b nem órfãos sem ambiente'
 );
 
+-- A RPC grava o audit na própria instrução; a leitura do log fica na seguinte
+-- para o NOT EXISTS enxergar a linha realmente persistida.
+INSERT INTO _f1_rpc (k, result)
+SELECT 'inv_audit',
+       public.create_environment_invitation(
+           'convidado.privado@sct.test',
+           '20000000-0000-4000-8000-000000000001'::UUID,
+           7,
+           NULL
+       );
+
 SELECT ok(
-    (
-        SELECT (public.create_environment_invitation(
-            'convidado.privado@sct.test',
-            '20000000-0000-4000-8000-000000000001'::UUID,
-            7,
-            NULL
-        )->>'success')::BOOLEAN
-    )
+    (SELECT (result ->> 'success')::BOOLEAN FROM _f1_rpc WHERE k = 'inv_audit')
     AND NOT EXISTS (
         SELECT 1
         FROM public.audit_logs
@@ -473,16 +489,14 @@ SELECT throws_ok(
     '17. Membro básico não pode inserir em public.events'
 );
 
+WITH upd AS (
+    UPDATE public.events
+    SET theme = 'Alterado por membro'
+    WHERE id = '30000000-0000-4000-8000-000000000001'::UUID
+    RETURNING id
+)
 SELECT is(
-    (
-        WITH upd AS (
-            UPDATE public.events
-            SET theme = 'Alterado por membro'
-            WHERE id = '30000000-0000-4000-8000-000000000001'::UUID
-            RETURNING id
-        )
-        SELECT count(*)::INTEGER FROM upd
-    ),
+    (SELECT count(*)::INTEGER FROM upd),
     0,
     '18. Membro básico não consegue atualizar public.events (0 linhas afetadas)'
 );
@@ -517,24 +531,28 @@ SELECT is(
 
 SELECT pg_temp._set_jwt('10000000-0000-4000-8000-000000000002'::UUID, 'f1.coord.a1@sct.test');
 
+-- UPDATE e DELETE do mesmo evento em instruções separadas: o PostgreSQL não
+-- permite modificar a mesma linha duas vezes na mesma sentença.
+WITH upd AS (
+    UPDATE public.events
+    SET theme = 'Assembleia A1 Revisada'
+    WHERE id = '30000000-0000-4000-8000-000000000001'::UUID
+    RETURNING id
+)
+INSERT INTO _f1_n (k, n)
+SELECT 'upd_event', count(*)::INTEGER FROM upd;
+
+WITH del AS (
+    DELETE FROM public.events
+    WHERE id = '30000000-0000-4000-8000-000000000001'::UUID
+    RETURNING id
+)
+INSERT INTO _f1_n (k, n)
+SELECT 'del_event', count(*)::INTEGER FROM del;
+
 SELECT ok(
-    (
-        WITH upd AS (
-            UPDATE public.events
-            SET theme = 'Assembleia A1 Revisada'
-            WHERE id = '30000000-0000-4000-8000-000000000001'::UUID
-            RETURNING id
-        )
-        SELECT count(*) = 1 FROM upd
-    )
-    AND (
-        WITH del AS (
-            DELETE FROM public.events
-            WHERE id = '30000000-0000-4000-8000-000000000001'::UUID
-            RETURNING id
-        )
-        SELECT count(*) = 0 FROM del
-    ),
+    (SELECT n = 1 FROM _f1_n WHERE k = 'upd_event')
+    AND (SELECT n = 0 FROM _f1_n WHERE k = 'del_event'),
     '22. Coordenador atualiza seu evento mas não pode excluí-lo (DELETE exclusivo ADMIN)'
 );
 
@@ -635,21 +653,19 @@ SELECT throws_ok(
     '31. Ajudante do Coordenador (0/10 flags) NÃO pode inserir em public.payments (escrita financeira bloqueada)'
 );
 
+WITH upd AS (
+    UPDATE public.passages
+    SET buyer_name_snapshot = 'Tentativa de alteração'
+    WHERE id = '60000000-0000-4000-8000-000000000001'::UUID
+    RETURNING id
+)
 SELECT ok(
     public.has_event_permission('30000000-0000-4000-8000-000000000001'::UUID, 'manage_payments') = false
     AND public.can_access_receipt_storage_path(
         '30000000-0000-4000-8000-000000000001/61000000-0000-4000-8000-000000000001/comprovante.pdf',
         'INSERT'
     ) = false
-    AND (
-        WITH upd AS (
-            UPDATE public.passages
-            SET buyer_name_snapshot = 'Tentativa de alteração'
-            WHERE id = '60000000-0000-4000-8000-000000000001'::UUID
-            RETURNING id
-        )
-        SELECT count(*) = 0 FROM upd
-    ),
+    AND (SELECT count(*) = 0 FROM upd),
     '32. Ajudante do Coordenador (0/10 flags) sem manage_payments, sem upload Storage e sem UPDATE em passages'
 );
 
@@ -705,9 +721,29 @@ SELECT throws_like(
 
 SELECT pg_temp._set_jwt('10000000-0000-4000-8000-000000000004'::UUID, 'f1.capt.v1@sct.test');
 
+INSERT INTO _f1_rpc (k, result) VALUES
+    (
+        'chk_out',
+        public.set_checkin_outcome(
+            '70000000-0000-4000-8000-000000000001'::UUID,
+            'OUTBOUND'::public.trip_direction,
+            'ABSENT'::public.check_in_outcome,
+            false
+        )
+    ),
+    (
+        'chk_ret',
+        public.set_checkin_outcome(
+            '70000000-0000-4000-8000-000000000001'::UUID,
+            'RETURN'::public.trip_direction,
+            'ATTENDED'::public.check_in_outcome,
+            false
+        )
+    );
+
 SELECT ok(
-    (public.set_checkin_outcome('70000000-0000-4000-8000-000000000001'::UUID, 'OUTBOUND'::public.trip_direction, 'ABSENT'::public.check_in_outcome, false)->>'outcome') = 'ABSENT'
-    AND (public.set_checkin_outcome('70000000-0000-4000-8000-000000000001'::UUID, 'RETURN'::public.trip_direction, 'ATTENDED'::public.check_in_outcome, false)->>'outcome') = 'ATTENDED'
+    (SELECT result ->> 'outcome' FROM _f1_rpc WHERE k = 'chk_out') = 'ABSENT'
+    AND (SELECT result ->> 'outcome' FROM _f1_rpc WHERE k = 'chk_ret') = 'ATTENDED'
     AND EXISTS (
         SELECT 1
         FROM public.passenger_operational_list
@@ -726,11 +762,15 @@ SELECT throws_like(
 
 SELECT pg_temp._set_jwt('10000000-0000-4000-8000-000000000002'::UUID, 'f1.coord.a1@sct.test');
 
+INSERT INTO _f1_rpc (k, result)
+SELECT 'alloc_stop',
+       public.update_allocation_stop(
+           '70000000-0000-4000-8000-000000000001'::UUID,
+           '41000000-0000-4000-8000-000000000002'::UUID
+       );
+
 SELECT ok(
-    (public.update_allocation_stop(
-        '70000000-0000-4000-8000-000000000001'::UUID,
-        '41000000-0000-4000-8000-000000000002'::UUID
-    )->>'success')::BOOLEAN = true
+    (SELECT (result ->> 'success')::BOOLEAN FROM _f1_rpc WHERE k = 'alloc_stop')
     AND EXISTS (
         SELECT 1
         FROM public.passenger_allocations
@@ -740,12 +780,16 @@ SELECT ok(
     '38. update_allocation_stop atualiza stop_id de forma atômica para parada do mesmo veículo'
 );
 
+INSERT INTO _f1_rpc (k, result)
+SELECT 'alloc_colo',
+       public.allocate_passenger(
+           '52000000-0000-4000-8000-000000000002'::UUID, -- pd_colo_a1
+           '40000000-0000-4000-8000-000000000001'::UUID, -- veh_1 (capacidade local = 1, já com 1 adulto)
+           '41000000-0000-4000-8000-000000000002'::UUID
+       );
+
 SELECT ok(
-    (public.allocate_passenger(
-        '52000000-0000-4000-8000-000000000002'::UUID, -- pd_colo_a1
-        '40000000-0000-4000-8000-000000000001'::UUID, -- veh_1 (capacidade local = 1, já com 1 adulto)
-        '41000000-0000-4000-8000-000000000002'::UUID
-    )->>'success')::BOOLEAN = true
+    (SELECT (result ->> 'success')::BOOLEAN FROM _f1_rpc WHERE k = 'alloc_colo')
     AND EXISTS (
         SELECT 1
         FROM public.vehicle_daily_capacity_summary

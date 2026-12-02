@@ -78,6 +78,12 @@ BEGIN
 END;
 $$;
 
+CREATE TEMP TABLE _f12_rpc (
+    k TEXT PRIMARY KEY,
+    result JSONB NOT NULL
+);
+GRANT SELECT, INSERT, UPDATE ON TABLE _f12_rpc TO authenticated;
+
 -- ---------------------------------------------------------------------
 -- Setup de fixtures isoladas (UUIDs dedicados 9x000000-...)
 -- ---------------------------------------------------------------------
@@ -481,15 +487,19 @@ SELECT throws_like(
     '12. revert_checkin bloqueia Ajudante do Capitão sem check_out_authorized'
 );
 
--- 13. revert_checkin pelo Capitão reverte apenas OUTBOUND preservando RETURN
+-- 13. revert_checkin pelo Capitão reverte apenas OUTBOUND preservando RETURN.
+-- A função continua com SET search_path = ''. A leitura de check_ins fica na
+-- instrução seguinte: o snapshot da mesma sentença ainda veria a ida apagada.
 SELECT pg_temp._f12_set_jwt('91000000-0000-4000-8000-000000000005'::UUID, 'f12.capt.v1@sct.test');
+INSERT INTO _f12_rpc (k, result)
+SELECT 'revert_out',
+       public.revert_checkin(
+           '97000000-0000-4000-8000-000000000001'::UUID,
+           'OUTBOUND'::public.trip_direction
+       );
+
 SELECT ok(
-    (
-        public.revert_checkin(
-            '97000000-0000-4000-8000-000000000001'::UUID,
-            'OUTBOUND'::public.trip_direction
-        )->>'success'
-    )::BOOLEAN = true
+    (SELECT (result ->> 'success')::BOOLEAN FROM _f12_rpc WHERE k = 'revert_out')
     AND NOT EXISTS (
         SELECT 1 FROM public.check_ins
         WHERE passenger_allocation_id = '97000000-0000-4000-8000-000000000001'::UUID

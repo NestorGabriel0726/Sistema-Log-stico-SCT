@@ -19,6 +19,12 @@ CREATE TEMP TABLE _bsi_ids (
 );
 GRANT SELECT ON TABLE _bsi_ids TO authenticated;
 
+CREATE TEMP TABLE _bsi_json (
+    k TEXT PRIMARY KEY,
+    v JSONB NOT NULL
+);
+GRANT SELECT, INSERT, UPDATE ON TABLE _bsi_json TO authenticated;
+
 DO $$
 DECLARE
     u_admin UUID := '12121212-1212-4121-8121-121212121201';
@@ -319,15 +325,18 @@ SELECT throws_like(
     '7. Parada de outro veículo/evento recusada em update_allocation_stop'
 );
 
--- 8. Realocação atômica preserva índice único (origem RELOCATED, destino ACTIVE)
+-- 8. Realocação atômica preserva índice único (origem RELOCATED, destino ACTIVE).
+-- A RPC roda em instrução separada: a mesma sentença não enxerga o UPDATE/INSERT.
+INSERT INTO _bsi_json (k, v)
+SELECT 'relocate',
+       public.relocate_passenger(
+           (SELECT v FROM _bsi_ids WHERE k = 'alloc_1'),
+           (SELECT v FROM _bsi_ids WHERE k = 'veh_2'),
+           NULL
+       );
+
 SELECT ok(
-    (
-        public.relocate_passenger(
-            (SELECT v FROM _bsi_ids WHERE k = 'alloc_1'),
-            (SELECT v FROM _bsi_ids WHERE k = 'veh_2'),
-            NULL
-        )->>'success'
-    )::BOOLEAN = true
+    (SELECT (v ->> 'success')::BOOLEAN FROM _bsi_json WHERE k = 'relocate')
     AND (
         SELECT status FROM public.passenger_allocations WHERE id = (SELECT v FROM _bsi_ids WHERE k = 'alloc_1')
     ) = 'RELOCATED'::public.allocation_status
@@ -335,7 +344,12 @@ SELECT ok(
         SELECT count(*) FROM public.passenger_allocations
         WHERE passenger_day_id = (SELECT v FROM _bsi_ids WHERE k = 'pax_day_1')
           AND status = 'ACTIVE'::public.allocation_status
-    ) = 1,
+    ) = 1
+    AND (
+        SELECT vehicle_id FROM public.passenger_allocations
+        WHERE passenger_day_id = (SELECT v FROM _bsi_ids WHERE k = 'pax_day_1')
+          AND status = 'ACTIVE'::public.allocation_status
+    ) = (SELECT v FROM _bsi_ids WHERE k = 'veh_2'),
     '8. Realocação atômica marca origem RELOCATED e cria destino ACTIVE sem violar índice único'
 );
 

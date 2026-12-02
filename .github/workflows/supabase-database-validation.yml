@@ -416,14 +416,18 @@ jobs:
                   RAISE EXCEPTION '[AUDIT-4a] Role anon possui privilégio indevido em tabelas/views de public: %', v_bad;
               END IF;
 
-              -- 4b. Role anon sem EXECUTE em nenhuma função SECURITY DEFINER de public
+              -- 4b. Role anon sem EXECUTE em função SECURITY DEFINER de public.
+              -- Exceção única e intencional: peek_environment_invitation(uuid, text).
+              -- A landing de convite não tem sessão; a função exige token conferido
+              -- por hash SHA-256 e devolve só status, nome do ambiente e e-mail mascarado.
               SELECT string_agg(p.proname || '(' || pg_catalog.pg_get_function_identity_arguments(p.oid) || ')', ', ')
               INTO v_bad
               FROM pg_catalog.pg_proc p
               JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
               WHERE n.nspname = 'public'
                 AND p.prosecdef = true
-                AND has_function_privilege('anon', p.oid, 'EXECUTE');
+                AND has_function_privilege('anon', p.oid, 'EXECUTE')
+                AND p.proname <> 'peek_environment_invitation';
               IF v_bad IS NOT NULL THEN
                   RAISE EXCEPTION '[AUDIT-4b] Role anon possui EXECUTE em função SECURITY DEFINER de public: %', v_bad;
               END IF;
