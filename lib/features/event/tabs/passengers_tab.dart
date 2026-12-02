@@ -35,7 +35,7 @@ class _PassengersTabState extends ConsumerState<PassengersTab> {
     PassengersStatusFilter.missingDoc => 'Pend. documento',
     PassengersStatusFilter.minor => 'Menor',
     PassengersStatusFilter.student => 'Estudante',
-    PassengersStatusFilter.colo => 'COLO',
+    PassengersStatusFilter.colo => 'Colo',
   };
 
   @override
@@ -217,7 +217,7 @@ class _PassengersTabState extends ConsumerState<PassengersTab> {
                       subtitle: Text(
                         [
                           p.category == PassengerCategory.colo
-                              ? 'COLO'
+                              ? 'Colo'
                               : p.category.label,
                           if (coloResponsible != null) coloResponsible.label,
                           if (passage != null) 'Passagem: ${passage.buyerName}',

@@ -117,7 +117,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.textContaining('COLO'), findsWidgets);
+    expect(find.textContaining('Colo'), findsWidgets);
     expect(find.textContaining('Responsável: João'), findsOneWidget);
   });
 
@@ -145,9 +145,9 @@ void main() {
 
       expect(find.text('Ana'), findsWidgets);
       expect(find.textContaining('Responsável: João'), findsOneWidget);
-      expect(find.text('COLO'), findsWidgets);
+      expect(find.text('Colo'), findsWidgets);
       expect(find.text('Pessoas na lista'), findsOneWidget);
-    expect(find.textContaining('COLO 1 · Vagas 1/4 · livres 3'), findsWidgets);
+    expect(find.textContaining('Colo 1 · Vagas 1/4 · livres 3'), findsWidgets);
     },
   );
 }

@@ -13,6 +13,7 @@ abstract class EventsRepository {
     required DateTime start,
     required DateTime end,
     required int dailyFareCents,
+    int minimumPayingAge = 6,
     DateTime? passageDeadline,
     DateTime? preliminaryListDeadline,
     DateTime? finalListDeadline,

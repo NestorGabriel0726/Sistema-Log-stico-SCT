@@ -49,7 +49,7 @@ extension PassengerCategoryLabel on PassengerCategory {
     PassengerCategory.adult => 'Adulto',
     PassengerCategory.student => 'Estudante',
     PassengerCategory.minor => 'Menor',
-    PassengerCategory.colo => 'COLO',
+    PassengerCategory.colo => 'Colo',
   };
 }
 
@@ -57,8 +57,102 @@ extension PassengerCategoryLabel on PassengerCategory {
 ///
 /// Propriedades independentes: não usar um único flag genérico de “isento”.
 abstract class PassengerDomain {
-  static bool isPayingPassenger(PassengerCategory category) =>
-      category != PassengerCategory.colo;
+  /// Idade de referência do evento (data civil de início).
+  static DateTime eventReferenceDate(TransportEvent event) {
+    final d = event.startDate;
+    return DateTime(d.year, d.month, d.day);
+  }
+
+  /// Colo recebe isenção somente se a idade na data do evento for
+  /// **estritamente menor** que [minimumPayingAge].
+  ///
+  /// Sem nascimento, data do evento ou idade mínima válidos, **não** há isenção.
+  static bool qualifiesForColoFareExemption({
+    required DateTime? birthDate,
+    required DateTime? eventDate,
+    required int? minimumPayingAge,
+  }) {
+    if (birthDate == null || eventDate == null || minimumPayingAge == null) {
+      return false;
+    }
+    if (minimumPayingAge < 0) return false;
+    final birth = DateTime(birthDate.year, birthDate.month, birthDate.day);
+    final target = DateTime(eventDate.year, eventDate.month, eventDate.day);
+    final age = _ageOnDate(birthDate: birth, targetDate: target);
+    return age < minimumPayingAge;
+  }
+
+  static int _ageOnDate({
+    required DateTime birthDate,
+    required DateTime targetDate,
+  }) {
+    var age = targetDate.year - birthDate.year;
+    if (targetDate.month < birthDate.month ||
+        (targetDate.month == birthDate.month &&
+            targetDate.day < birthDate.day)) {
+      age--;
+    }
+    return age;
+  }
+
+  /// Idade civil na data do evento, ou `null` se não for possível calcular.
+  static int? ageOnEventDate({
+    required DateTime? birthDate,
+    required DateTime? eventDate,
+  }) {
+    if (birthDate == null || eventDate == null) return null;
+    final birth = DateTime(birthDate.year, birthDate.month, birthDate.day);
+    final target = DateTime(eventDate.year, eventDate.month, eventDate.day);
+    return _ageOnDate(birthDate: birth, targetDate: target);
+  }
+
+  /// Advertência quando Colo não tem direito à isenção por idade.
+  ///
+  /// Retorna `null` quando a categoria não é Colo, quando há isenção, ou
+  /// quando ainda falta dado para montar a mensagem (ex.: sem nascimento).
+  static String? coloFareChargeWarning({
+    required PassengerCategory category,
+    required DateTime? birthDate,
+    required DateTime? eventDate,
+    required int? minimumPayingAge,
+  }) {
+    if (category != PassengerCategory.colo) return null;
+    if (birthDate == null || eventDate == null || minimumPayingAge == null) {
+      return null;
+    }
+    if (qualifiesForColoFareExemption(
+      birthDate: birthDate,
+      eventDate: eventDate,
+      minimumPayingAge: minimumPayingAge,
+    )) {
+      return null;
+    }
+    final age = ageOnEventDate(birthDate: birthDate, eventDate: eventDate);
+    if (age == null) return null;
+    return 'Atenção: este passageiro terá $age '
+        '${age == 1 ? 'ano' : 'anos'} na data do evento. '
+        'A idade mínima para isenção é $minimumPayingAge '
+        '${minimumPayingAge == 1 ? 'ano' : 'anos'}. '
+        'Portanto, esta passagem deverá ser cobrada.';
+  }
+
+  /// Define se a passagem gera cobrança.
+  ///
+  /// Adulto/estudante/menor sempre pagam. Colo só deixa de pagar quando
+  /// [qualifiesForColoFareExemption] for verdadeiro.
+  static bool isPayingPassenger(
+    PassengerCategory category, {
+    DateTime? birthDate,
+    DateTime? eventDate,
+    int? minimumPayingAge,
+  }) {
+    if (category != PassengerCategory.colo) return true;
+    return !qualifiesForColoFareExemption(
+      birthDate: birthDate,
+      eventDate: eventDate,
+      minimumPayingAge: minimumPayingAge,
+    );
+  }
 
   static bool occupiesSeat(PassengerCategory category) =>
       category != PassengerCategory.colo;
@@ -68,25 +162,25 @@ abstract class PassengerDomain {
       category == PassengerCategory.student ||
       category == PassengerCategory.colo;
 
-  /// Campos obrigatórios de cadastro COLO (nascimento e documento).
+  /// Campos obrigatórios de cadastro Colo (nascimento e documento).
   static String? validateColoRequiredFields({
     required DateTime? birthDate,
     required String? documentType,
     required String? documentNumber,
   }) {
     if (birthDate == null) {
-      return 'COLO exige data de nascimento.';
+      return 'Colo exige data de nascimento.';
     }
     if (documentType == null || documentType.trim().isEmpty) {
-      return 'COLO exige o tipo de documento.';
+      return 'Colo exige o tipo de documento.';
     }
     if (documentNumber == null || documentNumber.trim().isEmpty) {
-      return 'COLO exige o número do documento.';
+      return 'Colo exige o número do documento.';
     }
     return null;
   }
 
-  /// Valida vínculo COLO ↔ responsável e `COLO.dayIds ⊆ responsável.dayIds`.
+  /// Valida vínculo Colo ↔ responsável e `Colo.dayIds ⊆ responsável.dayIds`.
   ///
   /// Retorna mensagem de erro ou `null` se válido.
   static String? validateColoResponsibleLink({
@@ -98,32 +192,44 @@ abstract class PassengerDomain {
   }) {
     final rid = responsiblePassengerId?.trim();
     if (rid == null || rid.isEmpty) {
-      return 'COLO exige um responsável cadastrado na mesma passagem.';
+      return 'Colo exige um responsável cadastrado na mesma passagem.';
     }
     if (rid == coloPassengerId) {
-      return 'O responsável do COLO não pode ser o próprio passageiro.';
+      return 'O responsável do Colo não pode ser o próprio passageiro.';
     }
     if (responsible == null) {
-      return 'Responsável do COLO não encontrado.';
+      return 'Responsável do Colo não encontrado.';
     }
     if (responsible.id != rid) {
-      return 'Responsável do COLO inválido.';
+      return 'Responsável do Colo inválido.';
     }
     if (expectedPassageId != null &&
         expectedPassageId.isNotEmpty &&
         responsible.passageId != expectedPassageId) {
-      return 'O responsável do COLO deve pertencer à mesma passagem.';
+      return 'O responsável do Colo deve pertencer à mesma passagem.';
     }
     if (responsible.category == PassengerCategory.colo) {
-      return 'O responsável do COLO não pode ser outro COLO.';
+      return 'O responsável do Colo não pode ser outro Colo.';
     }
     for (final dayId in coloDayIds) {
       if (!responsible.dayIds.contains(dayId)) {
-        return 'Todos os dias de transporte do COLO devem estar '
+        return 'Todos os dias de transporte do Colo devem estar '
             'nos dias do responsável.';
       }
     }
     return null;
+  }
+
+  /// Formata quantidade de passageiros (assentos) com Colos à parte.
+  static String formatPassengerQuantityLabel({
+    required int seatPassengerCount,
+    required int coloCount,
+  }) {
+    final seats = seatPassengerCount < 0 ? 0 : seatPassengerCount;
+    final colos = coloCount < 0 ? 0 : coloCount;
+    if (colos <= 0) return '$seats';
+    final word = colos == 1 ? 'colo' : 'colos';
+    return '$seats (+$colos $word)';
   }
 }
 
@@ -505,6 +611,11 @@ class TransportEvent {
   final DateTime startDate;
   final DateTime endDate;
   final int dailyFareCents;
+
+  /// Idade mínima (anos completos na data do evento) para cobrança de Colo.
+  ///
+  /// Abaixo desta idade, Colo pode receber isenção. Igual ou acima, cobra.
+  final int minimumPayingAge;
   final DateTime? passageDeadline;
   final DateTime? preliminaryListDeadline;
   final DateTime? finalListDeadline;
@@ -520,6 +631,7 @@ class TransportEvent {
     required this.startDate,
     required this.endDate,
     required this.dailyFareCents,
+    this.minimumPayingAge = 6,
     this.passageDeadline,
     this.preliminaryListDeadline,
     this.finalListDeadline,
@@ -561,6 +673,7 @@ class TransportEvent {
     DateTime? startDate,
     DateTime? endDate,
     int? dailyFareCents,
+    int? minimumPayingAge,
     DateTime? passageDeadline,
     DateTime? preliminaryListDeadline,
     DateTime? finalListDeadline,
@@ -580,6 +693,7 @@ class TransportEvent {
       startDate: startDate ?? this.startDate,
       endDate: endDate ?? this.endDate,
       dailyFareCents: dailyFareCents ?? this.dailyFareCents,
+      minimumPayingAge: minimumPayingAge ?? this.minimumPayingAge,
       passageDeadline: clearPassageDeadline
           ? null
           : (passageDeadline ?? this.passageDeadline),
@@ -604,6 +718,7 @@ class TransportEvent {
     'startDate': startDate.toIso8601String(),
     'endDate': endDate.toIso8601String(),
     'dailyFareCents': dailyFareCents,
+    'minimumPayingAge': minimumPayingAge,
     'passageDeadline': passageDeadline?.toIso8601String(),
     'preliminaryListDeadline': preliminaryListDeadline?.toIso8601String(),
     'finalListDeadline': finalListDeadline?.toIso8601String(),
@@ -628,6 +743,7 @@ class TransportEvent {
     endDate:
         DateTime.tryParse(json['endDate'] as String? ?? '') ?? DateTime.now(),
     dailyFareCents: (json['dailyFareCents'] as num?)?.toInt() ?? 0,
+    minimumPayingAge: (json['minimumPayingAge'] as num?)?.toInt() ?? 6,
     passageDeadline: json['passageDeadline'] != null
         ? DateTime.tryParse(json['passageDeadline'] as String)
         : null,
@@ -998,7 +1114,18 @@ class Passenger {
     required this.dayIds,
   });
 
-  bool get isPayingPassenger => PassengerDomain.isPayingPassenger(category);
+  /// Cobrança com contexto do evento (idade do Colo na data do evento).
+  bool isPayingForEvent(TransportEvent event) =>
+      PassengerDomain.isPayingPassenger(
+        category,
+        birthDate: birthDate,
+        eventDate: PassengerDomain.eventReferenceDate(event),
+        minimumPayingAge: event.minimumPayingAge,
+      );
+
+  /// Sem contexto do evento: Colo **não** recebe isenção automática.
+  bool get isPayingPassenger =>
+      PassengerDomain.isPayingPassenger(category, birthDate: birthDate);
   bool get occupiesSeat => PassengerDomain.occupiesSeat(category);
   bool get needsResponsible => PassengerDomain.needsResponsible(category);
   bool get missingDocument =>
@@ -1647,7 +1774,18 @@ class PassengerDraft {
     required this.dayIds,
   });
 
-  bool get isPayingPassenger => PassengerDomain.isPayingPassenger(category);
+  /// Cobrança com contexto do evento (idade do Colo na data do evento).
+  bool isPayingForEvent(TransportEvent event) =>
+      PassengerDomain.isPayingPassenger(
+        category,
+        birthDate: birthDate,
+        eventDate: PassengerDomain.eventReferenceDate(event),
+        minimumPayingAge: event.minimumPayingAge,
+      );
+
+  /// Sem contexto do evento: Colo **não** recebe isenção automática.
+  bool get isPayingPassenger =>
+      PassengerDomain.isPayingPassenger(category, birthDate: birthDate);
   bool get occupiesSeat => PassengerDomain.occupiesSeat(category);
   bool get needsResponsible => PassengerDomain.needsResponsible(category);
 }

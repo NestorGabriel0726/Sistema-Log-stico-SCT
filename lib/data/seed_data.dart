@@ -11,6 +11,7 @@ class SeedData {
     startDate: DateTime(2026, 10, 16),
     endDate: DateTime(2026, 10, 18),
     dailyFareCents: 5000,
+    minimumPayingAge: 6,
     passageDeadline: DateTime(2026, 10, 10),
     preliminaryListDeadline: DateTime(2026, 10, 12),
     finalListDeadline: DateTime(2026, 10, 15),

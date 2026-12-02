@@ -972,7 +972,7 @@ void main() {
           allocationId: activeOf(store, s.adultId, s.day1).id,
         );
         expect(blocked.ok, isFalse);
-        expect(blocked.message, contains('COLO'));
+        expect(blocked.message, contains('Colo'));
         expect(activeOf(store, s.adultId, s.day1).isActive, isTrue);
         expect(activeOf(store, coloId, s.day1).isActive, isTrue);
       },
@@ -1107,7 +1107,7 @@ void main() {
         substitute: PassengerDraft(name: 'Substituto', dayIds: [s.day1]),
       );
       expect(blocked.ok, isFalse);
-      expect(blocked.message, contains('COLO'));
+      expect(blocked.message, contains('Colo'));
       expect(store.passengerById(coloId)!.responsiblePassengerId, s.adultId);
     });
 

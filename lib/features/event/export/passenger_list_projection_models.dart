@@ -66,7 +66,7 @@ class PassengerListProjectionIssue {
       case PassengerListExportIssueKind.inconsistentColoResponsibleLink:
         final who = source.passengerId == null || source.passengerId!.isEmpty
             ? ''
-            : ' (COLO ${source.passengerId})';
+            : ' (Colo ${source.passengerId})';
         return 'Vínculo de responsável inconsistente na alocação '
             '${source.allocationId}$who.';
     }
@@ -216,6 +216,8 @@ class SimplePassengerListExportData {
     header.departureMinutes,
     header.departureLabel,
     header.passengerCount,
+    header.coloCount,
+    header.passengerQuantityLabel,
     sortMode.name,
     for (final row in rows) ...row.privacyAuditValues(),
   ];

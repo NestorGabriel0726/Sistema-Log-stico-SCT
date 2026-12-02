@@ -166,6 +166,9 @@ additional_redirect_urls = [
   "http://localhost:3000",
   "http://localhost:*",
   "http://127.0.0.1:*",
+  "com.projeto_nestor.transport_logistics://login-callback/",
+  "com.projeto_nestor.transport_logistics://invite",
+  "com.projeto_nestor.transport_logistics://**",
   "transportlogistics://login-callback",
   "transportlogistics://**"
 ]

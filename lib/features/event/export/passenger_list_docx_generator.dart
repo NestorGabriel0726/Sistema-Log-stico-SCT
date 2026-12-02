@@ -190,9 +190,9 @@ $bodyInner
     </w:sectPr>''';
   }
 
-  // ── Cabeçalho de seção (6 campos — bloco único M7.1) ─────────────────────
+  // ── Cabeçalho de seção (6 campos — bloco cinza compacto 3×2) ─────────────
 
-  /// Um único parágrafo sombreado com quebras de linha (sem tabela/grade).
+  /// Tabela 3×2 sombreada sem bordas (bloco visual único).
   static String _buildSectionHeaderXml(PassengerListExportHeader header) {
     final stops = header.stopNames.isEmpty
         ? unsetLabel
@@ -210,31 +210,50 @@ $bodyInner
       ('Ajudante', _orUnset(header.helperName)),
       ('Pontos de parada', stops),
       ('Horário de saída', departure),
-      ('Quantidade de passageiros', '${header.passengerCount}'),
+      ('Quantidade de passageiros', header.passengerQuantityLabel),
     ];
 
-    final runs = StringBuffer();
-    for (var i = 0; i < fields.length; i++) {
-      if (i > 0) {
-        runs.write('''
-    <w:r>
-      <w:br/>
-    </w:r>''');
+    final rows = StringBuffer();
+    for (var row = 0; row < 2; row++) {
+      rows.write('<w:tr>');
+      for (var col = 0; col < 3; col++) {
+        final (label, value) = fields[row * 3 + col];
+        rows.write('''
+    <w:tc>
+      <w:tcPr>
+        <w:tcW w:w="3120" w:type="dxa"/>
+        <w:shd w:val="clear" w:color="auto" w:fill="$_headerBlockFill"/>
+        <w:tcBorders>
+          <w:top w:val="nil"/><w:left w:val="nil"/>
+          <w:bottom w:val="nil"/><w:right w:val="nil"/>
+        </w:tcBorders>
+      </w:tcPr>
+      <w:p>
+        <w:pPr>
+          <w:spacing w:before="60" w:after="60"/>
+          <w:ind w:left="80" w:right="80"/>
+        </w:pPr>
+        ${_headerFieldRunsXml(label, value)}
+      </w:p>
+    </w:tc>''');
       }
-      final (label, value) = fields[i];
-      runs.write(_headerFieldRunsXml(label, value));
+      rows.write('</w:tr>');
     }
 
     return '''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
-  <w:p>
-    <w:pPr>
+  <w:tbl>
+    <w:tblPr>
+      <w:tblW w:w="9360" w:type="dxa"/>
+      <w:tblBorders>
+        <w:top w:val="nil"/><w:left w:val="nil"/>
+        <w:bottom w:val="nil"/><w:right w:val="nil"/>
+        <w:insideH w:val="nil"/><w:insideV w:val="nil"/>
+      </w:tblBorders>
       <w:shd w:val="clear" w:color="auto" w:fill="$_headerBlockFill"/>
-      <w:spacing w:before="100" w:after="100" w:line="276" w:lineRule="auto"/>
-      <w:ind w:left="120" w:right="120"/>
-    </w:pPr>
-$runs
-  </w:p>
+    </w:tblPr>
+$rows
+  </w:tbl>
   <w:p>
     <w:pPr>
       <w:spacing w:before="0" w:after="200"/>
@@ -614,7 +633,7 @@ ${cells.join()}
   }) {
     final parts = <String>[];
     if (isColo) {
-      parts.add('COLO');
+      parts.add('Colo');
       final resp = responsibleName?.trim();
       if (resp == null || resp.isEmpty) {
         parts.add(missingResponsibleLabel);
@@ -637,7 +656,7 @@ ${cells.join()}
           .where((n) => n.isNotEmpty)
           .toList();
       if (linked.isNotEmpty) {
-        parts.add('Responsável pelos COLOs: ${linked.join(', ')}');
+        parts.add('Responsável pelos Colos: ${linked.join(', ')}');
       }
     }
     return parts.isEmpty ? '' : parts.join(' | ');

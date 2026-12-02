@@ -192,8 +192,21 @@ void main() {
   });
 
   group('Etapa P1 — updateStaffPermissions / removeEventStaff', () {
-    test('coordenador atualiza e remove membro não-único', () {
+    test('coordenador atualiza e remove membro de acesso (conta)', () {
       final store = storeAs(UserRole.coordinator);
+      expect(
+        store
+            .assignEventAccessStaff(
+              eventId: SeedData.eventId,
+              userId: 'auth-captain-p1',
+              fullName: 'Capitão Conta',
+              role: UserRole.captain,
+              assignedVehicleId: 'bus-1',
+            )
+            .ok,
+        isTrue,
+      );
+      // Designação operacional permanece independente.
       expect(
         store
             .assignVehicleStaff(
@@ -204,9 +217,8 @@ void main() {
             .ok,
         isTrue,
       );
-      final team = store.getEventTeam(SeedData.eventId);
-      final captain = team.firstWhere((m) => m.role == UserRole.captain);
-      final id = captain.userId ?? captain.personId!;
+
+      const id = 'auth-captain-p1';
       final updated = store.updateStaffPermissions(SeedData.eventId, id, {
         'can_view_financial': true,
         'can_manage_allocations': false,
@@ -214,20 +226,18 @@ void main() {
       expect(updated.ok, isTrue);
       final afterPerm = store
           .getEventTeam(SeedData.eventId)
-          .firstWhere((m) => m.userId == id || m.personId == id);
+          .firstWhere((m) => m.userId == id);
       expect(afterPerm.canViewFinancial, isTrue);
       expect(afterPerm.canManageAllocations, isFalse);
 
       final removed = store.removeEventStaff(SeedData.eventId, id);
       expect(removed.ok, isTrue);
       expect(
-        store
-            .getEventTeam(SeedData.eventId)
-            .any((m) => m.userId == id || m.personId == id),
+        store.getEventTeam(SeedData.eventId).any((m) => m.userId == id),
         isFalse,
       );
-      expect(store.vehicleById('bus-1')!.captainPassengerId, isNull);
-      expect(store.vehicleById('bus-1')!.captainName, isNull);
+      // Remover conta NÃO limpa designação operacional (Etapa C).
+      expect(store.vehicleById('bus-1')!.captainPassengerId, 'p1');
     });
 
     for (final role in [
@@ -239,20 +249,21 @@ void main() {
         final setup = storeAs(UserRole.coordinator);
         expect(
           setup
-              .assignVehicleStaff(
+              .assignEventAccessStaff(
                 eventId: SeedData.eventId,
-                vehicleId: 'bus-1',
-                captainPassengerId: 'p1',
+                userId: 'auth-captain-deny',
+                fullName: 'Capitão Conta',
+                role: UserRole.captain,
+                assignedVehicleId: 'bus-1',
               )
               .ok,
           isTrue,
         );
+        const staffId = 'auth-captain-deny';
         final captain = setup
             .getEventTeam(SeedData.eventId)
-            .firstWhere((m) => m.role == UserRole.captain);
-        final staffId = captain.userId ?? captain.personId!;
+            .firstWhere((m) => m.userId == staffId);
         final teamBefore = setup.getEventTeam(SeedData.eventId);
-        final vehicleBefore = setup.vehicleById('bus-1')!;
 
         setup.signIn(
           name: 'Attacker',
@@ -271,14 +282,8 @@ void main() {
 
         final teamAfter = setup.getEventTeam(SeedData.eventId);
         expect(teamAfter.length, teamBefore.length);
-        final still = teamAfter.firstWhere(
-          (m) => m.userId == staffId || m.personId == staffId,
-        );
+        final still = teamAfter.firstWhere((m) => m.userId == staffId);
         expect(still.canViewFinancial, captain.canViewFinancial);
-        expect(
-          setup.vehicleById('bus-1')!.captainPassengerId,
-          vehicleBefore.captainPassengerId,
-        );
       });
     }
   });

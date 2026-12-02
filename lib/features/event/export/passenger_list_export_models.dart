@@ -1,5 +1,7 @@
 import 'package:flutter/foundation.dart';
 
+import '../../../domain/models.dart';
+
 /// Modalidade de ordenação da lista preparada (M3).
 enum PassengerListSortMode { alphabetical, byStop }
 
@@ -70,8 +72,11 @@ class PassengerListExportHeader {
   /// Rótulo `HH:mm` correspondente, ou null se não configurado.
   final String? departureLabel;
 
-  /// Quantidade de passageiros efetivamente preparados na lista.
+  /// Passageiros que ocupam assento (exclui Colo).
   final int passengerCount;
+
+  /// Quantidade de Colos na lista preparada.
+  final int coloCount;
 
   const PassengerListExportHeader({
     required this.vehicleName,
@@ -81,7 +86,15 @@ class PassengerListExportHeader {
     required this.departureMinutes,
     required this.departureLabel,
     required this.passengerCount,
+    this.coloCount = 0,
   });
+
+  /// Texto do indicador: `22 (+3 colos)` ou só `22` sem Colos.
+  String get passengerQuantityLabel =>
+      PassengerDomain.formatPassengerQuantityLabel(
+        seatPassengerCount: passengerCount,
+        coloCount: coloCount,
+      );
 }
 
 /// Linha de passageiro preparada (dados internos; projeções ficam para M4).

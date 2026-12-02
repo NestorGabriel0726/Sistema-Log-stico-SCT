@@ -422,17 +422,22 @@ void main() {
   });
 
   group('Supabase', () {
-    test('ausência remota retorna limitação explícita', () async {
-      final repo = SupabaseCheckInRepository(
-        SupabaseClient('https://example.supabase.co', 'public-anon-key'),
-      );
-      final result = await repo.setCheckInOutcome(
-        'x',
-        'OUTBOUND',
-        CheckInOutcome.absent,
-      );
-      expect(result.ok, isFalse);
-      expect(result.message, contains('modo remoto'));
-    });
+    test(
+      'ausência remota delega para RPC set_checkin_outcome (sem bloqueio legado)',
+      () async {
+        final repo = SupabaseCheckInRepository(
+          SupabaseClient('https://example.supabase.co', 'public-anon-key'),
+        );
+        final result = await repo.setCheckInOutcome(
+          'x',
+          'OUTBOUND',
+          CheckInOutcome.absent,
+        );
+        // Sem backend conectado no teste unitário, falha de rede/cliente é esperada,
+        // mas NÃO deve mais retornar a limitação legada de "não está disponível no modo remoto".
+        expect(result.ok, isFalse);
+        expect(result.message, isNot(contains('ainda não está disponível')));
+      },
+    );
   });
 }

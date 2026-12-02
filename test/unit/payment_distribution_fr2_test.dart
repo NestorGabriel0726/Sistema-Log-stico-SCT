@@ -13,6 +13,8 @@ import 'package:transport_logistics/features/event/register_payment_page.dart';
 import 'package:transport_logistics/features/event/widgets/passage_financial_summary.dart';
 import 'package:transport_logistics/features/event/widgets/payment_beneficiaries_editor.dart';
 
+import '../helpers/payment_beneficiary_test_helpers.dart';
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -321,36 +323,47 @@ void main() {
         label: 'Único',
       );
       var last = <PaymentCellSelection>[];
+      await tester.binding.setSurfaceSize(const Size(800, 1200));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
       await tester.pumpWidget(
         MaterialApp(
           home: Scaffold(
-            body: PaymentBeneficiariesEditor(
-              candidates: const [
-                PaymentBeneficiaryCandidate(
-                  ref: 'p1',
-                  name: 'Ana',
-                  selectableDayIds: ['d1'],
-                ),
-                PaymentBeneficiaryCandidate(
-                  ref: 'p2',
-                  name: 'Bruno',
-                  selectableDayIds: ['d1'],
-                ),
-              ],
-              eventDays: [day],
-              paymentAmountCents: 5000,
-              alreadyAllocatedByKey: const {},
-              suggestedDueByKey: const {'p1|d1': 5000, 'p2|d1': 5000},
-              onChanged: (s) => last = s,
+            body: SingleChildScrollView(
+              child: PaymentBeneficiariesEditor(
+                candidates: const [
+                  PaymentBeneficiaryCandidate(
+                    ref: 'p1',
+                    name: 'Ana',
+                    selectableDayIds: ['d1'],
+                  ),
+                  PaymentBeneficiaryCandidate(
+                    ref: 'p2',
+                    name: 'Bruno',
+                    selectableDayIds: ['d1'],
+                  ),
+                ],
+                eventDays: [day],
+                paymentAmountCents: 5000,
+                alreadyAllocatedByKey: const {},
+                suggestedDueByKey: const {'p1|d1': 5000, 'p2|d1': 5000},
+                onChanged: (s) => last = s,
+              ),
             ),
           ),
         ),
       );
       await tester.pump();
 
-      await tester.tap(find.text('Incluir neste pagamento').first);
+      // Slot 0 já vem com Ana; inclui e adiciona Bruno.
+      await tester.tap(find.text('Incluir neste pagamento'));
       await tester.pump();
-      await tester.tap(find.text('Incluir neste pagamento').first);
+      await addPaymentBeneficiarySlot(tester);
+      await selectPaymentBeneficiaryPassenger(
+        tester,
+        slotIndex: 1,
+        passengerName: 'Bruno',
+      );
+      await tester.tap(find.text('Incluir neste pagamento'));
       await tester.pump();
 
       expect(last, hasLength(2));

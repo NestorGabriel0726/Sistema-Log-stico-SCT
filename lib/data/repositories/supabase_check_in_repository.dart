@@ -11,10 +11,6 @@ class SupabaseCheckInRepository implements CheckInRepository {
 
   final SupabaseClient _client;
 
-  static const _absenceRemoteUnsupported =
-      'O registro de não comparecimento (não embarcou / não retornou) '
-      'ainda não está disponível no modo remoto.';
-
   String _direction(String raw) =>
       raw.toUpperCase() == 'RETURN' ? 'RETURN' : 'OUTBOUND';
 
@@ -22,11 +18,12 @@ class SupabaseCheckInRepository implements CheckInRepository {
   Future<bool> hasCheckIn(String allocationId, String direction) async {
     final row = await _client
         .from('check_ins')
-        .select('id')
+        .select('id, outcome')
         .eq('passenger_allocation_id', allocationId)
         .eq('trip_direction', _direction(direction))
         .maybeSingle();
-    return row != null;
+    if (row == null) return false;
+    return checkInOutcomeFromPg(row['outcome']) == CheckInOutcome.attended;
   }
 
   @override
@@ -57,11 +54,20 @@ class SupabaseCheckInRepository implements CheckInRepository {
     CheckInOutcome outcome, {
     bool confirmEarly = false,
   }) async {
-    if (outcome == CheckInOutcome.absent) {
-      // Sem coluna/RPC de ausência no remoto — não simular sucesso.
-      return const StoreResult.error(_absenceRemoteUnsupported);
+    try {
+      await _client.rpc(
+        'set_checkin_outcome',
+        params: {
+          'p_allocation_id': allocationId,
+          'p_trip_direction': _direction(direction),
+          'p_outcome': pgCheckInOutcome(outcome),
+          'p_confirm_early': confirmEarly,
+        },
+      );
+      return const StoreResult.ok();
+    } catch (e) {
+      return mapSupabaseError(e);
     }
-    return performCheckIn(allocationId, direction, confirmEarly: confirmEarly);
   }
 
   @override

@@ -47,6 +47,9 @@ class _Draft {
 
   /// Categoria persistida ao carregar (edição); null em rascunhos novos.
   PassengerCategory? originalCategory;
+
+  /// Nascimento persistido ao carregar (edição); null em rascunhos novos.
+  DateTime? originalBirthDate;
   final Set<String> dayIds = {};
   bool wantsBirthDate = false;
 
@@ -133,6 +136,7 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
         ..birthDate = p.birthDate
         ..category = p.category
         ..originalCategory = p.category
+        ..originalBirthDate = p.birthDate
         ..responsiblePassengerId = p.responsiblePassengerId
         ..wantsBirthDate =
             p.birthDate != null || p.category == PassengerCategory.colo;
@@ -210,8 +214,21 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
         .toList();
   }
 
-  bool _draftIsPaying(_Draft d) =>
-      PassengerDomain.isPayingPassenger(d.category);
+  bool _draftIsPaying(_Draft d, TransportEvent event) =>
+      PassengerDomain.isPayingPassenger(
+        d.category,
+        birthDate: d.birthDate,
+        eventDate: PassengerDomain.eventReferenceDate(event),
+        minimumPayingAge: event.minimumPayingAge,
+      );
+
+  String? _coloChargeWarning(_Draft d, TransportEvent event) =>
+      PassengerDomain.coloFareChargeWarning(
+        category: d.category,
+        birthDate: d.birthDate,
+        eventDate: PassengerDomain.eventReferenceDate(event),
+        minimumPayingAge: event.minimumPayingAge,
+      );
 
   int _expectedCentsForDrafts(TransportEvent event) {
     var total = 0;
@@ -219,7 +236,7 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
       total += DomainCalculations.calculatePassengerDueCents(
         selectedDaysCount: d.dayIds.length,
         dailyFareCents: event.dailyFareCents,
-        isPayingPassenger: _draftIsPaying(d),
+        isPayingPassenger: _draftIsPaying(d, event),
       );
     }
     return total;
@@ -228,7 +245,8 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
   int _coloPassengerCount() =>
       _drafts.where((d) => d.category == PassengerCategory.colo).length;
 
-  int _payingPassengerCount() => _drafts.where((d) => _draftIsPaying(d)).length;
+  int _payingPassengerCount(TransportEvent event) =>
+      _drafts.where((d) => _draftIsPaying(d, event)).length;
 
   /// Em evento de um dia, garante associação automática (criação apenas).
   /// Pode ser chamado no `build` (sem [notify]) ou após ações do usuário.
@@ -282,7 +300,7 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
     for (var i = 0; i < _drafts.length; i++) {
       final d = _drafts[i];
       if (d.category != PassengerCategory.colo) continue;
-      final label = d.name.text.trim().isEmpty ? 'COLO' : d.name.text.trim();
+      final label = d.name.text.trim().isEmpty ? 'Colo' : d.name.text.trim();
       final fieldsErr = PassengerDomain.validateColoRequiredFields(
         birthDate: d.birthDate,
         documentType: d.documentType,
@@ -307,11 +325,11 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
       final eligible = _eligibleColoResponsibles(i);
       if (eligible.isEmpty) {
         return '$label: cadastre antes um passageiro pagante na mesma passagem '
-            'com os dias necessários para servir de responsável do COLO.';
+            'com os dias necessários para servir de responsável do Colo.';
       }
       if (d.responsiblePassengerId == null ||
           d.responsiblePassengerId!.trim().isEmpty) {
-        return '$label: selecione o responsável do COLO.';
+        return '$label: selecione o responsável do Colo.';
       }
       final linkErr = PassengerDomain.validateColoResponsibleLink(
         coloPassengerId: coloId,
@@ -333,7 +351,7 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
           (
             ref: 'draft:$i',
             dayIds: _drafts[i].dayIds.toList(),
-            isPayingPassenger: _draftIsPaying(_drafts[i]),
+            isPayingPassenger: _draftIsPaying(_drafts[i], event),
           ),
       ],
       dailyFareCents: event.dailyFareCents,
@@ -575,11 +593,18 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
 
   String? _categoryChangeImpactMessage(TransportEvent event) {
     final lines = <String>[];
+    final eventDate = PassengerDomain.eventReferenceDate(event);
     for (final d in _drafts) {
       final original = d.originalCategory;
-      if (original == null || original == d.category) continue;
-      final wasPaying = PassengerDomain.isPayingPassenger(original);
-      final willPay = PassengerDomain.isPayingPassenger(d.category);
+      if (original == null) continue;
+      final wasPaying = PassengerDomain.isPayingPassenger(
+        original,
+        birthDate: d.originalBirthDate ?? d.birthDate,
+        eventDate: eventDate,
+        minimumPayingAge: event.minimumPayingAge,
+      );
+      final willPay = _draftIsPaying(d, event);
+      if (wasPaying == willPay && original == d.category) continue;
       if (wasPaying == willPay) continue;
       final name = d.name.text.trim().isEmpty
           ? 'Passageiro'
@@ -1296,7 +1321,7 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
       data: PassageFinancialSummaryData.forCreate(
         expectedCents: expectedCents,
         receivedNowCents: receivedNowCents,
-        payingPassengerCount: _payingPassengerCount(),
+        payingPassengerCount: _payingPassengerCount(event),
         coloPassengerCount: _coloPassengerCount(),
         dailyFareCents: event.dailyFareCents,
       ),
@@ -2058,6 +2083,29 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
                             );
                           },
                         ),
+                        Builder(
+                          builder: (context) {
+                            final warning = event == null
+                                ? null
+                                : _coloChargeWarning(d, event);
+                            if (warning == null) {
+                              return const SizedBox.shrink();
+                            }
+                            return Padding(
+                              padding: const EdgeInsets.only(
+                                top: AppSpacing.sm,
+                              ),
+                              child: Text(
+                                key: ValueKey('colo-charge-warning-$i'),
+                                warning,
+                                style: theme.textTheme.bodyMedium?.copyWith(
+                                  color: AppColors.danger,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            );
+                          },
+                        ),
                         if (d.category == PassengerCategory.colo) ...[
                           const SizedBox(height: AppSpacing.sm),
                           Builder(
@@ -2065,9 +2113,9 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
                               final eligible = _eligibleColoResponsibles(i);
                               if (eligible.isEmpty) {
                                 return Text(
-                                  'Cadastre um passageiro pagante (não COLO) na '
+                                  'Cadastre um passageiro pagante (não Colo) na '
                                   'mesma passagem, com os dias necessários, antes '
-                                  'de vincular este COLO.',
+                                  'de vincular este Colo.',
                                   style: theme.textTheme.bodySmall?.copyWith(
                                     color: AppColors.warning,
                                   ),
@@ -2287,7 +2335,10 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
                                 ? 'Passageiro ${i + 1}'
                                 : _drafts[i].name.text.trim(),
                             selectableDayIds: _drafts[i].dayIds.toList(),
-                            isPayingPassenger: _draftIsPaying(_drafts[i]),
+                            isPayingPassenger: _draftIsPaying(
+                              _drafts[i],
+                              event,
+                            ),
                           ),
                       ],
                       eventDays: days,
@@ -2299,7 +2350,7 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
                             PaymentAllocationTotals.key(
                               'draft:$i',
                               dayId,
-                            ): _draftIsPaying(_drafts[i])
+                            ): _draftIsPaying(_drafts[i], event)
                                 ? event.dailyFareCents
                                 : 0,
                       },

@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/config/auth_mode.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/widgets/ui_bits.dart';
+import '../../../data/authorization_providers.dart';
 import '../../../data/providers.dart';
 import '../../../domain/models.dart';
 import '../../../domain/repositories/repositories_provider.dart';
@@ -473,7 +475,15 @@ class _VehiclesTabState extends ConsumerState<VehiclesTab> {
                               onPressed: () =>
                                   _showStopsDialog(context, ref, v, dayId),
                             ),
-                          if (PassengerListExportService.canExport(user) &&
+                          if (PassengerListExportService.canExport(
+                                user,
+                                authorizationContext:
+                                    ref.watch(authModeProvider) ==
+                                        AuthMode.supabase
+                                    ? ref.watch(authorizationContextProvider)
+                                    : null,
+                                eventId: widget.eventId,
+                              ) &&
                               dayId != null)
                             IconButton(
                               icon: const Icon(
@@ -533,7 +543,7 @@ class _VehiclesTabState extends ConsumerState<VehiclesTab> {
                       child: CapacityBar(
                         ratio: ratio,
                         label:
-                            'Pessoas $peopleTransported · COLO $coloCount · '
+                            'Pessoas $peopleTransported · Colo $coloCount · '
                             'livres $availableSeats',
                         trailing: '$occupiedSeats/${v.localCapacity} vagas',
                       ),
@@ -871,7 +881,7 @@ class _AllocationTile extends ConsumerWidget {
                     [
                       if (p?.category != null)
                         p!.category == PassengerCategory.colo
-                            ? 'COLO'
+                            ? 'Colo'
                             : p.category.label,
                       if (coloResponsible != null) coloResponsible.label,
                       if (stop != null) 'Parada: ${stop.name}',

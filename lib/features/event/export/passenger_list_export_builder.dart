@@ -182,7 +182,8 @@ abstract class PassengerListExportBuilder {
       stopNames: vehicleStops.map((s) => s.name).toList(growable: false),
       departureMinutes: departureMinutes,
       departureLabel: departureLabel,
-      passengerCount: numbered.length,
+      passengerCount: numbered.where((p) => !p.isColo).length,
+      coloCount: numbered.where((p) => p.isColo).length,
     );
 
     return PassengerListExportResult(
@@ -250,7 +251,7 @@ abstract class PassengerListExportBuilder {
             allocationId: row.allocationId,
             passengerId: row.passengerId,
             message:
-                'COLO ${row.passengerId} com vínculo de responsável '
+                'Colo ${row.passengerId} com vínculo de responsável '
                 'inconsistente (alocação ${row.allocationId}).',
           ),
         );

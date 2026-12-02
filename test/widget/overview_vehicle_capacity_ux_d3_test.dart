@@ -179,8 +179,8 @@ void main() {
       expect(groups[1].days.single.occupied, 0);
       expect(
         vehicleCapacityCompactSummary(groups[0].days),
-        'Sex Pessoas 0 · COLO 0 · livres 18 · 2/20 vagas · '
-        'Sáb Pessoas 0 · COLO 0 · livres 13 · 5/18 vagas',
+        'Sex Pessoas 0 · Colo 0 · livres 18 · 2/20 vagas · '
+        'Sáb Pessoas 0 · Colo 0 · livres 13 · 5/18 vagas',
       );
     });
   });
@@ -232,7 +232,7 @@ void main() {
         expect(bar.ratio, s.ratio);
         expect(bar.label, contains(s.dayLabel));
         expect(bar.label, contains('Pessoas ${s.peopleTransported}'));
-        expect(bar.label, contains('COLO ${s.coloCount}'));
+        expect(bar.label, contains('Colo ${s.coloCount}'));
       }
     });
 

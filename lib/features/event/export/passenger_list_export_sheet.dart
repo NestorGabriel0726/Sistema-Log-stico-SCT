@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/config/auth_mode.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_spacing.dart';
+import '../../../data/authorization_providers.dart';
 import '../../../data/providers.dart';
 import 'passenger_list_export_delivery.dart';
 import 'passenger_list_export_models.dart';
@@ -71,7 +73,14 @@ class _PassengerListExportSheetState
     final cs = theme.colorScheme;
     final isDark = theme.brightness == Brightness.dark;
     final store = ref.watch(localStoreProvider);
-    final authorized = PassengerListExportService.canExport(store.user);
+    final authCtx = ref.watch(authModeProvider) == AuthMode.supabase
+        ? ref.watch(authorizationContextProvider)
+        : null;
+    final authorized = PassengerListExportService.canExport(
+      store.user,
+      authorizationContext: authCtx,
+      eventId: widget.eventId,
+    );
 
     return Padding(
       padding: EdgeInsets.only(
@@ -229,12 +238,16 @@ class _PassengerListExportSheetState
       sortMode: _sortMode!,
     );
 
+    final authCtx = ref.read(authModeProvider) == AuthMode.supabase
+        ? ref.read(authorizationContextProvider)
+        : null;
     final generated = await PassengerListExportService.generate(
       store: store,
       vehicleId: widget.vehicleId,
       dayId: widget.dayId,
       dayLabel: widget.dayLabel,
       options: options,
+      authorizationContext: authCtx,
     );
 
     if (!mounted) return;

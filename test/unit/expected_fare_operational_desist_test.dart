@@ -130,7 +130,7 @@ void main() {
           DomainCalculations.calculatePassengerDueCents(
             selectedDaysCount: d.dayIds.length,
             dailyFareCents: event.dailyFareCents,
-            isPayingPassenger: d.isPayingPassenger,
+            isPayingPassenger: d.isPayingForEvent(event),
           );
     });
   }
@@ -670,9 +670,9 @@ void main() {
       final colo = fx.store.passengerById(created.coloId)!;
       final payer = fx.store.passengerById(created.payer1)!;
 
-      expect(colo.isPayingPassenger, isFalse);
+      expect(colo.isPayingForEvent(event), isFalse);
       expect(fx.store.expectedCentsForPassenger(colo, event), 0);
-      expect(payer.isPayingPassenger, isTrue);
+      expect(payer.isPayingForEvent(event), isTrue);
       expect(fx.store.expectedCentsForPassenger(payer, event), fare);
     });
 

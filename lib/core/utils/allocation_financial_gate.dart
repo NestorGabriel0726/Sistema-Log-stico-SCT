@@ -112,7 +112,7 @@ abstract class AllocationFinancialGate {
     required TransportEvent event,
     required PassageGroup? passage,
   }) {
-    final paying = passenger.isPayingPassenger;
+    final paying = passenger.isPayingForEvent(event);
     final expected = expectedCentsForPassengerDay(
       isPayingPassenger: paying,
       dailyFareCents: event.dailyFareCents,

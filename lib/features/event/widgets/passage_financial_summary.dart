@@ -213,7 +213,7 @@ class PassageFinancialSummaryPanel extends StatelessWidget {
                 stacked: true,
               ),
               _MetricLine(
-                label: 'Passageiros COLO',
+                label: 'Passageiros Colo',
                 value: '${data.coloPassengerCount}',
                 theme: theme,
                 stacked: true,
@@ -230,7 +230,7 @@ class PassageFinancialSummaryPanel extends StatelessWidget {
                   ),
                   Expanded(
                     child: _MetricLine(
-                      label: 'Passageiros COLO',
+                      label: 'Passageiros Colo',
                       value: '${data.coloPassengerCount}',
                       theme: theme,
                     ),

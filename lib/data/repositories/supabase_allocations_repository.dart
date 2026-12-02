@@ -11,16 +11,6 @@ class SupabaseAllocationsRepository implements AllocationsRepository {
 
   final SupabaseClient _client;
 
-  Future<String?> _passengerDayId(String passengerId, String dayId) async {
-    final row = await _client
-        .from('passenger_days')
-        .select('id')
-        .eq('event_passenger_id', passengerId)
-        .eq('event_day_id', dayId)
-        .maybeSingle();
-    return row == null ? null : '${row['id']}';
-  }
-
   @override
   Future<List<Allocation>> listForEvent(
     String eventId, {
@@ -144,10 +134,10 @@ class SupabaseAllocationsRepository implements AllocationsRepository {
     required String? stopId,
   }) async {
     try {
-      await _client
-          .from('passenger_allocations')
-          .update({'stop_id': stopId})
-          .eq('id', allocationId);
+      await _client.rpc(
+        'update_allocation_stop',
+        params: {'p_allocation_id': allocationId, 'p_stop_id': stopId},
+      );
       return const StoreResult.ok();
     } catch (e) {
       return mapSupabaseError(e);

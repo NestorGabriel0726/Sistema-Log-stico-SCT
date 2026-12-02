@@ -110,7 +110,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('Passageiros COLO'), findsOneWidget);
+    expect(find.text('Passageiros Colo'), findsOneWidget);
     expect(find.text('Valor esperado'), findsOneWidget);
   });
 }

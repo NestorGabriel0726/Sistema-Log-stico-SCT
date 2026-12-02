@@ -60,6 +60,7 @@ class SupabaseEventsRepository implements EventsRepository {
     required DateTime start,
     required DateTime end,
     required int dailyFareCents,
+    int minimumPayingAge = 6,
     DateTime? passageDeadline,
     DateTime? preliminaryListDeadline,
     DateTime? finalListDeadline,
@@ -73,6 +74,7 @@ class SupabaseEventsRepository implements EventsRepository {
           'p_start_date': start.toIso8601String().split('T').first,
           'p_end_date': end.toIso8601String().split('T').first,
           'p_daily_fare_cents': dailyFareCents,
+          'p_minimum_paying_age': minimumPayingAge,
           'p_passage_deadline': passageDeadline?.toIso8601String(),
           'p_preliminary_list_deadline': preliminaryListDeadline
               ?.toIso8601String(),
@@ -98,6 +100,7 @@ class SupabaseEventsRepository implements EventsRepository {
           'p_start_date': event.startDate.toIso8601String().split('T').first,
           'p_end_date': event.endDate.toIso8601String().split('T').first,
           'p_daily_fare_cents': event.dailyFareCents,
+          'p_minimum_paying_age': event.minimumPayingAge,
           'p_passage_deadline': event.passageDeadline?.toIso8601String(),
           'p_preliminary_list_deadline': event.preliminaryListDeadline
               ?.toIso8601String(),

@@ -22,12 +22,23 @@ void main() {
 
   group('PassengerDomain — helpers', () {
     test('isPayingPassenger / occupiesSeat / needsResponsible', () {
+      // Sem idade/evento: não concede isenção.
       expect(
         PassengerDomain.isPayingPassenger(PassengerCategory.colo),
+        isTrue,
+      );
+      expect(
+        PassengerDomain.isPayingPassenger(
+          PassengerCategory.colo,
+          birthDate: DateTime(2024, 1, 1),
+          eventDate: DateTime(2026, 12, 12),
+          minimumPayingAge: 6,
+        ),
         isFalse,
       );
       expect(PassengerDomain.occupiesSeat(PassengerCategory.colo), isFalse);
       expect(PassengerDomain.needsResponsible(PassengerCategory.colo), isTrue);
+      expect(PassengerCategory.colo.label, 'Colo');
 
       expect(
         PassengerDomain.isPayingPassenger(PassengerCategory.minor),
@@ -139,7 +150,7 @@ void main() {
           responsible: coloResp,
           expectedPassageId: 'pass-a',
         ),
-        contains('outro COLO'),
+        contains('outro Colo'),
       );
     });
 
@@ -327,7 +338,7 @@ void main() {
           passengerId: adultId,
         );
         expect(removed.result.ok, isFalse);
-        expect(removed.result.message, contains('COLO'));
+        expect(removed.result.message, contains('Colo'));
 
         final okPay = store.addPayment(
           passageId: passageId,
@@ -408,7 +419,7 @@ void main() {
         ],
       );
       expect(blockedColoResp.ok, isFalse);
-      expect(blockedColoResp.message, contains('COLO'));
+      expect(blockedColoResp.message, contains('Colo'));
 
       final missingDay = store.createPassage(
         eventId: SeedData.eventId,

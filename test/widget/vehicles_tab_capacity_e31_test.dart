@@ -108,7 +108,7 @@ void main() {
       await tester.pumpAndSettle();
 
       final bar = tester.widget<CapacityBar>(find.byType(CapacityBar).first);
-      expect(bar.label, 'Pessoas 5 · COLO 1 · livres 0');
+      expect(bar.label, 'Pessoas 5 · Colo 1 · livres 0');
       expect(bar.trailing, '4/4 vagas');
       expect(bar.ratio, 1.0);
     },

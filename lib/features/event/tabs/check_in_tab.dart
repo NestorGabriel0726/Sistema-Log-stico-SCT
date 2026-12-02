@@ -827,7 +827,7 @@ class _CheckInTabState extends ConsumerState<CheckInTab> {
                                   Icons.child_friendly_rounded,
                                   size: 14,
                                 ),
-                                label: const Text('COLO'),
+                                label: const Text('Colo'),
                                 selected: _filterColo,
                                 visualDensity: VisualDensity.compact,
                                 onSelected: (val) =>
@@ -1109,7 +1109,7 @@ class _CheckInTabState extends ConsumerState<CheckInTab> {
                               ),
                             if (p?.category == PassengerCategory.colo)
                               const StatusChip(
-                                label: 'COLO',
+                                label: 'Colo',
                                 icon: Icons.child_friendly_rounded,
                               ),
                             if (p?.category == PassengerCategory.adult)
@@ -1782,7 +1782,7 @@ class _CheckInTotalBanner extends StatelessWidget {
             ],
           ),
           Text(
-            'COLO $coloCount · Vagas $occupiedSeats/$capacity · livres $free'
+            'Colo $coloCount · Vagas $occupiedSeats/$capacity · livres $free'
             ' · $scopeLabel',
             maxLines: 2,
             overflow: TextOverflow.ellipsis,

@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:transport_logistics/data/local_app_store.dart';
 import 'package:transport_logistics/data/providers.dart';
 import 'package:transport_logistics/data/seed_data.dart';
+import 'package:transport_logistics/domain/authorization/authorization_models.dart';
 import 'package:transport_logistics/domain/models.dart';
 import 'package:transport_logistics/features/event/export/passenger_list_export_builder.dart';
 import 'package:transport_logistics/features/event/export/passenger_list_export_filename.dart';
@@ -97,43 +98,61 @@ void main() {
   });
 
   group('PassengerListExportService — autorização', () {
-    test('somente coordenador pode exportar', () async {
-      final coord = await hydrateAs(UserRole.coordinator);
-      expect(PassengerListExportService.canExport(coord.user), isTrue);
+    test(
+      'coordenação, ajudante e capitães podem exportar no modo local',
+      () async {
+        final coord = await hydrateAs(UserRole.coordinator);
+        expect(PassengerListExportService.canExport(coord.user), isTrue);
 
-      final helper = await hydrateAs(UserRole.coordinatorHelper);
-      expect(PassengerListExportService.canExport(helper.user), isFalse);
+        final helper = await hydrateAs(UserRole.coordinatorHelper);
+        expect(PassengerListExportService.canExport(helper.user), isTrue);
 
-      final captain = await hydrateAs(
-        UserRole.captain,
-        assignedVehicleId: 'bus-1',
-      );
-      expect(PassengerListExportService.canExport(captain.user), isFalse);
+        final captain = await hydrateAs(
+          UserRole.captain,
+          assignedVehicleId: 'bus-1',
+        );
+        expect(PassengerListExportService.canExport(captain.user), isTrue);
 
-      final captainHelper = await hydrateAs(
-        UserRole.captainHelper,
-        assignedVehicleId: 'bus-1',
-      );
-      expect(PassengerListExportService.canExport(captainHelper.user), isFalse);
-    });
+        final captainHelper = await hydrateAs(
+          UserRole.captainHelper,
+          assignedVehicleId: 'bus-1',
+        );
+        expect(
+          PassengerListExportService.canExport(captainHelper.user),
+          isTrue,
+        );
+      },
+    );
 
-    test('chamada direta sem autorização não gera documento', () async {
-      final store = await hydrateAs(
-        UserRole.captain,
-        assignedVehicleId: 'bus-1',
-      );
+    test(
+      'contexto remoto sem atribuição nega exportação (fail-closed)',
+      () async {
+        final store = await hydrateAs(
+          UserRole.captain,
+          assignedVehicleId: 'bus-1',
+        );
+        final vehicle = store.vehicleById('bus-1')!;
+        final deniedCtx = AuthorizationContext(
+          userId: 'auth-user',
+          congregationId: 'cong-1',
+          isCongregationMember: true,
+          membershipActive: true,
+          eventCongregationIds: {vehicle.eventId: 'cong-1'},
+          assignments: const [],
+        );
 
-      // Designação/atribuição ao veículo não concede acesso.
-      final result = await PassengerListExportService.generate(
-        store: store,
-        vehicleId: 'bus-1',
-        dayId: 'day-1',
-        dayLabel: 'Dia 1',
-        options: opts(),
-      );
-      expect(result.document, isNull);
-      expect(result.result.status, PassengerListExportStatus.unauthorized);
-    });
+        final result = await PassengerListExportService.generate(
+          store: store,
+          vehicleId: 'bus-1',
+          dayId: 'day-1',
+          dayLabel: 'Dia 1',
+          options: opts(),
+          authorizationContext: deniedCtx,
+        );
+        expect(result.document, isNull);
+        expect(result.result.status, PassengerListExportStatus.unauthorized);
+      },
+    );
   });
 
   group('PassengerListExportService — quatro combinações', () {
@@ -400,15 +419,17 @@ void main() {
       expect(find.byTooltip('Exportar lista'), findsWidgets);
     });
 
-    testWidgets('capitão não vê Exportar lista', (WidgetTester tester) async {
+    testWidgets('capitão vê Exportar lista (Etapa C)', (
+      WidgetTester tester,
+    ) async {
       SharedPreferences.setMockInitialValues({});
       final captain = await hydrateAs(
         UserRole.captain,
         assignedVehicleId: 'bus-1',
       );
-      expect(PassengerListExportService.canExport(captain.user), isFalse);
+      expect(PassengerListExportService.canExport(captain.user), isTrue);
       await pumpVehicles(tester, captain);
-      expect(find.byTooltip('Exportar lista'), findsNothing);
+      expect(find.byTooltip('Exportar lista'), findsWidgets);
     });
 
     testWidgets('sheet exige as três escolhas e gera com sucesso mockado', (

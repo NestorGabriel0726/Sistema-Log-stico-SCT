@@ -121,11 +121,15 @@ PaymentCellValidation validatePaymentCellAmount({
   return PaymentCellValidation.valid(maxAllowedCents: effectiveMax);
 }
 
+class _PassengerPaymentSlot {
+  String? passengerRef;
+}
+
 /// Editor para indicar, por passageiro e dia, quanto deste pagamento se aplica.
 ///
-/// No modo de destinação explícita, a seleção apenas marca o destino: o valor
-/// começa em zero e deve ser informado manualmente. Valores acima do limite
-/// permanecem visíveis com erro explícito — não há clamp silencioso.
+/// Experiência em slots: o usuário escolhe um passageiro por vez e pode
+/// adicionar outros com “+ Adicionar outro passageiro”. Um único recebimento
+/// permanece; as destinações são explícitas por passageiro/dia.
 class PaymentBeneficiariesEditor extends StatefulWidget {
   final List<PaymentBeneficiaryCandidate> candidates;
   final List<EventDay> eventDays;
@@ -160,6 +164,7 @@ class PaymentBeneficiariesEditor extends StatefulWidget {
 
 class _PaymentBeneficiariesEditorState
     extends State<PaymentBeneficiariesEditor> {
+  final List<_PassengerPaymentSlot> _slots = [_PassengerPaymentSlot()];
   final Set<String> _selected = {};
   final Map<String, int> _amountCents = {};
   bool? _lastEmittedValidity;
@@ -168,7 +173,10 @@ class _PaymentBeneficiariesEditorState
   @override
   void initState() {
     super.initState();
-    // Sincroniza validade inicial com o pai (sem seleção = válido).
+    // Pré-seleciona o primeiro candidato para exibir dias imediatamente.
+    if (widget.candidates.isNotEmpty) {
+      _slots.first.passengerRef = widget.candidates.first.ref;
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       _emit();
@@ -260,7 +268,6 @@ class _PaymentBeneficiariesEditorState
         ),
       );
     }
-    // Evita setState em loop no pai quando nada mudou.
     if (!_sameSelections(_lastEmittedSelections, out)) {
       _lastEmittedSelections = out;
       widget.onChanged(out);
@@ -270,6 +277,75 @@ class _PaymentBeneficiariesEditorState
       _lastEmittedValidity = valid;
       widget.onValidityChanged?.call(valid);
     }
+  }
+
+  void _clearPassengerSelections(String passengerRef) {
+    final keys = _selected
+        .where((k) => k.startsWith('$passengerRef|'))
+        .toList(growable: false);
+    for (final key in keys) {
+      _selected.remove(key);
+      _amountCents.remove(key);
+    }
+  }
+
+  void _setSlotPassenger(int slotIndex, String? ref) {
+    if (!widget.enabled) return;
+    setState(() {
+      final slot = _slots[slotIndex];
+      final previous = slot.passengerRef;
+      if (previous != null && previous != ref) {
+        _clearPassengerSelections(previous);
+      }
+      slot.passengerRef = ref;
+    });
+    _emit();
+  }
+
+  void _addSlot() {
+    if (!widget.enabled) return;
+    if (_availableCandidates(excludingSlot: -1).isEmpty) return;
+    setState(() => _slots.add(_PassengerPaymentSlot()));
+  }
+
+  void _removeSlot(int index) {
+    if (!widget.enabled) return;
+    if (_slots.length <= 1) {
+      final ref = _slots.first.passengerRef;
+      setState(() {
+        if (ref != null) _clearPassengerSelections(ref);
+        _slots.first.passengerRef = null;
+      });
+      _emit();
+      return;
+    }
+    setState(() {
+      final removed = _slots.removeAt(index);
+      if (removed.passengerRef != null) {
+        _clearPassengerSelections(removed.passengerRef!);
+      }
+    });
+    _emit();
+  }
+
+  List<PaymentBeneficiaryCandidate> _availableCandidates({
+    required int excludingSlot,
+  }) {
+    final used = <String>{};
+    for (var i = 0; i < _slots.length; i++) {
+      if (i == excludingSlot) continue;
+      final ref = _slots[i].passengerRef;
+      if (ref != null) used.add(ref);
+    }
+    return widget.candidates.where((c) => !used.contains(c.ref)).toList();
+  }
+
+  PaymentBeneficiaryCandidate? _candidateByRef(String? ref) {
+    if (ref == null) return null;
+    for (final c in widget.candidates) {
+      if (c.ref == ref) return c;
+    }
+    return null;
   }
 
   void _toggleCell({
@@ -296,12 +372,10 @@ class _PaymentBeneficiariesEditorState
     setState(() {
       if (_selected.contains(key)) {
         _selected.remove(key);
-        // Não redistribui valores das demais células.
       } else if (fullyPaid) {
         return;
       } else {
         _selected.add(key);
-        // Destinação explícita: começa em zero (sem preencher o saldo).
         _ensureAmount(key);
         _amountCents[key] = 0;
       }
@@ -320,15 +394,23 @@ class _PaymentBeneficiariesEditorState
   @override
   void didUpdateWidget(covariant PaymentBeneficiariesEditor oldWidget) {
     super.didUpdateWidget(oldWidget);
-    // Recalcula validade quando o recebimento ou saldos mudam externamente.
-    // Compara mapas por conteúdo (os pais costumam criar Map novo a cada build).
     final amountChanged =
         oldWidget.paymentAmountCents != widget.paymentAmountCents;
     final dueChanged = !_sameIntMap(
       oldWidget.suggestedDueByKey,
       widget.suggestedDueByKey,
     );
-    if (amountChanged || dueChanged) {
+    final candidateRefs = widget.candidates.map((c) => c.ref).toSet();
+    var pruned = false;
+    for (final slot in _slots) {
+      final ref = slot.passengerRef;
+      if (ref != null && !candidateRefs.contains(ref)) {
+        _clearPassengerSelections(ref);
+        slot.passengerRef = null;
+        pruned = true;
+      }
+    }
+    if (amountChanged || dueChanged || pruned) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         setState(() {});
@@ -347,6 +429,7 @@ class _PaymentBeneficiariesEditorState
     final excess = destined - widget.paymentAmountCents;
     final unallocated = widget.paymentAmountCents - destined;
     final hasInvalid = !_allSelectedValid;
+    final canAddMore = _availableCandidates(excludingSlot: -1).isNotEmpty;
 
     if (widget.candidates.isEmpty) {
       return Text(
@@ -367,154 +450,37 @@ class _PaymentBeneficiariesEditorState
         const SizedBox(height: AppSpacing.xs),
         Text(
           singleDay
-              ? 'Escolha os passageiros e informe manualmente quanto deste '
-                    'recebimento se aplica a cada um. O saldo pendente é só '
-                    'referência.'
-              : 'Escolha passageiros e dias e informe manualmente o valor '
-                    'destinado a cada combinação. O saldo pendente é só '
-                    'referência e não é preenchido automaticamente.',
+              ? 'Selecione o passageiro e informe quanto deste recebimento '
+                    'se aplica a ele. Use “+ Adicionar outro passageiro” '
+                    'para incluir mais destinações no mesmo pagamento.'
+              : 'Selecione o passageiro, os dias e o valor destinado a cada '
+                    'combinação. Um único recebimento pode contemplar vários '
+                    'passageiros.',
           style: theme.textTheme.bodySmall?.copyWith(
             color: cs.onSurfaceVariant,
           ),
         ),
         const SizedBox(height: AppSpacing.sm),
-        ...widget.candidates.map((candidate) {
-          final days = widget.eventDays
-              .where((d) => candidate.selectableDayIds.contains(d.id))
-              .toList();
-          if (days.isEmpty) {
-            return Padding(
-              padding: const EdgeInsets.only(bottom: AppSpacing.sm),
-              child: Text(
-                '${candidate.name}: sem dias selecionados na passagem.',
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: AppColors.warning,
-                ),
-              ),
-            );
-          }
-
-          return Container(
-            margin: const EdgeInsets.only(bottom: AppSpacing.sm),
-            padding: const EdgeInsets.all(AppSpacing.sm),
-            decoration: BoxDecoration(
-              color: isDark ? AppColors.surfaceDark : AppColors.surfaceLight,
-              borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
-              border: Border.all(
-                color: isDark ? AppColors.borderDark : AppColors.borderLight,
-              ),
+        for (var i = 0; i < _slots.length; i++) ...[
+          _buildSlot(
+            theme: theme,
+            isDark: isDark,
+            cs: cs,
+            slotIndex: i,
+            singleDay: singleDay,
+          ),
+        ],
+        if (canAddMore) ...[
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              key: const ValueKey('add-payment-passenger-slot'),
+              onPressed: widget.enabled ? _addSlot : null,
+              icon: const Icon(Icons.person_add_outlined, size: 18),
+              label: const Text('+ Adicionar outro passageiro'),
             ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  candidate.name,
-                  style: theme.textTheme.titleSmall?.copyWith(
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                if (!candidate.isPayingPassenger)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 2),
-                    child: Text(
-                      'COLO — nada a receber (R\$ 0,00)',
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: AppColors.success,
-                      ),
-                    ),
-                  ),
-                const SizedBox(height: AppSpacing.xs),
-                ...days.map((day) {
-                  final key = PaymentBeneficiariesEditor.cellKey(
-                    candidate.ref,
-                    day.id,
-                  );
-                  final allocated =
-                      widget.alreadyAllocatedByKey[PaymentAllocationTotals.key(
-                        candidate.ref,
-                        day.id,
-                      )] ??
-                      0;
-                  final due =
-                      widget.suggestedDueByKey[PaymentAllocationTotals.key(
-                        candidate.ref,
-                        day.id,
-                      )] ??
-                      0;
-                  final selected = _selected.contains(key);
-                  final fullyPaid = due <= 0 && allocated > 0;
-                  final remaining = selected ? _remainingFor(key) : 0;
-                  final validation = selected
-                      ? _validationForKey(key)
-                      : PaymentCellValidation.valid(maxAllowedCents: due);
-                  final amount = _amountCents[key] ?? 0;
-
-                  return Padding(
-                    padding: const EdgeInsets.only(top: AppSpacing.xs),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        FilterChip(
-                          selected: selected,
-                          label: Text(
-                            singleDay
-                                ? (selected
-                                      ? 'Incluído neste pagamento'
-                                      : 'Incluir neste pagamento')
-                                : '${AppFormatters.date(day.date)}'
-                                      '${day.label.isNotEmpty ? ' · ${day.label}' : ''}',
-                          ),
-                          onSelected: !widget.enabled || fullyPaid
-                              ? null
-                              : (_) =>
-                                    _toggleCell(candidate: candidate, day: day),
-                        ),
-                        if (allocated > 0 || due > 0)
-                          Padding(
-                            padding: const EdgeInsets.only(top: 2, left: 4),
-                            child: Text(
-                              fullyPaid
-                                  ? 'Já pago (${AppFormatters.cents(allocated)})'
-                                  : 'Já recebido neste dia: ${AppFormatters.cents(allocated)} · '
-                                        'saldo pendente da célula: ${AppFormatters.cents(due)}',
-                              style: theme.textTheme.bodySmall?.copyWith(
-                                color: fullyPaid
-                                    ? AppColors.success
-                                    : cs.onSurfaceVariant,
-                              ),
-                            ),
-                          ),
-                        if (selected) ...[
-                          const SizedBox(height: AppSpacing.xs),
-                          MoneyCentsField(
-                            key: ValueKey('beneficiary-money-$key'),
-                            textFieldKey: ValueKey('money-cents-field-$key'),
-                            valueCents: amount,
-                            enabled: widget.enabled,
-                            labelText: singleDay
-                                ? 'Valor destinado a este passageiro'
-                                : 'Valor destinado neste dia — ${AppFormatters.date(day.date)}',
-                            helperText:
-                                'Disponível do recebimento: ${AppFormatters.cents(remaining)}'
-                                '${due > 0 ? ' · Saldo da célula: ${AppFormatters.cents(due)}' : ''}',
-                            errorText: validation.message,
-                            onChanged: (cents) {
-                              // Preserva o valor bruto digitado — sem clamp.
-                              setState(
-                                () => _amountCents[key] = cents < 0 ? 0 : cents,
-                              );
-                              _emit();
-                            },
-                          ),
-                        ],
-                      ],
-                    ),
-                  );
-                }),
-              ],
-            ),
-          );
-        }),
+          ),
+        ],
         const SizedBox(height: AppSpacing.sm),
         Container(
           key: const ValueKey('beneficiaries-total-banner'),
@@ -591,6 +557,201 @@ class _PaymentBeneficiariesEditorState
         ),
       ],
     );
+  }
+
+  Widget _buildSlot({
+    required ThemeData theme,
+    required bool isDark,
+    required ColorScheme cs,
+    required int slotIndex,
+    required bool singleDay,
+  }) {
+    final slot = _slots[slotIndex];
+    final selected = _candidateByRef(slot.passengerRef);
+    // excludingSlot libera o passageiro do próprio slot; não reinserir
+    // `selected` (valores duplicados quebram o DropdownButtonFormField).
+    final options = _availableCandidates(excludingSlot: slotIndex)
+      ..sort((a, b) => a.name.compareTo(b.name));
+
+    return Container(
+      key: ValueKey('payment-passenger-slot-$slotIndex'),
+      margin: const EdgeInsets.only(bottom: AppSpacing.sm),
+      padding: const EdgeInsets.all(AppSpacing.sm),
+      decoration: BoxDecoration(
+        color: isDark ? AppColors.surfaceDark : AppColors.surfaceLight,
+        borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
+        border: Border.all(
+          color: isDark ? AppColors.borderDark : AppColors.borderLight,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: DropdownButtonFormField<String>(
+                  key: ValueKey('payment-passenger-dropdown-$slotIndex'),
+                  value: slot.passengerRef,
+                  isExpanded: true,
+                  decoration: InputDecoration(
+                    labelText: 'Passageiro ${slotIndex + 1}',
+                    prefixIcon: const Icon(Icons.person_outline, size: 20),
+                  ),
+                  items: [
+                    for (final c in options)
+                      DropdownMenuItem(
+                        value: c.ref,
+                        child: Text(c.name, overflow: TextOverflow.ellipsis),
+                      ),
+                  ],
+                  onChanged: widget.enabled
+                      ? (v) => _setSlotPassenger(slotIndex, v)
+                      : null,
+                ),
+              ),
+              const SizedBox(width: AppSpacing.xs),
+              IconButton(
+                key: ValueKey('remove-payment-passenger-slot-$slotIndex'),
+                tooltip: 'Remover seleção',
+                onPressed: widget.enabled ? () => _removeSlot(slotIndex) : null,
+                icon: const Icon(Icons.close),
+              ),
+            ],
+          ),
+          if (selected != null) ...[
+            if (!selected.isPayingPassenger)
+              Padding(
+                padding: const EdgeInsets.only(top: AppSpacing.xs),
+                child: Text(
+                  'Colo isento — nada a receber (R\$ 0,00)',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: AppColors.success,
+                  ),
+                ),
+              ),
+            const SizedBox(height: AppSpacing.xs),
+            ..._buildDayRows(
+              theme: theme,
+              cs: cs,
+              candidate: selected,
+              singleDay: singleDay,
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  List<Widget> _buildDayRows({
+    required ThemeData theme,
+    required ColorScheme cs,
+    required PaymentBeneficiaryCandidate candidate,
+    required bool singleDay,
+  }) {
+    final days = widget.eventDays
+        .where((d) => candidate.selectableDayIds.contains(d.id))
+        .toList();
+    if (days.isEmpty) {
+      return [
+        Text(
+          '${candidate.name}: sem dias selecionados na passagem.',
+          style: theme.textTheme.bodySmall?.copyWith(color: AppColors.warning),
+        ),
+      ];
+    }
+
+    return [
+      for (final day in days)
+        Builder(
+          builder: (context) {
+            final key = PaymentBeneficiariesEditor.cellKey(
+              candidate.ref,
+              day.id,
+            );
+            final allocated =
+                widget.alreadyAllocatedByKey[PaymentAllocationTotals.key(
+                  candidate.ref,
+                  day.id,
+                )] ??
+                0;
+            final due =
+                widget.suggestedDueByKey[PaymentAllocationTotals.key(
+                  candidate.ref,
+                  day.id,
+                )] ??
+                0;
+            final selected = _selected.contains(key);
+            final fullyPaid = due <= 0 && allocated > 0;
+            final remaining = selected ? _remainingFor(key) : 0;
+            final validation = selected
+                ? _validationForKey(key)
+                : PaymentCellValidation.valid(maxAllowedCents: due);
+            final amount = _amountCents[key] ?? 0;
+
+            return Padding(
+              padding: const EdgeInsets.only(top: AppSpacing.xs),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  FilterChip(
+                    selected: selected,
+                    label: Text(
+                      singleDay
+                          ? (selected
+                                ? 'Incluído neste pagamento'
+                                : 'Incluir neste pagamento')
+                          : '${AppFormatters.date(day.date)}'
+                                '${day.label.isNotEmpty ? ' · ${day.label}' : ''}',
+                    ),
+                    onSelected: !widget.enabled || fullyPaid
+                        ? null
+                        : (_) => _toggleCell(candidate: candidate, day: day),
+                  ),
+                  if (allocated > 0 || due > 0)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 2, left: 4),
+                      child: Text(
+                        fullyPaid
+                            ? 'Já pago (${AppFormatters.cents(allocated)})'
+                            : 'Já recebido neste dia: ${AppFormatters.cents(allocated)} · '
+                                  'saldo pendente da célula: ${AppFormatters.cents(due)}',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: fullyPaid
+                              ? AppColors.success
+                              : cs.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                  if (selected) ...[
+                    const SizedBox(height: AppSpacing.xs),
+                    MoneyCentsField(
+                      key: ValueKey('beneficiary-money-$key'),
+                      textFieldKey: ValueKey('money-cents-field-$key'),
+                      valueCents: amount,
+                      enabled: widget.enabled,
+                      labelText: singleDay
+                          ? 'Valor destinado a este passageiro'
+                          : 'Valor destinado neste dia — ${AppFormatters.date(day.date)}',
+                      helperText:
+                          'Disponível do recebimento: ${AppFormatters.cents(remaining)}'
+                          '${due > 0 ? ' · Saldo da célula: ${AppFormatters.cents(due)}' : ''}',
+                      errorText: validation.message,
+                      onChanged: (cents) {
+                        setState(
+                          () => _amountCents[key] = cents < 0 ? 0 : cents,
+                        );
+                        _emit();
+                      },
+                    ),
+                  ],
+                ],
+              ),
+            );
+          },
+        ),
+    ];
   }
 }
 

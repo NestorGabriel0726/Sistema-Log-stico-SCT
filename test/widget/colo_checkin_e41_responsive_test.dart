@@ -144,13 +144,13 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.textContaining('COLO'), findsWidgets);
+      expect(find.textContaining('Colo'), findsWidgets);
       expect(
         find.textContaining('Responsável: João Responsável'),
         findsOneWidget,
       );
       expect(find.textContaining('Todos ('), findsOneWidget);
-      expect(find.textContaining('COLO ('), findsWidgets);
+      expect(find.textContaining('Colo ('), findsWidgets);
       expect(find.text('Ana COLO'), findsOneWidget);
       await expectNoOverflow(tester);
     }
@@ -187,7 +187,7 @@ void main() {
         find.textContaining('Responsável: João Responsável'),
         findsOneWidget,
       );
-      expect(find.textContaining('COLO'), findsWidgets);
+      expect(find.textContaining('Colo'), findsWidgets);
       expect(find.text('Pessoas na lista'), findsOneWidget);
       expect(find.textContaining('Vagas'), findsWidgets);
       await expectNoOverflow(tester);
@@ -212,7 +212,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.text('Van R'), findsWidgets);
-      expect(find.textContaining('COLO'), findsWidgets);
+      expect(find.textContaining('Colo'), findsWidgets);
       expect(find.textContaining('Resp: João Responsável'), findsOneWidget);
       expect(find.text('Ana COLO'), findsOneWidget);
       await expectNoOverflow(tester);
@@ -250,7 +250,7 @@ void main() {
       expect(expand, findsOneWidget);
       await tester.tap(expand);
       await tester.pumpAndSettle();
-      expect(find.textContaining('COLO'), findsWidgets);
+      expect(find.textContaining('Colo'), findsWidgets);
       expect(find.textContaining('Pessoas'), findsWidgets);
       await expectNoOverflow(tester);
     }

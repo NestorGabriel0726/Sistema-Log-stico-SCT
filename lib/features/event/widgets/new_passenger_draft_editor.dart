@@ -281,6 +281,28 @@ class NewPassengerDraftEditor extends StatelessWidget {
                 ),
               ),
             ),
+          Builder(
+            builder: (context) {
+              final warning = PassengerDomain.coloFareChargeWarning(
+                category: draft.category,
+                birthDate: draft.birthDate,
+                eventDate: PassengerDomain.eventReferenceDate(event),
+                minimumPayingAge: event.minimumPayingAge,
+              );
+              if (warning == null) return const SizedBox.shrink();
+              return Padding(
+                padding: const EdgeInsets.only(top: AppSpacing.sm),
+                child: Text(
+                  key: const ValueKey('new-passenger-colo-charge-warning'),
+                  warning,
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: AppColors.danger,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              );
+            },
+          ),
           if (isColo) ...[
             const SizedBox(height: AppSpacing.sm),
             Builder(
@@ -290,7 +312,7 @@ class NewPassengerDraftEditor extends StatelessWidget {
                   return Text(
                     'Não há passageiro pagante nesta passagem com os dias '
                     'necessários para servir de responsável. Inclua o responsável '
-                    'antes ou ajuste os dias do COLO.',
+                    'antes ou ajuste os dias do Colo.',
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: AppColors.warning,
                     ),

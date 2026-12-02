@@ -3,6 +3,9 @@ import 'dart:typed_data';
 import 'package:pdf/pdf.dart';
 
 import '../../../data/local_app_store.dart';
+import '../../../domain/authorization/authorization_models.dart';
+import '../../../domain/authorization/permission_resolver.dart';
+import '../../../domain/authorization/sct_permission.dart';
 import '../../../domain/models.dart';
 import 'passenger_list_docx_generator.dart';
 import 'passenger_list_export_builder.dart';
@@ -31,10 +34,28 @@ class PassengerListGeneratedDocument {
 
 /// Orquestra M3 → M4 → geradores M5/M6 com proteção administrativa.
 ///
-/// Não escreve no store. Não concede acesso a capitão/ajudante designados.
+/// Não escreve no store. Designação operacional de passageiro não autoriza.
 abstract class PassengerListExportService {
-  /// Autorização: exclusivamente [AppUser.canManageEvent] (coordenador).
-  static bool canExport(AppUser? user) => user?.canManageEvent == true;
+  /// Autorização local/demo: coordenação, ajudante, capitão e ajudante do capitão.
+  /// Com [AuthorizationContext], usa [PermissionResolver] (fail-closed).
+  static bool canExport(
+    AppUser? user, {
+    AuthorizationContext? authorizationContext,
+    String? eventId,
+  }) {
+    if (authorizationContext != null && eventId != null) {
+      return const PermissionResolver().can(
+        authorizationContext,
+        SctPermission.exportLists,
+        eventId: eventId,
+      );
+    }
+    if (user == null) return false;
+    return user.canManageEvent ||
+        user.role == UserRole.coordinatorHelper ||
+        user.role == UserRole.captain ||
+        user.role == UserRole.captainHelper;
+  }
 
   /// Gera bytes sem entregar (útil para testes e prévia).
   static Future<
@@ -49,13 +70,19 @@ abstract class PassengerListExportService {
     required String dayId,
     required String dayLabel,
     required PassengerListExportOptions options,
+    AuthorizationContext? authorizationContext,
   }) async {
-    if (!canExport(store.user)) {
+    final vehiclePreview = store.vehicleById(vehicleId);
+    final eventId = vehiclePreview?.eventId;
+    if (!canExport(
+      store.user,
+      authorizationContext: authorizationContext,
+      eventId: eventId,
+    )) {
       return (
         result: const PassengerListExportResultUi(
           status: PassengerListExportStatus.unauthorized,
-          message:
-              'A exportação da lista de passageiros é restrita à coordenação.',
+          message: 'Você não tem permissão para exportar listas neste evento.',
         ),
         document: null,
       );

@@ -102,6 +102,7 @@ abstract class PassengerListExportProjector {
       departureMinutes: h.departureMinutes,
       departureLabel: h.departureLabel,
       passengerCount: h.passengerCount,
+      coloCount: h.coloCount,
     );
   }
 }

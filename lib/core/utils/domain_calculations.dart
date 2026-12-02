@@ -1,7 +1,7 @@
 /// Lógica e regras de negócio de domínio puras.
 abstract class DomainCalculations {
   /// Calcula a idade exata de uma pessoa na data de referência.
-  /// Útil para usos operacionais; não determina isenção financeira.
+  /// Usada na isenção de Colo (idade na data do evento).
   static int calculateAgeOnDate({
     required DateTime birthDate,
     required DateTime targetDate,
@@ -17,8 +17,8 @@ abstract class DomainCalculations {
 
   /// Calcula o valor devido (em centavos) de um passageiro individual.
   ///
-  /// Somente [isPayingPassenger] gera cobrança. COLO e demais não pagantes
-  /// retornam zero independentemente da idade.
+  /// Somente [isPayingPassenger] gera cobrança. Colo isento por idade
+  /// (ou demais não pagantes) retorna zero.
   static int calculatePassengerDueCents({
     required int selectedDaysCount,
     required int dailyFareCents,

@@ -74,8 +74,14 @@ class RemoteSchemaIncompatibleException implements Exception {
   String toString() => '$code: $message';
 }
 
+/// Verifica se o valor remoto corresponde à categoria legada depreciada `EXEMPT`.
+///
+/// `EXEMPT` não é equivalente a `COLO` e nunca deve ser convertido automaticamente.
+bool isLegacyExemptCategory(Object? value) =>
+    '${value ?? ''}'.trim().toUpperCase() == 'EXEMPT';
+
 PassengerCategory passengerCategoryFromPg(Object? value) {
-  switch ('$value'.toUpperCase()) {
+  switch ('${value ?? ''}'.trim().toUpperCase()) {
     case 'ADULT':
       return PassengerCategory.adult;
     case 'STUDENT':
@@ -86,10 +92,9 @@ PassengerCategory passengerCategoryFromPg(Object? value) {
       return PassengerCategory.colo;
     case 'EXEMPT':
       throw const RemoteSchemaIncompatibleException(
-        'Categoria remota EXEMPT não é compatível com o domínio atual '
-        '(COLO é o único não pagante). O schema Supabase precisa ser '
-        'atualizado antes de usar o backend remoto. '
-        'EXEMPT não é reinterpretado como adulto pagante.',
+        'Categoria remota legada EXEMPT está depreciada e não é mapeada '
+        'automaticamente para COLO nem para adulto pagante. '
+        'Revise e classifique o registro legado explicitamente.',
       );
     default:
       throw RemoteSchemaIncompatibleException(
@@ -97,6 +102,18 @@ PassengerCategory passengerCategoryFromPg(Object? value) {
         'Atualize o schema Supabase ou corrija o registro antes de continuar.',
       );
   }
+}
+
+String pgCheckInOutcome(CheckInOutcome outcome) => switch (outcome) {
+  CheckInOutcome.attended => 'ATTENDED',
+  CheckInOutcome.absent => 'ABSENT',
+};
+
+CheckInOutcome checkInOutcomeFromPg(Object? value) {
+  final norm = '${value ?? ''}'.trim().toUpperCase();
+  if (norm == 'ABSENT') return CheckInOutcome.absent;
+  // Legado (null/vazio) ou 'ATTENDED' → comparecimento confirmado.
+  return CheckInOutcome.attended;
 }
 
 String pgPaymentMethod(PaymentMethod method) =>
@@ -170,6 +187,7 @@ TransportEvent eventFromRow(Map<String, dynamic> row) {
     startDate: parseDate(row['start_date']) ?? DateTime.now(),
     endDate: parseDate(row['end_date']) ?? DateTime.now(),
     dailyFareCents: (row['daily_fare_cents'] as num?)?.toInt() ?? 0,
+    minimumPayingAge: (row['minimum_paying_age'] as num?)?.toInt() ?? 6,
     passageDeadline: parseDate(row['passage_deadline']),
     preliminaryListDeadline: parseDate(row['preliminary_list_deadline']),
     finalListDeadline: parseDate(row['final_list_deadline']),
@@ -216,10 +234,18 @@ Vehicle vehicleFromRow(Map<String, dynamic> row) {
     physicalCapacity: (row['physical_capacity'] as num?)?.toInt() ?? 0,
     localCapacity: (row['local_capacity'] as num?)?.toInt() ?? 0,
     stops: stops,
-    captainPassengerId: row['captain_passenger_id'] as String?,
-    captainName: row['captain_name'] as String?,
-    helperPassengerId: row['helper_passenger_id'] as String?,
-    helperName: row['helper_name'] as String?,
+    captainPassengerId:
+        (row['operational_captain_person_id'] as String?) ??
+        (row['captain_passenger_id'] as String?),
+    captainName:
+        (row['operational_captain_name'] as String?) ??
+        (row['captain_name'] as String?),
+    helperPassengerId:
+        (row['operational_helper_person_id'] as String?) ??
+        (row['helper_passenger_id'] as String?),
+    helperName:
+        (row['operational_helper_name'] as String?) ??
+        (row['helper_name'] as String?),
   );
 }
 
@@ -248,7 +274,9 @@ Passenger passengerFromRow(Map<String, dynamic> row) {
     birthDate: parseDate(row['birth_date_snapshot']),
     category: passengerCategoryFromPg(row['category']),
     responsibleName: row['responsible_name_snapshot'] as String?,
-    responsiblePassengerId: row['responsible_passenger_id'] as String?,
+    responsiblePassengerId:
+        (row['responsible_person_id'] as String?) ??
+        (row['responsible_passenger_id'] as String?),
     dayIds: days,
   );
 }
@@ -328,12 +356,11 @@ Allocation allocationFromRow(Map<String, dynamic> row) {
 }
 
 CheckInRecord checkInFromRow(Map<String, dynamic> row) {
-  // Remoto só persiste comparecimento; ausência não existe no schema atual.
   return CheckInRecord(
     allocationId: '${row['passenger_allocation_id']}',
     direction: '${row['trip_direction'] ?? 'OUTBOUND'}',
     at: parseDate(row['checked_in_at']) ?? DateTime.now(),
-    outcome: CheckInOutcome.attended,
+    outcome: checkInOutcomeFromPg(row['outcome']),
   );
 }
 
@@ -347,7 +374,7 @@ Map<String, dynamic> passengerDraftToRpc(PassengerDraft draft) {
     'category': pgPassengerCategory(draft.category),
     'responsible_name': draft.responsibleName,
     if (draft.responsiblePassengerId != null)
-      'responsible_passenger_id': draft.responsiblePassengerId,
+      'responsible_person_id': draft.responsiblePassengerId,
     'day_ids': draft.dayIds,
   };
 }

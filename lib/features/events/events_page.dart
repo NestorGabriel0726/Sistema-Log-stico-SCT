@@ -2,12 +2,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/config/auth_mode.dart';
 import '../../core/formatters.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
 import '../../core/theme/theme_mode_provider.dart';
 import '../../core/widgets/demo_banner.dart';
 import '../../core/widgets/ui_bits.dart';
+import '../../data/identity_providers.dart';
 import '../../data/providers.dart';
 import '../../domain/models.dart';
 import 'event_form_page.dart';
@@ -123,7 +125,16 @@ class EventsPage extends ConsumerWidget {
                           ),
                         ),
                         TextButton.icon(
-                          onPressed: () => store.signOut(),
+                          onPressed: () async {
+                            final authMode = ref.read(authModeProvider);
+                            if (authMode == AuthMode.supabase) {
+                              await ref
+                                  .read(identitySessionControllerProvider)
+                                  .signOut();
+                            } else {
+                              store.signOut();
+                            }
+                          },
                           icon: const Icon(Icons.logout_outlined, size: 16),
                           label: const Text('Sair'),
                           style: TextButton.styleFrom(

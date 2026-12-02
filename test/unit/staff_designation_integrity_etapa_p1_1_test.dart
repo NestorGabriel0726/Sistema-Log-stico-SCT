@@ -4,7 +4,7 @@ import 'package:transport_logistics/data/local_app_store.dart';
 import 'package:transport_logistics/data/seed_data.dart';
 import 'package:transport_logistics/domain/models.dart';
 
-/// Etapa P1.1 — remoção de equipe limpa designações residuais no veículo.
+/// Etapa P1.1 + Etapa C — designação operacional ≠ autorização de conta.
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -18,11 +18,14 @@ void main() {
     return store;
   }
 
-  String staffKey(EventStaffMember m) => m.userId ?? m.personId!;
-
-  group('Etapa P1.1 — integridade das designações', () {
-    test('remover capitão limpa captainPassengerId e captainName', () {
+  group('Etapa C — designação operacional sem EventStaffMember', () {
+    test('assignVehicleStaff atualiza veículo e não cria staff de acesso', () {
       final store = coordinatorStore();
+      final teamBefore = store
+          .getEventTeam(SeedData.eventId)
+          .map((m) => '${m.userId}|${m.personId}|${m.role.name}')
+          .toSet();
+
       expect(
         store
             .assignVehicleStaff(
@@ -34,30 +37,82 @@ void main() {
             .ok,
         isTrue,
       );
-      final captain = store
-          .getEventTeam(SeedData.eventId)
-          .firstWhere((m) => m.role == UserRole.captain);
 
-      final removed = store.removeEventStaff(
-        SeedData.eventId,
-        staffKey(captain),
+      final vehicle = store.vehicleById('bus-1')!;
+      expect(vehicle.captainPassengerId, 'p1');
+      expect(vehicle.captainName, isNotNull);
+      expect(vehicle.helperPassengerId, 'p2');
+      expect(vehicle.helperName, isNotNull);
+
+      expect(
+        store
+            .getEventTeam(SeedData.eventId)
+            .any(
+              (m) =>
+                  m.role == UserRole.captain ||
+                  m.role == UserRole.captainHelper,
+            ),
+        isFalse,
       );
-      expect(removed.ok, isTrue);
+      expect(
+        store
+            .getEventTeam(SeedData.eventId)
+            .map((m) => '${m.userId}|${m.personId}|${m.role.name}')
+            .toSet(),
+        teamBefore,
+      );
+    });
+
+    test('limpar designação operacional via assign null não remove conta', () {
+      final store = coordinatorStore();
+      expect(
+        store
+            .assignEventAccessStaff(
+              eventId: SeedData.eventId,
+              userId: 'auth-captain-1',
+              fullName: 'Capitão Conta',
+              role: UserRole.captain,
+              assignedVehicleId: 'bus-1',
+            )
+            .ok,
+        isTrue,
+      );
+      expect(
+        store
+            .assignVehicleStaff(
+              eventId: SeedData.eventId,
+              vehicleId: 'bus-1',
+              captainPassengerId: 'p1',
+              helperPassengerId: 'p2',
+            )
+            .ok,
+        isTrue,
+      );
+
+      expect(
+        store
+            .assignVehicleStaff(
+              eventId: SeedData.eventId,
+              vehicleId: 'bus-1',
+              captainPassengerId: null,
+              helperPassengerId: null,
+            )
+            .ok,
+        isTrue,
+      );
 
       final vehicle = store.vehicleById('bus-1')!;
       expect(vehicle.captainPassengerId, isNull);
-      expect(vehicle.captainName, isNull);
-      expect(vehicle.helperPassengerId, 'p2');
-      expect(vehicle.helperName, isNotNull);
+      expect(vehicle.helperPassengerId, isNull);
       expect(
         store
             .getEventTeam(SeedData.eventId)
-            .any((m) => m.role == UserRole.captain && m.personId == 'p1'),
-        isFalse,
+            .any((m) => m.userId == 'auth-captain-1'),
+        isTrue,
       );
     });
 
-    test('remover ajudante limpa helperPassengerId e helperName', () {
+    test('remover atribuição de conta não limpa designação operacional', () {
       final store = coordinatorStore();
       expect(
         store
@@ -70,137 +125,36 @@ void main() {
             .ok,
         isTrue,
       );
-      final helper = store
-          .getEventTeam(SeedData.eventId)
-          .firstWhere((m) => m.role == UserRole.captainHelper);
-
-      final removed = store.removeEventStaff(
-        SeedData.eventId,
-        staffKey(helper),
+      expect(
+        store
+            .assignEventAccessStaff(
+              eventId: SeedData.eventId,
+              userId: 'auth-captain-2',
+              fullName: 'Conta Capitão',
+              role: UserRole.captain,
+              assignedVehicleId: 'bus-1',
+            )
+            .ok,
+        isTrue,
       );
-      expect(removed.ok, isTrue);
+
+      expect(
+        store.removeEventStaff(SeedData.eventId, 'auth-captain-2').ok,
+        isTrue,
+      );
 
       final vehicle = store.vehicleById('bus-1')!;
-      expect(vehicle.helperPassengerId, isNull);
-      expect(vehicle.helperName, isNull);
       expect(vehicle.captainPassengerId, 'p1');
-      expect(vehicle.captainName, isNotNull);
+      expect(vehicle.helperPassengerId, 'p2');
     });
 
-    test('remover um integrante preserva designação da outra pessoa', () {
-      final store = coordinatorStore();
-      expect(
-        store
-            .assignVehicleStaff(
-              eventId: SeedData.eventId,
-              vehicleId: 'bus-1',
-              captainPassengerId: 'p1',
-              helperPassengerId: 'p2',
-            )
-            .ok,
-        isTrue,
-      );
-      final before = store.vehicleById('bus-1')!;
-      final helper = store
-          .getEventTeam(SeedData.eventId)
-          .firstWhere((m) => m.role == UserRole.captainHelper);
-
-      expect(
-        store.removeEventStaff(SeedData.eventId, staffKey(helper)).ok,
-        isTrue,
-      );
-
-      final after = store.vehicleById('bus-1')!;
-      expect(after.captainPassengerId, before.captainPassengerId);
-      expect(after.captainName, before.captainName);
-      expect(after.helperPassengerId, isNull);
-      expect(
-        store
-            .getEventTeam(SeedData.eventId)
-            .any((m) => m.role == UserRole.captain && m.personId == 'p1'),
-        isTrue,
-      );
-    });
-
-    test('remover integrante preserva demais campos do veículo', () {
-      final store = coordinatorStore();
-      expect(
-        store
-            .assignVehicleStaff(
-              eventId: SeedData.eventId,
-              vehicleId: 'bus-1',
-              captainPassengerId: 'p1',
-              helperPassengerId: 'p2',
-            )
-            .ok,
-        isTrue,
-      );
-      final before = store.vehicleById('bus-1')!;
-      final captain = store
-          .getEventTeam(SeedData.eventId)
-          .firstWhere((m) => m.role == UserRole.captain);
-
-      expect(
-        store.removeEventStaff(SeedData.eventId, staffKey(captain)).ok,
-        isTrue,
-      );
-
-      final after = store.vehicleById('bus-1')!;
-      expect(after.id, before.id);
-      expect(after.eventId, before.eventId);
-      expect(after.name, before.name);
-      expect(after.type, before.type);
-      expect(after.physicalCapacity, before.physicalCapacity);
-      expect(after.localCapacity, before.localCapacity);
-      expect(after.stops.length, before.stops.length);
-      expect(after.helperPassengerId, before.helperPassengerId);
-      expect(after.captainPassengerId, isNull);
-    });
-
-    test('remoção de equipe não exclui passageiros nem passagens', () {
+    test('designação operacional preserva passageiros e outros eventos', () {
       final store = coordinatorStore();
       final passengersBefore = store
           .passengersForEvent(SeedData.eventId)
           .map((p) => p.id)
           .toSet();
-      final passagesBefore = store
-          .passagesForEvent(SeedData.eventId)
-          .map((p) => p.id)
-          .toSet();
 
-      expect(
-        store
-            .assignVehicleStaff(
-              eventId: SeedData.eventId,
-              vehicleId: 'bus-1',
-              captainPassengerId: 'p1',
-              helperPassengerId: 'p2',
-            )
-            .ok,
-        isTrue,
-      );
-      final captain = store
-          .getEventTeam(SeedData.eventId)
-          .firstWhere((m) => m.role == UserRole.captain);
-      expect(
-        store.removeEventStaff(SeedData.eventId, staffKey(captain)).ok,
-        isTrue,
-      );
-
-      expect(
-        store.passengersForEvent(SeedData.eventId).map((p) => p.id).toSet(),
-        passengersBefore,
-      );
-      expect(
-        store.passagesForEvent(SeedData.eventId).map((p) => p.id).toSet(),
-        passagesBefore,
-      );
-      expect(store.passengerById('p1'), isNotNull);
-      expect(store.passengerById('p2'), isNotNull);
-    });
-
-    test('veículos de outros eventos permanecem intactos', () {
-      final store = coordinatorStore();
       final otherEvent = store.createEvent(
         theme: 'P1.1 Outro Evento',
         kind: EventKind.other,
@@ -210,18 +164,20 @@ void main() {
       );
       expect(otherEvent.ok, isTrue);
       final otherEventId = otherEvent.message;
-
-      final added = store.addVehicle(
-        eventId: otherEventId,
-        name: 'Ônibus Outro',
-        type: VehicleType.bus,
-        physicalCapacity: 40,
-        localCapacity: 40,
+      expect(
+        store
+            .addVehicle(
+              eventId: otherEventId,
+              name: 'Ônibus Outro',
+              type: VehicleType.bus,
+              physicalCapacity: 40,
+              localCapacity: 40,
+            )
+            .ok,
+        isTrue,
       );
-      expect(added.ok, isTrue);
       final otherVehicleId = store.vehiclesForEvent(otherEventId).single.id;
 
-      // Designação no evento seed; veículo do outro evento sem equipe.
       expect(
         store
             .assignVehicleStaff(
@@ -233,56 +189,22 @@ void main() {
             .ok,
         isTrue,
       );
-      final otherBefore = store.vehicleById(otherVehicleId)!;
-      expect(otherBefore.captainPassengerId, isNull);
-      expect(otherBefore.helperPassengerId, isNull);
 
-      final captain = store
-          .getEventTeam(SeedData.eventId)
-          .firstWhere((m) => m.role == UserRole.captain);
       expect(
-        store.removeEventStaff(SeedData.eventId, staffKey(captain)).ok,
-        isTrue,
+        store.passengersForEvent(SeedData.eventId).map((p) => p.id).toSet(),
+        passengersBefore,
       );
-
-      final otherAfter = store.vehicleById(otherVehicleId)!;
-      expect(otherAfter.captainPassengerId, isNull);
-      expect(otherAfter.helperPassengerId, isNull);
-      expect(otherAfter.name, otherBefore.name);
-      expect(otherAfter.eventId, otherEventId);
-      expect(store.vehicleById('bus-1')!.captainPassengerId, isNull);
-      expect(store.vehicleById('bus-1')!.helperPassengerId, 'p2');
+      expect(store.vehicleById(otherVehicleId)!.captainPassengerId, isNull);
+      expect(store.vehicleById('bus-1')!.captainPassengerId, 'p1');
     });
 
-    test('sem canManageEvent não remove nem altera designações', () {
+    test('sem canManageEvent não altera designação operacional', () {
       for (final role in [
         UserRole.coordinatorHelper,
         UserRole.captain,
         UserRole.captainHelper,
       ]) {
         final store = coordinatorStore();
-        expect(
-          store
-              .assignVehicleStaff(
-                eventId: SeedData.eventId,
-                vehicleId: 'bus-1',
-                captainPassengerId: 'p1',
-                helperPassengerId: 'p2',
-              )
-              .ok,
-          isTrue,
-        );
-        final staffId = staffKey(
-          store
-              .getEventTeam(SeedData.eventId)
-              .firstWhere((m) => m.role == UserRole.captain),
-        );
-        final beforeVehicle = store.vehicleById('bus-1')!;
-        final beforeTeam = store
-            .getEventTeam(SeedData.eventId)
-            .map((m) => '${m.userId}|${m.personId}|${m.role.name}')
-            .toSet();
-
         store.signIn(
           name: 'Negado',
           role: role,
@@ -290,25 +212,15 @@ void main() {
               ? null
               : 'bus-1',
         );
-        final denied = store.removeEventStaff(SeedData.eventId, staffId);
+        final denied = store.assignVehicleStaff(
+          eventId: SeedData.eventId,
+          vehicleId: 'bus-1',
+          captainPassengerId: 'p1',
+          helperPassengerId: 'p2',
+        );
         expect(denied.ok, isFalse);
         expect(denied.message, 'Sem permissão.');
-
-        final afterVehicle = store.vehicleById('bus-1')!;
-        expect(
-          afterVehicle.captainPassengerId,
-          beforeVehicle.captainPassengerId,
-        );
-        expect(afterVehicle.helperPassengerId, beforeVehicle.helperPassengerId);
-        expect(afterVehicle.captainName, beforeVehicle.captainName);
-        expect(afterVehicle.helperName, beforeVehicle.helperName);
-        expect(
-          store
-              .getEventTeam(SeedData.eventId)
-              .map((m) => '${m.userId}|${m.personId}|${m.role.name}')
-              .toSet(),
-          beforeTeam,
-        );
+        expect(store.vehicleById('bus-1')!.captainPassengerId, isNull);
       }
     });
   });

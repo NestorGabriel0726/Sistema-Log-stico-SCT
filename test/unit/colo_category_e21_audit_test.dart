@@ -117,7 +117,8 @@ void main() {
             id: s.minorId,
             name: minorBefore.name,
             category: PassengerCategory.colo,
-            birthDate: DateTime(2020, 5, 5),
+            // Abaixo da idade mínima → isento; bloqueia com destinações.
+            birthDate: DateTime(2024, 5, 5),
             documentType: 'Certidão',
             documentNumber: 'M2C',
             responsiblePassengerId: s.adultId,

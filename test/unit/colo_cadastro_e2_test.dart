@@ -270,7 +270,7 @@ void main() {
         ),
       );
       expect(asColoResp.ok, isFalse);
-      expect(asColoResp.message, contains('outro COLO'));
+      expect(asColoResp.message, contains('outro Colo'));
 
       final other = store.createPassage(
         eventId: s.eventId,
@@ -735,7 +735,7 @@ void main() {
         passengerId: s.adultId,
       );
       expect(rem.result.ok, isFalse);
-      expect(rem.result.message, contains('COLO'));
+      expect(rem.result.message, contains('Colo'));
 
       final shrink = store.updatePassengerDays(
         passengerId: s.adultId,
@@ -806,7 +806,8 @@ void main() {
             id: adult.id,
             name: adult.name,
             category: PassengerCategory.colo,
-            birthDate: DateTime(2020, 1, 1),
+            // Idade abaixo do mínimo → isento; bloqueia enquanto há destinações.
+            birthDate: DateTime(2024, 1, 1),
             documentType: 'CPF',
             documentNumber: '123',
             responsiblePassengerId: other.id,
@@ -858,8 +859,9 @@ void main() {
           passengersByDraftIndex: const {},
           daysById: daysById,
           allowedPassengerIds: {colo.id, s.adultId},
+          event: event,
         );
-        expect(badAlloc.error, contains('COLO'));
+        expect(badAlloc.error, contains('Colo'));
 
         final pay = store.addPayment(
           passageId: s.passageId,

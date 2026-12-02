@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/config/app_config.dart';
 import '../core/theme/app_theme.dart';
 import '../core/theme/theme_mode_provider.dart';
+import '../data/authorization_providers.dart';
 import 'backend_configuration_error_page.dart';
 import 'router.dart';
 
@@ -13,11 +14,13 @@ class TransportApp extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    // Etapa F: mantém OperationGuard ligado ao LocalAppStore no modo autenticado.
+    ref.watch(operationalAuthorizationBindingProvider);
     final themeMode = ref.watch(themeModeProvider);
 
-    // Se o backend remoto foi explicitamente solicitado mas falhou, impede
-    // que o aplicativo alterne silenciosamente para gravação local.
-    if (AppConfig.hasBackendConfigurationError) {
+    // Backend operacional remoto mal configurado OU auth remota solicitada
+    // sem cliente válido — impede fallback silencioso inadequado.
+    if (AppConfig.hasConfigurationError) {
       return MaterialApp(
         title: 'Transporte SCT — Erro de Configuração',
         debugShowCheckedModeBanner: false,

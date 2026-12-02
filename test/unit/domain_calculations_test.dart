@@ -7,7 +7,7 @@ void main() {
   group('Cálculos de domínio', () {
     final eventDate = DateTime(2026, 10, 15);
 
-    test('calculateAgeOnDate — útil operacionalmente; não define isenção', () {
+    test('calculateAgeOnDate — base da isenção de Colo na data do evento', () {
       final beforeBirthday = DateTime(2020, 10, 20);
       expect(
         DomainCalculations.calculateAgeOnDate(
@@ -108,25 +108,42 @@ void main() {
       );
     });
 
-    test('PassengerDomain — idade não isenta; só COLO não paga', () {
-      for (final c in [
-        PassengerCategory.adult,
-        PassengerCategory.student,
-        PassengerCategory.minor,
-      ]) {
-        expect(PassengerDomain.isPayingPassenger(c), isTrue, reason: c.name);
-        expect(PassengerDomain.occupiesSeat(c), isTrue, reason: c.name);
-      }
-      expect(
-        PassengerDomain.isPayingPassenger(PassengerCategory.colo),
-        isFalse,
-      );
-      expect(PassengerDomain.occupiesSeat(PassengerCategory.colo), isFalse);
-      expect(PassengerDomain.needsResponsible(PassengerCategory.colo), isTrue);
-      expect(
-        PassengerDomain.needsResponsible(PassengerCategory.adult),
-        isFalse,
-      );
-    });
+    test(
+      'PassengerDomain — Colo isento só por idade; assento independente',
+      () {
+        for (final c in [
+          PassengerCategory.adult,
+          PassengerCategory.student,
+          PassengerCategory.minor,
+        ]) {
+          expect(PassengerDomain.isPayingPassenger(c), isTrue, reason: c.name);
+          expect(PassengerDomain.occupiesSeat(c), isTrue, reason: c.name);
+        }
+        // Sem contexto de idade: não concede isenção.
+        expect(
+          PassengerDomain.isPayingPassenger(PassengerCategory.colo),
+          isTrue,
+        );
+        expect(
+          PassengerDomain.isPayingPassenger(
+            PassengerCategory.colo,
+            birthDate: DateTime(2024, 1, 1),
+            eventDate: eventDate,
+            minimumPayingAge: 6,
+          ),
+          isFalse,
+        );
+        expect(PassengerDomain.occupiesSeat(PassengerCategory.colo), isFalse);
+        expect(
+          PassengerDomain.needsResponsible(PassengerCategory.colo),
+          isTrue,
+        );
+        expect(
+          PassengerDomain.needsResponsible(PassengerCategory.adult),
+          isFalse,
+        );
+        expect(PassengerCategory.colo.label, 'Colo');
+      },
+    );
   });
 }

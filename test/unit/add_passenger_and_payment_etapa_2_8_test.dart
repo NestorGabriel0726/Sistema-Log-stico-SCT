@@ -216,7 +216,7 @@ void main() {
         paymentAllocations: const [],
       );
       expect(rejected.ok, isFalse);
-      expect(rejected.message, contains('COLO'));
+      expect(rejected.message, contains('Colo'));
 
       final result = store.addPassenger(
         passageId: s.passageId,
@@ -235,7 +235,7 @@ void main() {
           .passengersForEvent(s.eventId)
           .firstWhere((p) => p.name == 'Bebê COLO');
       final event = store.eventById(s.eventId)!;
-      expect(colo.isPayingPassenger, isFalse);
+      expect(colo.isPayingForEvent(event), isFalse);
       expect(store.expectedCentsForPassenger(colo, event), 0);
       expect(
         store.financialAllocationBlock(passengerId: colo.id, dayId: s.dayId),

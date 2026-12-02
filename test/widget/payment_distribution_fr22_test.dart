@@ -5,6 +5,8 @@ import 'package:transport_logistics/core/theme/app_theme.dart';
 import 'package:transport_logistics/domain/models.dart';
 import 'package:transport_logistics/features/event/widgets/payment_beneficiaries_editor.dart';
 
+import '../helpers/payment_beneficiary_test_helpers.dart';
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -148,9 +150,15 @@ void main() {
       );
       await tester.pump();
 
-      await tester.tap(find.text('Incluir neste pagamento').first);
+      await tester.tap(find.text('Incluir neste pagamento'));
       await tester.pump();
-      await tester.tap(find.text('Incluir neste pagamento').first);
+      await addPaymentBeneficiarySlot(tester);
+      await selectPaymentBeneficiaryPassenger(
+        tester,
+        slotIndex: 1,
+        passengerName: 'Bruno',
+      );
+      await tester.tap(find.text('Incluir neste pagamento'));
       await tester.pump();
 
       final f1 = find.byKey(const ValueKey('money-cents-field-p1|d1'));
@@ -222,9 +230,15 @@ void main() {
         ),
       );
       await tester.pump();
-      await tester.tap(find.text('Incluir neste pagamento').first);
+      await tester.tap(find.text('Incluir neste pagamento'));
       await tester.pump();
-      await tester.tap(find.text('Incluir neste pagamento').first);
+      await addPaymentBeneficiarySlot(tester);
+      await selectPaymentBeneficiaryPassenger(
+        tester,
+        slotIndex: 1,
+        passengerName: 'Bruno',
+      );
+      await tester.tap(find.text('Incluir neste pagamento'));
       await tester.pump();
 
       final f1 = find.byKey(const ValueKey('money-cents-field-p1|d1'));
@@ -287,9 +301,15 @@ void main() {
         ),
       );
       await tester.pump();
-      await tester.tap(find.text('Incluir neste pagamento').first);
+      await tester.tap(find.text('Incluir neste pagamento'));
       await tester.pump();
-      await tester.tap(find.text('Incluir neste pagamento').first);
+      await addPaymentBeneficiarySlot(tester);
+      await selectPaymentBeneficiaryPassenger(
+        tester,
+        slotIndex: 1,
+        passengerName: 'Bruno',
+      );
+      await tester.tap(find.text('Incluir neste pagamento'));
       await tester.pump();
 
       final f1 = find.byKey(const ValueKey('money-cents-field-p1|d1'));

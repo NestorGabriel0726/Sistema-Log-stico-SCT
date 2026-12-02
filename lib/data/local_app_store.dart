@@ -11,6 +11,9 @@ import '../core/utils/domain_calculations.dart';
 import '../core/utils/passage_deletion_impact.dart' as passage_deletion;
 import '../core/utils/passenger_removal_impact.dart' as passenger_removal;
 import '../core/utils/payment_allocation_builder.dart';
+import '../domain/authorization/authorization_models.dart';
+import '../domain/authorization/operational_authorization_bridge.dart';
+import '../domain/authorization/sct_permission.dart';
 import '../domain/models.dart';
 import 'seed_data.dart';
 
@@ -20,6 +23,9 @@ class LocalAppStore extends ChangeNotifier {
   static const _legacyV2Key = 'sct_local_state_v2';
   static const _legacyV2OrphanKey = 'sct_local_state_v2_orphan_backup';
   final _uuid = const Uuid();
+
+  /// Etapa F: quando habilitado (AuthMode.supabase), mutações usam OperationGuard.
+  OperationalAuthorizationBridge? _authBridge;
 
   AppUser? _user;
   List<TransportEvent> _events = [];
@@ -45,6 +51,48 @@ class LocalAppStore extends ChangeNotifier {
 
   LocalAppStore() {
     applySeed();
+  }
+
+  /// Anexa/remove a ponte de autorização remota (não altera regras financeiras).
+  void attachOperationalAuthorization(OperationalAuthorizationBridge? bridge) {
+    _authBridge = bridge;
+  }
+
+  bool get _usesRemoteAuthGates => _authBridge?.enabled == true;
+
+  /// `null` = permitido (seguir fluxo). Caso contrário, erro fail-closed.
+  StoreResult? _denyUnless(
+    SctPermission permission, {
+    required String eventId,
+    String? vehicleId,
+  }) {
+    if (!_usesRemoteAuthGates) return null;
+    final bridge = _authBridge!;
+    final result = bridge.guard.require(
+      permission,
+      eventId: eventId,
+      vehicleId: vehicleId,
+      context: bridge.readContext(),
+    );
+    return result.allowed ? null : result.toStoreResult();
+  }
+
+  StoreResult? _denyUnlessTripCheck({
+    required String eventId,
+    required String vehicleId,
+    required String direction,
+    required TripCheckOperation operation,
+  }) {
+    if (!_usesRemoteAuthGates) return null;
+    final bridge = _authBridge!;
+    final result = bridge.vehicleCheck.authorize(
+      context: bridge.readContext(),
+      eventId: eventId,
+      vehicleId: vehicleId,
+      direction: direction,
+      operation: operation,
+    );
+    return result.allowed ? null : result.toStoreResult();
   }
 
   AppUser? get user => _user;
@@ -671,13 +719,13 @@ class LocalAppStore extends ChangeNotifier {
     if (respAlloc == null) {
       return StoreResult.error(
         'Aloque primeiro o responsável (${responsible!.name}) neste dia '
-        'antes de substituir por este COLO.',
+        'antes de substituir por este Colo.',
       );
     }
     if (respAlloc.vehicleId != vehicleId) {
       final vName = vehicleById(respAlloc.vehicleId)?.name ?? 'outro veículo';
       return StoreResult.error(
-        'O substituto COLO deve viajar no mesmo veículo do seu responsável '
+        'O substituto Colo deve viajar no mesmo veículo do seu responsável '
         '(${responsible!.name} está em $vName).',
       );
     }
@@ -713,13 +761,13 @@ class LocalAppStore extends ChangeNotifier {
     if (respAlloc == null) {
       return StoreResult.error(
         'Aloque primeiro o responsável (${responsible.name}) neste dia '
-        'antes de alocar o COLO.',
+        'antes de alocar o Colo.',
       );
     }
     if (respAlloc.vehicleId != vehicleId) {
       final vName = vehicleById(respAlloc.vehicleId)?.name ?? 'outro veículo';
       return StoreResult.error(
-        'O COLO deve ser alocado no mesmo veículo do responsável '
+        'O Colo deve ser alocado no mesmo veículo do responsável '
         '(${responsible.name} está em $vName).',
       );
     }
@@ -739,15 +787,16 @@ class LocalAppStore extends ChangeNotifier {
     return DomainCalculations.calculatePassengerDueCents(
       selectedDaysCount: p.dayIds.length,
       dailyFareCents: event.dailyFareCents,
-      isPayingPassenger: p.isPayingPassenger,
+      isPayingPassenger: p.isPayingForEvent(event),
     );
   }
 
   /// Valor esperado contratado da passagem.
   ///
   /// Base: passageiros cadastrados na passagem × dias × tarifa, com isenção
-  /// por idade. Desistência/realocação operacional no veículo **não** reduzem
-  /// este valor — só a remoção do passageiro da lista (ou exclusão da passagem).
+  /// de Colo por idade na data do evento. Desistência/realocação operacional
+  /// no veículo **não** reduzem este valor — só a remoção do passageiro da
+  /// lista (ou exclusão da passagem).
   int expectedCentsForPassage(PassageGroup group) {
     final event = eventById(group.eventId);
     if (event == null) return 0;
@@ -875,7 +924,7 @@ class LocalAppStore extends ChangeNotifier {
     for (var i = 0; i < passengers.length; i++) {
       final d = passengers[i];
       if (d.category != PassengerCategory.colo) continue;
-      final label = d.name.trim().isEmpty ? 'COLO' : d.name.trim();
+      final label = d.name.trim().isEmpty ? 'Colo' : d.name.trim();
       final fieldsErr = PassengerDomain.validateColoRequiredFields(
         birthDate: d.birthDate,
         documentType: d.documentType,
@@ -928,7 +977,7 @@ class LocalAppStore extends ChangeNotifier {
               : responsible.name.trim();
           return StoreResult.error(
             '$label: não é possível remover dias ainda utilizados '
-                    'pelo COLO ${colo.name.trim().isEmpty ? '' : colo.name.trim()}.'
+                    'pelo Colo ${colo.name.trim().isEmpty ? '' : colo.name.trim()}.'
                 .trim(),
           );
         }
@@ -953,6 +1002,7 @@ class LocalAppStore extends ChangeNotifier {
     required DateTime start,
     required DateTime end,
     required int dailyFareCents,
+    int minimumPayingAge = 6,
     DateTime? passageDeadline,
     DateTime? preliminaryListDeadline,
     DateTime? finalListDeadline,
@@ -961,8 +1011,12 @@ class LocalAppStore extends ChangeNotifier {
       return const StoreResult.error('Sem permissão.');
     }
     if (theme.trim().isEmpty) return const StoreResult.error('Informe o tema.');
-    if (end.isBefore(start))
+    if (end.isBefore(start)) {
       return const StoreResult.error('Data final inválida.');
+    }
+    if (minimumPayingAge < 0) {
+      return const StoreResult.error('Idade mínima para cobrança inválida.');
+    }
     final id = _uuid.v4();
     _events.add(
       TransportEvent(
@@ -973,6 +1027,7 @@ class LocalAppStore extends ChangeNotifier {
         startDate: start,
         endDate: end,
         dailyFareCents: dailyFareCents,
+        minimumPayingAge: minimumPayingAge,
         passageDeadline: passageDeadline,
         preliminaryListDeadline: preliminaryListDeadline,
         finalListDeadline: finalListDeadline,
@@ -1209,7 +1264,11 @@ class LocalAppStore extends ChangeNotifier {
     required int localCapacity,
     List<VehicleStop> stops = const [],
   }) {
-    if (!_canEdit()) return const StoreResult.error('Sem permissão.');
+    final remote = _denyUnless(SctPermission.createVehicles, eventId: eventId);
+    if (remote != null) return remote;
+    if (!_usesRemoteAuthGates && !_canEdit()) {
+      return const StoreResult.error('Sem permissão.');
+    }
     if (name.trim().isEmpty)
       return const StoreResult.error('Informe o nome do veículo.');
     if (localCapacity <= 0 || physicalCapacity <= 0) {
@@ -1410,7 +1469,23 @@ class LocalAppStore extends ChangeNotifier {
     String? captainPassengerId,
     String? helperPassengerId,
   }) {
-    if (!_canManageEvent()) {
+    if (_usesRemoteAuthGates) {
+      final needCaptain = captainPassengerId != null;
+      final needHelper = helperPassengerId != null;
+      if (needCaptain) {
+        final d = _denyUnless(SctPermission.designateCaptain, eventId: eventId);
+        if (d != null) return d;
+      }
+      if (needHelper) {
+        final d = _denyUnless(SctPermission.designateHelper, eventId: eventId);
+        if (d != null) return d;
+      }
+      if (!needCaptain && !needHelper) {
+        // Limpar designações: exige autoridade de designação de capitão.
+        final d = _denyUnless(SctPermission.designateCaptain, eventId: eventId);
+        if (d != null) return d;
+      }
+    } else if (!_canManageEvent()) {
       return const StoreResult.error('Sem permissão.');
     }
     final vIndex = _vehicles.indexWhere(
@@ -1457,47 +1532,56 @@ class LocalAppStore extends ChangeNotifier {
       helperName: helper?.name,
     );
 
-    // Sincronizar equipe do evento
+    // Etapa C: designação operacional NÃO cria EventStaffMember / permissões.
+    // Autorização de conta é gerenciada separadamente (access assignments).
+
+    _log(eventId, 'Equipe operacional do veículo "${v.name}" atualizada.');
+    _changed();
+    return const StoreResult.ok();
+  }
+
+  /// Atribuição de acesso por identidade autenticada (Etapa C).
+  ///
+  /// Não altera [Vehicle.captainPassengerId] / helper — designação operacional
+  /// permanece em [assignVehicleStaff].
+  StoreResult assignEventAccessStaff({
+    required String eventId,
+    required String userId,
+    required String fullName,
+    required UserRole role,
+    String? assignedVehicleId,
+    String email = '',
+    bool canManageAllocations = true,
+    bool canViewFinancial = false,
+  }) {
+    if (!_canManageEvent()) {
+      return const StoreResult.error('Sem permissão.');
+    }
+    final id = userId.trim();
+    if (id.isEmpty) {
+      return const StoreResult.error('Identidade de usuário obrigatória.');
+    }
+    if (role == UserRole.coordinatorHelper) {
+      canViewFinancial = true;
+    }
     final staff = List<EventStaffMember>.from(getEventTeam(eventId));
-    staff.removeWhere(
-      (s) =>
-          s.assignedVehicleId == vehicleId &&
-          (s.role == UserRole.captain || s.role == UserRole.captainHelper),
+    staff.removeWhere((s) => s.userId == id);
+    final vehicleName = assignedVehicleId == null
+        ? null
+        : vehicleById(assignedVehicleId)?.name;
+    staff.add(
+      EventStaffMember(
+        userId: id,
+        fullName: fullName,
+        email: email,
+        role: role,
+        assignedVehicleId: assignedVehicleId,
+        assignedVehicleName: vehicleName,
+        canManageAllocations: canManageAllocations,
+        canViewFinancial: canViewFinancial,
+      ),
     );
-
-    if (captain != null) {
-      staff.removeWhere((s) => s.personId == captain.id);
-      staff.add(
-        EventStaffMember(
-          userId: 'staff-${captain.id}',
-          fullName: captain.name,
-          role: UserRole.captain,
-          assignedVehicleId: vehicleId,
-          assignedVehicleName: v.name,
-          personId: captain.id,
-          canManageAllocations: true,
-          canViewFinancial: false,
-        ),
-      );
-    }
-    if (helper != null) {
-      staff.removeWhere((s) => s.personId == helper.id);
-      staff.add(
-        EventStaffMember(
-          userId: 'staff-${helper.id}',
-          fullName: helper.name,
-          role: UserRole.captainHelper,
-          assignedVehicleId: vehicleId,
-          assignedVehicleName: v.name,
-          personId: helper.id,
-          canManageAllocations: true,
-          canViewFinancial: false,
-        ),
-      );
-    }
     _eventStaff[eventId] = staff;
-
-    _log(eventId, 'Equipe do veículo "${v.name}" atualizada.');
     _changed();
     return const StoreResult.ok();
   }
@@ -1575,37 +1659,10 @@ class LocalAppStore extends ChangeNotifier {
     return const StoreResult.ok();
   }
 
-  /// Remove designação residual de capitão/ajudante do veículo do evento,
-  /// sem alterar outros ocupantes, passageiros ou veículos de outros eventos.
-  void _clearVehicleDesignationForRemovedStaff(
-    String eventId,
-    EventStaffMember member,
-  ) {
-    if (member.role != UserRole.captain &&
-        member.role != UserRole.captainHelper) {
-      return;
-    }
-    final personId = member.personId;
-    for (var i = 0; i < _vehicles.length; i++) {
-      final v = _vehicles[i];
-      if (v.eventId != eventId) continue;
-
-      if (member.role == UserRole.captain) {
-        final shouldClear = personId != null
-            ? v.captainPassengerId == personId
-            : v.id == member.assignedVehicleId;
-        if (shouldClear) {
-          _vehicles[i] = v.copyWith(clearCaptain: true);
-        }
-      } else {
-        final shouldClear = personId != null
-            ? v.helperPassengerId == personId
-            : v.id == member.assignedVehicleId;
-        if (shouldClear) {
-          _vehicles[i] = v.copyWith(clearHelper: true);
-        }
-      }
-    }
+  /// Etapa C: remover atribuição de conta NÃO limpa designação operacional
+  /// do veículo (e o inverso também não se aplica).
+  void _clearVehicleDesignationForRemovedStaff(String _, EventStaffMember __) {
+    // no-op proposital — ver AccessAssignment / PermissionResolver
   }
 
   StoreResult updateEventCheckInSettings({
@@ -1690,7 +1747,14 @@ class LocalAppStore extends ChangeNotifier {
     String? payerNameSnapshot,
     List<PaymentAllocationSpec>? paymentAllocations,
   }) {
-    if (!_canEdit()) return const StoreResult.error('Sem permissão.');
+    final remote = _denyUnless(
+      SctPermission.registerPassages,
+      eventId: eventId,
+    );
+    if (remote != null) return remote;
+    if (!_usesRemoteAuthGates && !_canEdit()) {
+      return const StoreResult.error('Sem permissão.');
+    }
     final event = eventById(eventId);
     if (event == null) return const StoreResult.error('Evento não encontrado.');
     final afterDeadline = event.isAfterPassageDeadline(registrationDate);
@@ -1764,6 +1828,7 @@ class LocalAppStore extends ChangeNotifier {
         passengersByDraftIndex: createdByDraftIndex,
         daysById: daysById,
         allowedPassengerIds: ids.toSet(),
+        event: event,
       );
       if (built.error != null) {
         // Rollback dos passageiros criados nesta chamada.
@@ -1900,7 +1965,7 @@ class LocalAppStore extends ChangeNotifier {
       return (
         result: StoreResult.error(
           'Não é possível remover este passageiro: ele é responsável '
-          'pelo(s) COLO $names. Remova ou reatribua o(s) COLO antes.',
+          'pelo(s) Colo $names. Remova ou reatribua o(s) Colo antes.',
         ),
         orphanReceiptCandidates: const [],
       );
@@ -2023,7 +2088,20 @@ class LocalAppStore extends ChangeNotifier {
   ({StoreResult result, List<String> orphanReceiptCandidates}) deletePassage({
     required String passageId,
   }) {
-    if (!_canEdit()) {
+    final preview = _passages.cast<PassageGroup?>().firstWhere(
+      (p) => p?.id == passageId,
+      orElse: () => null,
+    );
+    if (preview != null) {
+      final remote = _denyUnless(
+        SctPermission.deletePassages,
+        eventId: preview.eventId,
+      );
+      if (remote != null) {
+        return (result: remote, orphanReceiptCandidates: const []);
+      }
+    }
+    if (!_usesRemoteAuthGates && !_canEdit()) {
       return (
         result: const StoreResult.error('Sem permissão.'),
         orphanReceiptCandidates: const [],
@@ -2093,7 +2171,11 @@ class LocalAppStore extends ChangeNotifier {
     required List<PassengerDraft> passengers,
     List<String>? receiptPaths,
   }) {
-    if (!_canEdit()) return const StoreResult.error('Sem permissão.');
+    final remote = _denyUnless(SctPermission.editPassages, eventId: eventId);
+    if (remote != null) return remote;
+    if (!_usesRemoteAuthGates && !_canEdit()) {
+      return const StoreResult.error('Sem permissão.');
+    }
     final index = _passages.indexWhere((p) => p.id == passageId);
     if (index < 0) return const StoreResult.error('Passagem não encontrada.');
     final current = _passages[index];
@@ -2139,9 +2221,15 @@ class LocalAppStore extends ChangeNotifier {
     for (final d in passengers) {
       if (!isExistingPassengerId(d.id)) continue;
       final previous = passengerById(d.id!);
-      if (previous == null || previous.category == d.category) continue;
-      final wasPaying = PassengerDomain.isPayingPassenger(previous.category);
-      final willPay = PassengerDomain.isPayingPassenger(d.category);
+      if (previous == null) continue;
+      final wasPaying = previous.isPayingForEvent(event);
+      final willPay = PassengerDomain.isPayingPassenger(
+        d.category,
+        birthDate: d.birthDate,
+        eventDate: PassengerDomain.eventReferenceDate(event),
+        minimumPayingAge: event.minimumPayingAge,
+      );
+      if (wasPaying == willPay) continue;
       if (wasPaying && !willPay) {
         final hasExplicit = current.paymentRecords.any(
           (r) => (r.allocations ?? const <PaymentAllocation>[]).any(
@@ -2150,15 +2238,13 @@ class LocalAppStore extends ChangeNotifier {
         );
         if (hasExplicit) {
           return StoreResult.error(
-            '${previous.name}: não é possível alterar para COLO enquanto '
+            '${previous.name}: não é possível conceder isenção enquanto '
             'existem destinações explícitas de pagamento para este passageiro. '
             'Os recebimentos não serão redistribuídos automaticamente.',
           );
         }
       }
-      if (!wasPaying && willPay) {
-        // COLO → pagante: expected sobe; paidCents/records permanecem intactos.
-      }
+      // Isento → pagante: expected sobe; paidCents/records permanecem intactos.
     }
 
     final draftIdToRealId = <String, String>{};
@@ -2272,7 +2358,18 @@ class LocalAppStore extends ChangeNotifier {
     String? payerNameSnapshot,
     List<PaymentAllocationSpec>? paymentAllocations,
   }) {
-    if (!_canEdit()) return const StoreResult.error('Sem permissão.');
+    // Escrita financeira: exige editPassages (leitura financeira ≠ escrita).
+    final passageForAuth = passageById(passageId);
+    if (passageForAuth != null) {
+      final remote = _denyUnless(
+        SctPermission.editPassages,
+        eventId: passageForAuth.eventId,
+      );
+      if (remote != null) return remote;
+    }
+    if (!_usesRemoteAuthGates && !_canEdit()) {
+      return const StoreResult.error('Sem permissão.');
+    }
     final i = _passages.indexWhere((p) => p.id == passageId);
     if (i < 0) return const StoreResult.error('Passagem não encontrada.');
     if (extraCents <= 0) return const StoreResult.error('Valor inválido.');
@@ -2283,7 +2380,7 @@ class LocalAppStore extends ChangeNotifier {
     final hasPayingPassenger = current.passengerIds
         .map(passengerById)
         .whereType<Passenger>()
-        .any((p) => p.isPayingPassenger);
+        .any((p) => p.isPayingForEvent(event));
     if (!hasPayingPassenger) {
       return const StoreResult.error(
         'Não é possível registrar pagamento: a passagem não possui '
@@ -2316,6 +2413,7 @@ class LocalAppStore extends ChangeNotifier {
       daysById: daysById,
       allowedPassengerIds: current.passengerIds.toSet(),
       lookupPassengersById: {for (final p in _passengers) p.id: p},
+      event: event,
     );
     if (built.error != null) {
       return StoreResult.error(built.error!);
@@ -2370,10 +2468,13 @@ class LocalAppStore extends ChangeNotifier {
     return const StoreResult.ok();
   }
 
-  /// Inclusão operacional de COLO sem pagamento (E2).
+  /// Inclusão operacional de Colo sem pagamento (E2).
   ///
   /// Restrito a [PassengerCategory.colo]. Não cria PaymentRecord, não altera
   /// paidCents nem destinações. Valida tudo antes de mutar.
+  ///
+  /// Se o Colo não tiver direito à isenção por idade, o valor esperado da
+  /// passagem pode aumentar (cobrança normal), sem criar recebimento.
   StoreResult addPassenger({
     required String passageId,
     required PassengerDraft newPassenger,
@@ -2381,7 +2482,7 @@ class LocalAppStore extends ChangeNotifier {
     if (!_canEdit()) return const StoreResult.error('Sem permissão.');
     if (newPassenger.category != PassengerCategory.colo) {
       return const StoreResult.error(
-        'A inclusão sem pagamento é permitida apenas para passageiros COLO. '
+        'A inclusão sem pagamento é permitida apenas para passageiros Colo. '
         'Use o registro de pagamento para incluir passageiros pagantes.',
       );
     }
@@ -2442,7 +2543,6 @@ class LocalAppStore extends ChangeNotifier {
 
     final paidBefore = current.paidCents;
     final recordsBefore = List<PaymentRecord>.from(current.paymentRecords);
-    final expectedBefore = expectedCentsForPassage(current);
 
     final passengerId = _uuid.v4();
     final passenger = Passenger(
@@ -2466,22 +2566,23 @@ class LocalAppStore extends ChangeNotifier {
 
     final after = _passages[i];
     if (after.paidCents != paidBefore ||
-        !_samePaymentRecords(after.paymentRecords, recordsBefore) ||
-        expectedCentsForPassage(after) != expectedBefore) {
-      // Rollback defensivo — inclusão COLO não pode alterar financeiro.
-      // Nenhum _changed/_rememberPerson ocorreu: UI não observa estado parcial.
+        !_samePaymentRecords(after.paymentRecords, recordsBefore)) {
+      // Rollback defensivo — inclusão Colo não pode alterar recebimentos.
+      // O esperado pode subir quando não há isenção por idade.
       _passengers.removeWhere((p) => p.id == passengerId);
       _passages[i] = current;
       return const StoreResult.error(
-        'A inclusão do COLO alteraria dados financeiros. Operação cancelada.',
+        'A inclusão do Colo alteraria dados financeiros. Operação cancelada.',
       );
     }
 
     _rememberPerson(passenger);
+    final exempt = !passenger.isPayingForEvent(event);
     _log(
       current.eventId,
-      'COLO $name incluído na passagem de ${current.buyerName} '
-      'sem registro financeiro.',
+      'Colo $name incluído na passagem de ${current.buyerName} '
+      '${exempt ? 'com isenção por idade' : 'com cobrança (sem isenção por idade)'} '
+      'sem registro de pagamento.',
     );
     _changed();
     return StoreResult.ok(passengerId);
@@ -2503,7 +2604,7 @@ class LocalAppStore extends ChangeNotifier {
   /// Valida tudo antes de mutar. Em falha de validação, o estado permanece
   /// intacto. Em sucesso, aplica passageiro + PaymentRecord + paidCents em
   /// uma única atualização lógica e agenda uma persistência via [_changed].
-  /// COLO deve usar [addPassenger] (sem pagamento).
+  /// Colo isento por idade deve usar [addPassenger] (sem pagamento).
   StoreResult addPassengerAndPayment({
     required String passageId,
     required PassengerDraft newPassenger,
@@ -2518,11 +2619,6 @@ class LocalAppStore extends ChangeNotifier {
     List<PaymentAllocationSpec>? paymentAllocations,
   }) {
     if (!_canEdit()) return const StoreResult.error('Sem permissão.');
-    if (newPassenger.category == PassengerCategory.colo) {
-      return const StoreResult.error(
-        'COLO deve ser incluído sem pagamento. Use a inclusão de COLO.',
-      );
-    }
     final i = _passages.indexWhere((p) => p.id == passageId);
     if (i < 0) return const StoreResult.error('Passagem não encontrada.');
     if (extraCents <= 0) return const StoreResult.error('Valor inválido.');
@@ -2530,6 +2626,21 @@ class LocalAppStore extends ChangeNotifier {
     final current = _passages[i];
     final event = eventById(current.eventId);
     if (event == null) return const StoreResult.error('Evento não encontrado.');
+
+    if (newPassenger.category == PassengerCategory.colo) {
+      final coloPays = PassengerDomain.isPayingPassenger(
+        newPassenger.category,
+        birthDate: newPassenger.birthDate,
+        eventDate: PassengerDomain.eventReferenceDate(event),
+        minimumPayingAge: event.minimumPayingAge,
+      );
+      if (!coloPays) {
+        return const StoreResult.error(
+          'Colo com isenção por idade deve ser incluído sem pagamento. '
+          'Use a inclusão de Colo.',
+        );
+      }
+    }
 
     final name = newPassenger.name.trim();
     if (name.isEmpty) {
@@ -2630,6 +2741,7 @@ class LocalAppStore extends ChangeNotifier {
         for (final p in _passengers) p.id: p,
         passengerId: passenger,
       },
+      event: event,
     );
     if (built.error != null) {
       return StoreResult.error(built.error!);
@@ -2772,7 +2884,18 @@ class LocalAppStore extends ChangeNotifier {
     required String dayId,
     String? stopId,
   }) {
-    if (!_canEdit()) return const StoreResult.error('Sem permissão.');
+    final passengerPreview = passengerById(passengerId);
+    if (passengerPreview != null) {
+      final remote = _denyUnless(
+        SctPermission.allocatePassengers,
+        eventId: passengerPreview.eventId,
+        vehicleId: vehicleId,
+      );
+      if (remote != null) return remote;
+    }
+    if (!_usesRemoteAuthGates && !_canEdit()) {
+      return const StoreResult.error('Sem permissão.');
+    }
     final passenger = passengerById(passengerId);
     final vehicle = vehicleById(vehicleId);
     if (passenger == null || vehicle == null) {
@@ -2935,13 +3058,13 @@ class LocalAppStore extends ChangeNotifier {
         final rid = p.responsiblePassengerId?.trim();
         if (rid == null || rid.isEmpty) {
           return StoreResult.error(
-            'COLO ${p.name} sem responsável válido para realocação.',
+            'Colo ${p.name} sem responsável válido para realocação.',
           );
         }
         responsible = passengerById(rid);
         if (responsible == null) {
           return StoreResult.error(
-            'Responsável do COLO ${p.name} não encontrado.',
+            'Responsável do Colo ${p.name} não encontrado.',
           );
         }
       }
@@ -2988,8 +3111,8 @@ class LocalAppStore extends ChangeNotifier {
         );
       }
       return StoreResult.error(
-        'Não é permitido realocar COLO isoladamente. '
-        'A realocação deve incluir o responsável e todos os COLOs ativos: '
+        'Não é permitido realocar Colo isoladamente. '
+        'A realocação deve incluir o responsável e todos os Colos ativos: '
         '${fullGroup.passengerNames.join(', ')}.',
       );
     }
@@ -2999,7 +3122,7 @@ class LocalAppStore extends ChangeNotifier {
       final seats = fullGroup.seatsOccupied;
       return StoreResult.confirm(
         'Transferir o grupo ($names) de ${origin.name} para ${dest.name}?\n'
-        'Responsável e COLOs serão movidos juntos. '
+        'Responsável e Colos serão movidos juntos. '
         'Vagas consumidas no destino: $seats.',
       );
     }
@@ -3159,7 +3282,7 @@ class LocalAppStore extends ChangeNotifier {
               .join(', ');
           return StoreResult.error(
             'Não é possível desistir apenas de ${passenger.name}: '
-            'há COLO(s) ativo(s) neste dia ($names). '
+            'há Colo(s) ativo(s) neste dia ($names). '
             'Use a desistência coletiva do grupo.',
           );
         }
@@ -3189,7 +3312,7 @@ class LocalAppStore extends ChangeNotifier {
             .join(', ');
         return StoreResult.error(
           'Não é possível substituir ${passenger.name} enquanto houver '
-          'COLO(s) ativo(s) neste dia ($names). '
+          'Colo(s) ativo(s) neste dia ($names). '
           'Trate o grupo pela edição de passageiros ou desistência coletiva.',
         );
       }
@@ -3510,12 +3633,26 @@ class LocalAppStore extends ChangeNotifier {
     return record != null && record.isAttended;
   }
 
-  StoreResult? _checkInPermissionGate(Allocation allocation) {
-    final eventUser = user;
+  StoreResult? _checkInPermissionGate(
+    Allocation allocation, {
+    required TripCheckOperation operation,
+    required String direction,
+  }) {
     final passenger = passengerById(allocation.passengerId);
     if (passenger == null) {
       return const StoreResult.error('Passageiro não encontrado.');
     }
+    final remote = _denyUnlessTripCheck(
+      eventId: passenger.eventId,
+      vehicleId: allocation.vehicleId,
+      direction: direction,
+      operation: operation,
+    );
+    if (remote != null) return remote;
+
+    if (_usesRemoteAuthGates) return null;
+
+    final eventUser = user;
     final event = eventById(passenger.eventId);
     if (event == null || eventUser == null || !eventUser.canCheckIn(event)) {
       return const StoreResult.error(
@@ -3549,7 +3686,11 @@ class LocalAppStore extends ChangeNotifier {
     if (allocation == null || !allocation.isActive) {
       return const StoreResult.error('Check-in indisponível para esta linha.');
     }
-    final gate = _checkInPermissionGate(allocation);
+    final gate = _checkInPermissionGate(
+      allocation,
+      operation: TripCheckOperation.checkIn,
+      direction: direction,
+    );
     if (gate != null) return gate;
     final passenger = passengerById(allocation.passengerId)!;
     final event = eventById(passenger.eventId)!;
@@ -3620,10 +3761,15 @@ class LocalAppStore extends ChangeNotifier {
     if (allocation == null) {
       return const StoreResult.error('Alocação não encontrada.');
     }
-    final gate = _checkInPermissionGate(allocation);
+    final gate = _checkInPermissionGate(
+      allocation,
+      operation: TripCheckOperation.checkOut,
+      direction: direction,
+    );
     if (gate != null) {
       return StoreResult.error(
-        gate.message.contains('permissão')
+        gate.message.contains('permissão') ||
+                gate.message.contains('autorização')
             ? 'Você não tem permissão para reverter check-in neste evento.'
             : gate.message,
       );

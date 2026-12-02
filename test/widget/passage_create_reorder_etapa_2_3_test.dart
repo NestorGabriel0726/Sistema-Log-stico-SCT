@@ -190,7 +190,7 @@ void main() {
       final eventId = createOneDayEvent(store, fare: 3150);
       await pumpCreate(tester, store: store, eventId: eventId);
 
-      expect(find.text('Passageiros COLO'), findsOneWidget);
+      expect(find.text('Passageiros Colo'), findsOneWidget);
       expect(expectedAmount(3150), findsOneWidget);
 
       await tester.tap(find.text('Informar data de nascimento (opcional)'));
@@ -209,7 +209,7 @@ void main() {
       await tester.tap(find.text('OK'));
       await tester.pumpAndSettle();
 
-      expect(find.text('Passageiros COLO'), findsOneWidget);
+      expect(find.text('Passageiros Colo'), findsOneWidget);
       expect(expectedAmount(3150), findsOneWidget);
     });
 

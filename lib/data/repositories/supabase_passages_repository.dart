@@ -166,7 +166,7 @@ class SupabasePassagesRepository implements PassagesRepository {
     required PassengerDraft newPassenger,
   }) async {
     return const StoreResult.error(
-      'A inclusão de COLO sem pagamento ainda não está disponível '
+      'A inclusão de Colo sem pagamento ainda não está disponível '
       'no modo remoto.',
     );
   }

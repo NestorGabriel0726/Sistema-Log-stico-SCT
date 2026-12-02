@@ -32,7 +32,7 @@ String vehicleCapacityCompactSummary(List<VehicleDayStats> days) {
       .map((d) {
         final free = d.availableSeats;
         return '${d.dayLabel} Pessoas ${d.peopleTransported} · '
-            'COLO ${d.coloCount} · livres $free · '
+            'Colo ${d.coloCount} · livres $free · '
             '${d.occupied}/${d.capacity} vagas';
       })
       .join(' · ');
@@ -219,7 +219,7 @@ class _VehicleCapacityCard extends StatelessWidget {
                 ratio: day.ratio,
                 label:
                     '${day.dayLabel} · Pessoas ${day.peopleTransported} · '
-                    'COLO ${day.coloCount} · livres ${day.availableSeats}',
+                    'Colo ${day.coloCount} · livres ${day.availableSeats}',
                 trailing: '${day.occupied}/${day.capacity} vagas',
               ),
           ],

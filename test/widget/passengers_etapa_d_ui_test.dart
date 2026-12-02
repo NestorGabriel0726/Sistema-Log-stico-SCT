@@ -75,7 +75,7 @@ void main() {
     expect(find.text('Pend. documento (${counts.missingDoc})'), findsOneWidget);
     expect(find.text('Menor (${counts.minor})'), findsOneWidget);
     expect(find.text('Estudante (${counts.student})'), findsOneWidget);
-    expect(find.text('COLO (${counts.colo})'), findsOneWidget);
+    expect(find.text('Colo (${counts.colo})'), findsOneWidget);
   });
 
   testWidgets('lista Menor coerente com contador', (tester) async {

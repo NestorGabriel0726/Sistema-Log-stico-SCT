@@ -10,6 +10,7 @@ import '../../domain/models.dart';
   required Map<String, EventDay> daysById,
   required Set<String> allowedPassengerIds,
   Map<String, Passenger> lookupPassengersById = const {},
+  TransportEvent? event,
 }) {
   if (specs.isEmpty) {
     return (error: null, allocations: const <PaymentAllocation>[]);
@@ -48,10 +49,13 @@ import '../../domain/models.dart';
         allocations: const [],
       );
     }
-    if (!passenger.isPayingPassenger) {
+    final paying = event == null
+        ? passenger.isPayingPassenger
+        : passenger.isPayingForEvent(event);
+    if (!paying) {
       return (
         error:
-            'COLO não pode ser beneficiário de pagamento '
+            'Colo isento não pode ser beneficiário de pagamento '
             '(${passenger.name}).',
         allocations: const [],
       );

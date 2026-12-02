@@ -24,6 +24,7 @@ void main() {
     int? departureMinutes = 480,
     String? departureLabel = '08:00',
     int passengerCount = 3,
+    int coloCount = 0,
   }) {
     return PassengerListExportHeader(
       vehicleName: vehicleName,
@@ -33,6 +34,7 @@ void main() {
       departureMinutes: departureMinutes,
       departureLabel: departureLabel,
       passengerCount: passengerCount,
+      coloCount: coloCount,
     );
   }
 
@@ -183,9 +185,9 @@ void main() {
     });
   });
 
-  group('M7.1 — DOCX bloco cinza único sem tabela', () {
-    test('completo e simplificado: sombreamento contínuo, sem grade', () async {
-      final hdr = header();
+  group('M7.1 — DOCX bloco cinza compacto em colunas', () {
+    test('completo e simplificado: 3×2 sombreado sem bordas', () async {
+      final hdr = header(passengerCount: 22, coloCount: 3);
       final full = await PassengerListDocxGenerator.generateFull(
         fullData(hdr: hdr),
       );
@@ -202,17 +204,14 @@ void main() {
         expect(headerXml.contains('José Capitão'), isTrue);
         expect(headerXml.contains('Parada Longa do Bairro Industrial'), isTrue);
         expect(headerXml.contains('08:00'), isTrue);
+        expect(headerXml.contains('22 (+3 colos)'), isTrue);
 
-        // Bloco único sombreado (não tabela).
+        // Bloco sombreado em grade interna sem bordas visíveis.
         expect(headerXml.contains('w:fill="F0F0F0"'), isTrue);
         expect(headerXml.contains('<w:shd'), isTrue);
-        expect(headerXml.contains('<w:tbl'), isFalse);
-        expect(headerXml.contains('gridCol'), isFalse);
+        expect(headerXml.contains('<w:tbl'), isTrue);
+        expect(headerXml.contains('w:val="nil"'), isTrue);
         expect(headerXml.contains('w:pBdr'), isFalse);
-        expect(headerXml.contains('w:tc'), isFalse);
-
-        // Quebras naturais entre campos (mesmo parágrafo).
-        expect(headerXml.contains('<w:br'), isTrue);
 
         // Espaçamento após o bloco (separação da lista).
         expect(headerXml.contains('w:after="200"'), isTrue);

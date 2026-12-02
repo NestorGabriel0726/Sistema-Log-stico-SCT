@@ -136,7 +136,7 @@ void main() {
 
     await tester.tap(find.byType(DropdownButtonFormField<PassengerCategory>));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('COLO').last);
+    await tester.tap(find.text('Colo').last);
     await tester.pumpAndSettle();
 
     expect(find.text('Data de Nascimento (obrigatório)'), findsOneWidget);
@@ -197,7 +197,7 @@ void main() {
 
     await tester.tap(find.byType(DropdownButtonFormField<PassengerCategory>));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('COLO').last);
+    await tester.tap(find.text('Colo').last);
     await tester.pumpAndSettle();
 
     expect(find.text('Data de Nascimento (obrigatório)'), findsOneWidget);
@@ -283,6 +283,6 @@ void main() {
       findsOneWidget,
     );
     // Com adult presente, ainda há pagante — summary deve listar COLO count.
-    expect(find.textContaining('COLO'), findsWidgets);
+    expect(find.textContaining('Colo'), findsWidgets);
   });
 }

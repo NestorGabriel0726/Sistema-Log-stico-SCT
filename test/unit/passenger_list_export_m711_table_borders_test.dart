@@ -176,10 +176,11 @@ void main() {
       expect(doc.contains('<w:bottom '), isTrue);
       expect(doc.contains('<w:right '), isTrue);
       expect(doc.contains('w:color="888888"'), isTrue);
-      // Cabeçalho M7.1 intacto (bloco cinza, sem tabela no header).
+      // Cabeçalho compacto: bloco cinza; grade interna sem bordas visíveis.
       final hdr = partText(ZipDecoder().decodeBytes(bytes), 'word/header1.xml');
       expect(hdr.contains('w:fill="F0F0F0"'), isTrue);
-      expect(hdr.contains('<w:tbl'), isFalse);
+      expect(hdr.contains('w:val="nil"'), isTrue);
+      expect(hdr.contains('Quantidade de passageiros'), isTrue);
     });
   });
 

@@ -18,8 +18,8 @@ Future<void> main() async {
     debugPrint('SCT: Falha ao pré-carregar fonte Inter ($e).\n$st');
   }
 
-  // Inicializa o Supabase quando solicitado explicitamente
-  if (AppConfig.wantsSupabase) {
+  // Inicializa o Supabase quando auth remoto e/ou backend operacional solicitam.
+  if (AppConfig.wantsSupabaseClient) {
     if (AppConfig.supabaseConfigured) {
       try {
         await Supabase.initialize(
@@ -45,7 +45,8 @@ Future<void> main() async {
   }
 
   final store = LocalAppStore();
-  // Se não houver erro crítico de backend, hidrata o store local
+  // Se não houver erro crítico de backend operacional, hidrata o store local.
+  // Erro só de auth não bloqueia a hidratação local (dados operacionais locais).
   if (!AppConfig.hasBackendConfigurationError) {
     await store.hydrate();
   }

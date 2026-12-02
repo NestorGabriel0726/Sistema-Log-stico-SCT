@@ -60,7 +60,7 @@ void main() {
       ],
     );
     expect(result.ok, isFalse);
-    expect(result.message, contains('COLO'));
+    expect(result.message, contains('Colo'));
   });
 
   group('integridade de dias do evento', () {

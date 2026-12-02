@@ -131,7 +131,12 @@ class RegisterPaymentPageState extends ConsumerState<RegisterPaymentPage> {
     return DomainCalculations.calculatePassengerDueCents(
       selectedDaysCount: draft.dayIds.length,
       dailyFareCents: event.dailyFareCents,
-      isPayingPassenger: PassengerDomain.isPayingPassenger(draft.category),
+      isPayingPassenger: PassengerDomain.isPayingPassenger(
+        draft.category,
+        birthDate: draft.birthDate,
+        eventDate: PassengerDomain.eventReferenceDate(event),
+        minimumPayingAge: event.minimumPayingAge,
+      ),
     );
   }
 
@@ -181,7 +186,7 @@ class RegisterPaymentPageState extends ConsumerState<RegisterPaymentPage> {
     final already = _alreadyAllocated();
     final map = <String, int>{};
     for (final p in _passengers) {
-      final paying = p.isPayingPassenger;
+      final paying = p.isPayingForEvent(event);
       for (final dayId in p.dayIds) {
         final key = PaymentAllocationTotals.key(p.id, dayId);
         final allocated = already[key] ?? 0;
@@ -191,7 +196,12 @@ class RegisterPaymentPageState extends ConsumerState<RegisterPaymentPage> {
     }
     final draft = _newPassenger;
     if (_addNewPassenger && draft != null) {
-      final paying = PassengerDomain.isPayingPassenger(draft.category);
+      final paying = PassengerDomain.isPayingPassenger(
+        draft.category,
+        birthDate: draft.birthDate,
+        eventDate: PassengerDomain.eventReferenceDate(event),
+        minimumPayingAge: event.minimumPayingAge,
+      );
       for (final dayId in draft.dayIds) {
         final key = PaymentAllocationTotals.key('draft:0', dayId);
         final due = paying ? event.dailyFareCents : 0;
@@ -209,7 +219,7 @@ class RegisterPaymentPageState extends ConsumerState<RegisterPaymentPage> {
             (
               ref: p.id,
               dayIds: p.dayIds,
-              isPayingPassenger: p.isPayingPassenger,
+              isPayingPassenger: p.isPayingForEvent(event),
             ),
         ];
     final draft = _newPassenger;
@@ -217,7 +227,12 @@ class RegisterPaymentPageState extends ConsumerState<RegisterPaymentPage> {
       candidates.add((
         ref: 'draft:0',
         dayIds: draft.dayIds.toList(),
-        isPayingPassenger: PassengerDomain.isPayingPassenger(draft.category),
+        isPayingPassenger: PassengerDomain.isPayingPassenger(
+          draft.category,
+          birthDate: draft.birthDate,
+          eventDate: PassengerDomain.eventReferenceDate(event),
+          minimumPayingAge: event.minimumPayingAge,
+        ),
       ));
     }
     final pending = PaymentDestinationPlanner.pendingByPassengerDay(
@@ -248,14 +263,19 @@ class RegisterPaymentPageState extends ConsumerState<RegisterPaymentPage> {
   List<Passenger> get _coloResponsibleCandidates =>
       _passengers.where((p) => p.category != PassengerCategory.colo).toList();
 
-  int get _payingPassengerCount =>
-      _passengers.where((p) => p.isPayingPassenger).length;
+  int _payingPassengerCountFor(TransportEvent event) =>
+      _passengers.where((p) => p.isPayingForEvent(event)).length;
 
-  bool get _isAddingPayingPassenger {
+  bool _isAddingPayingPassenger(TransportEvent event) {
     final draft = _newPassenger;
     return _addNewPassenger &&
         draft != null &&
-        PassengerDomain.isPayingPassenger(draft.category);
+        PassengerDomain.isPayingPassenger(
+          draft.category,
+          birthDate: draft.birthDate,
+          eventDate: PassengerDomain.eventReferenceDate(event),
+          minimumPayingAge: event.minimumPayingAge,
+        );
   }
 
   String? _validateColoInclusion(NewPassengerDraftControllers draft) {
@@ -278,11 +298,11 @@ class RegisterPaymentPageState extends ConsumerState<RegisterPaymentPage> {
     }).toList();
     if (eligible.isEmpty) {
       return 'Não há passageiro pagante nesta passagem com os dias '
-          'necessários para servir de responsável do COLO.';
+          'necessários para servir de responsável do Colo.';
     }
     if (draft.responsiblePassengerId == null ||
         draft.responsiblePassengerId!.trim().isEmpty) {
-      return '$name: selecione o responsável do COLO.';
+      return '$name: selecione o responsável do Colo.';
     }
     Passenger? responsible;
     for (final p in _passengers) {
@@ -357,7 +377,7 @@ class RegisterPaymentPageState extends ConsumerState<RegisterPaymentPage> {
     if (mounted) {
       ScaffoldMessenger.of(
         context,
-      ).showSnackBar(const SnackBar(content: Text('COLO incluído.')));
+      ).showSnackBar(const SnackBar(content: Text('Colo incluído.')));
       Navigator.pop(context, true);
     }
   }
@@ -379,20 +399,36 @@ class RegisterPaymentPageState extends ConsumerState<RegisterPaymentPage> {
       return;
     }
 
+    final event = ref.read(localStoreProvider).eventById(widget.eventId);
+    if (event == null) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('Evento não encontrado.')));
+      return;
+    }
+
     final draftCtrl = _newPassenger;
     if (_addNewPassenger &&
         draftCtrl != null &&
-        draftCtrl.category == PassengerCategory.colo) {
+        draftCtrl.category == PassengerCategory.colo &&
+        !PassengerDomain.isPayingPassenger(
+          draftCtrl.category,
+          birthDate: draftCtrl.birthDate,
+          eventDate: PassengerDomain.eventReferenceDate(event),
+          minimumPayingAge: event.minimumPayingAge,
+        )) {
       await _saveColoOnly(draftCtrl);
       return;
     }
 
-    if (_payingPassengerCount == 0 && !_isAddingPayingPassenger) {
+    if (_payingPassengerCountFor(event) == 0 &&
+        !_isAddingPayingPassenger(event)) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text(
-            'Esta passagem só tem passageiros COLO. Inclua um passageiro '
-            'pagante ou cadastre um novo COLO antes de registrar pagamento.',
+            'Esta passagem só tem passageiros Colo isentos. Inclua um '
+            'passageiro pagante ou cadastre um novo Colo antes de '
+            'registrar pagamento.',
           ),
         ),
       );
@@ -416,8 +452,6 @@ class RegisterPaymentPageState extends ConsumerState<RegisterPaymentPage> {
     }
 
     final store = ref.read(localStoreProvider);
-    final event = store.eventById(widget.eventId);
-    if (event == null) return;
 
     PassengerDraft? newPassengerDraft;
     if (_addNewPassenger) {
@@ -676,7 +710,7 @@ class RegisterPaymentPageState extends ConsumerState<RegisterPaymentPage> {
           ref: p.id,
           name: p.name,
           selectableDayIds: p.dayIds,
-          isPayingPassenger: p.isPayingPassenger,
+          isPayingPassenger: p.isPayingForEvent(event),
         ),
     ];
     final draft = _newPassenger;
@@ -688,7 +722,12 @@ class RegisterPaymentPageState extends ConsumerState<RegisterPaymentPage> {
               ? 'Novo passageiro'
               : draft.name.text.trim(),
           selectableDayIds: draft.dayIds.toList(),
-          isPayingPassenger: PassengerDomain.isPayingPassenger(draft.category),
+          isPayingPassenger: PassengerDomain.isPayingPassenger(
+            draft.category,
+            birthDate: draft.birthDate,
+            eventDate: PassengerDomain.eventReferenceDate(event),
+            minimumPayingAge: event.minimumPayingAge,
+          ),
         ),
       );
     }
@@ -700,11 +739,19 @@ class RegisterPaymentPageState extends ConsumerState<RegisterPaymentPage> {
     var coloCount = _passengers
         .where((p) => p.category == PassengerCategory.colo)
         .length;
-    var payingCount = _passengers.where((p) => p.isPayingPassenger).length;
+    var payingCount = _passengers
+        .where((p) => p.isPayingForEvent(event))
+        .length;
     if (_addNewPassenger && draft != null) {
       if (draft.category == PassengerCategory.colo) {
         coloCount += 1;
-      } else if (PassengerDomain.isPayingPassenger(draft.category)) {
+      }
+      if (PassengerDomain.isPayingPassenger(
+        draft.category,
+        birthDate: draft.birthDate,
+        eventDate: PassengerDomain.eventReferenceDate(event),
+        minimumPayingAge: event.minimumPayingAge,
+      )) {
         payingCount += 1;
       }
     }
@@ -870,9 +917,17 @@ class RegisterPaymentPageState extends ConsumerState<RegisterPaymentPage> {
                   enabled: !_saving,
                   decoration: const InputDecoration(
                     labelText: 'Quem pagou',
-                    helperText:
-                        'Pode ser diferente do responsável pela passagem e dos passageiros',
                     prefixIcon: Icon(Icons.person_outline, size: 20),
+                  ),
+                ),
+                const SizedBox(height: AppSpacing.xs),
+                Text(
+                  key: const ValueKey('register-payment-payer-hint'),
+                  'O pagador pode ser diferente do responsável pela passagem '
+                  'e dos passageiros.',
+                  softWrap: true,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: cs.onSurfaceVariant,
                   ),
                 ),
                 const SizedBox(height: AppSpacing.sm),

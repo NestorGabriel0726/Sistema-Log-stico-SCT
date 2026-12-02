@@ -140,9 +140,9 @@ abstract class PassengerListPdfGenerator {
     return doc.save();
   }
 
-  // ── Cabeçalho (6 campos — bloco único M7.1) ───────────────────────────────
+  // ── Cabeçalho (6 campos — bloco cinza compacto em colunas) ───────────────
 
-  /// Bloco cinza contínuo com linhas de texto. Sem grades, colunas ou bordas.
+  /// Bloco cinza contínuo com grade interna 3×2 (sem bordas de tabela).
   static pw.Widget _documentHeader(PassengerListExportHeader header) {
     final stops = header.stopNames.isEmpty
         ? unsetLabel
@@ -151,9 +151,23 @@ abstract class PassengerListPdfGenerator {
         ? header.departureLabel!.trim()
         : unsetLabel;
 
+    final fields = <(String, String)>[
+      (
+        'Veículo',
+        header.vehicleName.trim().isEmpty
+            ? unsetLabel
+            : header.vehicleName.trim(),
+      ),
+      ('Capitão', _orUnset(header.captainName)),
+      ('Ajudante', _orUnset(header.helperName)),
+      ('Pontos de parada', stops),
+      ('Horário de saída', departure),
+      ('Quantidade de passageiros', header.passengerQuantityLabel),
+    ];
+
     return pw.Container(
       width: double.infinity,
-      padding: const pw.EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+      padding: const pw.EdgeInsets.symmetric(horizontal: 10, vertical: 8),
       decoration: pw.BoxDecoration(
         color: _headerBlockFill,
         borderRadius: const pw.BorderRadius.all(pw.Radius.circular(4)),
@@ -161,53 +175,48 @@ abstract class PassengerListPdfGenerator {
       child: pw.Column(
         crossAxisAlignment: pw.CrossAxisAlignment.start,
         children: [
-          _headerLine(
-            'Veículo',
-            header.vehicleName.trim().isEmpty
-                ? unsetLabel
-                : header.vehicleName.trim(),
-          ),
-          _headerLine('Capitão', _orUnset(header.captainName)),
-          _headerLine('Ajudante', _orUnset(header.helperName)),
-          _headerLine('Pontos de parada', stops),
-          _headerLine('Horário de saída', departure),
-          _headerLine(
-            'Quantidade de passageiros',
-            '${header.passengerCount}',
-            isLast: true,
-          ),
+          for (var row = 0; row < 2; row++) ...[
+            if (row > 0) pw.SizedBox(height: 4),
+            pw.Row(
+              crossAxisAlignment: pw.CrossAxisAlignment.start,
+              children: [
+                for (var col = 0; col < 3; col++) ...[
+                  if (col > 0) pw.SizedBox(width: 8),
+                  pw.Expanded(
+                    child: _headerField(
+                      fields[row * 3 + col].$1,
+                      fields[row * 3 + col].$2,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ],
         ],
       ),
     );
   }
 
-  static pw.Widget _headerLine(
-    String label,
-    String value, {
-    bool isLast = false,
-  }) {
-    return pw.Padding(
-      padding: pw.EdgeInsets.only(bottom: isLast ? 0 : 3),
-      child: pw.RichText(
-        text: pw.TextSpan(
-          children: [
-            pw.TextSpan(
-              text: '$label: ',
-              style: pw.TextStyle(
-                fontSize: _headerFontSize,
-                fontWeight: pw.FontWeight.bold,
-                color: PdfColors.grey900,
-              ),
+  static pw.Widget _headerField(String label, String value) {
+    return pw.RichText(
+      text: pw.TextSpan(
+        children: [
+          pw.TextSpan(
+            text: '$label: ',
+            style: pw.TextStyle(
+              fontSize: _headerFontSize,
+              fontWeight: pw.FontWeight.bold,
+              color: PdfColors.grey900,
             ),
-            pw.TextSpan(
-              text: value,
-              style: const pw.TextStyle(
-                fontSize: _headerFontSize,
-                color: PdfColors.grey800,
-              ),
+          ),
+          pw.TextSpan(
+            text: value,
+            style: const pw.TextStyle(
+              fontSize: _headerFontSize,
+              color: PdfColors.grey800,
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
@@ -449,7 +458,7 @@ abstract class PassengerListPdfGenerator {
   }) {
     final parts = <String>[];
     if (isColo) {
-      parts.add('COLO');
+      parts.add('Colo');
       final resp = responsibleName?.trim();
       if (resp == null || resp.isEmpty) {
         parts.add(missingResponsibleLabel);
@@ -472,7 +481,7 @@ abstract class PassengerListPdfGenerator {
           .where((n) => n.isNotEmpty)
           .toList();
       if (linked.isNotEmpty) {
-        parts.add('Responsável pelos COLOs: ${linked.join(', ')}');
+        parts.add('Responsável pelos Colos: ${linked.join(', ')}');
       }
     }
     return parts.isEmpty ? '' : parts.join(' | ');

@@ -219,7 +219,7 @@ void main() {
           responsibleName: 'João',
           isColo: true,
         ),
-        'COLO | Responsável: João',
+        'Colo | Responsável: João',
       );
       expect(
         PassengerListDocxGenerator.formatObservations(
@@ -229,7 +229,7 @@ void main() {
           responsibleName: null,
           linkedColoNames: const ['Ana', 'Pedro'],
         ),
-        'Responsável pelos COLOs: Ana, Pedro',
+        'Responsável pelos Colos: Ana, Pedro',
       );
       expect(
         PassengerListPdfGenerator.formatObservations(
@@ -261,7 +261,13 @@ void main() {
         ),
         isFalse,
       );
-      expect(prepared.data.header.passengerCount, 7);
+      // Assentos (sem Colo) + Colos à parte.
+      expect(prepared.data.header.passengerCount, 4);
+      expect(prepared.data.header.coloCount, 3);
+      expect(
+        prepared.data.header.passengerQuantityLabel,
+        '4 (+3 colos)',
+      );
 
       final full = PassengerListExportProjector.projectFull(prepared);
       expect(full, isA<FullPassengerListProjectionSuccess>());

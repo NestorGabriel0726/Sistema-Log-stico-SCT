@@ -348,16 +348,17 @@ void main() {
         expect(v?.captainPassengerId, equals('p1'));
         expect(v?.helperPassengerId, equals('p2'));
 
+        // Etapa C: designação operacional não cria EventStaffMember.
         final team = store.getEventTeam(SeedData.eventId);
         expect(
           team.any((m) => m.role == UserRole.captain && m.personId == 'p1'),
-          isTrue,
+          isFalse,
         );
         expect(
           team.any(
             (m) => m.role == UserRole.captainHelper && m.personId == 'p2',
           ),
-          isTrue,
+          isFalse,
         );
       },
     );

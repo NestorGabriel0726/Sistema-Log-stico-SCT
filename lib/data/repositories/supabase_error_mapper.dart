@@ -58,6 +58,35 @@ StoreResult mapSupabaseError(Object error) {
     'CHECKIN_NOT_FOUND': 'Check-in não encontrado.',
     'INVALID_EVENT_DATES': 'Data de término não pode ser anterior ao início.',
     'INVALID_CAPACITY': 'Capacidade física ou local inválida.',
+    'ENVIRONMENT_ALREADY_ASSOCIATED':
+        'Esta conta já está associada a um ambiente SCT. '
+        'Não é possível criar outro ambiente nesta etapa.',
+    'INVALID_ENVIRONMENT_NAME': 'Informe o nome do ambiente SCT.',
+    'INVALID_ENVIRONMENT_CITY': 'Informe a cidade.',
+    'INVALID_ENVIRONMENT_STATE': 'Informe o estado (UF).',
+    'INVALID_INVITATION_TOKEN': 'Convite inválido.',
+    'INVITATION_EXPIRED': 'Este convite expirou.',
+    'INVITATION_REVOKED': 'Este convite foi revogado.',
+    'INVITATION_ALREADY_ACCEPTED': 'Este convite já foi utilizado.',
+    'INVITATION_NOT_PENDING': 'Este convite não está mais pendente.',
+    'EMAIL_MISMATCH':
+        'Esta conta não corresponde ao convite. Entre com o e-mail convidado.',
+    'INVITATION_KIND_UNSUPPORTED': 'Tipo de convite não suportado.',
+    'INVALID_PERMISSION_KEY':
+        'Chave de permissão desconhecida ou não permitida.',
+    'VIEW_FINANCIAL_NOT_CONFIGURABLE':
+        'A leitura financeira obrigatória não pode ser desativada.',
+    'DEPRECATED_CATEGORY_EXEMPT':
+        'A categoria legada EXEMPT está depreciada. Utilize COLO com data de nascimento e documento.',
+    'COLO_REQUIRES_BIRTH_DATE': 'Colo exige data de nascimento.',
+    'COLO_REQUIRES_DOCUMENT': 'Colo exige tipo e número de documento.',
+    'INVALID_CHECKIN_OUTCOME': 'Desfecho de check-in inválido.',
+    'EARLY_CHECKIN_BLOCKED':
+        'Check-in antecipado bloqueado. Confirme explicitamente como coordenador.',
+    'EARLY_CHECKIN_REQUIRES_COORDINATOR':
+        'Check-in antecipado exige perfil de coordenador.',
+    'EVENT_NOT_ACCEPTING_OPERATIONS':
+        'Este evento está encerrado ou arquivado e não aceita alterações.',
   };
   for (final entry in codes.entries) {
     if (text.contains(entry.key)) {

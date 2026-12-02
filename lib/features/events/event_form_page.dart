@@ -24,6 +24,9 @@ class _EventFormPageState extends ConsumerState<EventFormPage> {
   late DateTime _end =
       widget.existing?.endDate ?? DateTime.now().add(const Duration(days: 2));
   late int _fareCents = widget.existing?.dailyFareCents ?? 5000;
+  late final _minimumPayingAge = TextEditingController(
+    text: '${widget.existing?.minimumPayingAge ?? 6}',
+  );
   DateTime? _passageDl;
   DateTime? _preDl;
   DateTime? _finalDl;
@@ -40,6 +43,7 @@ class _EventFormPageState extends ConsumerState<EventFormPage> {
   @override
   void dispose() {
     _theme.dispose();
+    _minimumPayingAge.dispose();
     super.dispose();
   }
 
@@ -58,6 +62,18 @@ class _EventFormPageState extends ConsumerState<EventFormPage> {
     try {
       final store = ref.read(localStoreProvider);
       final existing = widget.existing;
+      final minAge = int.tryParse(_minimumPayingAge.text.trim());
+      if (minAge == null || minAge < 0) {
+        if (mounted) {
+          await showStoreMessage(
+            context,
+            const StoreResult.error(
+              'Informe uma idade mínima para cobrança válida (0 ou mais).',
+            ),
+          );
+        }
+        return;
+      }
       final result = existing == null
           ? store.createEvent(
               theme: _theme.text.trim(),
@@ -65,6 +81,7 @@ class _EventFormPageState extends ConsumerState<EventFormPage> {
               start: _start,
               end: _end,
               dailyFareCents: _fareCents,
+              minimumPayingAge: minAge,
               passageDeadline: _passageDl,
               preliminaryListDeadline: _preDl,
               finalListDeadline: _finalDl,
@@ -76,6 +93,7 @@ class _EventFormPageState extends ConsumerState<EventFormPage> {
                 startDate: _start,
                 endDate: _end,
                 dailyFareCents: _fareCents,
+                minimumPayingAge: minAge,
                 passageDeadline: _passageDl,
                 preliminaryListDeadline: _preDl,
                 finalListDeadline: _finalDl,
@@ -203,6 +221,20 @@ class _EventFormPageState extends ConsumerState<EventFormPage> {
                     labelText: 'Valor da diária',
                     helperText: 'Tarifa cobrada por passageiro em cada dia',
                     onChanged: (cents) => setState(() => _fareCents = cents),
+                  ),
+                  const SizedBox(height: AppSpacing.sm),
+                  TextField(
+                    controller: _minimumPayingAge,
+                    enabled: !_saving,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(
+                      labelText: 'Idade mínima para cobrança (Colo)',
+                      helperText:
+                          'Colo com esta idade ou mais na data do evento '
+                          'deve pagar a passagem',
+                      prefixIcon: Icon(Icons.cake_outlined, size: 20),
+                    ),
+                    onChanged: (_) => setState(() {}),
                   ),
                 ],
               ),
