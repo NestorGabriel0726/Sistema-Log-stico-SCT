@@ -27,7 +27,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
       - name: Setup Supabase CLI (pinned stable version compatible with config.toml & PG17)
         uses: supabase/setup-cli@689adcfb80d947100a1eab127289b97d1fb07b13 # v3.2.0
@@ -40,48 +40,247 @@ jobs:
       - name: Validate supabase/config.toml against CLI schema
         run: supabase config validate
 
+      - name: Docker preflight (CLI, daemon, Compose and container listing)
+        run: |
+          # Apenas versões e indicadores booleanos são impressos; nenhuma saída de
+          # `docker info` ou variável de ambiente é exibida.
+          set +e
+          sanitize() {
+            printf '%s' "$1" | head -c 64 | grep -E '^[0-9A-Za-z.+_~-]+$' || printf 'unrecognized\n'
+          }
+          PREFLIGHT_FAILED=0
+
+          if command -v docker >/dev/null 2>&1; then
+            echo "docker_cli=available"
+          else
+            echo "docker_cli=missing"
+            echo "::error::Docker CLI indisponível no runner; a stack local do Supabase não pode ser iniciada."
+            exit 1
+          fi
+
+          CLIENT_VERSION="$(docker version --format '{{.Client.Version}}' 2>/dev/null)"
+          if [ -n "$CLIENT_VERSION" ]; then
+            echo "docker_client_version=$(sanitize "$CLIENT_VERSION")"
+          else
+            echo "docker_client_version=unavailable"
+            PREFLIGHT_FAILED=1
+          fi
+
+          if docker info >/dev/null 2>&1; then
+            echo "docker_daemon=reachable"
+          else
+            echo "docker_daemon=unreachable"
+            PREFLIGHT_FAILED=1
+          fi
+
+          SERVER_VERSION="$(docker version --format '{{.Server.Version}}' 2>/dev/null)"
+          if [ -n "$SERVER_VERSION" ]; then
+            echo "docker_server_version=$(sanitize "$SERVER_VERSION")"
+          else
+            echo "docker_server_version=unavailable"
+            PREFLIGHT_FAILED=1
+          fi
+
+          # Informativo: a Supabase CLI usa a Docker Engine API; Compose não é requisito do `supabase start`.
+          COMPOSE_VERSION="$(docker compose version --short 2>/dev/null)"
+          if [ -n "$COMPOSE_VERSION" ]; then
+            echo "docker_compose=available"
+            echo "docker_compose_version=$(sanitize "$COMPOSE_VERSION")"
+          else
+            echo "docker_compose=unavailable"
+            echo "::notice::Docker Compose indisponível no runner (não obrigatório para a Supabase CLI)."
+          fi
+
+          if CONTAINER_NAMES="$(docker ps -a --format '{{.Names}}' 2>/dev/null)"; then
+            echo "docker_container_listing=ok"
+            echo "docker_containers_before_start=$(printf '%s' "$CONTAINER_NAMES" | grep -c .)"
+          else
+            echo "docker_container_listing=failed"
+            PREFLIGHT_FAILED=1
+          fi
+
+          if [ "$PREFLIGHT_FAILED" -ne 0 ]; then
+            echo "::error::Pré-verificação do Docker falhou (indicadores acima). Nenhum log bruto foi exibido."
+            exit 1
+          fi
+
       - name: Start isolated local Supabase stack (excluding non-SQL services)
+        env:
+          # Overrides oficiais de `[db.migrations] enabled` e `[db.seed] enabled` (CLI 3.2.0),
+          # restritos a este passo: o start apenas inicializa os serviços. As migrations do
+          # projeto são aplicadas somente pelo passo `supabase db reset --no-seed`.
+          # Escopo desta homologação: com o seed desativado aqui e `--no-seed` no reset,
+          # `supabase/seed.sql` NÃO é executado nesta rodada; sua validação ficará em etapa
+          # separada, após a aprovação das migrations.
+          SUPABASE_DB_MIGRATIONS_ENABLED: "false"
+          SUPABASE_DB_SEED_ENABLED: "false"
         run: |
           # Mantém ativos: db (PostgreSQL 17), gotrue (schema auth),
           # storage-api (schema storage), postgrest e kong.
-          # Exclui serviços desnecessários para migrations e testes pgTAP
-          # (sem alterar supabase/config.toml).
-          # Toda a saída bruta permanece exclusivamente no arquivo temporário
-          # /tmp/supabase-start.log (nunca impresso nem publicado como artefato).
-          LOG_FILE="/tmp/supabase-start.log"
+          # Saída bruta e eventos Docker ficam apenas em $RUNNER_TEMP (privado ao job),
+          # nunca são impressos nem publicados como artefato, e são removidos no cleanup.
+          # Em falha, a CLI remove os containers criados (rollback); por isso o histórico
+          # de containers é obtido de `docker events`, não apenas de `docker ps -a`.
           set +e
+          umask 077
+          DIAG_DIR="${RUNNER_TEMP}/sct-supabase-diagnostics"
+          mkdir -p "$DIAG_DIR"
+          LOG_FILE="$DIAG_DIR/supabase-start.log"
+          CLEAN_LOG="$DIAG_DIR/supabase-start.clean.log"
+          EVENTS_FILE="$DIAG_DIR/docker-events.log"
+
+          docker events \
+            --filter type=container --filter type=image \
+            --format '{{.Type}}|{{.Action}}|{{.Actor.Attributes.name}}|{{.Actor.Attributes.exitCode}}' \
+            > "$EVENTS_FILE" 2>/dev/null &
+          EVENTS_PID=$!
+
           supabase start \
             --exclude studio,imgproxy,mailpit,edge-runtime,logflare,vector,realtime,postgres-meta,supavisor \
             > "$LOG_FILE" 2>&1
           EXIT_CODE=$?
-          set -e
 
-          if [ "$EXIT_CODE" -ne 0 ]; then
-            echo "::error::Falha ao iniciar stack local do Supabase (exit code: $EXIT_CODE). Conteúdo bruto do log omitido para impedir exposição de chaves, JWTs, tokens ou URLs."
-            echo "=== Diagnóstico seguro (sem conteúdo bruto de log) ==="
-            echo "Linhas registradas em arquivo temporário local: $(wc -l < "$LOG_FILE" 2>/dev/null || echo 0)"
-            for pattern in \
-              "config_error:config\.toml|unknown field|invalid config|parse" \
-              "docker_error:docker|daemon|image|pull|container" \
-              "port_conflict:address already in use|port is already allocated" \
-              "healthcheck_timeout:unhealthy|timeout|timed out|context deadline" \
-              "migration_error:ERROR:|migration|SQLSTATE"
-            do
-              label="${pattern%%:*}"
-              regex="${pattern#*:}"
-              if grep -Eqi "$regex" "$LOG_FILE" 2>/dev/null; then
-                echo "Categoria detectada: $label=true"
-              else
-                echo "Categoria detectada: $label=false"
-              fi
-            done
-            echo "=== Estado dos containers Docker (apenas nome e status) ==="
-            docker ps -a --format 'table {{.Names}}\t{{.Status}}' || true
-            exit "$EXIT_CODE"
+          sleep 2
+          kill "$EVENTS_PID" 2>/dev/null
+          wait "$EVENTS_PID" 2>/dev/null
+
+          sed 's/\x1b\[[0-9;]*[A-Za-z]//g' "$LOG_FILE" > "$CLEAN_LOG"
+
+          MIGRATIONS_ATTEMPTED="$(grep -Ec 'Applying migration [0-9]+_[A-Za-z0-9_]+\.sql\.\.\.' "$CLEAN_LOG")"
+          SEED_STARTED="$(grep -Ec 'Seeding data from ' "$CLEAN_LOG")"
+
+          if [ "$EXIT_CODE" -eq 0 ]; then
+            if [ "$MIGRATIONS_ATTEMPTED" -gt 0 ]; then
+              echo "::error::O supabase start aplicou $MIGRATIONS_ATTEMPTED migration(s) apesar de SUPABASE_DB_MIGRATIONS_ENABLED=false."
+              exit 1
+            fi
+            if [ "$SEED_STARTED" -gt 0 ]; then
+              echo "::error::O seed foi executado durante o supabase start apesar de SUPABASE_DB_SEED_ENABLED=false."
+              exit 1
+            fi
+            echo "Stack local Supabase iniciada com sucesso (sem migrations e sem seed do projeto)."
+            echo "migrations_applied_during_start=0"
+            echo "seed_executed_during_start=false"
+            exit 0
           fi
-          echo "Stack local Supabase iniciada com sucesso (saída bruta mantida apenas em arquivo temporário efêmero)."
+
+          echo "::error::Falha ao iniciar stack local do Supabase (exit code: $EXIT_CODE). Conteúdo bruto do log omitido para impedir exposição de chaves, JWTs, tokens ou URLs."
+          echo "=== Diagnóstico seguro (sem conteúdo bruto de log) ==="
+          echo "exit_code=$EXIT_CODE"
+          echo "log_lines=$(wc -l < "$LOG_FILE")"
+
+          if command -v docker >/dev/null 2>&1; then echo "docker_client=available"; else echo "docker_client=unavailable"; fi
+          if docker info >/dev/null 2>&1; then echo "docker_server=reachable"; else echo "docker_server=unreachable"; fi
+          if docker compose version --short >/dev/null 2>&1; then echo "docker_compose=available"; else echo "docker_compose=unavailable"; fi
+
+          # Padrões extraídos das mensagens de erro da Supabase CLI 3.2.0 e do Docker;
+          # palavras isoladas ("image", "pull", "migration") não são usadas.
+          flag() {
+            if grep -Eqi "$2" "$CLEAN_LOG"; then
+              echo "$1=true"
+              DETECTED=1
+            else
+              echo "$1=false"
+            fi
+          }
+          DETECTED=0
+          echo "=== Categorias de falha ==="
+          flag docker_daemon_unreachable 'cannot connect to the docker daemon|cannot connect to podman|failed to connect to the docker api|error during connect|is the docker daemon running|permission denied while trying to connect|failed to run docker'
+          flag image_pull_failure 'failed to pull docker image|failed to inspect docker image|failed to resolve docker image registry|pull access denied|manifest unknown|toomanyrequests'
+          flag container_creation_failure 'failed to create docker (container|network)|failed to start docker container|failed to (create|inspect) volume'
+          flag port_conflict 'port is already allocated|address already in use'
+          flag healthcheck_failure 'container is not ready|could not run the health check|exec format error'
+          flag config_failure 'failed to parse config|failed to load config|invalid supabase_[a-z_]+='
+
+          PHASE_RESULT="$(awk '
+            /Applying migration [0-9]+_[A-Za-z0-9_]+\.sql\.\.\./ {
+              phase = "migration"
+              match($0, /[0-9]+_[A-Za-z0-9_]+\.sql/)
+              last_migration = substr($0, RSTART, RLENGTH)
+              next
+            }
+            /Seeding data from / { phase = "seed"; next }
+            /Seeding globals from / { phase = "globals"; next }
+            !failed && (/\(SQLSTATE [0-9A-Z][0-9A-Z][0-9A-Z][0-9A-Z][0-9A-Z]\)/ || /At statement: [0-9]+/ || /failed to open migration file/ || /failed to (send batch|open seed file|create seed table)/) {
+              failed = 1
+              failed_phase = (phase == "" ? "unknown" : phase)
+            }
+            failed && sqlstate == "" && match($0, /SQLSTATE [0-9A-Z][0-9A-Z][0-9A-Z][0-9A-Z][0-9A-Z]/) {
+              sqlstate = substr($0, RSTART + 9, 5)
+            }
+            failed && statement == "" && match($0, /At statement: [0-9]+/) {
+              statement = substr($0, RSTART + 14, RLENGTH - 14)
+            }
+            END {
+              printf "%s %s %s %s %s\n", (failed ? "true" : "false"), (failed_phase == "" ? "-" : failed_phase), (last_migration == "" ? "-" : last_migration), (sqlstate == "" ? "-" : sqlstate), (statement == "" ? "-" : statement)
+            }
+          ' "$CLEAN_LOG")"
+          read -r SQL_FAILED SQL_PHASE LAST_MIGRATION SQLSTATE_CODE STATEMENT_INDEX <<< "$PHASE_RESULT"
+
+          case "$SQL_PHASE" in migration|seed|globals|unknown|-) ;; *) SQL_PHASE="-" ;; esac
+          if ! [[ "$LAST_MIGRATION" =~ ^[0-9]+_[A-Za-z0-9_]+\.sql$ ]] || [ ! -f "supabase/migrations/$LAST_MIGRATION" ]; then
+            LAST_MIGRATION="-"
+          fi
+          [[ "$SQLSTATE_CODE" =~ ^[0-9A-Z]{5}$ ]] || SQLSTATE_CODE="-"
+          [[ "$STATEMENT_INDEX" =~ ^[0-9]+$ ]] || STATEMENT_INDEX="-"
+
+          MIGRATION_FAILURE=false
+          SEED_FAILURE=false
+          if [ "$SQL_FAILED" = "true" ]; then
+            DETECTED=1
+            case "$SQL_PHASE" in
+              migration) MIGRATION_FAILURE=true ;;
+              seed) SEED_FAILURE=true ;;
+            esac
+          fi
+          echo "migration_failure=$MIGRATION_FAILURE"
+          echo "seed_failure=$SEED_FAILURE"
+          echo "sql_failure_phase=$SQL_PHASE"
+          echo "migrations_attempted=$MIGRATIONS_ATTEMPTED"
+          if [ "$MIGRATION_FAILURE" = "true" ]; then
+            echo "failing_migration=$LAST_MIGRATION"
+          fi
+          echo "sqlstate=$SQLSTATE_CODE"
+          echo "failing_statement_index=$STATEMENT_INDEX"
+          if [ "$SEED_STARTED" -gt 0 ]; then echo "seed_started=true"; else echo "seed_started=false"; fi
+          if [ "$DETECTED" -eq 0 ]; then echo "failure_category=unclassified"; fi
+
+          echo "=== Eventos Docker durante o start (agregados) ==="
+          if [ -s "$EVENTS_FILE" ]; then
+            echo "docker_events_total=$(wc -l < "$EVENTS_FILE")"
+            awk -F'|' '
+              {
+                action = $2
+                if (action !~ /^health_status/) { split(action, parts, ":"); action = parts[1] }
+                if ($1 ~ /^(container|image)$/ && action ~ /^[a-z_: ]+$/) count[$1 " " action]++
+              }
+              END { for (key in count) printf "%6d  %s\n", count[key], key }
+            ' "$EVENTS_FILE" | sort -k2
+            echo "images_pulled=$(awk -F'|' '$1 == "image" && $2 == "pull"' "$EVENTS_FILE" | wc -l)"
+            echo "--- Containers observados (nome | última ação | exit code) ---"
+            awk -F'|' '
+              $1 == "container" && $3 ~ /^[A-Za-z0-9_.-]+$/ {
+                action = $2
+                if (action !~ /^health_status/) { split(action, parts, ":"); action = parts[1] }
+                if (action ~ /^exec_/) next
+                last[$3] = action
+                if ($4 ~ /^[0-9]+$/) code[$3] = $4
+              }
+              END { for (name in last) printf "%s | %s | %s\n", name, last[name], ((name in code) ? code[name] : "-") }
+            ' "$EVENTS_FILE" | sort
+          else
+            echo "docker_events_total=0"
+          fi
+
+          echo "=== Containers existentes após a falha (nome | status) ==="
+          echo "containers_after_failure=$(docker ps -a --format '{{.Names}}' 2>/dev/null | grep -c .)"
+          docker ps -a --format '{{.Names}} | {{.Status}}' 2>/dev/null || true
+          exit "$EXIT_CODE"
 
       - name: Reset local database and apply all migrations (no seed)
+        # Sem `env:` próprio: não herda os overrides do passo de start, então
+        # `[db.migrations] enabled = true` do config.toml vale aqui; `--no-seed` mantém
+        # `supabase/seed.sql` fora desta rodada de homologação.
         run: supabase db reset --no-seed
 
       - name: Inspect PostgreSQL version, pgcrypto schema and ensure pgTAP
@@ -110,6 +309,15 @@ jobs:
           SELECT count(*) AS applied_migrations
           FROM supabase_migrations.schema_migrations;
           SQL
+
+          EXPECTED_MIGRATIONS="$(find supabase/migrations -maxdepth 1 -type f -name '*.sql' | grep -Ec '/[0-9]+_[^/]*\.sql$')"
+          APPLIED_MIGRATIONS="$(psql -v ON_ERROR_STOP=1 -tAc 'SELECT count(*) FROM supabase_migrations.schema_migrations;')"
+          echo "expected_migrations=$EXPECTED_MIGRATIONS"
+          echo "applied_migrations=$APPLIED_MIGRATIONS"
+          if [ "$APPLIED_MIGRATIONS" != "$EXPECTED_MIGRATIONS" ]; then
+            echo "::error::Migrations registradas ($APPLIED_MIGRATIONS) diferem dos arquivos em supabase/migrations ($EXPECTED_MIGRATIONS)."
+            exit 1
+          fi
 
       - name: Run full pgTAP database test suite
         run: supabase test db
@@ -293,5 +501,5 @@ jobs:
       - name: Stop local Supabase stack and clean up resources
         if: always()
         run: |
-          rm -f /tmp/supabase-start.log
+          rm -rf "${RUNNER_TEMP}/sct-supabase-diagnostics"
           supabase stop --no-backup
