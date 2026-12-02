@@ -82,7 +82,7 @@ BEGIN
 
     v_clean_email := pg_catalog.lower(pg_catalog.btrim(COALESCE(p_email, '')));
     IF v_clean_email = ''
-       OR pg_catalog.position('@' IN v_clean_email) = 0 THEN
+       OR pg_catalog.strpos(v_clean_email, '@') = 0 THEN
         RAISE EXCEPTION 'INVALID_EMAIL';
     END IF;
 
@@ -114,7 +114,7 @@ BEGIN
       );
 
     v_expires_at := pg_catalog.now()
-        + ((pg_catalog.GREATEST(1, pg_catalog.LEAST(COALESCE(p_expires_in_days, 7), 30))
+        + ((GREATEST(1, LEAST(COALESCE(p_expires_in_days, 7), 30))
             || ' days')::INTERVAL);
 
     v_token := pg_catalog.encode(%I.gen_random_bytes(32), 'hex');

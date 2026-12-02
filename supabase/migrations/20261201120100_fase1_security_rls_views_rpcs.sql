@@ -252,7 +252,7 @@ SELECT
     pg_catalog.count(pa.id) FILTER (
         WHERE pa.status = 'ACTIVE' AND public.passenger_occupies_seat(ep.category)
     )::INTEGER AS active_allocations_count,
-    pg_catalog.greatest(
+    GREATEST(
         0,
         v.local_capacity - pg_catalog.count(pa.id) FILTER (
             WHERE pa.status = 'ACTIVE' AND public.passenger_occupies_seat(ep.category)
@@ -549,7 +549,7 @@ BEGIN
 
     v_clean_email := pg_catalog.lower(pg_catalog.btrim(COALESCE(p_email, '')));
     IF v_clean_email = ''
-       OR pg_catalog.position('@' IN v_clean_email) = 0 THEN
+       OR pg_catalog.strpos(v_clean_email, '@') = 0 THEN
         RAISE EXCEPTION 'INVALID_EMAIL';
     END IF;
 
@@ -581,7 +581,7 @@ BEGIN
       );
 
     v_expires_at := pg_catalog.now()
-        + ((pg_catalog.GREATEST(1, pg_catalog.LEAST(COALESCE(p_expires_in_days, 7), 30))
+        + ((GREATEST(1, LEAST(COALESCE(p_expires_in_days, 7), 30))
             || ' days')::INTERVAL);
 
     v_token := pg_catalog.encode(%I.gen_random_bytes(32), 'hex');
@@ -828,7 +828,7 @@ BEGIN
 
     v_curr_date := p_start_date;
     WHILE v_curr_date <= p_end_date LOOP
-        v_day_label := CASE pg_catalog.extract(DOW FROM v_curr_date)
+        v_day_label := CASE EXTRACT(DOW FROM v_curr_date)
             WHEN 0 THEN 'Domingo'
             WHEN 1 THEN 'Segunda-feira'
             WHEN 2 THEN 'Terça-feira'
@@ -3370,7 +3370,7 @@ BEGIN
     END IF;
 
     -- Bloquear traversal ou caminhos malformados
-    IF pg_catalog.position('..' IN v_name) > 0 OR pg_catalog.left(v_name, 1) = '/' THEN
+    IF pg_catalog.strpos(v_name, '..') > 0 OR pg_catalog.left(v_name, 1) = '/' THEN
         RETURN false;
     END IF;
 
