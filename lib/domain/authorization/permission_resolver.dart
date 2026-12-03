@@ -74,6 +74,93 @@ class PermissionResolver {
     );
   }
 
+  /// Desistência operacional em um veículo específico (espelha `mark_passenger_desisted`).
+  ///
+  /// Independente de [SctPermission.allocatePassengers] para Capitão e Ajudante
+  /// de Capitão: autorizar desistência no veículo atribuído não concede permissão
+  /// para alocar passageiros nem acesso global à frota.
+  bool canMarkPassengerDesisted(
+    AuthorizationContext ctx, {
+    required String eventId,
+    required String vehicleId,
+  }) {
+    final trimmedEvent = eventId.trim();
+    final trimmedVehicle = vehicleId.trim();
+    if (trimmedEvent.isEmpty || trimmedVehicle.isEmpty) return false;
+    if (!ctx.hasValidSession) return false;
+
+    if (ctx.isLocalDemo) {
+      return _canMarkDesistedLocalDemo(ctx, vehicleId: trimmedVehicle);
+    }
+
+    final eventCong = ctx.congregationOfEvent(trimmedEvent);
+    if (eventCong == null || eventCong.isEmpty) return false;
+    if (ctx.congregationId == null || ctx.congregationId != eventCong) {
+      return false;
+    }
+    if (!ctx.isCongregationMember || !ctx.membershipActive) return false;
+
+    if (!ctx.vehicleBelongsToEvent(trimmedVehicle, trimmedEvent)) {
+      return false;
+    }
+
+    if (ctx.isEnvironmentAdmin) return true;
+
+    final covering = ctx.assignmentsForEvent(trimmedEvent);
+    if (covering.isEmpty) return false;
+
+    for (final a in covering) {
+      if (!a.isActive) continue;
+      switch (a.role) {
+        case EventAccessRole.coordinator:
+          return true;
+        case EventAccessRole.coordinatorHelper:
+          if (a.permissions[SctPermission.allocatePassengers] == true) {
+            return true;
+          }
+        case EventAccessRole.busCaptain:
+          if (a.authorizedVehicleIds.contains(trimmedVehicle)) {
+            return true;
+          }
+        case EventAccessRole.captainHelper:
+          final hasOperationalFlag =
+              a.checkInAuthorized ||
+              a.checkOutAuthorized ||
+              a.permissions[SctPermission.performCheckIn] == true ||
+              a.permissions[SctPermission.performCheckOut] == true;
+          if (hasOperationalFlag &&
+              a.authorizedVehicleIds.contains(trimmedVehicle)) {
+            return true;
+          }
+      }
+    }
+    return false;
+  }
+
+  bool _canMarkDesistedLocalDemo(
+    AuthorizationContext ctx, {
+    required String vehicleId,
+  }) {
+    final roleName = ctx.localDemoRole;
+    if (roleName == null) return false;
+    final role = UserRole.values.cast<UserRole?>().firstWhere(
+      (r) => r?.name == roleName,
+      orElse: () => null,
+    );
+    if (role == null) return false;
+
+    switch (role) {
+      case UserRole.coordinator:
+      case UserRole.coordinatorHelper:
+        return true;
+      case UserRole.captain:
+        final assigned = ctx.localDemoAssignedVehicleId?.trim() ?? '';
+        return assigned.isNotEmpty && assigned == vehicleId;
+      case UserRole.captainHelper:
+        return false;
+    }
+  }
+
   bool _assignmentGrants(
     AuthorizationContext ctx,
     AccessAssignment assignment,

@@ -2,14 +2,17 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/config/backend_mode.dart';
 import '../../core/formatters.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
 import '../../core/theme/theme_mode_provider.dart';
 import '../../core/widgets/demo_banner.dart';
 import '../../core/widgets/ui_bits.dart';
+import '../../data/authorization_providers.dart';
 import '../../data/providers.dart';
 import '../../domain/models.dart';
+import '../../domain/repositories/repositories_provider.dart';
 import 'event_tabs.dart';
 import 'passage_form_page.dart';
 import '../events/event_form_page.dart';
@@ -42,7 +45,11 @@ class _EventDetailPageState extends ConsumerState<EventDetailPage>
 
   @override
   Widget build(BuildContext context) {
+    if (ref.watch(backendModeProvider) == BackendMode.supabase) {
+      return _RemoteEventDetail(eventId: widget.eventId);
+    }
     final store = ref.watch(localStoreProvider);
+    final access = ref.watch(eventEffectiveAccessProvider(widget.eventId));
     final user = store.user!;
     final event = store.eventById(widget.eventId);
     final isDark = Theme.of(context).brightness == Brightness.dark;
@@ -129,7 +136,14 @@ class _EventDetailPageState extends ConsumerState<EventDetailPage>
 
     return Scaffold(
       backgroundColor: isDark ? AppColors.canvasDark : AppColors.canvasLight,
-      floatingActionButton: _fab(context, ref, user, event, currentLabel),
+      floatingActionButton: _fab(
+        context,
+        ref,
+        user,
+        access,
+        event,
+        currentLabel,
+      ),
       body: Column(
         children: [
           const DemoBanner(),
@@ -310,18 +324,15 @@ class _EventDetailPageState extends ConsumerState<EventDetailPage>
     BuildContext context,
     WidgetRef ref,
     AppUser user,
+    EventEffectiveAccess access,
     TransportEvent event,
     String tab,
   ) {
-    if (!user.canEditOperations) return null;
-    if (tab == 'Ônibus') {
-      return FloatingActionButton.extended(
-        onPressed: () => showVehicleSheet(context, ref, event.id),
-        icon: const Icon(Icons.add),
-        label: const Text('Veículo'),
-      );
-    }
     if (tab == 'Passagens') {
+      final isLocal = ref.read(backendModeProvider) == BackendMode.local;
+      if (!isLocal || !access.isReady || !access.canRegisterPassages) {
+        return null;
+      }
       return FloatingActionButton.extended(
         onPressed: () => Navigator.push(
           context,
@@ -329,6 +340,14 @@ class _EventDetailPageState extends ConsumerState<EventDetailPage>
         ),
         icon: const Icon(Icons.add),
         label: const Text('Passagem'),
+      );
+    }
+    if (!user.canEditOperations) return null;
+    if (tab == 'Ônibus') {
+      return FloatingActionButton.extended(
+        onPressed: () => showVehicleSheet(context, ref, event.id),
+        icon: const Icon(Icons.add),
+        label: const Text('Veículo'),
       );
     }
     if (tab == 'Configurações' && user.canManageEvent) {
@@ -350,4 +369,164 @@ class _TabSpec {
   final IconData icon;
   final IconData selectedIcon;
   const _TabSpec(this.label, this.icon, this.selectedIcon);
+}
+
+/// Detalhe remoto: evento, dias e (quando autorizado) listagem remota de
+/// passagens com navegação controlada para edição.
+/// Demais abas operacionais, criação, pagamento e exclusão continuam bloqueados.
+class _RemoteEventDetail extends ConsumerWidget {
+  const _RemoteEventDetail({required this.eventId});
+
+  final String eventId;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final eventAsync = ref.watch(eventDetailProvider(eventId));
+    final access = ref.watch(eventEffectiveAccessProvider(eventId));
+    final canViewPassages = access.isReady && access.canViewPassages;
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+
+    Widget buildDetailsBody(TransportEvent event) {
+      final daysAsync = ref.watch(eventDaysProvider(eventId));
+      return ListView(
+        padding: const EdgeInsets.all(AppSpacing.lg),
+        children: [
+          Text(
+            event.theme.isEmpty ? '(sem tema)' : event.theme,
+            style: theme.textTheme.titleLarge,
+          ),
+          const SizedBox(height: AppSpacing.sm),
+          Text(event.kind.label, style: theme.textTheme.bodyMedium),
+          const SizedBox(height: AppSpacing.xs),
+          Text(
+            AppFormatters.dateRange(event.startDate, event.endDate),
+            style: theme.textTheme.bodySmall,
+          ),
+          const SizedBox(height: AppSpacing.xs),
+          StatusChip.eventLifecycle(event.lifecycle),
+          const SizedBox(height: AppSpacing.lg),
+          Text('Dias', style: theme.textTheme.titleMedium),
+          const SizedBox(height: AppSpacing.sm),
+          daysAsync.when(
+            loading: () => const Padding(
+              padding: EdgeInsets.symmetric(vertical: AppSpacing.md),
+              child: Center(child: CircularProgressIndicator()),
+            ),
+            error: (error, _) => const Text(
+              'Não foi possível ler os dias no Supabase. '
+              'Nenhum dia local foi usado.',
+            ),
+            data: (days) {
+              if (days.isEmpty) {
+                return const Text('Nenhum dia cadastrado para este evento.');
+              }
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  for (final day in days)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: AppSpacing.xs),
+                      child: Text(
+                        '${day.label} — ${AppFormatters.date(day.date)}',
+                      ),
+                    ),
+                ],
+              );
+            },
+          ),
+        ],
+      );
+    }
+
+    return eventAsync.when(
+      loading: () => Scaffold(
+        backgroundColor: isDark ? AppColors.canvasDark : AppColors.canvasLight,
+        appBar: AppBar(
+          leading: BackButton(onPressed: () => context.go('/events')),
+          title: const Text('Evento'),
+        ),
+        body: const Center(child: CircularProgressIndicator()),
+      ),
+      error: (error, _) => Scaffold(
+        backgroundColor: isDark ? AppColors.canvasDark : AppColors.canvasLight,
+        appBar: AppBar(
+          leading: BackButton(onPressed: () => context.go('/events')),
+          title: const Text('Evento'),
+        ),
+        body: const EmptyState(
+          icon: Icons.cloud_off_outlined,
+          title: 'Detalhe indisponível',
+          subtitle:
+              'Não foi possível ler o evento no Supabase. '
+              'Nenhum dado local foi usado.',
+        ),
+      ),
+      data: (event) {
+        if (event == null) {
+          return Scaffold(
+            backgroundColor: isDark
+                ? AppColors.canvasDark
+                : AppColors.canvasLight,
+            appBar: AppBar(
+              leading: BackButton(onPressed: () => context.go('/events')),
+              title: const Text('Evento'),
+            ),
+            body: const EmptyState(
+              icon: Icons.error_outline,
+              title: 'Evento não encontrado',
+              subtitle:
+                  'Este identificador não existe no Supabase. '
+                  'Nenhum evento local foi usado.',
+            ),
+          );
+        }
+
+        if (!canViewPassages) {
+          return Scaffold(
+            backgroundColor: isDark
+                ? AppColors.canvasDark
+                : AppColors.canvasLight,
+            appBar: AppBar(
+              leading: BackButton(onPressed: () => context.go('/events')),
+              title: const Text('Evento'),
+            ),
+            body: buildDetailsBody(event),
+          );
+        }
+
+        return DefaultTabController(
+          length: 2,
+          child: Scaffold(
+            backgroundColor: isDark
+                ? AppColors.canvasDark
+                : AppColors.canvasLight,
+            appBar: AppBar(
+              leading: BackButton(onPressed: () => context.go('/events')),
+              title: const Text('Evento'),
+              bottom: const TabBar(
+                key: ValueKey('remote-event-detail-tab-bar'),
+                tabs: [
+                  Tab(
+                    icon: Icon(Icons.info_outline_rounded, size: 18),
+                    text: 'Detalhes',
+                  ),
+                  Tab(
+                    icon: Icon(Icons.receipt_long_outlined, size: 18),
+                    text: 'Passagens',
+                  ),
+                ],
+              ),
+            ),
+            body: TabBarView(
+              children: [
+                buildDetailsBody(event),
+                PassagesTab(eventId: eventId),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
 }

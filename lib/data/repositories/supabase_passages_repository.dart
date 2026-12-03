@@ -1,5 +1,6 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../core/utils/document_type_codec.dart';
 import '../../domain/models.dart';
 import '../../domain/repositories/passages_repository.dart';
 import 'supabase_error_mapper.dart';
@@ -165,10 +166,54 @@ class SupabasePassagesRepository implements PassagesRepository {
     required String passageId,
     required PassengerDraft newPassenger,
   }) async {
-    return const StoreResult.error(
-      'A inclusão de Colo sem pagamento ainda não está disponível '
-      'no modo remoto.',
+    if (newPassenger.category != PassengerCategory.colo) {
+      return const StoreResult.error(
+        'A inclusão sem pagamento é permitida apenas para passageiros Colo.',
+      );
+    }
+
+    final normalizedDocType = DocumentTypeCodec.normalize(
+      newPassenger.documentType,
     );
+    final dayIds = newPassenger.dayIds
+        .map((id) => id.trim())
+        .where((id) => id.isNotEmpty)
+        .toSet()
+        .toList();
+    final responsibleId = newPassenger.responsiblePassengerId?.trim();
+
+    try {
+      final response = await _client.rpc(
+        'add_colo_passenger',
+        params: {
+          'p_passage_id': passageId.trim(),
+          'p_name': newPassenger.name.trim(),
+          'p_document_type': normalizedDocType ?? '',
+          'p_document_number': newPassenger.documentNumber?.trim() ?? '',
+          'p_birth_date': newPassenger.birthDate
+              ?.toIso8601String()
+              .split('T')
+              .first,
+          'p_responsible_passenger_id':
+              (responsibleId == null || responsibleId.isEmpty)
+              ? null
+              : responsibleId,
+          'p_day_ids': dayIds,
+        },
+      );
+
+      if (response is Map &&
+          response['success'] == true &&
+          (response['event_passenger_id']?.toString().trim().isNotEmpty ??
+              false)) {
+        return const StoreResult.ok();
+      }
+      return const StoreResult.error(
+        'Resposta inesperada do servidor ao incluir o Colo.',
+      );
+    } catch (e) {
+      return mapSupabaseError(e);
+    }
   }
 
   @override

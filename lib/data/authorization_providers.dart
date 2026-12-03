@@ -1,12 +1,14 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/config/auth_mode.dart';
+import '../core/config/backend_mode.dart';
 import '../core/config/supabase_client.dart';
 import '../domain/authorization/authorization_hydration.dart';
 import '../domain/authorization/authorization_models.dart';
 import '../domain/authorization/operation_guard.dart';
 import '../domain/authorization/operational_authorization_bridge.dart';
 import '../domain/authorization/permission_resolver.dart';
+import '../domain/authorization/sct_permission.dart';
 import '../domain/authorization/vehicle_check_authorization.dart';
 import '../domain/models.dart';
 import '../domain/repositories/access_assignments_repository.dart';
@@ -14,6 +16,7 @@ import 'identity_providers.dart';
 import 'providers.dart';
 import 'repositories/memory_access_assignments_repository.dart';
 import 'repositories/supabase_access_assignments_repository.dart';
+import 'repositories/unavailable_access_assignments_repository.dart';
 
 final permissionResolverProvider = Provider<PermissionResolver>(
   (_) => const PermissionResolver(),
@@ -35,14 +38,16 @@ final vehicleCheckAuthorizationProvider = Provider<VehicleCheckAuthorization>(
   ),
 );
 
-/// Atribuições: Supabase Auth quando disponível; memória para testes/local.
+/// Atribuições: Supabase Auth quando disponível; indisponível fail-closed se
+/// AuthMode.supabase estiver ativo sem cliente; memória apenas no modo local.
 final accessAssignmentsRepositoryProvider =
     Provider<AccessAssignmentsRepository>((ref) {
       if (ref.watch(authModeProvider) == AuthMode.supabase) {
         final client = ref.watch(supabaseClientProvider);
-        if (client != null) {
-          return SupabaseAccessAssignmentsRepository(client);
+        if (client == null) {
+          return const UnavailableAccessAssignmentsRepository();
         }
+        return SupabaseAccessAssignmentsRepository(client);
       }
       return MemoryAccessAssignmentsRepository();
     });
@@ -208,6 +213,208 @@ class AuthorizationHydrationNotifier extends Notifier<AuthorizationSnapshot> {
 final authorizationContextProvider = Provider<AuthorizationContext>((ref) {
   return ref.watch(authorizationHydrationProvider).effectiveContext;
 });
+
+/// Visão fail-closed de acesso efetivo do usuário atual a um evento específico.
+///
+/// Derivada exclusivamente do [PermissionResolver] e, no modo remoto, do
+/// [authorizationHydrationProvider] + [EffectiveAccessView], sem consultar
+/// `LocalAppStore.user` nem duplicar regras de permissão.
+class EventEffectiveAccess {
+  const EventEffectiveAccess({
+    required this.eventId,
+    required this.loadState,
+    required this.isRemote,
+    required this.context,
+    required this.resolver,
+    this.view,
+    this.errorMessage,
+    this.roles = const [],
+    this.authorizedVehicleIds = const [],
+    this.hasVehicleScopeRestriction = false,
+  });
+
+  final String eventId;
+  final AuthorizationLoadState loadState;
+  final bool isRemote;
+  final AuthorizationContext context;
+  final PermissionResolver resolver;
+  final EffectiveAccessView? view;
+  final String? errorMessage;
+  final List<EventAccessRole> roles;
+  final List<String> authorizedVehicleIds;
+  final bool hasVehicleScopeRestriction;
+
+  bool get isLoading => loadState == AuthorizationLoadState.loading;
+  bool get hasError => loadState == AuthorizationLoadState.error;
+  bool get isReady => loadState == AuthorizationLoadState.ready;
+  bool get isUnavailable => !isReady;
+
+  bool can(SctPermission permission, {String? vehicleId}) {
+    if (!isReady) return false;
+    return resolver.can(
+      context,
+      permission,
+      eventId: eventId,
+      vehicleId: vehicleId,
+    );
+  }
+
+  bool get canManageEvent => can(SctPermission.manageEvent);
+  bool get canManageEventStaff => can(SctPermission.manageEventStaff);
+  bool get canManageVehicles => can(SctPermission.createVehicles);
+  bool get canCreateVehicles => can(SctPermission.createVehicles);
+  bool get canViewVehicles =>
+      can(SctPermission.viewPassengerLists) ||
+      canCreateVehicles ||
+      canManageEvent;
+  bool get canAllocatePassengers => can(SctPermission.allocatePassengers);
+  bool get canDesignateCaptain => can(SctPermission.designateCaptain);
+  bool get canDesignateHelper => can(SctPermission.designateHelper);
+  bool get canDesignateStaff => canDesignateCaptain || canDesignateHelper;
+  bool get canViewFinancialData => can(SctPermission.viewFinancialData);
+  bool get canViewReceipts => can(SctPermission.viewReceipts);
+  bool get canViewPassages => can(SctPermission.viewPassages);
+  bool get canRegisterPassages => can(SctPermission.registerPassages);
+  bool get canEditPassages => can(SctPermission.editPassages);
+  bool get canExportLists => can(SctPermission.exportLists);
+
+  bool get hasEventAccess =>
+      isReady &&
+      (canViewVehicles ||
+          canManageEvent ||
+          canManageEventStaff ||
+          canAllocatePassengers ||
+          canDesignateStaff ||
+          canViewPassages ||
+          canViewFinancialData);
+
+  bool get isEnvironmentAdmin =>
+      isReady &&
+      !context.isLocalDemo &&
+      context.isEnvironmentAdmin &&
+      hasEventAccess;
+
+  bool canAccessVehicle(String vehicleId) {
+    final id = vehicleId.trim();
+    if (!hasEventAccess || id.isEmpty) return false;
+    if (!hasVehicleScopeRestriction) return true;
+    return authorizedVehicleIds.contains(id);
+  }
+
+  /// Autorização específica para registrar desistência operacional em [vehicleId].
+  ///
+  /// Independente de [canAllocatePassengers]: bloqueia em loading/erro e respeita
+  /// o escopo efetivo de veículo para Capitão e Ajudante de Capitão.
+  bool canMarkPassengerDesisted(String vehicleId) {
+    final id = vehicleId.trim();
+    if (!isReady || id.isEmpty) return false;
+    return resolver.canMarkPassengerDesisted(
+      context,
+      eventId: eventId,
+      vehicleId: id,
+    );
+  }
+}
+
+/// Fonte única e fail-closed de acesso efetivo por `eventId` para a UI.
+final eventEffectiveAccessProvider =
+    Provider.family<EventEffectiveAccess, String>((ref, eventId) {
+      final resolver = ref.watch(permissionResolverProvider);
+      final authMode = ref.watch(authModeProvider);
+      final backendMode = ref.watch(backendModeProvider);
+
+      if (authMode == AuthMode.supabase) {
+        final snapshot = ref.watch(authorizationHydrationProvider);
+        final ctx = snapshot.effectiveContext;
+        if (snapshot.loadState != AuthorizationLoadState.ready ||
+            ctx.userId == null ||
+            ctx.userId!.isEmpty) {
+          return EventEffectiveAccess(
+            eventId: eventId,
+            loadState: snapshot.loadState,
+            isRemote: true,
+            context: const AuthorizationContext(),
+            resolver: resolver,
+            errorMessage: snapshot.errorMessage,
+          );
+        }
+
+        final view = EffectiveAccessView.fromContext(
+          context: ctx,
+          eventId: eventId,
+          userId: ctx.userId!,
+          resolver: resolver,
+        );
+        final scopedVehicles = view.authorizedVehicleIds
+            .where((id) => ctx.vehicleBelongsToEvent(id, eventId))
+            .toList(growable: false);
+        final hasBroadEventRole =
+            ctx.isEnvironmentAdmin ||
+            view.roles.contains(EventAccessRole.coordinator) ||
+            view.roles.contains(EventAccessRole.coordinatorHelper);
+        final restrictedToVehicles =
+            !hasBroadEventRole && view.roles.isNotEmpty;
+
+        return EventEffectiveAccess(
+          eventId: eventId,
+          loadState: AuthorizationLoadState.ready,
+          isRemote: true,
+          context: ctx,
+          resolver: resolver,
+          view: view,
+          roles: List.unmodifiable(view.roles),
+          authorizedVehicleIds: List.unmodifiable(scopedVehicles),
+          hasVehicleScopeRestriction: restrictedToVehicles,
+        );
+      }
+
+      if (backendMode == BackendMode.supabase) {
+        return EventEffectiveAccess(
+          eventId: eventId,
+          loadState: AuthorizationLoadState.error,
+          isRemote: true,
+          context: const AuthorizationContext(),
+          resolver: resolver,
+          errorMessage:
+              'O modo remoto Supabase exige autenticação remota ativa para '
+              'resolver permissões do evento.',
+        );
+      }
+
+      final user = ref.watch(localStoreProvider).user;
+      if (user == null) {
+        return EventEffectiveAccess(
+          eventId: eventId,
+          loadState: AuthorizationLoadState.idle,
+          isRemote: false,
+          context: const AuthorizationContext(),
+          resolver: resolver,
+        );
+      }
+
+      final assignedVehicle = user.assignedVehicleId?.trim() ?? '';
+      final localCtx = AuthorizationContext(
+        isLocalDemo: true,
+        localDemoRole: user.role.name,
+        localDemoAssignedVehicleId: assignedVehicle.isEmpty
+            ? null
+            : assignedVehicle,
+      );
+      final isVehicleScoped =
+          user.role == UserRole.captain || user.role == UserRole.captainHelper;
+
+      return EventEffectiveAccess(
+        eventId: eventId,
+        loadState: AuthorizationLoadState.ready,
+        isRemote: false,
+        context: localCtx,
+        resolver: resolver,
+        authorizedVehicleIds: assignedVehicle.isEmpty
+            ? const []
+            : List.unmodifiable([assignedVehicle]),
+        hasVehicleScopeRestriction: isVehicleScoped,
+      );
+    });
 
 /// Etapa F: anexa o bridge de autorização ao [LocalAppStore] em AuthMode.supabase.
 ///

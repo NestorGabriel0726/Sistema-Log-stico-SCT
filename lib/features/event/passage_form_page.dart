@@ -8,12 +8,14 @@ import '../../core/formatters.dart';
 import '../../core/services/receipt_storage_service.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
+import '../../core/utils/document_type_codec.dart';
 import '../../core/utils/domain_calculations.dart';
 import '../../core/utils/passenger_removal_impact.dart';
 import '../../core/utils/payment_destination_planner.dart';
 import '../../core/widgets/money_cents_field.dart';
 import '../../core/widgets/receipt_view_modal.dart';
 import '../../core/widgets/ui_bits.dart';
+import '../../data/authorization_providers.dart';
 import '../../data/providers.dart';
 import '../../domain/models.dart';
 import '../../domain/repositories/repositories_provider.dart';
@@ -35,13 +37,126 @@ class PassageFormPage extends ConsumerStatefulWidget {
   ConsumerState<PassageFormPage> createState() => _PassageFormPageState();
 }
 
+enum _ExistingLoadStatus { idle, loading, loaded, notFound, error }
+
+class _RemotePassengerSnapshot {
+  final String id;
+  final String name;
+  final String documentType;
+  final String documentNumber;
+  final String birthDateIso;
+  final PassengerCategory category;
+  final String responsibleName;
+  final String responsiblePassengerId;
+  final List<String> dayIds;
+
+  const _RemotePassengerSnapshot({
+    required this.id,
+    required this.name,
+    required this.documentType,
+    required this.documentNumber,
+    required this.birthDateIso,
+    required this.category,
+    required this.responsibleName,
+    required this.responsiblePassengerId,
+    required this.dayIds,
+  });
+
+  static String _formatBirth(DateTime? d) => d == null
+      ? ''
+      : '${d.year.toString().padLeft(4, '0')}-'
+            '${d.month.toString().padLeft(2, '0')}-'
+            '${d.day.toString().padLeft(2, '0')}';
+
+  factory _RemotePassengerSnapshot.fromDraft(_Draft d) {
+    final sortedDays = d.dayIds.toList()..sort();
+    return _RemotePassengerSnapshot(
+      id: d.id?.trim() ?? '',
+      name: d.name.text.trim(),
+      documentType: DocumentTypeCodec.normalizeOrDefault(d.documentType),
+      documentNumber: d.document.text.trim(),
+      birthDateIso: _formatBirth(d.birthDate),
+      category: d.category,
+      responsibleName: d.responsible.text.trim(),
+      responsiblePassengerId: d.responsiblePassengerId?.trim() ?? '',
+      dayIds: sortedDays,
+    );
+  }
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) return true;
+    if (other is! _RemotePassengerSnapshot) return false;
+    if (id != other.id ||
+        name != other.name ||
+        documentType != other.documentType ||
+        documentNumber != other.documentNumber ||
+        birthDateIso != other.birthDateIso ||
+        category != other.category ||
+        responsibleName != other.responsibleName ||
+        responsiblePassengerId != other.responsiblePassengerId ||
+        dayIds.length != other.dayIds.length) {
+      return false;
+    }
+    for (var i = 0; i < dayIds.length; i++) {
+      if (dayIds[i] != other.dayIds[i]) return false;
+    }
+    return true;
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    name,
+    documentType,
+    documentNumber,
+    birthDateIso,
+    category,
+    responsibleName,
+    responsiblePassengerId,
+    Object.hashAll(dayIds),
+  );
+}
+
+class _RemoteFormSnapshot {
+  final String buyerName;
+  final PaymentMethod method;
+  final List<_RemotePassengerSnapshot> passengers;
+
+  const _RemoteFormSnapshot({
+    required this.buyerName,
+    required this.method,
+    required this.passengers,
+  });
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) return true;
+    if (other is! _RemoteFormSnapshot) return false;
+    if (buyerName != other.buyerName ||
+        method != other.method ||
+        passengers.length != other.passengers.length) {
+      return false;
+    }
+    for (var i = 0; i < passengers.length; i++) {
+      if (passengers[i] != other.passengers[i]) return false;
+    }
+    return true;
+  }
+
+  @override
+  int get hashCode =>
+      Object.hash(buyerName, method, Object.hashAll(passengers));
+}
+
 class _Draft {
   String? id;
+  bool isPersisted = false;
   String? responsiblePassengerId;
   final name = TextEditingController();
   final document = TextEditingController();
   final responsible = TextEditingController();
-  String? documentType = 'CPF';
+  String? documentType = DocumentTypeCodec.cpf;
   DateTime? birthDate;
   PassengerCategory category = PassengerCategory.adult;
 
@@ -68,7 +183,12 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
   PaymentMethod _method = PaymentMethod.pix;
   final _drafts = <_Draft>[];
   bool _saving = false;
-  bool _loaded = false;
+  bool _addingColo = false;
+  bool _existingLoadStarted = false;
+  _ExistingLoadStatus _existingLoadStatus = _ExistingLoadStatus.idle;
+  String? _existingLoadError;
+  List<Passenger> _loadedRemotePassengers = const [];
+  _RemoteFormSnapshot? _loadedRemoteSnapshot;
   int? _initialPaidCents;
   List<String> _existingReceiptNotes = const [];
   List<String> _existingReceiptPaths = const [];
@@ -95,61 +215,110 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
   void initState() {
     super.initState();
     if (widget.isEditing) {
-      _loadExisting();
+      _existingLoadStatus = _ExistingLoadStatus.idle;
     } else {
+      _existingLoadStatus = _ExistingLoadStatus.loaded;
       _drafts.add(_newDraft());
-      // Dia único: associação após o 1º frame (precisa do store/dias).
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted || widget.isEditing) return;
-        final days = ref.read(localStoreProvider).daysForEvent(widget.eventId);
-        _ensureSingleDayAssociation(days, notify: true);
-      });
     }
-    _loaded = true;
+  }
+
+  void _ensureExistingLoadStarted() {
+    if (!widget.isEditing || _existingLoadStarted) return;
+    _existingLoadStarted = true;
+    _existingLoadStatus = _ExistingLoadStatus.loading;
+    Future.microtask(_loadExisting);
   }
 
   Future<void> _loadExisting() async {
-    final passagesRepo = ref.read(passagesRepositoryProvider);
-    final passengersRepo = ref.read(passengersRepositoryProvider);
-    final passage = await passagesRepo.getPassage(widget.passageId!);
-    if (passage == null || passage.eventId != widget.eventId || !mounted) {
-      return;
+    if (mounted && _existingLoadStatus != _ExistingLoadStatus.loading) {
+      setState(() {
+        _existingLoadStatus = _ExistingLoadStatus.loading;
+        _existingLoadError = null;
+      });
     }
-    setState(() {
-      _buyer.text = passage.buyerName;
-      _method = passage.paymentMethod;
-      _initialPaidCents = passage.paidCents;
-      _existingReceiptNotes = List<String>.from(passage.receiptNotes);
-      _existingReceiptPaths = List<String>.from(passage.receiptPaths);
-      _existingRegistrationDate = passage.registrationDate;
-      _paidCents = passage.paidCents;
-      _drafts.clear();
-    });
-    final allPassengers = await passengersRepo.listPassengers(widget.eventId);
-    final passengerMap = {for (final p in allPassengers) p.id: p};
-    for (final id in passage.passengerIds) {
-      final p = passengerMap[id];
-      if (p == null) continue;
-      final d = _Draft()
-        ..id = p.id
-        ..documentType = p.documentType ?? 'CPF'
-        ..birthDate = p.birthDate
-        ..category = p.category
-        ..originalCategory = p.category
-        ..originalBirthDate = p.birthDate
-        ..responsiblePassengerId = p.responsiblePassengerId
-        ..wantsBirthDate =
-            p.birthDate != null || p.category == PassengerCategory.colo;
-      d.name.text = p.name;
-      d.document.text = p.documentNumber ?? '';
-      d.responsible.text = p.responsibleName ?? '';
-      d.dayIds.addAll(p.dayIds);
-      _drafts.add(d);
+    try {
+      final passagesRepo = ref.read(passagesRepositoryProvider);
+      final passengersRepo = ref.read(passengersRepositoryProvider);
+      final passage = await passagesRepo.getPassage(widget.passageId!);
+      if (!mounted) return;
+      if (passage == null || passage.eventId != widget.eventId) {
+        setState(() {
+          _existingLoadStatus = _ExistingLoadStatus.notFound;
+          _existingLoadError = null;
+        });
+        return;
+      }
+
+      final allPassengers = await passengersRepo.listPassengers(widget.eventId);
+      if (!mounted) return;
+      final passengerMap = {for (final p in allPassengers) p.id: p};
+      final loadedDrafts = <_Draft>[];
+      final loadedPersistedPassengers = <Passenger>[];
+      for (final id in passage.passengerIds) {
+        final p = passengerMap[id];
+        if (p == null) continue;
+        loadedPersistedPassengers.add(p);
+        final d = _Draft()
+          ..id = p.id
+          ..isPersisted = true
+          ..documentType = DocumentTypeCodec.normalizeOrDefault(p.documentType)
+          ..birthDate = p.birthDate
+          ..category = p.category
+          ..originalCategory = p.category
+          ..originalBirthDate = p.birthDate
+          ..responsiblePassengerId = p.responsiblePassengerId
+          ..wantsBirthDate =
+              p.birthDate != null || p.category == PassengerCategory.colo;
+        d.name.text = p.name;
+        d.document.text = p.documentNumber ?? '';
+        d.responsible.text = p.responsibleName ?? '';
+        d.dayIds.addAll(p.dayIds);
+        loadedDrafts.add(d);
+      }
+      final isLocal = ref.read(backendModeProvider) == BackendMode.local;
+      if (loadedDrafts.isEmpty && isLocal) {
+        loadedDrafts.add(_newDraft()); // edição local: não força dia único
+      }
+
+      final previousDrafts = List<_Draft>.from(_drafts);
+      final remoteSnapshot = isLocal
+          ? null
+          : _RemoteFormSnapshot(
+              buyerName: passage.buyerName.trim(),
+              method: passage.paymentMethod,
+              passengers: loadedDrafts
+                  .map(_RemotePassengerSnapshot.fromDraft)
+                  .toList(),
+            );
+      setState(() {
+        _buyer.text = passage.buyerName;
+        _method = passage.paymentMethod;
+        _initialPaidCents = passage.paidCents;
+        _existingReceiptNotes = List<String>.from(passage.receiptNotes);
+        _existingReceiptPaths = List<String>.from(passage.receiptPaths);
+        _existingRegistrationDate = passage.registrationDate;
+        _paidCents = passage.paidCents;
+        _loadedRemotePassengers = isLocal
+            ? const []
+            : List<Passenger>.unmodifiable(loadedPersistedPassengers);
+        _loadedRemoteSnapshot = remoteSnapshot;
+        _drafts
+          ..clear()
+          ..addAll(loadedDrafts);
+        _existingLoadStatus = _ExistingLoadStatus.loaded;
+        _existingLoadError = null;
+      });
+      for (final old in previousDrafts) {
+        old.dispose();
+      }
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _existingLoadStatus = _ExistingLoadStatus.error;
+        _existingLoadError =
+            'Não foi possível carregar os dados da passagem. Tente novamente.';
+      });
     }
-    if (_drafts.isEmpty) {
-      _drafts.add(_newDraft()); // edição: não força dia único
-    }
-    if (mounted) setState(() {});
   }
 
   @override
@@ -198,7 +367,7 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
           (d) => PassengerDraft(
             id: d.id,
             name: d.name.text,
-            documentType: d.documentType,
+            documentType: DocumentTypeCodec.normalize(d.documentType),
             documentNumber: d.document.text.trim().isEmpty
                 ? null
                 : d.document.text.trim(),
@@ -265,18 +434,24 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
   }
 
   _Draft _newDraft({List<EventDay> days = const []}) {
-    final d = _Draft()..id = 'draft_${++_draftIdSeq}';
+    final d = _Draft()
+      ..id = 'draft_${++_draftIdSeq}'
+      ..isPersisted = false;
     if (!widget.isEditing && days.length == 1) {
       d.dayIds.add(days.single.id);
     }
     return d;
   }
 
-  List<_Draft> _eligibleColoResponsibles(int coloIndex) {
+  List<_Draft> _eligibleColoResponsibles(
+    int coloIndex, {
+    TransportEvent? event,
+  }) {
     final colo = _drafts[coloIndex];
     final selfId = colo.id;
     return _drafts.where((d) {
       if (d.category == PassengerCategory.colo) return false;
+      if (event != null && !_draftIsPaying(d, event)) return false;
       if (selfId != null && d.id == selfId) return false;
       if (colo.dayIds.isEmpty) return true;
       return colo.dayIds.every(d.dayIds.contains);
@@ -296,14 +471,14 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
     );
   }
 
-  String? _validateColoDraftsClientSide() {
+  String? _validateColoDraftsClientSide({TransportEvent? event}) {
     for (var i = 0; i < _drafts.length; i++) {
       final d = _drafts[i];
       if (d.category != PassengerCategory.colo) continue;
       final label = d.name.text.trim().isEmpty ? 'Colo' : d.name.text.trim();
       final fieldsErr = PassengerDomain.validateColoRequiredFields(
         birthDate: d.birthDate,
-        documentType: d.documentType,
+        documentType: DocumentTypeCodec.normalize(d.documentType),
         documentNumber: d.document.text.trim().isEmpty
             ? null
             : d.document.text.trim(),
@@ -322,7 +497,7 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
           }
         }
       }
-      final eligible = _eligibleColoResponsibles(i);
+      final eligible = _eligibleColoResponsibles(i, event: event);
       if (eligible.isEmpty) {
         return '$label: cadastre antes um passageiro pagante na mesma passagem '
             'com os dias necessários para servir de responsável do Colo.';
@@ -385,9 +560,20 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
     if (_saving || index < 0 || index >= _drafts.length) return;
     final draft = _drafts[index];
 
-    // Passageiro ainda não persistido: só remove o draft.
-    if (draft.id == null || !widget.isEditing || widget.passageId == null) {
-      setState(() => _drafts.removeAt(index).dispose());
+    // Passageiro ainda não persistido (incluindo rascunhos draft_N na edição):
+    // remove apenas da lista em memória, sem acionar o repositório de exclusão.
+    if (!draft.isPersisted || !widget.isEditing || widget.passageId == null) {
+      final removedId = draft.id;
+      setState(() {
+        _drafts.removeAt(index).dispose();
+        if (removedId != null) {
+          for (final other in _drafts) {
+            if (other.responsiblePassengerId == removedId) {
+              other.responsiblePassengerId = null;
+            }
+          }
+        }
+      });
       return;
     }
 
@@ -591,7 +777,10 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
     return ok ?? false;
   }
 
-  String? _categoryChangeImpactMessage(TransportEvent event) {
+  String? _categoryChangeImpactMessage(
+    TransportEvent event, {
+    required bool showFinancialValues,
+  }) {
     final lines = <String>[];
     final eventDate = PassengerDomain.eventReferenceDate(event);
     for (final d in _drafts) {
@@ -609,6 +798,10 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
       final name = d.name.text.trim().isEmpty
           ? 'Passageiro'
           : d.name.text.trim();
+      if (!showFinancialValues) {
+        lines.add('$name: ${original.label} → ${d.category.label}.');
+        continue;
+      }
       final before = DomainCalculations.calculatePassengerDueCents(
         selectedDaysCount: d.dayIds.length,
         dailyFareCents: event.dailyFareCents,
@@ -626,13 +819,24 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
       );
     }
     if (lines.isEmpty) return null;
+    if (!showFinancialValues) {
+      return 'A mudança de categoria altera o cálculo da passagem. '
+          'Recebimentos já registrados não serão alterados automaticamente.'
+          '\n\n${lines.join('\n')}';
+    }
     return 'A mudança de categoria altera o valor esperado da passagem. '
         'Recebimentos e destinações já registrados não serão '
         'redistribuídos automaticamente.\n\n${lines.join('\n')}';
   }
 
-  Future<bool> _confirmCategoryChangeImpact(TransportEvent event) async {
-    final message = _categoryChangeImpactMessage(event);
+  Future<bool> _confirmCategoryChangeImpact(
+    TransportEvent event, {
+    required bool showFinancialValues,
+  }) async {
+    final message = _categoryChangeImpactMessage(
+      event,
+      showFinancialValues: showFinancialValues,
+    );
     if (message == null) return true;
     final ok = await showDialog<bool>(
       context: context,
@@ -654,9 +858,192 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
     return ok ?? false;
   }
 
+  /// Invalida caches remotos de passagens e passageiros do evento somente após
+  /// confirmação do backend, evitando exibir dados desatualizados.
+  void _invalidateRemotePassageProviders() {
+    ref.invalidate(eventPassagesProvider(widget.eventId));
+    ref.invalidate(eventPassengersProvider(widget.eventId));
+  }
+
+  _RemoteFormSnapshot _captureCurrentRemoteSnapshot() {
+    return _RemoteFormSnapshot(
+      buyerName: _buyer.text.trim(),
+      method: _method,
+      passengers: _drafts.map(_RemotePassengerSnapshot.fromDraft).toList(),
+    );
+  }
+
+  /// Fail-closed: retorna true se houver qualquer alteração pendente no
+  /// formulário remoto em relação ao último estado carregado do servidor.
+  bool _hasUnsavedRemoteChanges() {
+    if (_loadedRemoteSnapshot == null) return true;
+    return _captureCurrentRemoteSnapshot() != _loadedRemoteSnapshot;
+  }
+
+  Future<void> _openRemoteAddColo(
+    TransportEvent event,
+    List<EventDay> days,
+  ) async {
+    if (_saving || _addingColo) return;
+    if (ref.read(backendModeProvider) == BackendMode.local) return;
+    if (!widget.isEditing ||
+        widget.passageId == null ||
+        _existingLoadStatus != _ExistingLoadStatus.loaded) {
+      return;
+    }
+
+    final access = ref.read(eventEffectiveAccessProvider(widget.eventId));
+    if (!access.isReady || !access.canEditPassages) {
+      await showStoreMessage(
+        context,
+        StoreResult.error(
+          access.errorMessage ??
+              'Sem permissão para editar passagens neste evento.',
+        ),
+      );
+      return;
+    }
+
+    if (_hasUnsavedRemoteChanges()) {
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Salve as alterações primeiro'),
+          content: const Text(
+            'Existem alterações ainda não salvas nesta passagem. '
+            'Salve primeiro as alterações da passagem e depois inclua o Colo. '
+            'Nenhuma edição atual foi descartada.',
+          ),
+          actions: [
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Entendi'),
+            ),
+          ],
+        ),
+      );
+      return;
+    }
+
+    setState(() => _addingColo = true);
+    bool? included;
+    try {
+      included = await showDialog<bool>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => _RemoteAddColoDialog(
+          passageId: widget.passageId!,
+          event: event,
+          days: days,
+          persistedPassengers: _loadedRemotePassengers,
+          canViewFinancialData: access.canViewFinancialData,
+          onSubmit: (draft) async {
+            final currentAccess = ref.read(
+              eventEffectiveAccessProvider(widget.eventId),
+            );
+            if (!currentAccess.isReady || !currentAccess.canEditPassages) {
+              return StoreResult.error(
+                currentAccess.errorMessage ??
+                    'Sem permissão para editar passagens neste evento.',
+              );
+            }
+            return ref
+                .read(passagesRepositoryProvider)
+                .addPassenger(
+                  passageId: widget.passageId!,
+                  newPassenger: draft,
+                );
+          },
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _addingColo = false);
+    }
+
+    if (included == true && mounted) {
+      _invalidateRemotePassageProviders();
+      await _loadExisting();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Colo incluído com sucesso.')),
+      );
+    }
+  }
+
   Future<void> _save({bool bypass = false}) async {
     if (_saving) return;
-    final coloClientErr = _validateColoDraftsClientSide();
+    final access = ref.read(eventEffectiveAccessProvider(widget.eventId));
+    final authorized =
+        access.isReady &&
+        (widget.isEditing
+            ? access.canEditPassages
+            : access.canRegisterPassages);
+    if (!authorized) {
+      await showStoreMessage(
+        context,
+        StoreResult.error(
+          access.errorMessage ??
+              (widget.isEditing
+                  ? 'Sem permissão para editar passagens neste evento.'
+                  : 'Sem permissão para cadastrar passagens neste evento.'),
+        ),
+      );
+      return;
+    }
+
+    final isLocal = ref.read(backendModeProvider) == BackendMode.local;
+    if (!isLocal && !widget.isEditing) {
+      await showStoreMessage(
+        context,
+        const StoreResult.error(
+          'O cadastro remoto de passagens ainda está em preparação e '
+          'está bloqueado nesta etapa.',
+        ),
+      );
+      return;
+    }
+
+    final currentEvent = ref.read(eventDetailProvider(widget.eventId)).value;
+    if (!isLocal) {
+      if (widget.passageId == null ||
+          currentEvent == null ||
+          _existingLoadStatus != _ExistingLoadStatus.loaded) {
+        await showStoreMessage(
+          context,
+          const StoreResult.error(
+            'Os dados do evento ou da passagem ainda não foram carregados.',
+          ),
+        );
+        return;
+      }
+      if (_drafts.isEmpty) {
+        await showStoreMessage(
+          context,
+          const StoreResult.error(
+            'A passagem precisa manter ao menos um passageiro.',
+          ),
+        );
+        return;
+      }
+      final hasUnpersistedDraft = _drafts.any(
+        (d) =>
+            !d.isPersisted ||
+            d.id == null ||
+            d.id!.trim().isEmpty ||
+            d.id!.startsWith('draft_'),
+      );
+      if (hasUnpersistedDraft) {
+        await showStoreMessage(
+          context,
+          const StoreResult.error(
+            'A inclusão de novos passageiros ainda não está disponível no modo remoto.',
+          ),
+        );
+        return;
+      }
+    }
+
+    final coloClientErr = _validateColoDraftsClientSide(event: currentEvent);
     if (coloClientErr != null) {
       ScaffoldMessenger.of(
         context,
@@ -664,41 +1051,22 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
       return;
     }
     if (widget.isEditing) {
-      final eventForCat = ref
-          .read(localStoreProvider)
-          .eventById(widget.eventId);
-      if (eventForCat != null &&
-          !await _confirmCategoryChangeImpact(eventForCat)) {
+      if (currentEvent != null &&
+          !await _confirmCategoryChangeImpact(
+            currentEvent,
+            showFinancialValues: isLocal || access.canViewFinancialData,
+          )) {
         return;
       }
       if (!mounted) return;
     }
     setState(() => _saving = true);
     final passagesRepo = ref.read(passagesRepositoryProvider);
-    final isLocal = ref.read(backendModeProvider) == BackendMode.local;
-    final hasReceiptOps =
-        _pendingAttachments.isNotEmpty || _pathsMarkedForRemoval.isNotEmpty;
-
-    if (!isLocal && !widget.isEditing) {
-      if (mounted) {
-        setState(() => _saving = false);
-        await showStoreMessage(
-          context,
-          const StoreResult.error(
-            'O cadastro financeiro detalhado (data, quem pagou e '
-            'distribuição do pagamento) ainda não está disponível no modo remoto.',
-          ),
-        );
-      }
-      return;
-    }
 
     if (!widget.isEditing) {
       final paidCents = _paidCents;
       if (paidCents > 0) {
-        final eventForPay = ref
-            .read(localStoreProvider)
-            .eventById(widget.eventId);
+        final eventForPay = currentEvent;
         PaymentDestinationPlan? plan;
         var selections = _paymentSelections;
         if (eventForPay != null) {
@@ -769,39 +1137,16 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
       }
     }
 
-    // Modo Supabase: RPC remoto ainda não persiste arquivos locais.
-    var skipReceiptPersistence = false;
-    if (!isLocal && hasReceiptOps) {
-      if (!mounted) return;
-      final continueWithoutReceipts = await confirmDialog(
-        context,
-        'O gerenciamento remoto de comprovantes (anexar/excluir arquivos) '
-        'ainda não está disponível neste modo. '
-        'Deseja salvar as demais alterações da passagem sem modificar os comprovantes?',
-        title: 'Comprovantes indisponíveis no modo remoto',
-      );
-      if (!continueWithoutReceipts) {
-        if (mounted) setState(() => _saving = false);
-        return;
-      }
-      // Descarta novos arquivos com confirmação explícita (não silenciosa).
-      await _discardPendingOrphans();
-      _orphansDiscarded = false;
-      _pathsMarkedForRemoval.clear();
-      skipReceiptPersistence = true;
-      if (mounted) setState(() {});
-    }
-
     final pendingSnapshot = List<ReceiptFileInfo>.from(_pendingAttachments);
     final removalSnapshot = Set<String>.from(_pathsMarkedForRemoval);
-    final nextPaths = skipReceiptPersistence ? null : _effectiveReceiptPaths;
-    final store = ref.read(localStoreProvider);
+    final nextPaths = isLocal ? _effectiveReceiptPaths : null;
+    final store = isLocal ? ref.read(localStoreProvider) : null;
 
     PassageGroup? passageBefore;
     List<Passenger> passengersBefore = const [];
     Set<String>? passageIdsBeforeCreate;
 
-    if (isLocal) {
+    if (isLocal && store != null) {
       if (widget.isEditing) {
         passageBefore = store.passageById(widget.passageId!);
         if (passageBefore != null) {
@@ -836,9 +1181,7 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
             ? <String>[]
             : [_receipt.text.trim()];
         final pathsForCreate = nextPaths ?? const <String>[];
-        final first = skipReceiptPersistence || pendingSnapshot.isEmpty
-            ? null
-            : pendingSnapshot.first;
+        final first = pendingSnapshot.isEmpty ? null : pendingSnapshot.first;
         // Etapa 2.4: um nome e uma data na criação.
         // buyerName = responsável; payerNameSnapshot = o mesmo nome se houver pagamento.
         // Sem payerId inventado. Sem paymentDate se paidCents == 0.
@@ -893,7 +1236,7 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
         return;
       }
 
-      if (isLocal) {
+      if (isLocal && store != null) {
         await store.flushPersist();
         if (!mounted) return;
         if (store.lastPersistError != null) {
@@ -965,25 +1308,25 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
         return;
       }
 
-      // Backend remoto: demais campos salvos; comprovantes não foram persistidos.
+      // Modo remoto: invalida caches somente após confirmação do backend.
+      _invalidateRemotePassageProviders();
+      _loadedRemoteSnapshot = _captureCurrentRemoteSnapshot();
       _orphansDiscarded = true;
       _pendingAttachments.clear();
       _pathsMarkedForRemoval.clear();
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            skipReceiptPersistence
-                ? (widget.isEditing
-                      ? 'Passagem atualizada. Comprovantes não foram alterados no modo remoto.'
-                      : 'Passagem registrada. Comprovantes não foram enviados no modo remoto.')
-                : (widget.isEditing
-                      ? 'Passagem atualizada.'
-                      : 'Passagem registrada.'),
-          ),
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('Passagem atualizada.')));
+      await _popForm(true);
+    } catch (_) {
+      if (!mounted) return;
+      await showStoreMessage(
+        context,
+        const StoreResult.error(
+          'Não foi possível salvar as alterações da passagem. Tente novamente.',
         ),
       );
-      await _popForm(true);
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -1096,7 +1439,8 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
   void _applySuggestion(int index, PersonMemory person) {
     final d = _drafts[index];
     d.name.text = person.fullName;
-    d.documentType = person.documentType ?? d.documentType;
+    d.documentType =
+        DocumentTypeCodec.normalize(person.documentType) ?? d.documentType;
     d.document.text = person.documentNumber ?? '';
     d.birthDate = person.birthDate;
     d.responsible.text = person.responsibleName ?? '';
@@ -1107,7 +1451,42 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
     required ThemeData theme,
     required bool isDark,
     required ColorScheme cs,
+    required bool isLocal,
   }) {
+    if (!isLocal) {
+      return Container(
+        key: const ValueKey('passage-remote-receipts-notice'),
+        padding: const EdgeInsets.all(AppSpacing.md),
+        decoration: BoxDecoration(
+          color: isDark ? AppColors.surfaceDark : AppColors.surfaceLight,
+          borderRadius: BorderRadius.circular(AppSpacing.radiusLg),
+          border: Border.all(
+            color: isDark ? AppColors.borderDark : AppColors.borderLight,
+          ),
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Icon(
+              Icons.attach_file_rounded,
+              size: 18,
+              color: AppColors.primary,
+            ),
+            const SizedBox(width: AppSpacing.xs),
+            Expanded(
+              child: Text(
+                'Comprovantes: o gerenciamento remoto de arquivos ainda não '
+                'está disponível nesta etapa.',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: cs.onSurfaceVariant,
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
     final kept = _keptExistingPaths;
     return Container(
       padding: const EdgeInsets.all(AppSpacing.md),
@@ -1330,42 +1709,184 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
     );
   }
 
+  Widget _buildStatusScaffold({required String title, required Widget body}) {
+    return Scaffold(
+      appBar: AppBar(title: Text(title)),
+      body: Center(child: body),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    final store = ref.watch(localStoreProvider);
-    final days = store.daysForEvent(widget.eventId);
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
     final cs = theme.colorScheme;
+    final pageTitle = widget.isEditing ? 'Editar passagem' : 'Nova passagem';
 
-    final missing =
-        widget.isEditing &&
-        _loaded &&
-        store.passageById(widget.passageId!) == null;
+    final backendMode = ref.watch(backendModeProvider);
+    final isLocal = backendMode == BackendMode.local;
+    final access = ref.watch(eventEffectiveAccessProvider(widget.eventId));
 
-    if (missing) {
-      return Scaffold(
-        appBar: AppBar(title: const Text('Editar passagem')),
-        body: const Center(
-          child: EmptyState(
+    // 1. Autorização fail-closed via eventEffectiveAccessProvider.
+    if (access.isLoading) {
+      return _buildStatusScaffold(
+        title: pageTitle,
+        body: const CircularProgressIndicator(),
+      );
+    }
+
+    if (access.hasError || !access.isReady) {
+      return _buildStatusScaffold(
+        title: pageTitle,
+        body: EmptyState(
+          icon: Icons.lock_outline,
+          title: 'Permissões indisponíveis',
+          subtitle:
+              access.errorMessage ??
+              'Não foi possível validar suas permissões para este evento.',
+        ),
+      );
+    }
+
+    final hasRequiredPermission = widget.isEditing
+        ? access.canEditPassages
+        : access.canRegisterPassages;
+    if (!hasRequiredPermission) {
+      return _buildStatusScaffold(
+        title: pageTitle,
+        body: EmptyState(
+          icon: Icons.lock_outline,
+          title: widget.isEditing
+              ? 'Sem permissão para editar passagens'
+              : 'Sem permissão para cadastrar passagens',
+          subtitle:
+              'Seu nível de acesso neste evento não autoriza esta operação.',
+        ),
+      );
+    }
+
+    // 2. B.2.6.2: criação remota permanece bloqueada nesta etapa.
+    if (!isLocal && !widget.isEditing) {
+      return _buildStatusScaffold(
+        title: pageTitle,
+        body: const EmptyState(
+          icon: Icons.cloud_off_outlined,
+          title: 'Cadastro remoto em preparação',
+          subtitle:
+              'A criação de novas passagens no modo remoto ainda está em '
+              'preparação e bloqueada nesta etapa.',
+        ),
+      );
+    }
+
+    // 3. Leitura remota/local via providers oficiais (sem fallback ao LocalAppStore).
+    final eventAsync = ref.watch(eventDetailProvider(widget.eventId));
+    final daysAsync = ref.watch(eventDaysProvider(widget.eventId));
+
+    if (eventAsync.isLoading || daysAsync.isLoading) {
+      return _buildStatusScaffold(
+        title: pageTitle,
+        body: const CircularProgressIndicator(),
+      );
+    }
+
+    if (eventAsync.hasError || daysAsync.hasError) {
+      return _buildStatusScaffold(
+        title: pageTitle,
+        body: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const EmptyState(
+              icon: Icons.error_outline,
+              title: 'Erro ao carregar dados do evento',
+              subtitle:
+                  'Não foi possível carregar o evento ou os dias disponíveis.',
+            ),
+            const SizedBox(height: AppSpacing.sm),
+            FilledButton.tonal(
+              onPressed: () {
+                ref.invalidate(eventDetailProvider(widget.eventId));
+                ref.invalidate(eventDaysProvider(widget.eventId));
+              },
+              child: const Text('Tentar novamente'),
+            ),
+          ],
+        ),
+      );
+    }
+
+    final event = eventAsync.value;
+    if (event == null) {
+      return _buildStatusScaffold(
+        title: pageTitle,
+        body: const EmptyState(
+          icon: Icons.event_busy_outlined,
+          title: 'Evento não encontrado',
+          subtitle: 'Não foi possível localizar o evento selecionado.',
+        ),
+      );
+    }
+
+    // 4. Estados explícitos do carregamento assíncrono na edição.
+    if (widget.isEditing) {
+      _ensureExistingLoadStarted();
+      if (_existingLoadStatus == _ExistingLoadStatus.loading ||
+          _existingLoadStatus == _ExistingLoadStatus.idle) {
+        return _buildStatusScaffold(
+          title: pageTitle,
+          body: const CircularProgressIndicator(),
+        );
+      }
+
+      if (_existingLoadStatus == _ExistingLoadStatus.error) {
+        return _buildStatusScaffold(
+          title: pageTitle,
+          body: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              EmptyState(
+                icon: Icons.error_outline,
+                title: 'Erro ao carregar passagem',
+                subtitle:
+                    _existingLoadError ??
+                    'Não foi possível carregar os dados da passagem.',
+              ),
+              const SizedBox(height: AppSpacing.sm),
+              FilledButton.tonal(
+                onPressed: _loadExisting,
+                child: const Text('Tentar novamente'),
+              ),
+            ],
+          ),
+        );
+      }
+
+      if (_existingLoadStatus == _ExistingLoadStatus.notFound) {
+        return _buildStatusScaffold(
+          title: pageTitle,
+          body: const EmptyState(
             icon: Icons.error_outline,
             title: 'Passagem não encontrada',
             subtitle:
                 'Ela pode ter sido removida ou não pertence a este evento.',
           ),
-        ),
-      );
+        );
+      }
     }
 
-    final event = store.eventById(widget.eventId);
+    final days = daysAsync.value ?? const <EventDay>[];
+    final localStore = isLocal ? ref.watch(localStoreProvider) : null;
+    final isRemoteEditing = !isLocal && widget.isEditing;
+    final controlsDisabled = _saving;
+    final showFinancialHistory =
+        widget.isEditing && (isLocal || access.canViewFinancialData);
+
     if (!widget.isEditing) {
       _ensureSingleDayAssociation(days);
     }
-    final expectedPreview = event != null
-        ? _expectedCentsForDrafts(event)
-        : null;
+    final expectedPreview = _expectedCentsForDrafts(event);
     final paidNowCents = _paidCents;
-    final createPlan = !widget.isEditing && event != null
+    final createPlan = !widget.isEditing
         ? _createDestinationPlan(event: event, receivedNowCents: paidNowCents)
         : null;
     final showBeneficiaryEditor = createPlan?.showsBeneficiaryEditor ?? false;
@@ -1378,9 +1899,7 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
         await _popForm(result);
       },
       child: Scaffold(
-        appBar: AppBar(
-          title: Text(widget.isEditing ? 'Editar passagem' : 'Nova passagem'),
-        ),
+        appBar: AppBar(title: Text(pageTitle)),
         body: Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 780),
@@ -1390,6 +1909,42 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
                 vertical: AppSpacing.md,
               ),
               children: [
+                if (isRemoteEditing) ...[
+                  Container(
+                    key: const ValueKey('passage-remote-edit-scope-notice'),
+                    padding: const EdgeInsets.all(AppSpacing.md),
+                    decoration: BoxDecoration(
+                      color: AppColors.info.withValues(alpha: 0.1),
+                      borderRadius: BorderRadius.circular(AppSpacing.radiusLg),
+                      border: Border.all(
+                        color: AppColors.info.withValues(alpha: 0.35),
+                      ),
+                    ),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Icon(
+                          Icons.info_outline_rounded,
+                          size: 20,
+                          color: AppColors.info,
+                        ),
+                        const SizedBox(width: AppSpacing.sm),
+                        Expanded(
+                          child: Text(
+                            'Edição remota ativa: você pode editar os dados '
+                            'da passagem e dos passageiros já cadastrados. '
+                            'Inclusão ou exclusão de passageiros, pagamentos '
+                            'e comprovantes continuam bloqueados nesta etapa.',
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: AppSpacing.md),
+                ],
                 // Seção 1: Responsável pela passagem
                 Container(
                   padding: const EdgeInsets.all(AppSpacing.md),
@@ -1431,7 +1986,7 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
                       const SizedBox(height: AppSpacing.sm),
                       TextField(
                         controller: _buyer,
-                        enabled: !_saving,
+                        enabled: !controlsDisabled,
                         decoration: InputDecoration(
                           labelText: widget.isEditing
                               ? 'Comprador / responsável da passagem'
@@ -1452,17 +2007,16 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
                           key: const ValueKey('passage-create-business-date'),
                           label: 'Data',
                           value: _registrationDate,
-                          enabled: !_saving,
+                          enabled: !controlsDisabled,
                           helperText:
                               'Registro da passagem e do pagamento inicial, '
                               'se houver',
                           onChanged: (d) =>
                               setState(() => _registrationDate = d),
                         ),
-                        if (event != null &&
-                            event.isAfterPassageDeadline(
-                              _registrationDate,
-                            )) ...[
+                        if (event.isAfterPassageDeadline(
+                          _registrationDate,
+                        )) ...[
                           const SizedBox(height: AppSpacing.xs),
                           Text(
                             key: const ValueKey('passage-deadline-late-hint'),
@@ -1512,7 +2066,7 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
                                 ),
                               )
                               .toList(),
-                          onChanged: _saving
+                          onChanged: controlsDisabled
                               ? null
                               : (v) => setState(() => _method = v ?? _method),
                         ),
@@ -1523,9 +2077,10 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
 
                 const SizedBox(height: AppSpacing.md),
 
-                // Edição: histórico financeiro (inalterado).
-                if (widget.isEditing) ...[
+                // Edição: histórico financeiro (inalterado e restrito a quem tem acesso financeiro).
+                if (showFinancialHistory) ...[
                   Container(
+                    key: const ValueKey('passage-financial-history-card'),
                     padding: const EdgeInsets.all(AppSpacing.md),
                     decoration: BoxDecoration(
                       color: isDark
@@ -1603,45 +2158,41 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
                                 ],
                               ),
                             ),
-                            if (expectedPreview != null)
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: AppSpacing.md,
-                                  vertical: AppSpacing.xs,
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: AppSpacing.md,
+                                vertical: AppSpacing.xs,
+                              ),
+                              decoration: BoxDecoration(
+                                color: isDark
+                                    ? AppColors.surfaceElevatedDark
+                                    : AppColors.canvasLight,
+                                borderRadius: BorderRadius.circular(
+                                  AppSpacing.radiusMd,
                                 ),
-                                decoration: BoxDecoration(
+                                border: Border.all(
                                   color: isDark
-                                      ? AppColors.surfaceElevatedDark
-                                      : AppColors.canvasLight,
-                                  borderRadius: BorderRadius.circular(
-                                    AppSpacing.radiusMd,
-                                  ),
-                                  border: Border.all(
-                                    color: isDark
-                                        ? AppColors.borderDark
-                                        : AppColors.borderLight,
-                                  ),
-                                ),
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      'Valor esperado (recalculado)',
-                                      style: theme.textTheme.labelSmall
-                                          ?.copyWith(
-                                            color: cs.onSurfaceVariant,
-                                          ),
-                                    ),
-                                    Text(
-                                      AppFormatters.cents(expectedPreview),
-                                      style: theme.textTheme.titleMedium
-                                          ?.copyWith(
-                                            fontWeight: FontWeight.w800,
-                                          ),
-                                    ),
-                                  ],
+                                      ? AppColors.borderDark
+                                      : AppColors.borderLight,
                                 ),
                               ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'Valor esperado (recalculado)',
+                                    style: theme.textTheme.labelSmall?.copyWith(
+                                      color: cs.onSurfaceVariant,
+                                    ),
+                                  ),
+                                  Text(
+                                    AppFormatters.cents(expectedPreview),
+                                    style: theme.textTheme.titleMedium
+                                        ?.copyWith(fontWeight: FontWeight.w800),
+                                  ),
+                                ],
+                              ),
+                            ),
                           ],
                         ),
                         const SizedBox(height: AppSpacing.xs),
@@ -1686,7 +2237,14 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
                     ),
                   ),
                   const SizedBox(height: AppSpacing.md),
-                  _buildReceiptsSection(theme: theme, isDark: isDark, cs: cs),
+                ],
+                if (widget.isEditing) ...[
+                  _buildReceiptsSection(
+                    theme: theme,
+                    isDark: isDark,
+                    cs: cs,
+                    isLocal: isLocal,
+                  ),
                   const SizedBox(height: AppSpacing.md),
                 ],
 
@@ -1718,13 +2276,39 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
                         ),
                       );
                       final addBtn = FilledButton.tonalIcon(
-                        onPressed: _saving
+                        onPressed: controlsDisabled || isRemoteEditing
                             ? null
                             : () => setState(
                                 () => _drafts.add(_newDraft(days: days)),
                               ),
                         icon: const Icon(Icons.person_add_outlined, size: 18),
                         label: const Text('Passageiro'),
+                      );
+                      final canIncludeRemoteColo =
+                          isRemoteEditing &&
+                          access.isReady &&
+                          access.canEditPassages &&
+                          _existingLoadStatus == _ExistingLoadStatus.loaded;
+                      final addColoBtn = canIncludeRemoteColo
+                          ? OutlinedButton.icon(
+                              key: const ValueKey(
+                                'passage-remote-add-colo-btn',
+                              ),
+                              onPressed: controlsDisabled || _addingColo
+                                  ? null
+                                  : () => _openRemoteAddColo(event, days),
+                              icon: const Icon(
+                                Icons.child_care_outlined,
+                                size: 18,
+                              ),
+                              label: const Text('Incluir Colo'),
+                            )
+                          : null;
+                      final actionButtons = Wrap(
+                        spacing: AppSpacing.xs,
+                        runSpacing: AppSpacing.xs,
+                        alignment: WrapAlignment.end,
+                        children: [?addColoBtn, addBtn],
                       );
                       if (narrow) {
                         return Column(
@@ -1752,7 +2336,7 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
                             const SizedBox(height: AppSpacing.xs),
                             Align(
                               alignment: Alignment.centerRight,
-                              child: addBtn,
+                              child: actionButtons,
                             ),
                           ],
                         );
@@ -1775,17 +2359,33 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
                           const SizedBox(width: AppSpacing.xs),
                           badge,
                           const SizedBox(width: AppSpacing.xs),
-                          addBtn,
+                          actionButtons,
                         ],
                       );
                     },
                   ),
                 ),
+                if (isRemoteEditing) ...[
+                  const SizedBox(height: AppSpacing.xs),
+                  Text(
+                    key: const ValueKey('passage-remote-add-passenger-notice'),
+                    'A inclusão de pagantes e a exclusão de passageiros ainda '
+                    'estão bloqueadas no modo remoto. Use "Incluir Colo" para '
+                    'adicionar um passageiro Colo.',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: cs.onSurfaceVariant,
+                    ),
+                  ),
+                ],
                 const SizedBox(height: AppSpacing.sm),
 
                 ...List.generate(_drafts.length, (i) {
                   final d = _drafts[i];
-                  final suggestions = store.suggestPeople(d.name.text);
+                  final suggestions = localStore == null
+                      ? const <PersonMemory>[]
+                      : localStore.suggestPeople(d.name.text);
+                  final normalizedDocType =
+                      DocumentTypeCodec.normalizeOrDefault(d.documentType);
                   return Container(
                     margin: const EdgeInsets.only(bottom: AppSpacing.md),
                     padding: const EdgeInsets.all(AppSpacing.md),
@@ -1833,7 +2433,9 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
                             if (_drafts.length > 1)
                               IconButton(
                                 tooltip: 'Remover passageiro',
-                                onPressed: _saving
+                                onPressed:
+                                    _saving ||
+                                        (isRemoteEditing && d.isPersisted)
                                     ? null
                                     : () => _onRemovePassengerPressed(i),
                                 icon: const Icon(
@@ -1846,7 +2448,7 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
                         const SizedBox(height: AppSpacing.sm),
                         TextField(
                           controller: d.name,
-                          enabled: !_saving,
+                          enabled: !controlsDisabled,
                           decoration: const InputDecoration(
                             labelText: 'Nome completo',
                             prefixIcon: Icon(Icons.person_outline, size: 20),
@@ -1865,7 +2467,7 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
                                       size: 16,
                                     ),
                                     label: Text('Usar ${p.fullName}'),
-                                    onPressed: _saving
+                                    onPressed: controlsDisabled
                                         ? null
                                         : () => _applySuggestion(i, p),
                                   ),
@@ -1889,7 +2491,7 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
                                 ),
                               )
                               .toList(),
-                          onChanged: _saving
+                          onChanged: controlsDisabled
                               ? null
                               : (v) => setState(() {
                                   final wasColo =
@@ -1910,22 +2512,29 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
                             Expanded(
                               flex: 2,
                               child: DropdownButtonFormField<String>(
-                                initialValue: d.documentType,
+                                initialValue: normalizedDocType,
                                 isExpanded: true,
                                 decoration: const InputDecoration(
                                   labelText: 'Tipo Doc.',
                                 ),
-                                items: const ['CPF', 'RG', 'Certidão', 'Outro']
+                                items: DocumentTypeCodec.canonicalCodes
                                     .map(
-                                      (e) => DropdownMenuItem(
-                                        value: e,
-                                        child: Text(e),
+                                      (code) => DropdownMenuItem(
+                                        value: code,
+                                        child: Text(
+                                          DocumentTypeCodec.labelFor(code),
+                                        ),
                                       ),
                                     )
                                     .toList(),
-                                onChanged: _saving
+                                onChanged: controlsDisabled
                                     ? null
-                                    : (v) => setState(() => d.documentType = v),
+                                    : (v) => setState(
+                                        () => d.documentType =
+                                            DocumentTypeCodec.normalizeOrDefault(
+                                              v,
+                                            ),
+                                      ),
                               ),
                             ),
                             const SizedBox(width: AppSpacing.sm),
@@ -1933,10 +2542,10 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
                               flex: 3,
                               child: TextField(
                                 controller: d.document,
-                                enabled: !_saving,
+                                enabled: !controlsDisabled,
                                 inputFormatters: [
                                   DocumentInputFormatter(
-                                    documentType: d.documentType,
+                                    documentType: normalizedDocType,
                                   ),
                                 ],
                                 decoration: InputDecoration(
@@ -1972,7 +2581,7 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
                                   label: const Text(
                                     'Informar data de nascimento (opcional)',
                                   ),
-                                  onPressed: _saving
+                                  onPressed: controlsDisabled
                                       ? null
                                       : () => setState(
                                           () => d.wantsBirthDate = true,
@@ -1987,7 +2596,7 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
                                 borderRadius: BorderRadius.circular(
                                   AppSpacing.radiusMd,
                                 ),
-                                onTap: _saving
+                                onTap: controlsDisabled
                                     ? null
                                     : () async {
                                         final picked = await showDatePicker(
@@ -2066,7 +2675,7 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
                                             size: 16,
                                           ),
                                           tooltip: 'Remover data',
-                                          onPressed: _saving
+                                          onPressed: controlsDisabled
                                               ? null
                                               : () => setState(() {
                                                   d.birthDate = null;
@@ -2087,9 +2696,7 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
                         ),
                         Builder(
                           builder: (context) {
-                            final warning = event == null
-                                ? null
-                                : _coloChargeWarning(d, event);
+                            final warning = _coloChargeWarning(d, event);
                             if (warning == null) {
                               return const SizedBox.shrink();
                             }
@@ -2112,7 +2719,10 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
                           const SizedBox(height: AppSpacing.sm),
                           Builder(
                             builder: (context) {
-                              final eligible = _eligibleColoResponsibles(i);
+                              final eligible = _eligibleColoResponsibles(
+                                i,
+                                event: event,
+                              );
                               if (eligible.isEmpty) {
                                 return Text(
                                   'Cadastre um passageiro pagante (não Colo) na '
@@ -2150,7 +2760,7 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
                                       ),
                                     )
                                     .toList(),
-                                onChanged: _saving
+                                onChanged: controlsDisabled
                                     ? null
                                     : (v) => setState(
                                         () => d.responsiblePassengerId = v,
@@ -2164,7 +2774,7 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
                           const SizedBox(height: AppSpacing.sm),
                           TextField(
                             controller: d.responsible,
-                            enabled: !_saving,
+                            enabled: !controlsDisabled,
                             decoration: const InputDecoration(
                               labelText: 'Responsável',
                               prefixIcon: Icon(
@@ -2202,7 +2812,7 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
                                   (day) => FilterChip(
                                     label: Text(day.label),
                                     selected: d.dayIds.contains(day.id),
-                                    onSelected: _saving
+                                    onSelected: controlsDisabled
                                         ? null
                                         : (sel) => setState(() {
                                             if (sel) {
@@ -2221,11 +2831,11 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
                 }),
 
                 // Criação: resumo → pagamento → indicação → comprovante.
-                if (!widget.isEditing && event != null) ...[
+                if (!widget.isEditing) ...[
                   const SizedBox(height: AppSpacing.md),
                   _buildExpectedSummaryCard(
                     event: event,
-                    expectedCents: expectedPreview ?? 0,
+                    expectedCents: expectedPreview,
                     receivedNowCents: paidNowCents,
                   ),
                   const SizedBox(height: AppSpacing.md),
@@ -2363,7 +2973,12 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
                     ),
                   ],
                   const SizedBox(height: AppSpacing.md),
-                  _buildReceiptsSection(theme: theme, isDark: isDark, cs: cs),
+                  _buildReceiptsSection(
+                    theme: theme,
+                    isDark: isDark,
+                    cs: cs,
+                    isLocal: isLocal,
+                  ),
                 ],
 
                 const SizedBox(height: AppSpacing.md),
@@ -2382,7 +2997,8 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
                       flex: 2,
                       child: FilledButton(
                         onPressed:
-                            _saving ||
+                            controlsDisabled ||
+                                (isRemoteEditing && _drafts.isEmpty) ||
                                 (showBeneficiaryEditor &&
                                     !_paymentDestinationsValid)
                             ? null
@@ -2410,6 +3026,523 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _RemoteAddColoDialog extends StatefulWidget {
+  final String passageId;
+  final TransportEvent event;
+  final List<EventDay> days;
+  final List<Passenger> persistedPassengers;
+  final bool canViewFinancialData;
+  final Future<StoreResult> Function(PassengerDraft draft) onSubmit;
+
+  const _RemoteAddColoDialog({
+    required this.passageId,
+    required this.event,
+    required this.days,
+    required this.persistedPassengers,
+    required this.canViewFinancialData,
+    required this.onSubmit,
+  });
+
+  @override
+  State<_RemoteAddColoDialog> createState() => _RemoteAddColoDialogState();
+}
+
+class _RemoteAddColoDialogState extends State<_RemoteAddColoDialog> {
+  final _nameCtrl = TextEditingController();
+  final _birthCtrl = TextEditingController();
+  final _docNumberCtrl = TextEditingController();
+  String _documentType = DocumentTypeCodec.certidao;
+  DateTime? _birthDate;
+  final Set<String> _dayIds = {};
+  String? _responsiblePassengerId;
+  bool _submitting = false;
+  String? _errorMessage;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.days.length == 1) {
+      _dayIds.add(widget.days.single.id);
+    }
+  }
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    _birthCtrl.dispose();
+    _docNumberCtrl.dispose();
+    super.dispose();
+  }
+
+  DateTime? _parseBirthText(String raw) {
+    final text = raw.trim();
+    final match = RegExp(r'^(\d{2})/(\d{2})/(\d{4})$').firstMatch(text);
+    if (match == null) return null;
+    final day = int.tryParse(match.group(1)!);
+    final month = int.tryParse(match.group(2)!);
+    final year = int.tryParse(match.group(3)!);
+    if (day == null || month == null || year == null) return null;
+    if (year < 1900 || month < 1 || month > 12 || day < 1 || day > 31) {
+      return null;
+    }
+    final parsed = DateTime(year, month, day);
+    if (parsed.year != year || parsed.month != month || parsed.day != day) {
+      return null;
+    }
+    return parsed;
+  }
+
+  List<Passenger> _eligibleResponsibles() {
+    return widget.persistedPassengers.where((p) {
+      if (p.category == PassengerCategory.colo) return false;
+      if (!p.isPayingForEvent(widget.event)) return false;
+      if (_dayIds.isEmpty) return true;
+      return _dayIds.every(p.dayIds.contains);
+    }).toList();
+  }
+
+  Future<void> _pickBirthDate() async {
+    if (_submitting) return;
+    final now = DateTime.now();
+    final initial = _birthDate ?? DateTime(now.year - 2, now.month, now.day);
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: initial.isAfter(now) ? now : initial,
+      firstDate: DateTime(1900),
+      lastDate: now,
+      locale: const Locale('pt', 'BR'),
+    );
+    if (picked == null || !mounted) return;
+    setState(() {
+      _birthDate = DateTime(picked.year, picked.month, picked.day);
+      _birthCtrl.text = AppFormatters.date(_birthDate!);
+      _errorMessage = null;
+    });
+  }
+
+  Future<void> _submit() async {
+    if (_submitting) return;
+    final name = _nameCtrl.text.trim();
+    if (name.isEmpty) {
+      setState(() => _errorMessage = 'Informe o nome do passageiro Colo.');
+      return;
+    }
+
+    final parsedBirth = _birthCtrl.text.trim().isEmpty
+        ? _birthDate
+        : _parseBirthText(_birthCtrl.text);
+    if (_birthCtrl.text.trim().isNotEmpty && parsedBirth == null) {
+      setState(
+        () => _errorMessage =
+            'Data de nascimento inválida. Utilize o formato DD/MM/AAAA.',
+      );
+      return;
+    }
+
+    final normalizedDocType = DocumentTypeCodec.normalize(_documentType);
+    final docNumber = _docNumberCtrl.text.trim();
+    final fieldsErr = PassengerDomain.validateColoRequiredFields(
+      birthDate: parsedBirth,
+      documentType: normalizedDocType,
+      documentNumber: docNumber.isEmpty ? null : docNumber,
+    );
+    if (fieldsErr != null) {
+      setState(() => _errorMessage = fieldsErr);
+      return;
+    }
+
+    if (_dayIds.isEmpty) {
+      setState(
+        () =>
+            _errorMessage = 'Selecione ao menos um dia de viagem para o Colo.',
+      );
+      return;
+    }
+
+    final validEventDayIds = widget.days.map((d) => d.id).toSet();
+    if (!_dayIds.every(validEventDayIds.contains)) {
+      setState(
+        () => _errorMessage =
+            'Um ou mais dias selecionados não pertencem a este evento.',
+      );
+      return;
+    }
+
+    final eligible = _eligibleResponsibles();
+    if (eligible.isEmpty) {
+      setState(
+        () => _errorMessage =
+            'Nenhum passageiro pagante desta passagem cobre todos os dias '
+            'selecionados para servir como responsável.',
+      );
+      return;
+    }
+
+    final responsibleId = _responsiblePassengerId?.trim();
+    Passenger? responsible;
+    if (responsibleId != null && responsibleId.isNotEmpty) {
+      for (final p in eligible) {
+        if (p.id == responsibleId) {
+          responsible = p;
+          break;
+        }
+      }
+    }
+
+    final linkErr = PassengerDomain.validateColoResponsibleLink(
+      coloPassengerId: 'draft_remote_colo',
+      responsiblePassengerId: responsibleId,
+      coloDayIds: _dayIds.toList(),
+      responsible: responsible,
+      expectedPassageId: widget.passageId,
+    );
+    if (linkErr != null) {
+      setState(() => _errorMessage = linkErr);
+      return;
+    }
+
+    setState(() {
+      _submitting = true;
+      _errorMessage = null;
+    });
+
+    final draft = PassengerDraft(
+      name: name,
+      documentType: normalizedDocType,
+      documentNumber: docNumber,
+      birthDate: parsedBirth,
+      category: PassengerCategory.colo,
+      responsiblePassengerId: responsible!.id,
+      responsibleName: responsible.name,
+      dayIds: _dayIds.toList(),
+    );
+
+    final result = await widget.onSubmit(draft);
+    if (!mounted) return;
+    if (!result.ok) {
+      setState(() {
+        _submitting = false;
+        _errorMessage = result.message;
+      });
+      return;
+    }
+
+    Navigator.pop(context, true);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final eligible = _eligibleResponsibles();
+    final effectiveResponsibleId =
+        eligible.any((p) => p.id == _responsiblePassengerId)
+        ? _responsiblePassengerId
+        : null;
+    final effectiveBirth = _birthCtrl.text.trim().isEmpty
+        ? _birthDate
+        : _parseBirthText(_birthCtrl.text);
+    final chargeWarning = PassengerDomain.coloFareChargeWarning(
+      category: PassengerCategory.colo,
+      birthDate: effectiveBirth,
+      eventDate: PassengerDomain.eventReferenceDate(widget.event),
+      minimumPayingAge: widget.event.minimumPayingAge,
+    );
+
+    return PopScope(
+      canPop: !_submitting,
+      child: AlertDialog(
+        title: const Text('Incluir Colo'),
+        content: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 460),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.sm,
+                    vertical: AppSpacing.xs,
+                  ),
+                  decoration: BoxDecoration(
+                    color: AppColors.primary.withValues(alpha: 0.08),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(
+                        Icons.child_care_outlined,
+                        size: 18,
+                        color: AppColors.primary,
+                      ),
+                      const SizedBox(width: AppSpacing.xs),
+                      Expanded(
+                        child: Text(
+                          'Categoria fixa: Colo (não ocupa assento)',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: AppColors.primary,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: AppSpacing.sm),
+                TextField(
+                  key: const ValueKey('add-colo-name-field'),
+                  controller: _nameCtrl,
+                  enabled: !_submitting,
+                  textCapitalization: TextCapitalization.words,
+                  decoration: const InputDecoration(
+                    labelText: 'Nome completo (obrigatório)',
+                    prefixIcon: Icon(Icons.person_outline, size: 20),
+                  ),
+                  onChanged: (_) {
+                    if (_errorMessage != null) {
+                      setState(() => _errorMessage = null);
+                    }
+                  },
+                ),
+                const SizedBox(height: AppSpacing.sm),
+                TextField(
+                  key: const ValueKey('add-colo-birth-date-field'),
+                  controller: _birthCtrl,
+                  enabled: !_submitting,
+                  keyboardType: TextInputType.datetime,
+                  decoration: InputDecoration(
+                    labelText: 'Data de nascimento (obrigatório)',
+                    hintText: 'DD/MM/AAAA',
+                    prefixIcon: const Icon(Icons.cake_outlined, size: 20),
+                    suffixIcon: IconButton(
+                      tooltip: 'Selecionar data',
+                      onPressed: _submitting ? null : _pickBirthDate,
+                      icon: const Icon(Icons.calendar_today_outlined, size: 18),
+                    ),
+                  ),
+                  onChanged: (v) {
+                    setState(() {
+                      _birthDate = _parseBirthText(v);
+                      _errorMessage = null;
+                    });
+                  },
+                ),
+                if (chargeWarning != null) ...[
+                  const SizedBox(height: AppSpacing.sm),
+                  Container(
+                    key: const ValueKey('add-colo-charge-warning'),
+                    padding: const EdgeInsets.all(AppSpacing.sm),
+                    decoration: BoxDecoration(
+                      color: AppColors.warning.withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(
+                        color: AppColors.warning.withValues(alpha: 0.4),
+                      ),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          chargeWarning,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: cs.onSurface,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        if (widget.canViewFinancialData &&
+                            _dayIds.isNotEmpty) ...[
+                          const SizedBox(height: 4),
+                          Text(
+                            key: const ValueKey('add-colo-financial-impact'),
+                            'Acréscimo no valor esperado da passagem: '
+                            '${AppFormatters.cents(_dayIds.length * widget.event.dailyFareCents)}',
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: AppColors.danger,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ],
+                const SizedBox(height: AppSpacing.sm),
+                DropdownButtonFormField<String>(
+                  key: const ValueKey('add-colo-doc-type-field'),
+                  initialValue: _documentType,
+                  isExpanded: true,
+                  decoration: const InputDecoration(
+                    labelText: 'Tipo de documento (obrigatório)',
+                    prefixIcon: Icon(Icons.badge_outlined, size: 20),
+                  ),
+                  items: DocumentTypeCodec.canonicalCodes
+                      .map(
+                        (code) => DropdownMenuItem(
+                          value: code,
+                          child: Text(DocumentTypeCodec.labelFor(code)),
+                        ),
+                      )
+                      .toList(),
+                  onChanged: _submitting
+                      ? null
+                      : (v) {
+                          if (v == null) return;
+                          setState(() {
+                            _documentType = v;
+                            _errorMessage = null;
+                          });
+                        },
+                ),
+                const SizedBox(height: AppSpacing.sm),
+                TextField(
+                  key: const ValueKey('add-colo-doc-number-field'),
+                  controller: _docNumberCtrl,
+                  enabled: !_submitting,
+                  decoration: const InputDecoration(
+                    labelText: 'Número do documento (obrigatório)',
+                    prefixIcon: Icon(Icons.numbers_outlined, size: 20),
+                  ),
+                  onChanged: (_) {
+                    if (_errorMessage != null) {
+                      setState(() => _errorMessage = null);
+                    }
+                  },
+                ),
+                const SizedBox(height: AppSpacing.md),
+                Text(
+                  'Dias de viagem (obrigatório)',
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: AppSpacing.xs),
+                if (widget.days.isEmpty)
+                  Text(
+                    'Nenhum dia disponível neste evento.',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: AppColors.danger,
+                    ),
+                  )
+                else
+                  Wrap(
+                    spacing: AppSpacing.xs,
+                    runSpacing: AppSpacing.xs,
+                    children: [
+                      for (final day in widget.days)
+                        FilterChip(
+                          key: ValueKey('add-colo-day-${day.id}'),
+                          label: Text(day.label),
+                          selected: _dayIds.contains(day.id),
+                          onSelected: _submitting
+                              ? null
+                              : (selected) {
+                                  setState(() {
+                                    if (selected) {
+                                      _dayIds.add(day.id);
+                                    } else {
+                                      _dayIds.remove(day.id);
+                                    }
+                                    final nextEligible =
+                                        _eligibleResponsibles();
+                                    if (!nextEligible.any(
+                                      (p) => p.id == _responsiblePassengerId,
+                                    )) {
+                                      _responsiblePassengerId = null;
+                                    }
+                                    _errorMessage = null;
+                                  });
+                                },
+                        ),
+                    ],
+                  ),
+                const SizedBox(height: AppSpacing.md),
+                if (eligible.isEmpty)
+                  Text(
+                    key: const ValueKey('add-colo-no-responsible-notice'),
+                    'Nenhum passageiro pagante (não Colo) desta passagem cobre '
+                    'todos os dias selecionados.',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: AppColors.warning,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  )
+                else
+                  DropdownButtonFormField<String>(
+                    key: ValueKey(
+                      'add-colo-responsible-field-${effectiveResponsibleId ?? 'none'}',
+                    ),
+                    initialValue: effectiveResponsibleId,
+                    isExpanded: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Responsável (obrigatório)',
+                      prefixIcon: Icon(
+                        Icons.supervisor_account_outlined,
+                        size: 20,
+                      ),
+                    ),
+                    items: eligible
+                        .map(
+                          (p) => DropdownMenuItem(
+                            value: p.id,
+                            child: Text(p.name),
+                          ),
+                        )
+                        .toList(),
+                    onChanged: _submitting
+                        ? null
+                        : (v) => setState(() {
+                            _responsiblePassengerId = v;
+                            _errorMessage = null;
+                          }),
+                  ),
+                if (_errorMessage != null) ...[
+                  const SizedBox(height: AppSpacing.sm),
+                  Container(
+                    key: const ValueKey('add-colo-error-banner'),
+                    padding: const EdgeInsets.all(AppSpacing.sm),
+                    decoration: BoxDecoration(
+                      color: AppColors.danger.withValues(alpha: 0.1),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text(
+                      _errorMessage!,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: AppColors.danger,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: _submitting ? null : () => Navigator.pop(context, false),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            key: const ValueKey('add-colo-submit-btn'),
+            onPressed: _submitting ? null : _submit,
+            child: _submitting
+                ? const SizedBox(
+                    height: 18,
+                    width: 18,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: Colors.white,
+                    ),
+                  )
+                : const Text('Confirmar Colo'),
+          ),
+        ],
       ),
     );
   }

@@ -313,7 +313,7 @@ void main() {
     });
 
     test(
-      'passengerFromRow e passengerDraftToRpc utilizam responsible_person_id',
+      'passengerFromRow e passengerDraftToRpc utilizam responsible_passenger_id sem confundir com responsible_person_id',
       () {
         final passenger = passengerFromRow({
           'id': 'ep-1',
@@ -324,6 +324,7 @@ void main() {
           'birth_date_snapshot': '2024-03-10',
           'category': 'COLO',
           'responsible_person_id': 'person-resp-1',
+          'responsible_passenger_id': 'ep-resp-1',
           'responsible_name_snapshot': 'Maria Mãe',
           'passenger_days': [
             {'event_day_id': 'day-1'},
@@ -334,24 +335,41 @@ void main() {
         });
 
         expect(passenger.category, PassengerCategory.colo);
-        expect(passenger.responsiblePassengerId, 'person-resp-1');
+        expect(passenger.responsiblePassengerId, 'ep-resp-1');
         expect(passenger.responsibleName, 'Maria Mãe');
+
+        // Se só vier responsible_person_id (people.id) sem responsible_passenger_id,
+        // não deve expor people.id como Passenger.responsiblePassengerId.
+        final legacyWithoutPassengerId = passengerFromRow({
+          'id': 'ep-2',
+          'event_id': 'evt-1',
+          'full_name_snapshot': 'Bebê Legado',
+          'category': 'COLO',
+          'responsible_person_id': 'person-resp-1',
+          'responsible_name_snapshot': 'Maria Mãe',
+          'passenger_days': const [],
+          'passage_passengers': const [],
+        });
+        expect(legacyWithoutPassengerId.responsiblePassengerId, isNull);
+        expect(legacyWithoutPassengerId.responsibleName, 'Maria Mãe');
 
         final rpcPayload = passengerDraftToRpc(
           PassengerDraft(
+            id: 'draft_2',
             name: 'Bebê Colo',
             documentType: 'Certidão',
             documentNumber: '12345',
             birthDate: DateTime(2024, 3, 10),
             category: PassengerCategory.colo,
             responsibleName: 'Maria Mãe',
-            responsiblePassengerId: 'person-resp-1',
+            responsiblePassengerId: 'draft_1',
             dayIds: const ['day-1'],
           ),
         );
         expect(rpcPayload['category'], 'COLO');
-        expect(rpcPayload['responsible_person_id'], 'person-resp-1');
-        expect(rpcPayload.containsKey('responsible_passenger_id'), isFalse);
+        expect(rpcPayload['id'], 'draft_2');
+        expect(rpcPayload['responsible_passenger_id'], 'draft_1');
+        expect(rpcPayload.containsKey('responsible_person_id'), isFalse);
       },
     );
 

@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/config/auth_mode.dart';
+import '../../core/config/backend_mode.dart';
 import '../../core/formatters.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
@@ -12,6 +13,7 @@ import '../../core/widgets/ui_bits.dart';
 import '../../data/identity_providers.dart';
 import '../../data/providers.dart';
 import '../../domain/models.dart';
+import '../../domain/repositories/repositories_provider.dart';
 import 'event_form_page.dart';
 import 'events_visuals.dart';
 
@@ -21,8 +23,14 @@ class EventsPage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final store = ref.watch(localStoreProvider);
-    final user = store.user!;
-    final events = store.listEvents();
+    final catalog = ref.watch(eventsCatalogProvider);
+    final isRemote = ref.watch(backendModeProvider) == BackendMode.supabase;
+    final user = store.user;
+    final canManage = !isRemote && (user?.canManageEvent ?? false);
+    final headerName = isRemote ? 'Operação remota' : (user?.name ?? '');
+    final headerRole = isRemote
+        ? 'Eventos lidos do Supabase'
+        : (user?.role.label ?? '');
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
     final cs = theme.colorScheme;
@@ -96,8 +104,8 @@ class EventsPage extends ConsumerWidget {
                             alpha: 0.1,
                           ),
                           child: Text(
-                            user.name.isNotEmpty
-                                ? user.name[0].toUpperCase()
+                            headerName.isNotEmpty
+                                ? headerName[0].toUpperCase()
                                 : '?',
                             style: const TextStyle(
                               color: AppColors.brand,
@@ -112,11 +120,11 @@ class EventsPage extends ConsumerWidget {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                user.name,
+                                headerName,
                                 style: theme.textTheme.titleSmall,
                               ),
                               Text(
-                                user.role.label,
+                                headerRole,
                                 style: theme.textTheme.bodySmall?.copyWith(
                                   color: cs.onSurfaceVariant,
                                 ),
@@ -165,54 +173,79 @@ class EventsPage extends ConsumerWidget {
                     AppSpacing.lg,
                     AppSpacing.lg,
                     AppSpacing.lg,
-                    user.canManageEvent ? 120 : AppSpacing.lg,
+                    canManage ? 120 : AppSpacing.lg,
                   ),
-                  sliver: events.isEmpty
-                      ? const SliverFillRemaining(
+                  sliver: catalog.when(
+                    loading: () => const SliverFillRemaining(
+                      child: Center(child: CircularProgressIndicator()),
+                    ),
+                    error: (error, _) => SliverFillRemaining(
+                      child: EmptyState(
+                        icon: Icons.cloud_off_outlined,
+                        title: 'Eventos indisponíveis',
+                        subtitle: isRemote
+                            ? 'A leitura no Supabase falhou. Nenhum dado local '
+                                  'ou de demonstração foi exibido no lugar.'
+                            : 'Não foi possível ler os eventos locais.',
+                      ),
+                    ),
+                    data: (events) {
+                      if (events.isEmpty) {
+                        return SliverFillRemaining(
                           child: EmptyState(
                             icon: Icons.event_busy_outlined,
-                            title: 'Nenhum evento ainda',
-                            subtitle:
-                                'Crie o primeiro congresso ou assembleia para começar a lista de ônibus.',
+                            title: isRemote
+                                ? 'Nenhum evento no Supabase'
+                                : 'Nenhum evento ainda',
+                            subtitle: isRemote
+                                ? 'A lista remota está vazia. O cadastro local '
+                                      'de demonstração não entra nesta tela.'
+                                : 'Crie o primeiro congresso ou assembleia para começar a lista de ônibus.',
                           ),
-                        )
-                      : SliverList.separated(
-                          itemCount: events.length,
-                          separatorBuilder: (_, __) =>
-                              const SizedBox(height: AppSpacing.sm),
-                          itemBuilder: (context, index) {
-                            final event = events[index];
-                            return _EventRow(
-                              event: event,
-                              passengers: store
-                                  .passengersForEvent(event.id)
-                                  .length,
-                              vehicles: store.vehiclesForEvent(event.id).length,
-                              passages: store.passagesForEvent(event.id).length,
-                              onTap: () => context.go('/events/${event.id}'),
-                              onEdit: user.canManageEvent
-                                  ? () => Navigator.push(
-                                      context,
-                                      MaterialPageRoute(
-                                        builder: (_) =>
-                                            EventFormPage(existing: event),
-                                      ),
-                                    )
-                                  : null,
-                              onDelete: user.canManageEvent
-                                  ? () =>
-                                        _confirmDeleteEvent(context, ref, event)
-                                  : null,
-                            );
-                          },
-                        ),
+                        );
+                      }
+                      return SliverList.separated(
+                        itemCount: events.length,
+                        separatorBuilder: (_, __) =>
+                            const SizedBox(height: AppSpacing.sm),
+                        itemBuilder: (context, index) {
+                          final event = events[index];
+                          return _EventRow(
+                            event: event,
+                            passengers: isRemote
+                                ? null
+                                : store.passengersForEvent(event.id).length,
+                            vehicles: isRemote
+                                ? null
+                                : store.vehiclesForEvent(event.id).length,
+                            passages: isRemote
+                                ? null
+                                : store.passagesForEvent(event.id).length,
+                            onTap: () => context.go('/events/${event.id}'),
+                            onEdit: canManage
+                                ? () => Navigator.push(
+                                    context,
+                                    MaterialPageRoute(
+                                      builder: (_) =>
+                                          EventFormPage(existing: event),
+                                    ),
+                                  )
+                                : null,
+                            onDelete: canManage
+                                ? () => _confirmDeleteEvent(context, ref, event)
+                                : null,
+                          );
+                        },
+                      );
+                    },
+                  ),
                 ),
               ],
             ),
           ),
         ],
       ),
-      floatingActionButton: user.canManageEvent
+      floatingActionButton: canManage
           ? FloatingActionButton.extended(
               key: const Key('events-fab-new'),
               onPressed: () => Navigator.push(
@@ -342,9 +375,9 @@ class EventsPage extends ConsumerWidget {
 
 class _EventRow extends StatelessWidget {
   final TransportEvent event;
-  final int passengers;
-  final int vehicles;
-  final int passages;
+  final int? passengers;
+  final int? vehicles;
+  final int? passages;
   final VoidCallback onTap;
   final VoidCallback? onEdit;
   final VoidCallback? onDelete;
@@ -495,7 +528,7 @@ class _EventRow extends StatelessWidget {
                   Expanded(
                     child: _Stat(
                       icon: Icons.people_outline,
-                      value: '$passengers',
+                      value: passengers == null ? '—' : '$passengers',
                       label: 'passageiros',
                     ),
                   ),
@@ -503,7 +536,7 @@ class _EventRow extends StatelessWidget {
                   Expanded(
                     child: _Stat(
                       icon: Icons.directions_bus_outlined,
-                      value: '$vehicles',
+                      value: vehicles == null ? '—' : '$vehicles',
                       label: 'veículos',
                     ),
                   ),
@@ -511,7 +544,7 @@ class _EventRow extends StatelessWidget {
                   Expanded(
                     child: _Stat(
                       icon: Icons.receipt_long_outlined,
-                      value: '$passages',
+                      value: passages == null ? '—' : '$passages',
                       label: 'passagens',
                     ),
                   ),

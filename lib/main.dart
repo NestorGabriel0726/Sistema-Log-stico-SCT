@@ -44,10 +44,11 @@ Future<void> main() async {
     AppConfig.supabaseInitError = null;
   }
 
-  final store = LocalAppStore();
-  // Se não houver erro crítico de backend operacional, hidrata o store local.
-  // Erro só de auth não bloqueia a hidratação local (dados operacionais locais).
-  if (!AppConfig.hasBackendConfigurationError) {
+  final remoteReady = AppConfig.canUseSupabase;
+  // Sessão remota não carrega seed nem o JSON local para a memória.
+  // O arquivo permanece no aparelho; outras telas ainda não leem o remoto.
+  final store = LocalAppStore(applyOperationalSeed: !remoteReady);
+  if (!AppConfig.hasBackendConfigurationError && !remoteReady) {
     await store.hydrate();
   }
 

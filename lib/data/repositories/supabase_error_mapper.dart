@@ -27,8 +27,12 @@ StoreResult mapSupabaseError(Object error) {
     'VEHICLE_FULL': 'Veículo lotado neste dia.',
     'PASSENGER_ALREADY_ALLOCATED': 'Passageiro já alocado neste dia.',
     'PASSENGER_NOT_FOUND': 'Passageiro não encontrado.',
+    'PASSENGER_INACTIVE':
+        'Este passageiro está cancelado ou inativo e não pode ser alterado.',
     'VEHICLE_NOT_FOUND': 'Veículo não encontrado.',
     'ALLOCATION_NOT_FOUND_OR_INACTIVE': 'Alocação não encontrada ou inativa.',
+    'ALLOCATION_EVENT_MISMATCH':
+        'A alocação não corresponde ao evento ou ao veículo informado.',
     'CANNOT_RELOCATE_TO_SAME_VEHICLE': 'O passageiro já está neste veículo.',
     'CHECKIN_NOT_ALLOWED_INACTIVE_ALLOCATION':
         'Check-in permitido apenas para alocações ativas.',
@@ -42,6 +46,17 @@ StoreResult mapSupabaseError(Object error) {
     'HELPER_NOT_ASSIGNED_TO_THIS_VEHICLE':
         'Você só pode realizar check-in no seu veículo atribuído.',
     'PASSAGE_NOT_FOUND': 'Passagem não encontrada.',
+    'PASSAGE_NOT_ACTIVE':
+        'Esta passagem não está ativa e não aceita novos passageiros.',
+    'PASSENGER_NAME_REQUIRED': 'Informe o nome do passageiro.',
+    'INVALID_DOCUMENT_TYPE':
+        'Tipo de documento inválido. Selecione RG, CPF, Certidão ou Outro.',
+    'PASSENGER_DAYS_REQUIRED':
+        'Selecione ao menos um dia de viagem para o passageiro.',
+    'PASSENGER_ALREADY_IN_PASSAGE':
+        'Este passageiro já está cadastrado nesta passagem.',
+    'PASSENGER_ALREADY_IN_EVENT':
+        'Este passageiro já está cadastrado neste evento.',
     'INVALID_AMOUNT': 'Valor inválido.',
     'STOP_NOT_IN_VEHICLE': 'O ponto de parada não pertence a este veículo.',
     'STOP_NOT_FOUND_FOR_VEHICLE':
@@ -80,6 +95,40 @@ StoreResult mapSupabaseError(Object error) {
         'A categoria legada EXEMPT está depreciada. Utilize COLO com data de nascimento e documento.',
     'COLO_REQUIRES_BIRTH_DATE': 'Colo exige data de nascimento.',
     'COLO_REQUIRES_DOCUMENT': 'Colo exige tipo e número de documento.',
+    'COLO_REQUIRES_RESPONSIBLE':
+        'Colo exige um responsável cadastrado na mesma passagem.',
+    'RESPONSIBLE_PASSENGER_NOT_FOUND': 'Responsável do Colo não encontrado.',
+    'RESPONSIBLE_CANNOT_BE_SELF':
+        'O responsável do Colo não pode ser o próprio passageiro.',
+    'RESPONSIBLE_NOT_IN_SAME_PASSAGE':
+        'O responsável do Colo deve pertencer à mesma passagem.',
+    'RESPONSIBLE_MUST_BE_PAYING_NON_COLO':
+        'O responsável do Colo deve ser um passageiro pagante (não Colo).',
+    'RESPONSIBLE_MISSING_COLO_DAYS':
+        'Todos os dias de transporte do Colo devem estar nos dias do responsável.',
+    'PASSAGE_CANNOT_BE_EMPTY':
+        'A passagem precisa manter ao menos um passageiro.',
+    'PASSENGERS_REQUIRED': 'Informe ao menos um passageiro.',
+    'PASSENGER_DOES_NOT_BELONG_TO_PASSAGE':
+        'O passageiro informado não pertence a esta passagem.',
+    'DUPLICATE_PASSENGER_IN_PAYLOAD':
+        'O mesmo passageiro foi informado mais de uma vez na edição. Recarregue a passagem e tente novamente.',
+    'EXPECTED_AMOUNT_BELOW_RECEIVED':
+        'Não é possível salvar: a edição reduziria o valor esperado abaixo do total já recebido. Ajuste os dias ou a categoria dos passageiros.',
+    'PASSENGER_HAS_OPERATIONAL_HISTORY_ON_REMOVED_DAY':
+        'Não é possível remover um dia em que o passageiro já possui alocação ou check-in registrado.',
+    'DAY_DOES_NOT_BELONG_TO_EVENT':
+        'Um ou mais dias informados não pertencem a este evento.',
+    'CANNOT_REMOVE_COLO_RESPONSIBLE':
+        'Não é possível remover este passageiro: ele é responsável por um Colo.',
+    'CANNOT_REMOVE_VEHICLE_STAFF_PASSENGER':
+        'Não é possível remover um passageiro designado como capitão ou ajudante de veículo.',
+    'REMOVED_PASSENGER_HAS_OPERATIONAL_RECORDS':
+        'Não é possível remover um passageiro com alocações ou check-ins registrados.',
+    'CANNOT_REMOVE_PASSENGER_WITH_SHARED_OR_UNALLOCATED_PAYMENTS':
+        'Não é possível remover o passageiro: há pagamentos vinculados à passagem.',
+    'IMPLICIT_PASSENGER_REMOVAL_NOT_ALLOWED':
+        'A atualização não pode excluir passageiros por omissão. Utilize uma operação de remoção segura.',
     'INVALID_CHECKIN_OUTCOME': 'Desfecho de check-in inválido.',
     'EARLY_CHECKIN_BLOCKED':
         'Check-in antecipado bloqueado. Confirme explicitamente como coordenador.',
@@ -89,7 +138,7 @@ StoreResult mapSupabaseError(Object error) {
         'Este evento está encerrado ou arquivado e não aceita alterações.',
   };
   for (final entry in codes.entries) {
-    if (text.contains(entry.key)) {
+    if (RegExp('\\b${entry.key}\\b').hasMatch(text)) {
       return StoreResult.error(entry.value);
     }
   }

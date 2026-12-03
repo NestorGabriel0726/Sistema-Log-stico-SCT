@@ -1,3 +1,4 @@
+import '../../core/utils/document_type_codec.dart';
 import '../../domain/models.dart';
 
 String pgEventType(EventKind kind) => switch (kind) {
@@ -269,14 +270,14 @@ Passenger passengerFromRow(Map<String, dynamic> row) {
     eventId: '${row['event_id']}',
     passageId: passageId,
     name: '${row['full_name_snapshot'] ?? ''}',
-    documentType: row['document_type_snapshot'] as String?,
+    documentType: DocumentTypeCodec.normalize(
+      row['document_type_snapshot'] as String?,
+    ),
     documentNumber: row['document_number_snapshot'] as String?,
     birthDate: parseDate(row['birth_date_snapshot']),
     category: passengerCategoryFromPg(row['category']),
     responsibleName: row['responsible_name_snapshot'] as String?,
-    responsiblePassengerId:
-        (row['responsible_person_id'] as String?) ??
-        (row['responsible_passenger_id'] as String?),
+    responsiblePassengerId: row['responsible_passenger_id'] as String?,
     dayIds: days,
   );
 }
@@ -368,13 +369,14 @@ Map<String, dynamic> passengerDraftToRpc(PassengerDraft draft) {
   return {
     'id': draft.id,
     'name': draft.name,
-    'document_type': draft.documentType,
+    'document_type': DocumentTypeCodec.normalize(draft.documentType),
     'document_number': draft.documentNumber,
     'birth_date': draft.birthDate?.toIso8601String().split('T').first,
     'category': pgPassengerCategory(draft.category),
     'responsible_name': draft.responsibleName,
-    if (draft.responsiblePassengerId != null)
-      'responsible_person_id': draft.responsiblePassengerId,
+    if (draft.responsiblePassengerId != null &&
+        draft.responsiblePassengerId!.trim().isNotEmpty)
+      'responsible_passenger_id': draft.responsiblePassengerId!.trim(),
     'day_ids': draft.dayIds,
   };
 }

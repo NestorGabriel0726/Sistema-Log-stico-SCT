@@ -8,6 +8,7 @@ import '../core/formatters.dart';
 import '../core/utils/allocation_financial_gate.dart';
 import '../core/utils/allocation_seat_occupancy.dart';
 import '../core/utils/domain_calculations.dart';
+import '../core/utils/passage_financial_calculator.dart';
 import '../core/utils/passage_deletion_impact.dart' as passage_deletion;
 import '../core/utils/passenger_removal_impact.dart' as passenger_removal;
 import '../core/utils/payment_allocation_builder.dart';
@@ -49,8 +50,11 @@ class LocalAppStore extends ChangeNotifier {
   @visibleForTesting
   bool failNextPersist = false;
 
-  LocalAppStore() {
-    applySeed();
+  /// [applyOperationalSeed] fica falso quando o backend operacional já é
+  /// o Supabase: o seed e o JSON local não entram na sessão como se fossem
+  /// dados remotos. O arquivo em SharedPreferences não é apagado.
+  LocalAppStore({bool applyOperationalSeed = true}) {
+    if (applyOperationalSeed) applySeed();
   }
 
   /// Anexa/remove a ponte de autorização remota (não altera regras financeiras).
@@ -784,11 +788,7 @@ class LocalAppStore extends ChangeNotifier {
   }
 
   int expectedCentsForPassenger(Passenger p, TransportEvent event) {
-    return DomainCalculations.calculatePassengerDueCents(
-      selectedDaysCount: p.dayIds.length,
-      dailyFareCents: event.dailyFareCents,
-      isPayingPassenger: p.isPayingForEvent(event),
-    );
+    return PassageFinancialCalculator.expectedCentsForPassenger(p, event);
   }
 
   /// Valor esperado contratado da passagem.
@@ -800,22 +800,27 @@ class LocalAppStore extends ChangeNotifier {
   int expectedCentsForPassage(PassageGroup group) {
     final event = eventById(group.eventId);
     if (event == null) return 0;
-    var total = 0;
-    for (final id in group.passengerIds) {
-      final p = passengerById(id);
-      if (p == null) continue;
-      total += expectedCentsForPassenger(p, event);
-    }
-    return total;
+    return PassageFinancialCalculator.expectedCentsForPassage(
+      passage: group,
+      event: event,
+      passengerById: passengerById,
+    );
   }
 
   FinancialStatus financialStatus(PassageGroup group) {
-    final expected = expectedCentsForPassage(group);
-    final code = DomainCalculations.calculateFinancialStatus(
-      expectedCents: expected,
-      paidCents: group.paidCents,
+    final event = eventById(group.eventId);
+    if (event == null) {
+      final code = DomainCalculations.calculateFinancialStatus(
+        expectedCents: 0,
+        paidCents: group.paidCents,
+      );
+      return AppFormatters.fromCode(code);
+    }
+    return PassageFinancialCalculator.financialStatus(
+      passage: group,
+      event: event,
+      passengerById: passengerById,
     );
-    return AppFormatters.fromCode(code);
   }
 
   final Map<String, List<EventStaffMember>> _eventStaff = {};

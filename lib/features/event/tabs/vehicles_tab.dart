@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../core/config/auth_mode.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/widgets/ui_bits.dart';
@@ -10,7 +9,6 @@ import '../../../data/providers.dart';
 import '../../../domain/models.dart';
 import '../../../domain/repositories/repositories_provider.dart';
 import '../colo_responsible_display.dart';
-import '../export/passenger_list_export_service.dart';
 import '../export/passenger_list_export_sheet.dart';
 import 'vehicle_sheet.dart';
 
@@ -294,30 +292,59 @@ class _VehiclesTabState extends ConsumerState<VehiclesTab> {
 
   @override
   Widget build(BuildContext context) {
+    final access = ref.watch(eventEffectiveAccessProvider(widget.eventId));
+    if (access.isLoading) {
+      return const Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            CircularProgressIndicator(),
+            SizedBox(height: AppSpacing.md),
+            Text('Verificando permissões do evento...'),
+          ],
+        ),
+      );
+    }
+    if (access.hasError) {
+      return EmptyState(
+        icon: Icons.lock_outline,
+        title: 'Autorização indisponível',
+        subtitle:
+            access.errorMessage ??
+            'Não foi possível confirmar suas permissões para este evento.',
+      );
+    }
+    if (!access.hasEventAccess || !access.canViewVehicles) {
+      return const EmptyState(
+        icon: Icons.lock_outline,
+        title: 'Acesso não autorizado',
+        subtitle:
+            'Você não possui permissão para visualizar os veículos deste evento.',
+      );
+    }
+
     final store = ref.watch(localStoreProvider);
     final days = store.daysForEvent(widget.eventId);
     _dayId ??= days.isEmpty ? null : days.first.id;
-    final user = store.user!;
     var vehicles = store.vehiclesForEvent(widget.eventId);
-    if (user.role == UserRole.captain || user.role == UserRole.captainHelper) {
-      vehicles = vehicles.where((v) => v.id == user.assignedVehicleId).toList();
+    if (access.hasVehicleScopeRestriction) {
+      vehicles = vehicles.where((v) => access.canAccessVehicle(v.id)).toList();
     }
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
     final cs = theme.colorScheme;
 
     if (vehicles.isEmpty) {
-      final isCaptain =
-          user.role == UserRole.captain || user.role == UserRole.captainHelper;
+      final isVehicleScoped = access.hasVehicleScopeRestriction;
       return EmptyState(
         icon: Icons.directions_bus_outlined,
-        title: isCaptain
+        title: isVehicleScoped
             ? 'Nenhum veículo atribuído'
             : 'Nenhum veículo cadastrado',
-        subtitle: isCaptain
-            ? 'Você ainda não possui veículo designado para este evento. Contate o coordenador.'
+        subtitle: isVehicleScoped
+            ? 'Você ainda não possui veículo autorizado para este evento. Contate o coordenador.'
             : 'Adicione ônibus ou carros conforme a demanda das passagens.',
-        action: user.canEditOperations
+        action: access.canCreateVehicles
             ? FilledButton.icon(
                 onPressed: () => showVehicleSheet(context, ref, widget.eventId),
                 icon: const Icon(Icons.add, size: 18),
@@ -475,16 +502,7 @@ class _VehiclesTabState extends ConsumerState<VehiclesTab> {
                               onPressed: () =>
                                   _showStopsDialog(context, ref, v, dayId),
                             ),
-                          if (PassengerListExportService.canExport(
-                                user,
-                                authorizationContext:
-                                    ref.watch(authModeProvider) ==
-                                        AuthMode.supabase
-                                    ? ref.watch(authorizationContextProvider)
-                                    : null,
-                                eventId: widget.eventId,
-                              ) &&
-                              dayId != null)
+                          if (access.canExportLists && dayId != null)
                             IconButton(
                               icon: const Icon(
                                 Icons.file_download_outlined,
@@ -507,7 +525,7 @@ class _VehiclesTabState extends ConsumerState<VehiclesTab> {
                                 );
                               },
                             ),
-                          if (user.canManageEvent)
+                          if (access.canDesignateStaff)
                             IconButton(
                               icon: const Icon(Icons.people_outline, size: 18),
                               tooltip: 'Gerenciar equipe do veículo',
@@ -519,7 +537,7 @@ class _VehiclesTabState extends ConsumerState<VehiclesTab> {
                                 v,
                               ),
                             ),
-                          if (user.canEditOperations)
+                          if (access.canManageVehicles)
                             IconButton(
                               icon: const Icon(Icons.edit_outlined, size: 18),
                               tooltip: 'Editar veículo',
@@ -598,7 +616,7 @@ class _VehiclesTabState extends ConsumerState<VehiclesTab> {
                       ),
 
                     // Ação de alocar
-                    if (user.canEditOperations && dayId != null)
+                    if (access.canAllocatePassengers && dayId != null)
                       Padding(
                         padding: const EdgeInsets.fromLTRB(
                           AppSpacing.xs,
@@ -732,6 +750,7 @@ class _AllocationTile extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final access = ref.watch(eventEffectiveAccessProvider(eventId));
     final store = ref.watch(localStoreProvider);
     final p = store.passengerById(allocation.passengerId);
     final vehicle = store.vehicleById(allocation.vehicleId);
@@ -895,49 +914,81 @@ class _AllocationTile extends ConsumerWidget {
             ),
           ),
           // Ações
-          if (allocation.isActive && store.user?.canEditOperations == true)
+          if (allocation.isActive &&
+              (access.canMarkPassengerDesisted(allocation.vehicleId) ||
+                  access.canAllocatePassengers))
             PopupMenuButton<String>(
               onSelected: (value) async {
-                if (value == 'desist') {
-                  await _desistFlow(context, ref, allocation, vehicle);
-                } else if (value == 'move') {
+                if (value == 'desist' &&
+                    access.canMarkPassengerDesisted(allocation.vehicleId)) {
+                  await _desistFlow(
+                    context,
+                    ref,
+                    allocation,
+                    vehicle,
+                    canSubstitute: access.canAllocatePassengers,
+                  );
+                } else if (value == 'move' && access.canAllocatePassengers) {
                   await _relocateFlow(context, ref, allocation);
-                } else if (value == 'edit_stop' && vehicle != null) {
+                } else if (value == 'edit_stop' &&
+                    access.canAllocatePassengers &&
+                    vehicle != null) {
                   await _editStopFlow(context, ref, allocation, vehicle);
                 }
               },
               tooltip: 'Ações',
-              itemBuilder: (_) => const [
-                PopupMenuItem(
-                  value: 'desist',
-                  child: Row(
-                    children: [
-                      Icon(Icons.exit_to_app_outlined, size: 16),
-                      SizedBox(width: 8),
-                      Text('Registrar desistência'),
-                    ],
+              itemBuilder: (_) => [
+                if (access.canMarkPassengerDesisted(allocation.vehicleId))
+                  const PopupMenuItem(
+                    value: 'desist',
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.exit_to_app_outlined, size: 16),
+                        SizedBox(width: 8),
+                        Flexible(
+                          child: Text(
+                            'Registrar desistência',
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
-                ),
-                PopupMenuItem(
-                  value: 'move',
-                  child: Row(
-                    children: [
-                      Icon(Icons.swap_horiz_rounded, size: 16),
-                      SizedBox(width: 8),
-                      Text('Realocar para outro veículo'),
-                    ],
+                if (access.canAllocatePassengers)
+                  const PopupMenuItem(
+                    value: 'move',
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.swap_horiz_rounded, size: 16),
+                        SizedBox(width: 8),
+                        Flexible(
+                          child: Text(
+                            'Realocar para outro veículo',
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
-                ),
-                PopupMenuItem(
-                  value: 'edit_stop',
-                  child: Row(
-                    children: [
-                      Icon(Icons.edit_location_alt_outlined, size: 16),
-                      SizedBox(width: 8),
-                      Text('Editar ponto de parada'),
-                    ],
+                if (access.canAllocatePassengers)
+                  const PopupMenuItem(
+                    value: 'edit_stop',
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.edit_location_alt_outlined, size: 16),
+                        SizedBox(width: 8),
+                        Flexible(
+                          child: Text(
+                            'Editar ponto de parada',
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
-                ),
               ],
               child: const Icon(Icons.more_vert, size: 18),
             ),
@@ -1041,13 +1092,18 @@ Future<void> _desistFlow(
   BuildContext context,
   WidgetRef ref,
   Allocation allocation,
-  Vehicle? vehicle,
-) async {
+  Vehicle? vehicle, {
+  required bool canSubstitute,
+}) async {
   final choice = await showDialog<String>(
     context: context,
     builder: (ctx) => AlertDialog(
       title: const Text('Registrar desistência'),
-      content: const Text('Esta posição terá um substituto ou ficará vaga?'),
+      content: Text(
+        canSubstitute
+            ? 'Esta posição terá um substituto ou ficará vaga?'
+            : 'Deseja registrar a desistência operacional deste passageiro neste veículo?',
+      ),
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(ctx),
@@ -1055,19 +1111,20 @@ Future<void> _desistFlow(
         ),
         OutlinedButton(
           onPressed: () => Navigator.pop(ctx, 'none'),
-          child: const Text('Vaga seca'),
+          child: Text(canSubstitute ? 'Vaga seca' : 'Confirmar desistência'),
         ),
-        FilledButton(
-          onPressed: () => Navigator.pop(ctx, 'sub'),
-          child: const Text('Com substituto'),
-        ),
+        if (canSubstitute)
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, 'sub'),
+            child: const Text('Com substituto'),
+          ),
       ],
     ),
   );
   if (choice == null || !context.mounted) return;
   final repo = ref.read(allocationsRepositoryProvider);
   final store = ref.read(localStoreProvider);
-  if (choice == 'none') {
+  if (choice == 'none' || !canSubstitute) {
     var result = await repo.markDesisted(allocationId: allocation.id);
     if (!result.ok &&
         !result.needsConfirm &&

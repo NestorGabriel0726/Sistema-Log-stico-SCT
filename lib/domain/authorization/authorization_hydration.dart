@@ -134,6 +134,8 @@ class EffectiveAccessView {
     required this.authorizedVehicleIds,
     required this.helperCheckIn,
     required this.helperCheckOut,
+    this.canMarkDesistedAllVehicles = false,
+    this.desistAuthorizedVehicleIds = const [],
   });
 
   final String eventId;
@@ -144,6 +146,15 @@ class EffectiveAccessView {
   final List<String> authorizedVehicleIds;
   final bool helperCheckIn;
   final bool helperCheckOut;
+  final bool canMarkDesistedAllVehicles;
+  final List<String> desistAuthorizedVehicleIds;
+
+  bool canMarkDesistedForVehicle(String vehicleId) {
+    final id = vehicleId.trim();
+    if (id.isEmpty) return false;
+    if (canMarkDesistedAllVehicles) return true;
+    return desistAuthorizedVehicleIds.contains(id);
+  }
 
   static EffectiveAccessView fromContext({
     required AuthorizationContext context,
@@ -176,6 +187,28 @@ class EffectiveAccessView {
         .expand((a) => a.authorizedVehicleIds)
         .toSet()
         .toList();
+    final canDesistAll =
+        scoped.hasValidSession &&
+        scoped.isCongregationMember &&
+        scoped.membershipActive &&
+        scoped.congregationId != null &&
+        scoped.congregationOfEvent(eventId) == scoped.congregationId &&
+        (scoped.isEnvironmentAdmin ||
+            covering.any((a) => a.role == EventAccessRole.coordinator) ||
+            covering.any(
+              (a) =>
+                  a.role == EventAccessRole.coordinatorHelper &&
+                  a.permissions[SctPermission.allocatePassengers] == true,
+            ));
+    final desistVehicles = vehicles
+        .where(
+          (id) => resolver.canMarkPassengerDesisted(
+            scoped,
+            eventId: eventId,
+            vehicleId: id,
+          ),
+        )
+        .toList(growable: false);
     final helper = covering.where(
       (a) => a.role == EventAccessRole.captainHelper,
     );
@@ -196,6 +229,8 @@ class EffectiveAccessView {
       authorizedVehicleIds: vehicles,
       helperCheckIn: helper.any((a) => a.checkInAuthorized),
       helperCheckOut: helper.any((a) => a.checkOutAuthorized),
+      canMarkDesistedAllVehicles: canDesistAll,
+      desistAuthorizedVehicleIds: List.unmodifiable(desistVehicles),
     );
   }
 }

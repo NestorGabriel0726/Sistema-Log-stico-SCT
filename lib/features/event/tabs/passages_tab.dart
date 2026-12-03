@@ -7,8 +7,10 @@ import '../../../core/services/receipt_storage_service.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/utils/passage_deletion_impact.dart';
+import '../../../core/utils/passage_financial_calculator.dart';
 import '../../../core/widgets/receipt_view_modal.dart';
 import '../../../core/widgets/ui_bits.dart';
+import '../../../data/authorization_providers.dart';
 import '../../../data/local_app_store.dart';
 import '../../../data/providers.dart';
 import '../../../domain/models.dart';
@@ -57,10 +59,17 @@ class _PassagesTabState extends ConsumerState<PassagesTab> {
 
   @override
   Widget build(BuildContext context) {
-    final store = ref.watch(localStoreProvider);
+    final isLocal = ref.watch(backendModeProvider) == BackendMode.local;
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
-    final canEdit = store.user?.canEditOperations == true;
+    if (!isLocal) {
+      return _buildRemote(context, theme, isDark);
+    }
+
+    final store = ref.watch(localStoreProvider);
+    final access = ref.watch(eventEffectiveAccessProvider(widget.eventId));
+    final canEditPassages = access.isReady && access.canEditPassages;
+    final canRegisterPassages = access.isReady && access.canRegisterPassages;
     final eventPassages = store.passagesForEvent(widget.eventId);
 
     // Base: busca (+ data, quando ativa) — mesma lógica da lista.
@@ -250,7 +259,7 @@ class _PassagesTabState extends ConsumerState<PassagesTab> {
                       ? 'Registre quem pagou e quem viaja — o valor é dias × diária.'
                       : 'Nenhuma passagem cadastrada ou paga em '
                             '${AppFormatters.date(_dateFilter!.asLocalDateTime)}.',
-                  action: canEdit && _dateFilter == null
+                  action: canRegisterPassages && _dateFilter == null
                       ? FilledButton.icon(
                           onPressed: () => Navigator.push(
                             context,
@@ -289,7 +298,7 @@ class _PassagesTabState extends ConsumerState<PassagesTab> {
                         pending: pending,
                         status: st,
                         passengerNames: names,
-                        canEdit: canEdit,
+                        canEdit: canEditPassages,
                         onAction: () => _openPassageActions(context, ref, g),
                       );
                     }
@@ -305,8 +314,315 @@ class _PassagesTabState extends ConsumerState<PassagesTab> {
                       occurrence: occ,
                       expected: expected,
                       passengerNames: names,
-                      canEdit: canEdit,
+                      canEdit: canEditPassages,
                       onAction: () => _openPassageActions(context, ref, g),
+                    );
+                  },
+                ),
+        ),
+      ],
+    );
+  }
+
+  void _retryRemoteLoad(bool canViewFinancialData) {
+    ref.invalidate(eventPassagesProvider(widget.eventId));
+    ref.invalidate(eventPassengersProvider(widget.eventId));
+    if (canViewFinancialData) {
+      ref.invalidate(eventDetailProvider(widget.eventId));
+    }
+  }
+
+  Future<void> _openRemotePassageEdit(
+    BuildContext context,
+    PassageGroup group,
+  ) async {
+    final access = ref.read(eventEffectiveAccessProvider(widget.eventId));
+    if (!access.isReady || !access.canEditPassages) return;
+    await Navigator.push<Object?>(
+      context,
+      MaterialPageRoute(
+        builder: (_) =>
+            PassageFormPage(eventId: widget.eventId, passageId: group.id),
+      ),
+    );
+  }
+
+  Widget _buildRemote(BuildContext context, ThemeData theme, bool isDark) {
+    final access = ref.watch(eventEffectiveAccessProvider(widget.eventId));
+
+    // Autorização fail-closed: nunca lê dados remotos em loading/erro/sem permissão.
+    if (access.isLoading) {
+      return const Center(child: CircularProgressIndicator());
+    }
+
+    if (access.hasError || !access.isReady) {
+      return Center(
+        child: EmptyState(
+          icon: Icons.lock_outline,
+          title: 'Permissões indisponíveis',
+          subtitle:
+              access.errorMessage ??
+              'Não foi possível validar suas permissões para este evento.',
+        ),
+      );
+    }
+
+    if (!access.canViewPassages) {
+      return const Center(
+        child: EmptyState(
+          icon: Icons.lock_outline,
+          title: 'Sem permissão para visualizar passagens',
+          subtitle:
+              'Seu nível de acesso neste evento não autoriza a consulta de passagens.',
+        ),
+      );
+    }
+
+    final canEditPassages = access.canEditPassages;
+    final canViewFinancialData = access.canViewFinancialData;
+
+    final passagesAsync = ref.watch(eventPassagesProvider(widget.eventId));
+    final passengersAsync = ref.watch(eventPassengersProvider(widget.eventId));
+    final eventAsync = canViewFinancialData
+        ? ref.watch(eventDetailProvider(widget.eventId))
+        : null;
+
+    if (passagesAsync.isLoading ||
+        passengersAsync.isLoading ||
+        (eventAsync?.isLoading ?? false)) {
+      return const Center(child: CircularProgressIndicator());
+    }
+
+    if (passagesAsync.hasError ||
+        passengersAsync.hasError ||
+        (eventAsync?.hasError ?? false)) {
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const EmptyState(
+              icon: Icons.cloud_off_outlined,
+              title: 'Erro ao carregar passagens',
+              subtitle:
+                  'Não foi possível carregar as passagens no Supabase. '
+                  'Nenhum dado local foi usado.',
+            ),
+            const SizedBox(height: AppSpacing.sm),
+            FilledButton.tonal(
+              onPressed: () => _retryRemoteLoad(canViewFinancialData),
+              child: const Text('Tentar novamente'),
+            ),
+          ],
+        ),
+      );
+    }
+
+    final eventPassages = passagesAsync.value ?? const <PassageGroup>[];
+    final allPassengers = passengersAsync.value ?? const <Passenger>[];
+    final passengerById = {for (final p in allPassengers) p.id: p};
+    final remoteEvent = eventAsync?.value;
+    final showFinancial = canViewFinancialData && remoteEvent != null;
+
+    List<Passenger> passengersOf(PassageGroup g) => g.passengerIds
+        .map((id) => passengerById[id])
+        .whereType<Passenger>()
+        .toList();
+
+    final effectiveFilter =
+        (!showFinancial &&
+            (_filter == PassagesStatusFilter.finance ||
+                _filter == PassagesStatusFilter.ok))
+        ? PassagesStatusFilter.all
+        : _filter;
+
+    final base = eventPassages.where((g) {
+      return PassagesQuery.matchesSearch(
+        passage: g,
+        query: _search.text,
+        passengers: passengersOf(g),
+      );
+    }).toList();
+
+    final dataPendingCount = base
+        .where((g) => PassagesQuery.hasDataPending(passengersOf(g)))
+        .length;
+
+    PassagesFilterCounts? financialCounts;
+    if (showFinancial) {
+      financialCounts = PassagesQuery.countByStatus(
+        passages: base,
+        financialStatusOf: (g) => PassageFinancialCalculator.financialStatus(
+          passage: g,
+          event: remoteEvent,
+          passengerById: (id) => passengerById[id],
+        ),
+        passengersOf: passengersOf,
+      );
+    }
+
+    final filtered = base.where((g) {
+      if (showFinancial) {
+        final st = PassageFinancialCalculator.financialStatus(
+          passage: g,
+          event: remoteEvent,
+          passengerById: (id) => passengerById[id],
+        );
+        return PassagesQuery.matchesStatusFilter(
+          filter: effectiveFilter,
+          financialStatus: st,
+          passengers: passengersOf(g),
+        );
+      }
+      if (effectiveFilter == PassagesStatusFilter.data) {
+        return PassagesQuery.hasDataPending(passengersOf(g));
+      }
+      return true;
+    }).toList();
+
+    return Column(
+      children: [
+        Container(
+          color: isDark ? AppColors.surfaceDark : AppColors.surfaceLight,
+          padding: const EdgeInsets.fromLTRB(
+            AppSpacing.md,
+            AppSpacing.sm,
+            AppSpacing.md,
+            AppSpacing.sm,
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              TextField(
+                controller: _search,
+                onChanged: (_) => setState(() {}),
+                decoration: InputDecoration(
+                  hintText: showFinancial
+                      ? 'Buscar por comprador ou passageiro...'
+                      : 'Buscar por responsável ou passageiro...',
+                  prefixIcon: const Icon(Icons.search_rounded, size: 20),
+                  suffixIcon: _search.text.isNotEmpty
+                      ? IconButton(
+                          icon: const Icon(Icons.clear, size: 18),
+                          onPressed: () {
+                            _search.clear();
+                            setState(() {});
+                          },
+                        )
+                      : null,
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.md,
+                    vertical: AppSpacing.sm,
+                  ),
+                  isDense: true,
+                ),
+              ),
+              const SizedBox(height: AppSpacing.sm),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: Wrap(
+                  spacing: AppSpacing.sm,
+                  runSpacing: AppSpacing.xs,
+                  children: [
+                    _FilterBtn(
+                      label: 'Todas',
+                      count: base.length,
+                      selected: effectiveFilter == PassagesStatusFilter.all,
+                      onTap: () =>
+                          setState(() => _filter = PassagesStatusFilter.all),
+                    ),
+                    if (showFinancial && financialCounts != null)
+                      _FilterBtn(
+                        label: 'Pend. financeira',
+                        count: financialCounts.finance,
+                        icon: Icons.error_outline,
+                        color: AppColors.danger,
+                        selected:
+                            effectiveFilter == PassagesStatusFilter.finance,
+                        onTap: () => setState(
+                          () => _filter = PassagesStatusFilter.finance,
+                        ),
+                      ),
+                    _FilterBtn(
+                      label: 'Pend. de dados',
+                      count: showFinancial && financialCounts != null
+                          ? financialCounts.data
+                          : dataPendingCount,
+                      icon: Icons.warning_amber_rounded,
+                      color: AppColors.warning,
+                      selected: effectiveFilter == PassagesStatusFilter.data,
+                      onTap: () =>
+                          setState(() => _filter = PassagesStatusFilter.data),
+                    ),
+                    if (showFinancial && financialCounts != null)
+                      _FilterBtn(
+                        label: 'Tudo OK',
+                        count: financialCounts.ok,
+                        icon: Icons.check_circle_outline,
+                        color: AppColors.success,
+                        selected: effectiveFilter == PassagesStatusFilter.ok,
+                        onTap: () =>
+                            setState(() => _filter = PassagesStatusFilter.ok),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+        Divider(
+          height: 1,
+          color: isDark ? AppColors.borderDark : AppColors.borderLight,
+        ),
+        Expanded(
+          child: filtered.isEmpty
+              ? EmptyState(
+                  icon: Icons.receipt_long_outlined,
+                  title: 'Nenhuma passagem',
+                  subtitle: eventPassages.isEmpty
+                      ? 'Nenhuma passagem registrada para este evento.'
+                      : 'Nenhuma passagem encontrada com os filtros atuais.',
+                )
+              : ListView.separated(
+                  padding: const EdgeInsets.all(AppSpacing.md),
+                  itemCount: filtered.length,
+                  separatorBuilder: (_, __) =>
+                      const SizedBox(height: AppSpacing.sm),
+                  itemBuilder: (context, i) {
+                    final g = filtered[i];
+                    final paxList = passengersOf(g);
+                    final names = paxList.map((p) => p.name).join(', ');
+                    if (showFinancial) {
+                      final expected =
+                          PassageFinancialCalculator.expectedCentsForPassage(
+                            passage: g,
+                            event: remoteEvent,
+                            passengerById: (id) => passengerById[id],
+                          );
+                      final paid = g.paidCents;
+                      final pending = expected - paid;
+                      final st = PassageFinancialCalculator.financialStatus(
+                        passage: g,
+                        event: remoteEvent,
+                        passengerById: (id) => passengerById[id],
+                      );
+                      return _RemotePassageCard(
+                        group: g,
+                        passengerNames: names,
+                        canEdit: canEditPassages,
+                        onEdit: () => _openRemotePassageEdit(context, g),
+                        expected: expected,
+                        paid: paid,
+                        pending: pending,
+                        status: st,
+                        showFinancial: true,
+                      );
+                    }
+                    return _RemotePassageCard(
+                      group: g,
+                      passengerNames: names,
+                      canEdit: canEditPassages,
+                      onEdit: () => _openRemotePassageEdit(context, g),
+                      showFinancial: false,
                     );
                   },
                 ),
@@ -320,6 +636,10 @@ class _PassagesTabState extends ConsumerState<PassagesTab> {
     WidgetRef ref,
     PassageGroup group,
   ) async {
+    final isLocal = ref.read(backendModeProvider) == BackendMode.local;
+    final access = ref.read(eventEffectiveAccessProvider(widget.eventId));
+    if (!access.isReady || !access.canEditPassages) return;
+
     final action = await showModalBottomSheet<String>(
       context: context,
       builder: (ctx) => SafeArea(
@@ -378,44 +698,46 @@ class _PassagesTabState extends ConsumerState<PassagesTab> {
               ),
               onTap: () => Navigator.pop(ctx, 'edit'),
             ),
-            ListTile(
-              leading: Container(
-                padding: const EdgeInsets.all(6),
-                decoration: BoxDecoration(
-                  color: AppColors.success.withValues(alpha: 0.1),
-                  borderRadius: BorderRadius.circular(AppSpacing.radiusSm),
+            if (isLocal) ...[
+              ListTile(
+                leading: Container(
+                  padding: const EdgeInsets.all(6),
+                  decoration: BoxDecoration(
+                    color: AppColors.success.withValues(alpha: 0.1),
+                    borderRadius: BorderRadius.circular(AppSpacing.radiusSm),
+                  ),
+                  child: const Icon(
+                    Icons.payments_outlined,
+                    size: 18,
+                    color: AppColors.success,
+                  ),
                 ),
-                child: const Icon(
-                  Icons.payments_outlined,
-                  size: 18,
-                  color: AppColors.success,
+                title: const Text('Registrar pagamento'),
+                subtitle: const Text(
+                  'Soma ao valor recebido sem apagar o histórico',
                 ),
+                onTap: () => Navigator.pop(ctx, 'pay'),
               ),
-              title: const Text('Registrar pagamento'),
-              subtitle: const Text(
-                'Soma ao valor recebido sem apagar o histórico',
-              ),
-              onTap: () => Navigator.pop(ctx, 'pay'),
-            ),
-            ListTile(
-              leading: Container(
-                padding: const EdgeInsets.all(6),
-                decoration: BoxDecoration(
-                  color: AppColors.danger.withValues(alpha: 0.1),
-                  borderRadius: BorderRadius.circular(AppSpacing.radiusSm),
+              ListTile(
+                leading: Container(
+                  padding: const EdgeInsets.all(6),
+                  decoration: BoxDecoration(
+                    color: AppColors.danger.withValues(alpha: 0.1),
+                    borderRadius: BorderRadius.circular(AppSpacing.radiusSm),
+                  ),
+                  child: const Icon(
+                    Icons.delete_outline,
+                    size: 18,
+                    color: AppColors.danger,
+                  ),
                 ),
-                child: const Icon(
-                  Icons.delete_outline,
-                  size: 18,
-                  color: AppColors.danger,
+                title: const Text('Excluir passagem'),
+                subtitle: const Text(
+                  'Remove a passagem, passageiros e histórico financeiro',
                 ),
+                onTap: () => Navigator.pop(ctx, 'delete'),
               ),
-              title: const Text('Excluir passagem'),
-              subtitle: const Text(
-                'Remove a passagem, passageiros e histórico financeiro',
-              ),
-              onTap: () => Navigator.pop(ctx, 'delete'),
-            ),
+            ],
             const SizedBox(height: AppSpacing.md),
           ],
         ),
@@ -614,6 +936,197 @@ class _PassagesTabState extends ConsumerState<PassagesTab> {
       ),
     );
     return ok ?? false;
+  }
+}
+
+class _RemotePassageCard extends StatelessWidget {
+  final PassageGroup group;
+  final String passengerNames;
+  final bool canEdit;
+  final VoidCallback onEdit;
+  final bool showFinancial;
+  final int? expected;
+  final int? paid;
+  final int? pending;
+  final FinancialStatus? status;
+
+  const _RemotePassageCard({
+    required this.group,
+    required this.passengerNames,
+    required this.canEdit,
+    required this.onEdit,
+    required this.showFinancial,
+    this.expected,
+    this.paid,
+    this.pending,
+    this.status,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final cs = theme.colorScheme;
+
+    return Material(
+      color: isDark ? AppColors.surfaceDark : AppColors.surfaceLight,
+      borderRadius: BorderRadius.circular(AppSpacing.radiusLg),
+      child: InkWell(
+        onTap: canEdit ? onEdit : null,
+        borderRadius: BorderRadius.circular(AppSpacing.radiusLg),
+        child: Container(
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(AppSpacing.radiusLg),
+            border: Border.all(
+              color: isDark ? AppColors.borderDark : AppColors.borderLight,
+            ),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  AppSpacing.md,
+                  AppSpacing.md,
+                  AppSpacing.sm,
+                  AppSpacing.sm,
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            group.buyerName,
+                            style: OperationalTypography.passengerName(
+                              theme.textTheme,
+                            ),
+                            maxLines: 2,
+                            softWrap: true,
+                          ),
+                          if (showFinancial) ...[
+                            const SizedBox(height: 2),
+                            Text(
+                              [
+                                group.paymentMethod.label,
+                                if (group.deadlineBypass) 'após prazo',
+                              ].join(' · '),
+                              style: OperationalTypography.secondary(
+                                theme.textTheme,
+                                color: cs.onSurfaceVariant,
+                              ),
+                              maxLines: 2,
+                              softWrap: true,
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                    if (showFinancial && status != null)
+                      Flexible(child: StatusChip.finance(status!)),
+                    if (canEdit)
+                      IconButton(
+                        onPressed: onEdit,
+                        icon: const Icon(Icons.edit_outlined, size: 18),
+                        color: AppColors.brand,
+                        tooltip: 'Editar passagem',
+                        visualDensity: VisualDensity.compact,
+                      ),
+                  ],
+                ),
+              ),
+              if (passengerNames.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.md,
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.people_outline,
+                        size: 13,
+                        color: cs.onSurfaceVariant,
+                      ),
+                      const SizedBox(width: 4),
+                      Expanded(
+                        child: Text(
+                          passengerNames,
+                          style: OperationalTypography.content(
+                            theme.textTheme,
+                            color: cs.onSurfaceVariant,
+                          ),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              const SizedBox(height: AppSpacing.sm),
+              if (showFinancial &&
+                  expected != null &&
+                  paid != null &&
+                  pending != null) ...[
+                Divider(
+                  height: 1,
+                  color: isDark ? AppColors.borderDark : AppColors.borderLight,
+                ),
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.md,
+                    vertical: AppSpacing.sm,
+                  ),
+                  child: LayoutBuilder(
+                    builder: (context, constraints) {
+                      final narrow = constraints.maxWidth < 420;
+                      final p = pending!;
+                      final items = <Widget>[
+                        _FinValue(
+                          label: 'Esperado',
+                          value: AppFormatters.cents(expected!),
+                        ),
+                        _FinValue(
+                          label: 'Recebido',
+                          value: AppFormatters.cents(paid!),
+                          color: AppColors.success,
+                        ),
+                        _FinValue(
+                          label: 'Pendente',
+                          value: p > 0
+                              ? AppFormatters.cents(p)
+                              : (p < 0
+                                    ? '+ ${AppFormatters.cents(-p)}'
+                                    : 'Quitado'),
+                          color: p > 0
+                              ? AppColors.danger
+                              : (p < 0 ? AppColors.info : AppColors.success),
+                        ),
+                      ];
+                      if (narrow) {
+                        return Wrap(
+                          spacing: AppSpacing.lg,
+                          runSpacing: AppSpacing.sm,
+                          children: items,
+                        );
+                      }
+                      return Row(
+                        children: [
+                          for (var i = 0; i < items.length; i++) ...[
+                            if (i > 0) const SizedBox(width: AppSpacing.md),
+                            Expanded(child: items[i]),
+                          ],
+                        ],
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
   }
 }
 

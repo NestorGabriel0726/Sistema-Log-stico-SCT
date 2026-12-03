@@ -14,7 +14,9 @@ Stream<T> storeChangeStream<T>(ChangeNotifier notifier, T Function() read) {
 
   controller = StreamController<T>.broadcast(
     onListen: () {
-      emit();
+      // Em broadcast, o evento síncrono dentro de onListen pode ser perdido
+      // pelo primeiro assinante. O microtask entrega a leitura inicial.
+      Future.microtask(emit);
       notifier.addListener(emit);
     },
     onCancel: () {

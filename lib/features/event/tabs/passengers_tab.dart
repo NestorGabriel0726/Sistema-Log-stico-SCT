@@ -4,9 +4,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/formatters.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_spacing.dart';
+import '../../../core/utils/passage_financial_calculator.dart';
 import '../../../core/widgets/ui_bits.dart';
-import '../../../data/providers.dart';
+import '../../../data/authorization_providers.dart';
+import '../../../domain/authorization/sct_permission.dart';
 import '../../../domain/models.dart';
+import '../../../domain/repositories/repositories_provider.dart';
 import '../colo_responsible_display.dart';
 import '../passengers_query.dart';
 
@@ -40,19 +43,122 @@ class _PassengersTabState extends ConsumerState<PassengersTab> {
 
   @override
   Widget build(BuildContext context) {
-    final store = ref.watch(localStoreProvider);
-    final event = store.eventById(widget.eventId)!;
+    final access = ref.watch(eventEffectiveAccessProvider(widget.eventId));
+    if (access.isLoading) {
+      return const Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            CircularProgressIndicator(),
+            SizedBox(height: AppSpacing.md),
+            Text('Verificando permissões do evento...'),
+          ],
+        ),
+      );
+    }
+    if (access.hasError) {
+      return EmptyState(
+        icon: Icons.lock_outline,
+        title: 'Autorização indisponível',
+        subtitle:
+            access.errorMessage ??
+            'Não foi possível confirmar suas permissões para este evento.',
+      );
+    }
+    if (!access.hasEventAccess ||
+        !access.can(SctPermission.viewPassengerLists)) {
+      return const EmptyState(
+        icon: Icons.lock_outline,
+        title: 'Acesso não autorizado',
+        subtitle:
+            'Você não possui permissão para visualizar os passageiros deste evento.',
+      );
+    }
+
+    final canViewFinance = access.canViewFinancialData;
+    final eventAsync = ref.watch(eventDetailProvider(widget.eventId));
+    final passengersAsync = ref.watch(eventPassengersProvider(widget.eventId));
+    final allocationsAsync = access.hasVehicleScopeRestriction
+        ? ref.watch(eventAllocationsProvider(widget.eventId))
+        : null;
+    final passagesAsync = canViewFinance
+        ? ref.watch(eventPassagesProvider(widget.eventId))
+        : null;
+
+    final firstError =
+        eventAsync.asError?.error ??
+        passengersAsync.asError?.error ??
+        allocationsAsync?.asError?.error ??
+        passagesAsync?.asError?.error;
+    if (firstError != null) {
+      return EmptyState(
+        icon: Icons.error_outline,
+        title: 'Não foi possível carregar os passageiros',
+        subtitle: firstError.toString(),
+        action: OutlinedButton.icon(
+          onPressed: () {
+            ref.invalidate(eventDetailProvider(widget.eventId));
+            ref.invalidate(eventPassengersProvider(widget.eventId));
+            if (access.hasVehicleScopeRestriction) {
+              ref.invalidate(eventAllocationsProvider(widget.eventId));
+            }
+            if (canViewFinance) {
+              ref.invalidate(eventPassagesProvider(widget.eventId));
+            }
+          },
+          icon: const Icon(Icons.refresh_rounded, size: 18),
+          label: const Text('Tentar novamente'),
+        ),
+      );
+    }
+
+    final isLoading =
+        !eventAsync.hasValue ||
+        !passengersAsync.hasValue ||
+        (allocationsAsync != null && !allocationsAsync.hasValue) ||
+        (passagesAsync != null && !passagesAsync.hasValue);
+    if (isLoading) {
+      return const Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            CircularProgressIndicator(),
+            SizedBox(height: AppSpacing.md),
+            Text('Carregando passageiros...'),
+          ],
+        ),
+      );
+    }
+
+    final event = eventAsync.requireValue;
+    if (event == null) {
+      return const EmptyState(
+        icon: Icons.event_busy_outlined,
+        title: 'Evento não encontrado',
+        subtitle: 'O evento selecionado não está disponível.',
+      );
+    }
+
+    final allPassengers = passengersAsync.requireValue;
+    final passengersById = <String, Passenger>{
+      for (final p in allPassengers) p.id: p,
+    };
+    final passagesById = canViewFinance
+        ? <String, PassageGroup>{
+            for (final g in passagesAsync!.requireValue) g.id: g,
+          }
+        : const <String, PassageGroup>{};
+
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
     final cs = theme.colorScheme;
 
-    // Base do evento (+ restrição de veículo para capitão/ajudante).
-    var base = store.passengersForEvent(widget.eventId);
-    if (store.user?.role == UserRole.captain ||
-        store.user?.role == UserRole.captainHelper) {
-      final myVehiclePaxIds = store
-          .allocationsForEvent(widget.eventId, activeOnly: false)
-          .where((a) => a.vehicleId == store.user?.assignedVehicleId)
+    // Base do evento (+ restrição de veículo para perfis com escopo restrito).
+    var base = allPassengers;
+    if (access.hasVehicleScopeRestriction) {
+      final authorizedVehicles = access.authorizedVehicleIds.toSet();
+      final myVehiclePaxIds = allocationsAsync!.requireValue
+          .where((a) => authorizedVehicles.contains(a.vehicleId))
           .map((a) => a.passengerId)
           .toSet();
       base = base.where((p) => myVehiclePaxIds.contains(p.id)).toList();
@@ -64,10 +170,25 @@ class _PassengersTabState extends ConsumerState<PassengersTab> {
         .toList();
 
     FinancialStatus? statusOfPassage(String passageId) {
-      final g = store.passageById(passageId);
+      if (!canViewFinance) return null;
+      final g = passagesById[passageId];
       if (g == null) return null;
-      return store.financialStatus(g);
+      return PassageFinancialCalculator.financialStatus(
+        passage: g,
+        event: event,
+        passengerById: (id) => passengersById[id],
+      );
     }
+
+    final availableFilters = canViewFinance
+        ? PassengersStatusFilter.values
+        : PassengersStatusFilter.values
+              .where((f) => f != PassengersStatusFilter.unpaid)
+              .toList(growable: false);
+    final activeFilter =
+        (!canViewFinance && _filter == PassengersStatusFilter.unpaid)
+        ? PassengersStatusFilter.all
+        : _filter;
 
     final counts = PassengersQuery.countByFilter(
       passengers: base,
@@ -77,7 +198,7 @@ class _PassengersTabState extends ConsumerState<PassengersTab> {
 
     final list = PassengersQuery.applyFilter(
       passengers: base,
-      filter: _filter,
+      filter: activeFilter,
       event: event,
       financialStatusOfPassage: statusOfPassage,
     );
@@ -122,11 +243,11 @@ class _PassengersTabState extends ConsumerState<PassengersTab> {
                 child: Wrap(
                   spacing: AppSpacing.sm,
                   runSpacing: AppSpacing.xs,
-                  children: PassengersStatusFilter.values.map((f) {
+                  children: availableFilters.map((f) {
                     final count = counts.forFilter(f);
                     return FilterChip(
                       label: Text('${_label(f)} ($count)'),
-                      selected: _filter == f,
+                      selected: activeFilter == f,
                       onSelected: (_) => setState(() => _filter = f),
                       visualDensity: VisualDensity.compact,
                       materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
@@ -160,15 +281,27 @@ class _PassengersTabState extends ConsumerState<PassengersTab> {
                   ),
                   itemBuilder: (context, i) {
                     final p = list[i];
-                    final passage = store.passageById(p.passageId);
-                    final due = store.expectedCentsForPassenger(p, event);
+                    final passage = canViewFinance
+                        ? passagesById[p.passageId]
+                        : null;
+                    final due = canViewFinance
+                        ? PassageFinancialCalculator.expectedCentsForPassenger(
+                            p,
+                            event,
+                          )
+                        : null;
                     final hasDataIssue = p.hasDataPending;
-                    FinancialStatus? st;
-                    if (passage != null) st = store.financialStatus(passage);
+                    final st = (canViewFinance && passage != null)
+                        ? PassageFinancialCalculator.financialStatus(
+                            passage: passage,
+                            event: event,
+                            passengerById: (id) => passengersById[id],
+                          )
+                        : null;
                     final coloResponsible = p.category == PassengerCategory.colo
                         ? ColoResponsibleDisplay.resolve(
                             colo: p,
-                            passengerById: store.passengerById,
+                            passengerById: (id) => passengersById[id],
                           )
                         : null;
 
@@ -220,10 +353,11 @@ class _PassengersTabState extends ConsumerState<PassengersTab> {
                               ? 'Colo'
                               : p.category.label,
                           if (coloResponsible != null) coloResponsible.label,
-                          if (passage != null) 'Passagem: ${passage.buyerName}',
+                          if (canViewFinance && passage != null)
+                            'Passagem: ${passage.buyerName}',
                           '${p.dayIds.length} dia(s)',
-                          if (st != null) st.label,
-                          if (store.user?.canViewFinance == true)
+                          if (canViewFinance && st != null) st.label,
+                          if (canViewFinance && due != null)
                             (due == 0
                                 ? 'Sem cobrança'
                                 : AppFormatters.cents(due)),

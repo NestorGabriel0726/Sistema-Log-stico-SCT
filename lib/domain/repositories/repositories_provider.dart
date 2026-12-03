@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/config/auth_mode.dart';
+import '../models.dart';
 import '../../core/config/backend_mode.dart';
 import '../../core/config/supabase_client.dart';
 import '../../data/providers.dart';
@@ -21,6 +22,8 @@ import '../../data/repositories/supabase_passages_repository.dart';
 import '../../data/repositories/supabase_passengers_repository.dart';
 import '../../data/repositories/supabase_receipts_repository.dart';
 import '../../data/repositories/supabase_vehicles_repository.dart';
+import '../../data/repositories/unavailable_events_repository.dart';
+import '../../data/repositories/unavailable_operational_repositories.dart';
 import 'allocations_repository.dart';
 import 'auth_repository.dart';
 import 'check_in_repository.dart';
@@ -59,15 +62,33 @@ final invitationsRepositoryProvider = Provider<InvitationsRepository>((ref) {
 final eventsRepositoryProvider = Provider<EventsRepository>((ref) {
   if (ref.watch(backendModeProvider) == BackendMode.supabase) {
     final client = ref.watch(supabaseClientProvider);
-    if (client != null) return SupabaseEventsRepository(client);
+    if (client == null) return const UnavailableEventsRepository();
+    return SupabaseEventsRepository(client);
   }
   return LocalEventsRepository(ref.watch(localStoreProvider));
 });
 
+/// Lista operacional de eventos. No modo local acompanha o [LocalAppStore];
+/// no modo remoto lê só o repositório Supabase.
+final eventsCatalogProvider = StreamProvider<List<TransportEvent>>((ref) {
+  return ref.watch(eventsRepositoryProvider).watchEvents();
+});
+
+final eventDetailProvider = FutureProvider.autoDispose
+    .family<TransportEvent?, String>((ref, id) {
+      return ref.watch(eventsRepositoryProvider).getEvent(id);
+    });
+
+final eventDaysProvider = FutureProvider.autoDispose
+    .family<List<EventDay>, String>((ref, id) {
+      return ref.watch(eventsRepositoryProvider).daysForEvent(id);
+    });
+
 final vehiclesRepositoryProvider = Provider<VehiclesRepository>((ref) {
   if (ref.watch(backendModeProvider) == BackendMode.supabase) {
     final client = ref.watch(supabaseClientProvider);
-    if (client != null) return SupabaseVehiclesRepository(client);
+    if (client == null) return const UnavailableVehiclesRepository();
+    return SupabaseVehiclesRepository(client);
   }
   return LocalVehiclesRepository(ref.watch(localStoreProvider));
 });
@@ -75,31 +96,50 @@ final vehiclesRepositoryProvider = Provider<VehiclesRepository>((ref) {
 final passengersRepositoryProvider = Provider<PassengersRepository>((ref) {
   if (ref.watch(backendModeProvider) == BackendMode.supabase) {
     final client = ref.watch(supabaseClientProvider);
-    if (client != null) return SupabasePassengersRepository(client);
+    if (client == null) return const UnavailablePassengersRepository();
+    return SupabasePassengersRepository(client);
   }
   return LocalPassengersRepository(ref.watch(localStoreProvider));
 });
 
+final eventPassengersProvider = StreamProvider.autoDispose
+    .family<List<Passenger>, String>((ref, eventId) {
+      return ref.watch(passengersRepositoryProvider).watchPassengers(eventId);
+    });
+
 final passagesRepositoryProvider = Provider<PassagesRepository>((ref) {
   if (ref.watch(backendModeProvider) == BackendMode.supabase) {
     final client = ref.watch(supabaseClientProvider);
-    if (client != null) return SupabasePassagesRepository(client);
+    if (client == null) return const UnavailablePassagesRepository();
+    return SupabasePassagesRepository(client);
   }
   return LocalPassagesRepository(ref.watch(localStoreProvider));
 });
 
+final eventPassagesProvider = StreamProvider.autoDispose
+    .family<List<PassageGroup>, String>((ref, eventId) {
+      return ref.watch(passagesRepositoryProvider).watchPassages(eventId);
+    });
+
 final allocationsRepositoryProvider = Provider<AllocationsRepository>((ref) {
   if (ref.watch(backendModeProvider) == BackendMode.supabase) {
     final client = ref.watch(supabaseClientProvider);
-    if (client != null) return SupabaseAllocationsRepository(client);
+    if (client == null) return const UnavailableAllocationsRepository();
+    return SupabaseAllocationsRepository(client);
   }
   return LocalAllocationsRepository(ref.watch(localStoreProvider));
 });
 
+final eventAllocationsProvider = StreamProvider.autoDispose
+    .family<List<Allocation>, String>((ref, eventId) {
+      return ref.watch(allocationsRepositoryProvider).watchForEvent(eventId);
+    });
+
 final checkInRepositoryProvider = Provider<CheckInRepository>((ref) {
   if (ref.watch(backendModeProvider) == BackendMode.supabase) {
     final client = ref.watch(supabaseClientProvider);
-    if (client != null) return SupabaseCheckInRepository(client);
+    if (client == null) return const UnavailableCheckInRepository();
+    return SupabaseCheckInRepository(client);
   }
   return LocalCheckInRepository(ref.watch(localStoreProvider));
 });
@@ -107,7 +147,8 @@ final checkInRepositoryProvider = Provider<CheckInRepository>((ref) {
 final receiptsRepositoryProvider = Provider<ReceiptsRepository>((ref) {
   if (ref.watch(backendModeProvider) == BackendMode.supabase) {
     final client = ref.watch(supabaseClientProvider);
-    if (client != null) return SupabaseReceiptsRepository(client);
+    if (client == null) return const UnavailableReceiptsRepository();
+    return SupabaseReceiptsRepository(client);
   }
   return LocalReceiptsRepository();
 });
