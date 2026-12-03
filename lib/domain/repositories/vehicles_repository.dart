@@ -23,8 +23,10 @@ abstract class VehiclesRepository {
     required String eventId,
     required String vehicleId,
     String? captainPassengerId,
+    String? captainPersonId,
     String? captainUserId,
     String? helperPassengerId,
+    String? helperPersonId,
     String? helperUserId,
   });
 

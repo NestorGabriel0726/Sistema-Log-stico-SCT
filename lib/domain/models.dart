@@ -838,8 +838,10 @@ class Vehicle {
   final int localCapacity;
   final List<VehicleStop> stops;
   final String? captainPassengerId;
+  final String? captainPersonId;
   final String? captainName;
   final String? helperPassengerId;
+  final String? helperPersonId;
   final String? helperName;
 
   const Vehicle({
@@ -851,12 +853,26 @@ class Vehicle {
     required this.localCapacity,
     this.stops = const [],
     this.captainPassengerId,
+    this.captainPersonId,
     this.captainName,
     this.helperPassengerId,
+    this.helperPersonId,
     this.helperName,
   });
 
   int get capacity => localCapacity;
+
+  bool isCaptainPassenger(Passenger p) =>
+      (captainPersonId != null &&
+          p.personId != null &&
+          captainPersonId == p.personId) ||
+      (captainPassengerId != null && captainPassengerId == p.id);
+
+  bool isHelperPassenger(Passenger p) =>
+      (helperPersonId != null &&
+          p.personId != null &&
+          helperPersonId == p.personId) ||
+      (helperPassengerId != null && helperPassengerId == p.id);
 
   Vehicle copyWith({
     String? name,
@@ -865,8 +881,10 @@ class Vehicle {
     int? localCapacity,
     List<VehicleStop>? stops,
     String? captainPassengerId,
+    String? captainPersonId,
     String? captainName,
     String? helperPassengerId,
+    String? helperPersonId,
     String? helperName,
     bool clearCaptain = false,
     bool clearHelper = false,
@@ -882,10 +900,16 @@ class Vehicle {
       captainPassengerId: clearCaptain
           ? null
           : (captainPassengerId ?? this.captainPassengerId),
+      captainPersonId: clearCaptain
+          ? null
+          : (captainPersonId ?? this.captainPersonId),
       captainName: clearCaptain ? null : (captainName ?? this.captainName),
       helperPassengerId: clearHelper
           ? null
           : (helperPassengerId ?? this.helperPassengerId),
+      helperPersonId: clearHelper
+          ? null
+          : (helperPersonId ?? this.helperPersonId),
       helperName: clearHelper ? null : (helperName ?? this.helperName),
     );
   }
@@ -899,8 +923,10 @@ class Vehicle {
     'localCapacity': localCapacity,
     'stops': stops.map((s) => s.toJson()).toList(),
     'captainPassengerId': captainPassengerId,
+    'captainPersonId': captainPersonId,
     'captainName': captainName,
     'helperPassengerId': helperPassengerId,
+    'helperPersonId': helperPersonId,
     'helperName': helperName,
   };
 
@@ -934,11 +960,17 @@ class Vehicle {
       captainPassengerId:
           json['captainPassengerId'] as String? ??
           json['captain_passenger_id'] as String?,
+      captainPersonId:
+          json['captainPersonId'] as String? ??
+          json['operational_captain_person_id'] as String?,
       captainName:
           json['captainName'] as String? ?? json['captain_name'] as String?,
       helperPassengerId:
           json['helperPassengerId'] as String? ??
           json['helper_passenger_id'] as String?,
+      helperPersonId:
+          json['helperPersonId'] as String? ??
+          json['operational_helper_person_id'] as String?,
       helperName:
           json['helperName'] as String? ?? json['helper_name'] as String?,
     );
@@ -1087,6 +1119,7 @@ class PersonMemory {
 @immutable
 class Passenger {
   final String id;
+  final String? personId;
   final String eventId;
   final String passageId;
   final String name;
@@ -1102,6 +1135,7 @@ class Passenger {
 
   const Passenger({
     required this.id,
+    this.personId,
     required this.eventId,
     required this.passageId,
     required this.name,
@@ -1142,6 +1176,7 @@ class Passenger {
   bool get hasDataPending => missingDocument || missingResponsible;
 
   Passenger copyWith({
+    String? personId,
     String? name,
     String? documentType,
     String? documentNumber,
@@ -1157,6 +1192,7 @@ class Passenger {
   }) {
     return Passenger(
       id: id,
+      personId: personId ?? this.personId,
       eventId: eventId,
       passageId: passageId ?? this.passageId,
       name: name ?? this.name,
@@ -1176,6 +1212,7 @@ class Passenger {
 
   Map<String, dynamic> toJson() => {
     'id': id,
+    'personId': personId,
     'eventId': eventId,
     'passageId': passageId,
     'name': name,
@@ -1201,6 +1238,7 @@ class Passenger {
     };
     return Passenger(
       id: json['id'] as String? ?? '',
+      personId: json['personId'] as String? ?? json['person_id'] as String?,
       eventId: json['eventId'] as String? ?? '',
       passageId: json['passageId'] as String? ?? '',
       name: json['name'] as String? ?? '',

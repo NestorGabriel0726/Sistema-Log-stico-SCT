@@ -34,8 +34,23 @@ StoreResult mapSupabaseError(Object error) {
     'PASSENGER_INACTIVE':
         'Este passageiro está cancelado ou inativo e não pode ser alterado.',
     'VEHICLE_NOT_FOUND': 'Veículo não encontrado.',
+    'VEHICLE_NOT_FOUND_IN_EVENT': 'Veículo não encontrado neste evento.',
     'VEHICLE_DOES_NOT_BELONG_TO_EVENT':
         'O veículo informado não pertence a este evento.',
+    'VEHICLE_INACTIVE': 'Este veículo está inativo e não aceita esta operação.',
+    'OPERATIONAL_DESIGNATION_REQUIRES_PERSON':
+        'A designação operacional exige selecionar uma pessoa válida.',
+    'SAME_USER_CANNOT_BE_CAPTAIN_AND_HELPER':
+        'A mesma pessoa não pode ser capitão e ajudante simultaneamente.',
+    'PERSON_NOT_FOUND': 'Pessoa não encontrada.',
+    'PERSON_DOES_NOT_BELONG_TO_CONGREGATION':
+        'A pessoa selecionada não pertence à congregação deste evento.',
+    'PERSON_NOT_IN_EVENT':
+        'A pessoa selecionada não está cadastrada como passageiro deste evento.',
+    'PERSON_INACTIVE_IN_EVENT':
+        'A pessoa selecionada está inativa ou cancelada neste evento.',
+    'MISSING_PERSON_ID':
+        'Identificador da pessoa (people.id) ausente para a designação remota.',
     'INVALID_VEHICLE_NAME': 'Informe o nome do veículo.',
     'INVALID_STOP_NAME': 'Informe o nome de todos os pontos de parada.',
     'INVALID_STOP_SEQUENCE':

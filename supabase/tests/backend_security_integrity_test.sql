@@ -97,6 +97,12 @@ BEGIN
     ev_1 := (v_res->>'event_id')::UUID;
     SELECT id INTO day_1 FROM public.event_days WHERE event_id = ev_1 AND sequence_order = 1;
 
+    -- Vincular p_capt e p_help como passageiros ativos de ev_1 (regra D.3)
+    INSERT INTO public.event_passengers (event_id, person_id, full_name_snapshot, category, status)
+    VALUES
+        (ev_1, p_capt, 'Pessoa Capitão', 'ADULT', 'ACTIVE'),
+        (ev_1, p_help, 'Pessoa Ajudante', 'ADULT', 'ACTIVE');
+
     v_res := public.create_transport_event(
         'Outro Evento BSI', 'OTHER',
         CURRENT_DATE + 10, CURRENT_DATE + 10, 4000, 6, NULL, NULL, NULL, cong_id

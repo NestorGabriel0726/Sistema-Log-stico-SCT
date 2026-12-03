@@ -50,8 +50,10 @@ class LocalVehiclesRepository implements VehiclesRepository {
     required String eventId,
     required String vehicleId,
     String? captainPassengerId,
+    String? captainPersonId,
     String? captainUserId,
     String? helperPassengerId,
+    String? helperPersonId,
     String? helperUserId,
   }) async {
     return _store.assignVehicleStaff(

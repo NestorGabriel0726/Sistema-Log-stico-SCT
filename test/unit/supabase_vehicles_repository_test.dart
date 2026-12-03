@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:transport_logistics/data/repositories/supabase_error_mapper.dart';
+import 'package:transport_logistics/data/repositories/supabase_mappers.dart';
 import 'package:transport_logistics/data/repositories/supabase_vehicles_repository.dart';
 import 'package:transport_logistics/domain/models.dart';
 
@@ -328,5 +329,224 @@ void main() {
       expect(res.errorCode, 'CAPACITY_LESS_THAN_OCCUPANCY');
       expect(res.message, contains('ocupação atual'));
     });
+  });
+
+  group('SupabaseVehiclesRepository — assignVehicleStaff (D.3)', () {
+    const personCapId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1';
+    const personHlpId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2';
+    const eventPassengerId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1';
+
+    test(
+      'envia p_captain_person_id e p_helper_person_id (people.id) e valida access_granted=false',
+      () async {
+        String? capturedFn;
+        Map<String, dynamic>? capturedParams;
+        final repo = SupabaseVehiclesRepository(
+          _FakeSupabaseClient(
+            onRpc: (fn, params) async {
+              capturedFn = fn;
+              capturedParams = params;
+              return {
+                'success': true,
+                'vehicle_id': vehicleId,
+                'operational_captain_person_id': personCapId,
+                'operational_helper_person_id': personHlpId,
+                'access_granted': false,
+                'event_staff_created': false,
+              };
+            },
+          ),
+        );
+
+        final res = await repo.assignVehicleStaff(
+          eventId: eventId,
+          vehicleId: vehicleId,
+          captainPersonId: personCapId,
+          helperPersonId: personHlpId,
+        );
+
+        expect(res.ok, isTrue);
+        expect(capturedFn, 'assign_vehicle_staff');
+        expect(capturedParams, {
+          'p_event_id': eventId,
+          'p_vehicle_id': vehicleId,
+          'p_captain_user_id': null,
+          'p_helper_user_id': null,
+          'p_captain_person_id': personCapId,
+          'p_helper_person_id': personHlpId,
+        });
+      },
+    );
+
+    test(
+      'rejeita passagem de event_passengers.id sem captainPersonId/helperPersonId (sem conversão implícita)',
+      () async {
+        var rpcCalled = false;
+        final repo = SupabaseVehiclesRepository(
+          _FakeSupabaseClient(
+            onRpc: (_, _) async {
+              rpcCalled = true;
+              return {'success': true};
+            },
+          ),
+        );
+
+        final resCap = await repo.assignVehicleStaff(
+          eventId: eventId,
+          vehicleId: vehicleId,
+          captainPassengerId: eventPassengerId,
+        );
+        expect(resCap.ok, isFalse);
+        expect(resCap.errorCode, 'MISSING_PERSON_ID');
+        expect(rpcCalled, isFalse);
+
+        final resHlp = await repo.assignVehicleStaff(
+          eventId: eventId,
+          vehicleId: vehicleId,
+          helperPassengerId: eventPassengerId,
+        );
+        expect(resHlp.ok, isFalse);
+        expect(resHlp.errorCode, 'MISSING_PERSON_ID');
+        expect(rpcCalled, isFalse);
+      },
+    );
+
+    test(
+      'rejeita payload inválido ou com access_granted/event_staff_created inesperado',
+      () async {
+        final cases = <(dynamic, String)>[
+          (null, 'INVALID_RPC_RESPONSE'),
+          ('ok', 'INVALID_RPC_RESPONSE'),
+          ({'success': false}, 'RPC_OPERATION_NOT_CONFIRMED'),
+          (
+            {
+              'success': true,
+              'vehicle_id': vehicleId,
+              'access_granted': true,
+              'event_staff_created': false,
+            },
+            'INVALID_RPC_RESPONSE',
+          ),
+          (
+            {
+              'success': true,
+              'vehicle_id': vehicleId,
+              'access_granted': false,
+              'event_staff_created': true,
+            },
+            'INVALID_RPC_RESPONSE',
+          ),
+        ];
+
+        for (final (payload, expectedCode) in cases) {
+          final repo = SupabaseVehiclesRepository(
+            _FakeSupabaseClient(onRpc: (_, _) async => payload),
+          );
+          final res = await repo.assignVehicleStaff(
+            eventId: eventId,
+            vehicleId: vehicleId,
+            captainPersonId: personCapId,
+          );
+          expect(res.ok, isFalse, reason: 'Payload: $payload');
+          expect(res.errorCode, expectedCode, reason: 'Payload: $payload');
+        }
+      },
+    );
+
+    test('mapeia códigos de erro D.3 preservando errorCode', () async {
+      final d3Cases = <String, String>{
+        'PERSON_NOT_FOUND': 'pessoa não encontrada',
+        'PERSON_DOES_NOT_BELONG_TO_CONGREGATION': 'congregação',
+        'PERSON_NOT_IN_EVENT':
+            'não está cadastrada como passageiro deste evento',
+        'PERSON_INACTIVE_IN_EVENT': 'inativa ou cancelada neste evento',
+        'SAME_USER_CANNOT_BE_CAPTAIN_AND_HELPER': 'mesma pessoa',
+        'OPERATIONAL_DESIGNATION_REQUIRES_PERSON': 'pessoa válida',
+        'VEHICLE_INACTIVE': 'inativo',
+        'VEHICLE_DOES_NOT_BELONG_TO_EVENT': 'não pertence a este evento',
+        'EVENT_NOT_ACCEPTING_OPERATIONS': 'encerrado ou arquivado',
+        'PERMISSION_DENIED': 'Sem permissão',
+      };
+
+      for (final entry in d3Cases.entries) {
+        final repo = SupabaseVehiclesRepository(
+          _FakeSupabaseClient(
+            onRpc: (_, _) async {
+              throw PostgrestException(message: entry.key, code: 'P0001');
+            },
+          ),
+        );
+        final res = await repo.assignVehicleStaff(
+          eventId: eventId,
+          vehicleId: vehicleId,
+          captainPersonId: personCapId,
+        );
+        expect(res.ok, isFalse, reason: entry.key);
+        expect(res.errorCode, entry.key);
+        expect(
+          res.message.toLowerCase(),
+          contains(entry.value.toLowerCase()),
+          reason: entry.key,
+        );
+      }
+    });
+  });
+
+  group('Mappers remotos D.3 — vehicleFromRow e passengerFromRow', () {
+    test(
+      'vehicleFromRow separa captainPersonId/helperPersonId de captainPassengerId/helperPassengerId',
+      () {
+        const personCap = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1';
+        const personHlp = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2';
+        const epCap = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1';
+        const epHlp = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb2';
+
+        final vehicle = vehicleFromRow({
+          'id': vehicleId,
+          'event_id': eventId,
+          'name': 'Ônibus 1',
+          'vehicle_type': 'BUS',
+          'physical_capacity': 46,
+          'local_capacity': 40,
+          'operational_captain_person_id': personCap,
+          'operational_captain_name': 'Capitão Remoto',
+          'operational_helper_person_id': personHlp,
+          'operational_helper_name': 'Ajudante Remoto',
+        });
+
+        expect(vehicle.captainPersonId, personCap);
+        expect(vehicle.helperPersonId, personHlp);
+        expect(vehicle.captainPassengerId, isNull);
+        expect(vehicle.helperPassengerId, isNull);
+        expect(vehicle.captainName, 'Capitão Remoto');
+        expect(vehicle.helperName, 'Ajudante Remoto');
+
+        final paxCap = passengerFromRow({
+          'id': epCap,
+          'person_id': personCap,
+          'event_id': eventId,
+          'passage_id': 'pass-1',
+          'name': 'Capitão Remoto',
+          'category': 'ADULT',
+          'status': 'ACTIVE',
+        });
+        final paxHlp = passengerFromRow({
+          'id': epHlp,
+          'person_id': personHlp,
+          'event_id': eventId,
+          'passage_id': 'pass-2',
+          'name': 'Ajudante Remoto',
+          'category': 'ADULT',
+          'status': 'ACTIVE',
+        });
+
+        expect(paxCap.id, epCap);
+        expect(paxCap.personId, personCap);
+        expect(vehicle.isCaptainPassenger(paxCap), isTrue);
+        expect(vehicle.isHelperPassenger(paxCap), isFalse);
+        expect(vehicle.isHelperPassenger(paxHlp), isTrue);
+        expect(vehicle.isCaptainPassenger(paxHlp), isFalse);
+      },
+    );
   });
 }

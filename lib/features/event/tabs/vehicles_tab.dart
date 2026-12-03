@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/config/backend_mode.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/widgets/ui_bits.dart';
@@ -136,155 +137,443 @@ class _VehiclesTabState extends ConsumerState<VehiclesTab> {
     String eventId,
     Vehicle vehicle,
   ) {
-    final store = ref.read(localStoreProvider);
-    final vehicleAllocations = store
-        .allocationsForEvent(eventId)
-        .where((a) => a.vehicleId == vehicle.id && a.isActive)
-        .toList();
-    final passengerIds = vehicleAllocations.map((a) => a.passengerId).toSet();
-    final vehiclePassengers =
-        passengerIds
-            .map((pid) => store.passengerById(pid))
-            .whereType<Passenger>()
-            .toList()
-          ..sort((a, b) => a.name.compareTo(b.name));
+    final isSupabase = ref.read(backendModeProvider) == BackendMode.supabase;
 
-    String? selectedCaptainId = vehicle.captainPassengerId;
-    String? selectedHelperId = vehicle.helperPassengerId;
+    String? selectedCaptainId = isSupabase
+        ? vehicle.captainPersonId
+        : vehicle.captainPassengerId;
+    String? selectedHelperId = isSupabase
+        ? vehicle.helperPersonId
+        : vehicle.helperPassengerId;
+    var isSaving = false;
+    String? submitError;
 
     showDialog<void>(
       context: context,
+      barrierDismissible: false,
       builder: (ctx) {
-        return StatefulBuilder(
-          builder: (dCtx, setDialogState) {
-            final theme = Theme.of(dCtx);
-            final hasConflict =
-                selectedCaptainId != null &&
-                selectedHelperId != null &&
-                selectedCaptainId == selectedHelperId;
+        return Consumer(
+          builder: (dialogCtx, dialogRef, _) {
+            final access = dialogRef.watch(
+              eventEffectiveAccessProvider(eventId),
+            );
+            final theme = Theme.of(dialogCtx);
+            final cs = theme.colorScheme;
 
-            return AlertDialog(
-              title: Text('Equipe: ${vehicle.name}'),
-              content: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 450),
-                child: SingleChildScrollView(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
+            if (access.isLoading) {
+              return const AlertDialog(
+                content: Padding(
+                  padding: EdgeInsets.symmetric(vertical: AppSpacing.md),
+                  child: Row(
                     children: [
-                      const Text(
-                        'Selecione o Capitão e o Ajudante a partir dos passageiros alocados neste veículo.',
-                        style: TextStyle(fontSize: 13),
+                      SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(strokeWidth: 2),
                       ),
-                      const SizedBox(height: AppSpacing.md),
-                      DropdownButtonFormField<String?>(
-                        initialValue: selectedCaptainId,
-                        isExpanded: true,
-                        decoration: InputDecoration(
-                          labelText: 'Capitão de ônibus',
-                          prefixIcon: Icon(
-                            Icons.shield_rounded,
-                            color: StaffBadge.colorsFor(
-                              UserRole.captain,
-                              isDark: theme.brightness == Brightness.dark,
-                            ).foreground,
-                          ),
-                        ),
-                        items: [
-                          const DropdownMenuItem<String?>(
-                            value: null,
-                            child: Text('Nenhum capitão definido'),
-                          ),
-                          ...vehiclePassengers.map(
-                            (p) => DropdownMenuItem<String?>(
-                              value: p.id,
-                              child: Text(
-                                p.name,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                          ),
-                        ],
-                        onChanged: (val) {
-                          setDialogState(() {
-                            selectedCaptainId = val;
-                          });
-                        },
+                      SizedBox(width: AppSpacing.md),
+                      Expanded(
+                        child: Text('Verificando permissões do evento...'),
                       ),
-                      const SizedBox(height: AppSpacing.md),
-                      DropdownButtonFormField<String?>(
-                        initialValue: selectedHelperId,
-                        isExpanded: true,
-                        decoration: InputDecoration(
-                          labelText: 'Ajudante do capitão',
-                          prefixIcon: Icon(
-                            Icons.support_agent_rounded,
-                            color: StaffBadge.colorsFor(
-                              UserRole.captainHelper,
-                              isDark: theme.brightness == Brightness.dark,
-                            ).foreground,
-                          ),
-                        ),
-                        items: [
-                          const DropdownMenuItem<String?>(
-                            value: null,
-                            child: Text('Nenhum ajudante definido'),
-                          ),
-                          ...vehiclePassengers.map(
-                            (p) => DropdownMenuItem<String?>(
-                              value: p.id,
-                              child: Text(
-                                p.name,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                          ),
-                        ],
-                        onChanged: (val) {
-                          setDialogState(() {
-                            selectedHelperId = val;
-                          });
-                        },
-                      ),
-                      if (hasConflict)
-                        Padding(
-                          padding: const EdgeInsets.only(top: AppSpacing.sm),
-                          child: Text(
-                            'O capitão e o ajudante não podem ser o mesmo passageiro.',
-                            style: TextStyle(
-                              color: theme.colorScheme.error,
-                              fontSize: 12,
-                            ),
-                          ),
-                        ),
                     ],
                   ),
                 ),
-              ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.pop(ctx),
-                  child: const Text('Cancelar'),
+              );
+            }
+
+            final allowed =
+                access.isReady &&
+                access.hasEventAccess &&
+                access.canDesignateStaff &&
+                access.canAccessVehicle(vehicle.id);
+
+            if (!allowed) {
+              return AlertDialog(
+                title: Text('Equipe: ${vehicle.name}'),
+                content: const Text(
+                  'Você não possui autorização para designar a equipe deste veículo.',
                 ),
-                FilledButton(
-                  onPressed: hasConflict
-                      ? null
-                      : () async {
-                          final repo = ref.read(vehiclesRepositoryProvider);
-                          final result = await repo.assignVehicleStaff(
-                            eventId: eventId,
-                            vehicleId: vehicle.id,
-                            captainPassengerId: selectedCaptainId,
-                            helperPassengerId: selectedHelperId,
-                          );
-                          if (ctx.mounted) Navigator.pop(ctx);
-                          if (context.mounted) {
-                            await showStoreMessage(context, result);
-                          }
-                        },
-                  child: const Text('Salvar equipe'),
-                ),
-              ],
+                actions: [
+                  OutlinedButton(
+                    onPressed: () => Navigator.pop(ctx),
+                    child: const Text('Fechar'),
+                  ),
+                ],
+              );
+            }
+
+            List<({String candidateId, String name})> candidates;
+            if (isSupabase) {
+              final allocationsAsync = dialogRef.watch(
+                eventAllocationsProvider(eventId),
+              );
+              final passengersAsync = dialogRef.watch(
+                eventPassengersProvider(eventId),
+              );
+
+              if (allocationsAsync.isLoading || passengersAsync.isLoading) {
+                return AlertDialog(
+                  title: Text('Equipe: ${vehicle.name}'),
+                  content: const Padding(
+                    padding: EdgeInsets.symmetric(vertical: AppSpacing.md),
+                    child: Row(
+                      children: [
+                        SizedBox(
+                          width: 20,
+                          height: 20,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        ),
+                        SizedBox(width: AppSpacing.md),
+                        Expanded(
+                          child: Text(
+                            'Carregando passageiros alocados no veículo...',
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  actions: [
+                    TextButton(
+                      onPressed: () => Navigator.pop(ctx),
+                      child: const Text('Cancelar'),
+                    ),
+                  ],
+                );
+              }
+
+              if (allocationsAsync.hasError || passengersAsync.hasError) {
+                return AlertDialog(
+                  title: Text('Equipe: ${vehicle.name}'),
+                  content: const Text(
+                    'Não foi possível carregar os passageiros deste veículo no servidor.',
+                  ),
+                  actions: [
+                    TextButton(
+                      onPressed: () => Navigator.pop(ctx),
+                      child: const Text('Fechar'),
+                    ),
+                    FilledButton(
+                      onPressed: () {
+                        dialogRef.invalidate(eventAllocationsProvider(eventId));
+                        dialogRef.invalidate(eventPassengersProvider(eventId));
+                      },
+                      child: const Text('Tentar novamente'),
+                    ),
+                  ],
+                );
+              }
+
+              final remoteAllocations =
+                  allocationsAsync.valueOrNull ?? const <Allocation>[];
+              final remotePassengers =
+                  passengersAsync.valueOrNull ?? const <Passenger>[];
+              final passengersById = {
+                for (final p in remotePassengers) p.id: p,
+              };
+              final activePassengerIds = remoteAllocations
+                  .where((a) => a.vehicleId == vehicle.id && a.isActive)
+                  .map((a) => a.passengerId)
+                  .toSet();
+
+              final seenPersonIds = <String>{};
+              candidates = <({String candidateId, String name})>[];
+              for (final pid in activePassengerIds) {
+                final p = passengersById[pid];
+                final personId = p?.personId?.trim();
+                if (p == null || personId == null || personId.isEmpty) continue;
+                if (seenPersonIds.add(personId)) {
+                  candidates.add((candidateId: personId, name: p.name));
+                }
+              }
+              candidates.sort((a, b) => a.name.compareTo(b.name));
+            } else {
+              final store = dialogRef.read(localStoreProvider);
+              final vehicleAllocations = store
+                  .allocationsForEvent(eventId)
+                  .where((a) => a.vehicleId == vehicle.id && a.isActive)
+                  .toList();
+              final passengerIds = vehicleAllocations
+                  .map((a) => a.passengerId)
+                  .toSet();
+              final vehiclePassengers =
+                  passengerIds
+                      .map((pid) => store.passengerById(pid))
+                      .whereType<Passenger>()
+                      .toList()
+                    ..sort((a, b) => a.name.compareTo(b.name));
+              candidates = vehiclePassengers
+                  .map((p) => (candidateId: p.id, name: p.name))
+                  .toList();
+            }
+
+            final candidateIds = {for (final c in candidates) c.candidateId};
+            final captainOptions = List<({String candidateId, String name})>.of(
+              candidates,
+            );
+            if (selectedCaptainId != null &&
+                !candidateIds.contains(selectedCaptainId)) {
+              captainOptions.insert(0, (
+                candidateId: selectedCaptainId!,
+                name: '${vehicle.captainName ?? 'Capitão atual'} (atual)',
+              ));
+            }
+            final helperOptions = List<({String candidateId, String name})>.of(
+              candidates,
+            );
+            if (selectedHelperId != null &&
+                !candidateIds.contains(selectedHelperId)) {
+              helperOptions.insert(0, (
+                candidateId: selectedHelperId!,
+                name: '${vehicle.helperName ?? 'Ajudante atual'} (atual)',
+              ));
+            }
+
+            return StatefulBuilder(
+              builder: (dCtx, setDialogState) {
+                final hasConflict =
+                    selectedCaptainId != null &&
+                    selectedHelperId != null &&
+                    selectedCaptainId == selectedHelperId;
+                final canEditCaptain = access.canDesignateCaptain;
+                final canEditHelper = access.canDesignateHelper;
+
+                return PopScope(
+                  canPop: !isSaving,
+                  child: AlertDialog(
+                    title: Text('Equipe: ${vehicle.name}'),
+                    content: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 450),
+                      child: SingleChildScrollView(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            const Text(
+                              'Selecione o Capitão e o Ajudante a partir dos passageiros alocados neste veículo.',
+                              style: TextStyle(fontSize: 13),
+                            ),
+                            if (candidates.isEmpty) ...[
+                              const SizedBox(height: AppSpacing.md),
+                              Container(
+                                padding: const EdgeInsets.all(AppSpacing.sm),
+                                decoration: BoxDecoration(
+                                  color: cs.surfaceContainerHighest.withValues(
+                                    alpha: 0.5,
+                                  ),
+                                  borderRadius: BorderRadius.circular(
+                                    AppSpacing.radiusMd,
+                                  ),
+                                ),
+                                child: Text(
+                                  'Nenhum passageiro ativo alocado neste veículo para designação.',
+                                  style: theme.textTheme.bodySmall?.copyWith(
+                                    color: cs.onSurfaceVariant,
+                                  ),
+                                ),
+                              ),
+                            ],
+                            const SizedBox(height: AppSpacing.md),
+                            DropdownButtonFormField<String?>(
+                              initialValue: selectedCaptainId,
+                              isExpanded: true,
+                              decoration: InputDecoration(
+                                labelText: 'Capitão de ônibus',
+                                prefixIcon: Icon(
+                                  Icons.shield_rounded,
+                                  color: StaffBadge.colorsFor(
+                                    UserRole.captain,
+                                    isDark: theme.brightness == Brightness.dark,
+                                  ).foreground,
+                                ),
+                              ),
+                              items: [
+                                const DropdownMenuItem<String?>(
+                                  value: null,
+                                  child: Text('Nenhum capitão definido'),
+                                ),
+                                ...captainOptions.map(
+                                  (c) => DropdownMenuItem<String?>(
+                                    value: c.candidateId,
+                                    child: Text(
+                                      c.name,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                              onChanged: isSaving || !canEditCaptain
+                                  ? null
+                                  : (val) {
+                                      setDialogState(() {
+                                        selectedCaptainId = val;
+                                        submitError = null;
+                                      });
+                                    },
+                            ),
+                            const SizedBox(height: AppSpacing.md),
+                            DropdownButtonFormField<String?>(
+                              initialValue: selectedHelperId,
+                              isExpanded: true,
+                              decoration: InputDecoration(
+                                labelText: 'Ajudante do capitão',
+                                prefixIcon: Icon(
+                                  Icons.support_agent_rounded,
+                                  color: StaffBadge.colorsFor(
+                                    UserRole.captainHelper,
+                                    isDark: theme.brightness == Brightness.dark,
+                                  ).foreground,
+                                ),
+                              ),
+                              items: [
+                                const DropdownMenuItem<String?>(
+                                  value: null,
+                                  child: Text('Nenhum ajudante definido'),
+                                ),
+                                ...helperOptions.map(
+                                  (c) => DropdownMenuItem<String?>(
+                                    value: c.candidateId,
+                                    child: Text(
+                                      c.name,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                              onChanged: isSaving || !canEditHelper
+                                  ? null
+                                  : (val) {
+                                      setDialogState(() {
+                                        selectedHelperId = val;
+                                        submitError = null;
+                                      });
+                                    },
+                            ),
+                            if (hasConflict)
+                              Padding(
+                                padding: const EdgeInsets.only(
+                                  top: AppSpacing.sm,
+                                ),
+                                child: Text(
+                                  'O capitão e o ajudante não podem ser o mesmo passageiro.',
+                                  style: TextStyle(
+                                    color: theme.colorScheme.error,
+                                    fontSize: 12,
+                                  ),
+                                ),
+                              ),
+                            if (submitError != null) ...[
+                              const SizedBox(height: AppSpacing.md),
+                              Container(
+                                key: const ValueKey(
+                                  'vehicle_staff_error_banner',
+                                ),
+                                padding: const EdgeInsets.all(AppSpacing.sm),
+                                decoration: BoxDecoration(
+                                  color: cs.errorContainer,
+                                  borderRadius: BorderRadius.circular(
+                                    AppSpacing.radiusMd,
+                                  ),
+                                ),
+                                child: Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Icon(
+                                      Icons.error_outline,
+                                      size: 16,
+                                      color: cs.onErrorContainer,
+                                    ),
+                                    const SizedBox(width: AppSpacing.xs),
+                                    Expanded(
+                                      child: Text(
+                                        submitError!,
+                                        style: theme.textTheme.bodySmall
+                                            ?.copyWith(
+                                              color: cs.onErrorContainer,
+                                            ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ),
+                    actions: [
+                      TextButton(
+                        onPressed: isSaving ? null : () => Navigator.pop(ctx),
+                        child: const Text('Cancelar'),
+                      ),
+                      FilledButton(
+                        onPressed: hasConflict || isSaving
+                            ? null
+                            : () async {
+                                if (isSaving) return;
+                                setDialogState(() {
+                                  isSaving = true;
+                                  submitError = null;
+                                });
+
+                                StoreResult result;
+                                try {
+                                  final repo = dialogRef.read(
+                                    vehiclesRepositoryProvider,
+                                  );
+                                  result = await repo.assignVehicleStaff(
+                                    eventId: eventId,
+                                    vehicleId: vehicle.id,
+                                    captainPassengerId: isSupabase
+                                        ? null
+                                        : selectedCaptainId,
+                                    captainPersonId: isSupabase
+                                        ? selectedCaptainId
+                                        : null,
+                                    helperPassengerId: isSupabase
+                                        ? null
+                                        : selectedHelperId,
+                                    helperPersonId: isSupabase
+                                        ? selectedHelperId
+                                        : null,
+                                  );
+                                } catch (_) {
+                                  result = const StoreResult.error(
+                                    'Falha inesperada ao atualizar a equipe do veículo.',
+                                  );
+                                }
+
+                                if (!result.ok) {
+                                  if (dCtx.mounted) {
+                                    setDialogState(() {
+                                      isSaving = false;
+                                      submitError = result.message;
+                                    });
+                                  }
+                                  return;
+                                }
+
+                                dialogRef.invalidate(
+                                  eventVehiclesProvider(eventId),
+                                );
+                                if (ctx.mounted) Navigator.pop(ctx);
+                                if (context.mounted) {
+                                  await showStoreMessage(context, result);
+                                }
+                              },
+                        child: isSaving
+                            ? const SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : const Text('Salvar equipe'),
+                      ),
+                    ],
+                  ),
+                );
+              },
             );
           },
         );
@@ -841,8 +1130,8 @@ class _AllocationTile extends ConsumerWidget {
     final access = ref.watch(eventEffectiveAccessProvider(eventId));
     final p = passengersById[allocation.passengerId];
     final vehicle = vehiclesById[allocation.vehicleId];
-    final isCaptain = p != null && vehicle?.captainPassengerId == p.id;
-    final isHelper = p != null && vehicle?.helperPassengerId == p.id;
+    final isCaptain = p != null && (vehicle?.isCaptainPassenger(p) ?? false);
+    final isHelper = p != null && (vehicle?.isHelperPassenger(p) ?? false);
     final stop = _findStop(vehicle, allocation.stopId);
     final dest = allocation.relocatedToVehicleId == null
         ? null

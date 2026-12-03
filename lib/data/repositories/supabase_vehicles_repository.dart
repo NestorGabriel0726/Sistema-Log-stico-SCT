@@ -154,28 +154,90 @@ class SupabaseVehiclesRepository implements VehiclesRepository {
     }
   }
 
+  static StoreResult _validateAssignStaffResponse(dynamic data) {
+    if (data is! Map) {
+      return const StoreResult.error(
+        'Resposta inválida do servidor ao designar equipe do veículo.',
+        errorCode: 'INVALID_RPC_RESPONSE',
+      );
+    }
+    if (data['success'] != true) {
+      final rawCode = data['code'] ?? data['error'];
+      if (rawCode != null && rawCode.toString().trim().isNotEmpty) {
+        final mapped = mapSupabaseError(rawCode.toString());
+        if (mapped.errorCode != null) {
+          return mapped;
+        }
+      }
+      return const StoreResult.error(
+        'O servidor não confirmou a atualização da equipe do veículo.',
+        errorCode: 'RPC_OPERATION_NOT_CONFIRMED',
+      );
+    }
+    if (data['access_granted'] != false ||
+        data['event_staff_created'] != false) {
+      return const StoreResult.error(
+        'Resposta inesperada de segurança ao designar equipe do veículo.',
+        errorCode: 'INVALID_RPC_RESPONSE',
+      );
+    }
+    return const StoreResult.ok('Equipe do veículo atualizada com sucesso.');
+  }
+
   @override
   Future<StoreResult> assignVehicleStaff({
     required String eventId,
     required String vehicleId,
     String? captainPassengerId,
+    String? captainPersonId,
     String? captainUserId,
     String? helperPassengerId,
+    String? helperPersonId,
     String? helperUserId,
   }) async {
+    final normalizedCaptainPersonId = captainPersonId?.trim();
+    final normalizedHelperPersonId = helperPersonId?.trim();
+
+    if ((normalizedCaptainPersonId == null ||
+            normalizedCaptainPersonId.isEmpty) &&
+        captainPassengerId != null &&
+        captainPassengerId.trim().isNotEmpty) {
+      return const StoreResult.error(
+        'Identificador da pessoa (people.id) ausente para a designação remota do capitão.',
+        errorCode: 'MISSING_PERSON_ID',
+      );
+    }
+    if ((normalizedHelperPersonId == null ||
+            normalizedHelperPersonId.isEmpty) &&
+        helperPassengerId != null &&
+        helperPassengerId.trim().isNotEmpty) {
+      return const StoreResult.error(
+        'Identificador da pessoa (people.id) ausente para a designação remota do ajudante.',
+        errorCode: 'MISSING_PERSON_ID',
+      );
+    }
+
     try {
-      await _client.rpc(
+      final data = await _client.rpc(
         'assign_vehicle_staff',
         params: {
           'p_event_id': eventId,
           'p_vehicle_id': vehicleId,
           'p_captain_user_id': captainUserId,
           'p_helper_user_id': helperUserId,
-          'p_captain_person_id': captainPassengerId,
-          'p_helper_person_id': helperPassengerId,
+          'p_captain_person_id':
+              (normalizedCaptainPersonId == null ||
+                  normalizedCaptainPersonId.isEmpty)
+              ? null
+              : normalizedCaptainPersonId,
+          'p_helper_person_id':
+              (normalizedHelperPersonId == null ||
+                  normalizedHelperPersonId.isEmpty)
+              ? null
+              : normalizedHelperPersonId,
         },
       );
-      return const StoreResult.ok();
+      return _validateAssignStaffResponse(data);
     } catch (e) {
       return mapSupabaseError(e);
     }

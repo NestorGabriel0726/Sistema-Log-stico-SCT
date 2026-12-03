@@ -235,15 +235,13 @@ Vehicle vehicleFromRow(Map<String, dynamic> row) {
     physicalCapacity: (row['physical_capacity'] as num?)?.toInt() ?? 0,
     localCapacity: (row['local_capacity'] as num?)?.toInt() ?? 0,
     stops: stops,
-    captainPassengerId:
-        (row['operational_captain_person_id'] as String?) ??
-        (row['captain_passenger_id'] as String?),
+    captainPassengerId: row['captain_passenger_id'] as String?,
+    captainPersonId: row['operational_captain_person_id'] as String?,
     captainName:
         (row['operational_captain_name'] as String?) ??
         (row['captain_name'] as String?),
-    helperPassengerId:
-        (row['operational_helper_person_id'] as String?) ??
-        (row['helper_passenger_id'] as String?),
+    helperPassengerId: row['helper_passenger_id'] as String?,
+    helperPersonId: row['operational_helper_person_id'] as String?,
     helperName:
         (row['operational_helper_name'] as String?) ??
         (row['helper_name'] as String?),
@@ -267,6 +265,7 @@ Passenger passengerFromRow(Map<String, dynamic> row) {
   }
   return Passenger(
     id: '${row['id']}',
+    personId: row['person_id'] as String?,
     eventId: '${row['event_id']}',
     passageId: passageId,
     name: '${row['full_name_snapshot'] ?? ''}',
