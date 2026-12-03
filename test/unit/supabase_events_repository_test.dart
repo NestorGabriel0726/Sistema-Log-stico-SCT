@@ -433,4 +433,196 @@ void main() {
       expect(access.canCreateEvent, isTrue);
     });
   });
+
+  group('SupabaseEventsRepository — Etapa C.2 (arquivamento e impacto real)', () {
+    test(
+      'describeDeletionImpact chama apenas RPC get_event_deletion_impact e retorna contagens reais',
+      () async {
+        final client = _FakeSupabaseClient(
+          onRpc: (fn, params) async {
+            expect(fn, 'get_event_deletion_impact');
+            expect(params, {'p_event_id': 'evt-c2'});
+            return {
+              'event_id': 'evt-c2',
+              'event_theme': 'Congresso C2',
+              'status': 'OPEN',
+              'passenger_count': 12,
+              'passage_count': 4,
+              'vehicle_count': 2,
+              'allocation_count': 10,
+              'checkin_count': 6,
+              'payment_count': 5,
+              'receipt_count': 3,
+              'staff_count': 4,
+              'paid_cents': 45000,
+              'has_financial_records': true,
+            };
+          },
+        );
+        final repo = SupabaseEventsRepository(client);
+
+        final impact = await repo.describeDeletionImpact('evt-c2');
+
+        expect(client.fromCalls, isEmpty);
+        expect(client.rpcCalls, hasLength(1));
+        expect(impact.eventTheme, 'Congresso C2');
+        expect(impact.passengerCount, 12);
+        expect(impact.passageCount, 4);
+        expect(impact.vehicleCount, 2);
+        expect(impact.allocationCount, 10);
+        expect(impact.checkInCount, 6);
+        expect(impact.paymentCount, 5);
+        expect(impact.receiptCount, 3);
+        expect(impact.staffCount, 4);
+        expect(impact.paidCents, 45000);
+        expect(impact.hasFinancialRecords, isTrue);
+      },
+    );
+
+    test(
+      'describeDeletionImpact rejeita valor monetário double/não inteiro e payload malformado',
+      () async {
+        final doubleClient = _FakeSupabaseClient(
+          onRpc: (_, __) async => {
+            'event_theme': 'Congresso',
+            'passenger_count': 1,
+            'passage_count': 1,
+            'vehicle_count': 1,
+            'allocation_count': 0,
+            'checkin_count': 0,
+            'payment_count': 1,
+            'receipt_count': 0,
+            'staff_count': 1,
+            'paid_cents': 50.5,
+            'has_financial_records': true,
+          },
+        );
+        final doubleRepo = SupabaseEventsRepository(doubleClient);
+
+        await expectLater(
+          doubleRepo.describeDeletionImpact('evt-c2'),
+          throwsA(isA<FormatException>()),
+        );
+
+        final badShapeClient = _FakeSupabaseClient(
+          onRpc: (_, __) async => ['not-a-map'],
+        );
+        final badShapeRepo = SupabaseEventsRepository(badShapeClient);
+
+        await expectLater(
+          badShapeRepo.describeDeletionImpact('evt-c2'),
+          throwsA(isA<FormatException>()),
+        );
+      },
+    );
+
+    test(
+      'deleteEvent(confirmed: true) chama archive_transport_event e exige success == true',
+      () async {
+        final okClient = _FakeSupabaseClient(
+          onRpc: (fn, params) async {
+            expect(fn, 'archive_transport_event');
+            expect(params, {'p_event_id': 'evt-c2'});
+            return {
+              'success': true,
+              'event_id': 'evt-c2',
+              'status': 'ARCHIVED',
+              'already_archived': false,
+            };
+          },
+        );
+        final okRepo = SupabaseEventsRepository(okClient);
+        final okRes = await okRepo.deleteEvent('evt-c2', confirmed: true);
+        expect(okRes.ok, isTrue);
+        expect(okClient.fromCalls, isEmpty);
+
+        // Resposta idempotente já arquivada com success == true
+        final idemClient = _FakeSupabaseClient(
+          onRpc: (_, __) async => {
+            'success': true,
+            'event_id': 'evt-c2',
+            'status': 'ARCHIVED',
+            'already_archived': true,
+          },
+        );
+        final idemRepo = SupabaseEventsRepository(idemClient);
+        final idemRes = await idemRepo.deleteEvent('evt-c2', confirmed: true);
+        expect(idemRes.ok, isTrue);
+
+        // Resposta sem success == true deve ser rejeitada
+        for (final invalidBody in <dynamic>[
+          {'success': false},
+          {'status': 'ARCHIVED'},
+          null,
+        ]) {
+          final badClient = _FakeSupabaseClient(
+            onRpc: (_, __) async => invalidBody,
+          );
+          final badRepo = SupabaseEventsRepository(badClient);
+          final badRes = await badRepo.deleteEvent('evt-c2', confirmed: true);
+          expect(badRes.ok, isFalse, reason: 'body=$invalidBody');
+          expect(badRes.message, contains('Resposta inválida'));
+        }
+      },
+    );
+
+    test(
+      'deleteEvent mapeia PERMISSION_DENIED, EVENT_NOT_FOUND e EVENT_PHYSICAL_DELETE_FORBIDDEN',
+      () async {
+        for (final entry in const {
+          'PERMISSION_DENIED': 'Sem permissão',
+          'EVENT_NOT_FOUND': 'Evento não encontrado',
+          'EVENT_PHYSICAL_DELETE_FORBIDDEN': 'exclusão física',
+        }.entries) {
+          final client = _FakeSupabaseClient(
+            onRpc: (_, __) async =>
+                throw PostgrestException(message: entry.key, code: 'P0001'),
+          );
+          final repo = SupabaseEventsRepository(client);
+          final res = await repo.deleteEvent('evt-c2', confirmed: true);
+          expect(res.ok, isFalse);
+          expect(res.message, contains(entry.value));
+        }
+
+        // ID vazio não chama rede
+        final noNet = _FakeSupabaseClient(
+          onRpc: (_, __) async => {'success': true},
+        );
+        final noNetRepo = SupabaseEventsRepository(noNet);
+        final emptyRes = await noNetRepo.deleteEvent('   ', confirmed: true);
+        expect(emptyRes.ok, isFalse);
+        expect(noNet.rpcCalls, isEmpty);
+      },
+    );
+
+    test(
+      'deleteEvent(confirmed: false) consulta impacto e retorna confirmação',
+      () async {
+        final client = _FakeSupabaseClient(
+          onRpc: (fn, params) async {
+            expect(fn, 'get_event_deletion_impact');
+            expect(params, {'p_event_id': 'evt-c2'});
+            return {
+              'event_theme': 'Congresso',
+              'passenger_count': 2,
+              'passage_count': 1,
+              'vehicle_count': 1,
+              'allocation_count': 1,
+              'checkin_count': 1,
+              'payment_count': 1,
+              'receipt_count': 1,
+              'staff_count': 2,
+              'paid_cents': 5000,
+              'has_financial_records': true,
+            };
+          },
+        );
+        final repo = SupabaseEventsRepository(client);
+        final res = await repo.deleteEvent('evt-c2', confirmed: false);
+        expect(res.ok, isFalse);
+        expect(res.needsConfirm, isTrue);
+        expect(res.message, contains('arquivamento'));
+      },
+    );
+  });
 }

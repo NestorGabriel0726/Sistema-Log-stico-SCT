@@ -171,51 +171,88 @@ class SupabaseEventsRepository implements EventsRepository {
 
   @override
   Future<EventDeletionImpact> describeDeletionImpact(String eventId) async {
-    final event = await getEvent(eventId, includeDeleted: true);
-    final passengers = await _client
-        .from('event_passengers')
-        .select('id')
-        .eq('event_id', eventId);
-    final passages = await _client
-        .from('passages')
-        .select('id')
-        .eq('event_id', eventId);
-    final vehicles = await _client
-        .from('vehicles')
-        .select('id')
-        .eq('event_id', eventId);
-    final payments = await _client
-        .from('payments')
-        .select('amount_cents, passages!inner(event_id)')
-        .eq('passages.event_id', eventId);
-    var paid = 0;
-    for (final row in payments) {
-      paid += (row['amount_cents'] as num?)?.toInt() ?? 0;
+    final trimmedId = eventId.trim();
+    if (trimmedId.isEmpty) {
+      throw const FormatException('Evento inválido para consulta de impacto.');
     }
+    final data = await _client.rpc(
+      'get_event_deletion_impact',
+      params: {'p_event_id': trimmedId},
+    );
+    if (data is! Map) {
+      throw const FormatException(
+        'Resposta inválida do servidor ao consultar o impacto do evento.',
+      );
+    }
+    final passengerCount = _parseStrictInt(data['passenger_count']);
+    final passageCount = _parseStrictInt(data['passage_count']);
+    final vehicleCount = _parseStrictInt(data['vehicle_count']);
+    final allocationCount = _parseStrictInt(data['allocation_count']);
+    final checkInCount = _parseStrictInt(data['checkin_count']);
+    final paymentCount = _parseStrictInt(data['payment_count']);
+    final receiptCount = _parseStrictInt(data['receipt_count']);
+    final staffCount = _parseStrictInt(data['staff_count']);
+    final paidCents = _parseStrictInt(data['paid_cents']);
+    final hasFinancialRecords =
+        data['has_financial_records'] == true ||
+        paidCents > 0 ||
+        paymentCount > 0 ||
+        receiptCount > 0;
+
     return EventDeletionImpact(
-      eventTheme: event?.theme ?? '',
-      passengerCount: (passengers as List).length,
-      passageCount: (passages as List).length,
-      vehicleCount: (vehicles as List).length,
-      allocationCount: 0,
-      checkInCount: 0,
-      paidCents: paid,
-      hasFinancialRecords: paid > 0,
+      eventTheme: data['event_theme']?.toString() ?? '',
+      passengerCount: passengerCount,
+      passageCount: passageCount,
+      vehicleCount: vehicleCount,
+      allocationCount: allocationCount,
+      checkInCount: checkInCount,
+      paidCents: paidCents,
+      hasFinancialRecords: hasFinancialRecords,
+      paymentCount: paymentCount,
+      receiptCount: receiptCount,
+      staffCount: staffCount,
+    );
+  }
+
+  int _parseStrictInt(Object? raw) {
+    if (raw is int) return raw;
+    if (raw is String) {
+      final parsed = int.tryParse(raw.trim());
+      if (parsed != null) return parsed;
+    }
+    throw const FormatException(
+      'Resposta inválida do servidor: valor numérico inteiro esperado.',
     );
   }
 
   @override
   Future<StoreResult> deleteEvent(String id, {bool confirmed = false}) async {
+    final trimmedId = id.trim();
+    if (trimmedId.isEmpty) {
+      return const StoreResult.error('Evento inválido para arquivamento.');
+    }
     if (!confirmed) {
-      final impact = await describeDeletionImpact(id);
-      return StoreResult.confirm(
-        impact.hasFinancialRecords
-            ? 'Este evento possui registros financeiros. O arquivamento preservará o histórico.'
-            : 'Deseja realmente arquivar este evento?',
-      );
+      try {
+        final impact = await describeDeletionImpact(trimmedId);
+        return StoreResult.confirm(
+          impact.hasFinancialRecords
+              ? 'Este evento possui registros financeiros. O arquivamento preservará integralmente todo o histórico.'
+              : 'Deseja realmente arquivar este evento? Todo o histórico será preservado.',
+        );
+      } catch (e) {
+        return mapSupabaseError(e);
+      }
     }
     try {
-      await _client.rpc('archive_transport_event', params: {'p_event_id': id});
+      final data = await _client.rpc(
+        'archive_transport_event',
+        params: {'p_event_id': trimmedId},
+      );
+      if (data is! Map || data['success'] != true) {
+        return const StoreResult.error(
+          'Resposta inválida do servidor ao arquivar o evento.',
+        );
+      }
       return const StoreResult.ok();
     } catch (e) {
       return mapSupabaseError(e);

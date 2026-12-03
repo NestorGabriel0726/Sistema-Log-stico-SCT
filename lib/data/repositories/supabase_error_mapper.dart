@@ -72,6 +72,8 @@ StoreResult mapSupabaseError(Object error) {
     'MULTIPLE_CONGREGATIONS_SPECIFY_ONE':
         'Mais de um ambiente ativo encontrado. Não foi possível identificar o ambiente do evento.',
     'EVENT_NOT_FOUND': 'Evento não encontrado.',
+    'EVENT_PHYSICAL_DELETE_FORBIDDEN':
+        'A exclusão física de eventos não é permitida. Utilize o arquivamento para preservar o histórico.',
     'CHECKIN_NOT_FOUND': 'Check-in não encontrado.',
     'INVALID_EVENT_DATES': 'Data de término não pode ser anterior ao início.',
     'INVALID_CAPACITY': 'Capacidade física ou local inválida.',

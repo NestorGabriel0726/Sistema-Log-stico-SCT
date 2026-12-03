@@ -13,6 +13,7 @@ import '../../core/widgets/ui_bits.dart';
 import '../../data/authorization_providers.dart';
 import '../../data/identity_providers.dart';
 import '../../data/providers.dart';
+import '../../data/repositories/supabase_error_mapper.dart';
 import '../../domain/models.dart';
 import '../../domain/repositories/repositories_provider.dart';
 import 'event_form_page.dart';
@@ -219,7 +220,7 @@ class EventsPage extends ConsumerWidget {
                             const SizedBox(height: AppSpacing.sm),
                         itemBuilder: (context, index) {
                           final event = events[index];
-                          final canEditEvent = isRemote
+                          final canManageRemoteEvent = isRemote
                               ? (() {
                                   final access = ref.watch(
                                     eventEffectiveAccessProvider(event.id),
@@ -227,6 +228,9 @@ class EventsPage extends ConsumerWidget {
                                   return access.isReady &&
                                       access.canManageEvent;
                                 })()
+                              : false;
+                          final canEditEvent = isRemote
+                              ? canManageRemoteEvent
                               : canManageLocal;
                           return _EventRow(
                             event: event,
@@ -249,9 +253,28 @@ class EventsPage extends ConsumerWidget {
                                     ),
                                   )
                                 : null,
-                            onDelete: canManageLocal
-                                ? () => _confirmDeleteEvent(context, ref, event)
-                                : null,
+                            onDelete: isRemote
+                                ? (canManageRemoteEvent
+                                      ? () => _confirmArchiveRemoteEvent(
+                                          context,
+                                          ref,
+                                          event,
+                                        )
+                                      : null)
+                                : (canManageLocal
+                                      ? () => _confirmDeleteEvent(
+                                          context,
+                                          ref,
+                                          event,
+                                        )
+                                      : null),
+                            deleteTooltip: isRemote
+                                ? 'Arquivar evento'
+                                : 'Excluir evento',
+                            deleteIcon: isRemote
+                                ? Icons.archive_outlined
+                                : Icons.delete_outline,
+                            deleteKey: Key('event-action-delete-${event.id}'),
                           );
                         },
                       );
@@ -275,6 +298,39 @@ class EventsPage extends ConsumerWidget {
             )
           : null,
     );
+  }
+
+  Future<void> _confirmArchiveRemoteEvent(
+    BuildContext context,
+    WidgetRef ref,
+    TransportEvent event,
+  ) async {
+    final authMode = ref.read(authModeProvider);
+    final access = ref.read(eventEffectiveAccessProvider(event.id));
+    if (authMode != AuthMode.supabase ||
+        !access.isReady ||
+        !access.canManageEvent) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Sem permissão para arquivar este evento.'),
+          ),
+        );
+      }
+      return;
+    }
+
+    final archived = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => _RemoteArchiveEventDialog(event: event),
+    );
+
+    if (archived == true && context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Evento arquivado com segurança.')),
+      );
+    }
   }
 
   Future<void> _confirmDeleteEvent(
@@ -391,6 +447,271 @@ class EventsPage extends ConsumerWidget {
   }
 }
 
+class _RemoteArchiveEventDialog extends ConsumerStatefulWidget {
+  final TransportEvent event;
+
+  const _RemoteArchiveEventDialog({required this.event});
+
+  @override
+  ConsumerState<_RemoteArchiveEventDialog> createState() =>
+      _RemoteArchiveEventDialogState();
+}
+
+class _RemoteArchiveEventDialogState
+    extends ConsumerState<_RemoteArchiveEventDialog> {
+  EventDeletionImpact? _impact;
+  String? _loadError;
+  String? _submitError;
+  bool _loadingImpact = true;
+  bool _archiving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadImpact();
+  }
+
+  Future<void> _loadImpact() async {
+    setState(() {
+      _loadingImpact = true;
+      _loadError = null;
+      _submitError = null;
+    });
+    final authMode = ref.read(authModeProvider);
+    final access = ref.read(eventEffectiveAccessProvider(widget.event.id));
+    if (authMode != AuthMode.supabase ||
+        !access.isReady ||
+        !access.canManageEvent) {
+      if (!mounted) return;
+      setState(() {
+        _loadingImpact = false;
+        _loadError = 'Sem permissão para arquivar este evento.';
+      });
+      return;
+    }
+
+    try {
+      final impact = await ref
+          .read(eventsRepositoryProvider)
+          .describeDeletionImpact(widget.event.id);
+      if (!mounted) return;
+      setState(() {
+        _impact = impact;
+        _loadingImpact = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loadError = mapSupabaseError(e).message;
+        _loadingImpact = false;
+      });
+    }
+  }
+
+  Future<void> _submitArchive() async {
+    if (_archiving) return;
+
+    final authMode = ref.read(authModeProvider);
+    final access = ref.read(eventEffectiveAccessProvider(widget.event.id));
+    if (authMode != AuthMode.supabase ||
+        !access.isReady ||
+        !access.canManageEvent) {
+      setState(() {
+        _submitError = 'Sem permissão para arquivar este evento.';
+      });
+      return;
+    }
+
+    setState(() {
+      _archiving = true;
+      _submitError = null;
+    });
+
+    final res = await ref
+        .read(eventsRepositoryProvider)
+        .deleteEvent(widget.event.id, confirmed: true);
+
+    if (!mounted) return;
+    if (!res.ok) {
+      setState(() {
+        _archiving = false;
+        _submitError = res.message;
+      });
+      return;
+    }
+
+    ref.invalidate(eventsCatalogProvider);
+    ref.invalidate(eventDetailProvider(widget.event.id));
+    ref.invalidate(eventDaysProvider(widget.event.id));
+    if (ref.read(authModeProvider) == AuthMode.supabase) {
+      try {
+        await ref.read(authorizationHydrationProvider.notifier).refresh();
+      } catch (_) {
+        // O arquivamento remoto já foi confirmado; falha na atualização
+        // auxiliar do snapshot será tratada no próximo ciclo de leitura.
+      }
+    }
+
+    if (!mounted) return;
+    Navigator.of(context).pop(true);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final dialogTheme = Theme.of(context);
+    final cs = dialogTheme.colorScheme;
+    final isDark = dialogTheme.brightness == Brightness.dark;
+    final warning = eventDeletionWarningColors(isDark);
+    final access = ref.watch(eventEffectiveAccessProvider(widget.event.id));
+    final authMode = ref.watch(authModeProvider);
+    final authorizedNow =
+        authMode == AuthMode.supabase &&
+        access.isReady &&
+        access.canManageEvent;
+    final impact = _impact;
+
+    return PopScope(
+      canPop: !_archiving,
+      child: AlertDialog(
+        title: Row(
+          children: [
+            Icon(Icons.archive_outlined, color: cs.primary),
+            const SizedBox(width: AppSpacing.sm),
+            const Expanded(
+              child: Text(
+                'Arquivar evento',
+                softWrap: true,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ],
+        ),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Deseja arquivar "${widget.event.theme}"?',
+                softWrap: true,
+                style: const TextStyle(fontWeight: FontWeight.w600),
+              ),
+              const SizedBox(height: AppSpacing.xs),
+              const Text(
+                'O evento deixará de aparecer na lista operacional ativa, mas nenhum registro será apagado: pagamentos, comprovantes, passagens, passageiros, alocações e check-ins serão preservados no histórico.',
+                softWrap: true,
+              ),
+              const SizedBox(height: AppSpacing.md),
+              if (_loadingImpact)
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: AppSpacing.md),
+                  child: Row(
+                    children: [
+                      SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      ),
+                      SizedBox(width: AppSpacing.sm),
+                      Expanded(
+                        child: Text('Consultando impacto real no servidor...'),
+                      ),
+                    ],
+                  ),
+                )
+              else if (_loadError != null)
+                Text(
+                  _loadError!,
+                  key: const Key('event-archive-load-error'),
+                  style: TextStyle(color: cs.error),
+                )
+              else if (impact != null) ...[
+                const Text(
+                  'Registros vinculados preservados no arquivamento:',
+                  style: TextStyle(fontWeight: FontWeight.bold),
+                ),
+                const SizedBox(height: AppSpacing.xs),
+                Text('• ${impact.passengerCount} passageiro(s)'),
+                Text('• ${impact.vehicleCount} veículo(s)'),
+                Text(
+                  impact.passageCount == 1
+                      ? '• 1 passagem registrada'
+                      : '• ${impact.passageCount} passagens registradas',
+                ),
+                Text('• ${impact.allocationCount} alocação(ões)'),
+                Text('• ${impact.checkInCount} check-in(s)'),
+                Text(
+                  '• ${impact.paymentCount} pagamento(s) (${AppFormatters.cents(impact.paidCents)})',
+                ),
+                Text('• ${impact.receiptCount} comprovante(s)'),
+                Text('• ${impact.staffCount} membro(s) de equipe'),
+                if (impact.hasFinancialRecords) ...[
+                  const SizedBox(height: AppSpacing.sm),
+                  Container(
+                    key: const Key('event-archive-financial-notice'),
+                    padding: const EdgeInsets.all(AppSpacing.sm),
+                    decoration: BoxDecoration(
+                      color: warning.background,
+                      borderRadius: BorderRadius.circular(AppSpacing.radiusSm),
+                      border: Border.all(color: warning.foreground),
+                    ),
+                    child: Text(
+                      'Este evento possui ${AppFormatters.cents(impact.paidCents)} recebidos e registros financeiros que permanecerão preservados com segurança após o arquivamento.',
+                      style: dialogTheme.textTheme.labelMedium?.copyWith(
+                        color: warning.foreground,
+                        fontWeight: FontWeight.w600,
+                      ),
+                      softWrap: true,
+                    ),
+                  ),
+                ],
+              ],
+              if (_submitError != null) ...[
+                const SizedBox(height: AppSpacing.sm),
+                Text(
+                  _submitError!,
+                  key: const Key('event-archive-submit-error'),
+                  style: TextStyle(
+                    color: cs.error,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: _archiving
+                ? null
+                : () => Navigator.of(context).pop(false),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            key: const Key('event-archive-confirm-button'),
+            onPressed:
+                (_loadingImpact ||
+                    _loadError != null ||
+                    impact == null ||
+                    _archiving ||
+                    !authorizedNow)
+                ? null
+                : _submitArchive,
+            child: _archiving
+                ? const SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Text('Arquivar evento'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _EventRow extends StatelessWidget {
   final TransportEvent event;
   final int? passengers;
@@ -399,6 +720,9 @@ class _EventRow extends StatelessWidget {
   final VoidCallback onTap;
   final VoidCallback? onEdit;
   final VoidCallback? onDelete;
+  final String deleteTooltip;
+  final IconData deleteIcon;
+  final Key? deleteKey;
 
   const _EventRow({
     required this.event,
@@ -408,6 +732,9 @@ class _EventRow extends StatelessWidget {
     required this.onTap,
     this.onEdit,
     this.onDelete,
+    this.deleteTooltip = 'Excluir evento',
+    this.deleteIcon = Icons.delete_outline,
+    this.deleteKey,
   });
 
   @override
@@ -473,10 +800,11 @@ class _EventRow extends StatelessWidget {
                         ),
                       if (onDelete != null)
                         Tooltip(
-                          message: 'Excluir evento',
+                          message: deleteTooltip,
                           child: IconButton(
+                            key: deleteKey,
                             onPressed: onDelete,
-                            icon: const Icon(Icons.delete_outline, size: 18),
+                            icon: Icon(deleteIcon, size: 18),
                             padding: const EdgeInsets.all(6),
                             constraints: const BoxConstraints(
                               minWidth: 32,

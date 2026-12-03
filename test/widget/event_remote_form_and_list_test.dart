@@ -138,14 +138,44 @@ class _FakeRemoteEventsRepository implements EventsRepository {
     return const StoreResult.ok();
   }
 
+  final List<String> impactCalls = [];
+  final List<String> deleteCalls = [];
+  Future<EventDeletionImpact> Function(String eventId)? onDescribeImpact;
+  Future<StoreResult> Function(String id, bool confirmed)? onDelete;
+
   @override
-  Future<EventDeletionImpact> describeDeletionImpact(String eventId) {
-    throw UnimplementedError();
+  Future<EventDeletionImpact> describeDeletionImpact(String eventId) async {
+    impactCalls.add(eventId);
+    if (onDescribeImpact != null) {
+      return onDescribeImpact!(eventId);
+    }
+    final ev = events.where((e) => e.id == eventId).firstOrNull;
+    return EventDeletionImpact(
+      eventTheme: ev?.theme ?? '',
+      passengerCount: 3,
+      passageCount: 2,
+      vehicleCount: 1,
+      allocationCount: 2,
+      checkInCount: 1,
+      paidCents: 15000,
+      hasFinancialRecords: true,
+      paymentCount: 2,
+      receiptCount: 1,
+      staffCount: 3,
+    );
   }
 
   @override
   Future<StoreResult> deleteEvent(String id, {bool confirmed = false}) async {
-    return const StoreResult.error('Exclusão remota bloqueada.');
+    deleteCalls.add(id);
+    if (onDelete != null) {
+      return onDelete!(id, confirmed);
+    }
+    events = [
+      for (final e in events)
+        if (e.id != id) e,
+    ];
+    return const StoreResult.ok();
   }
 
   @override
@@ -916,6 +946,310 @@ void main() {
           store.listEvents().any((e) => e.theme == 'Evento Local C1'),
           isTrue,
         );
+      },
+    );
+  });
+
+  group('Etapa C.2 — Arquivamento remoto de eventos em EventsPage', () {
+    Widget buildRemoteEventsPage({
+      required _FakeRemoteEventsRepository repo,
+      required AuthorizationSnapshot snapshot,
+      LocalAppStore? localStore,
+      _CountingHydrationNotifier? hydration,
+    }) {
+      final store = localStore ?? LocalAppStore(applyOperationalSeed: false);
+      final notifier = hydration ?? _CountingHydrationNotifier(snapshot);
+      return ProviderScope(
+        key: UniqueKey(),
+        overrides: [
+          localStoreProvider.overrideWith((ref) => store),
+          backendModeProvider.overrideWith((ref) => BackendMode.supabase),
+          authModeProvider.overrideWith((ref) => AuthMode.supabase),
+          eventsRepositoryProvider.overrideWithValue(repo),
+          authorizationHydrationProvider.overrideWith(() => notifier),
+        ],
+        child: MaterialApp(theme: AppTheme.light, home: const EventsPage()),
+      );
+    }
+
+    testWidgets(
+      'C2-1) Visibilidade: Admin vê Arquivar evento em todos; Coordenador só no seu; Ajudante/loading/error ocultam; sem Excluir físico',
+      (tester) async {
+        await tester.binding.setSurfaceSize(const Size(1280, 1800));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+
+        // 1. Admin vê Arquivar evento nos 2 cards e nunca vê ícone de lixeira
+        final repo = _FakeRemoteEventsRepository(events: [eventA, eventB]);
+        await tester.pumpWidget(
+          buildRemoteEventsPage(repo: repo, snapshot: adminSnapshot()),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.byTooltip('Arquivar evento'), findsNWidgets(2));
+        expect(find.byIcon(Icons.archive_outlined), findsNWidgets(2));
+        expect(find.byIcon(Icons.delete_outline), findsNothing);
+
+        // 2. Coordenador do eventA vê Arquivar apenas no eventA
+        await tester.pumpWidget(
+          buildRemoteEventsPage(repo: repo, snapshot: coordinatorASnapshot()),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.byTooltip('Arquivar evento'), findsOneWidget);
+        expect(
+          find.byKey(const Key('event-action-delete-$eventAId')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('event-action-delete-$eventBId')),
+          findsNothing,
+        );
+
+        // 3. Ajudante não vê Arquivar em nenhum evento
+        await tester.pumpWidget(
+          buildRemoteEventsPage(repo: repo, snapshot: helperSnapshot()),
+        );
+        await tester.pumpAndSettle();
+        expect(find.byTooltip('Arquivar evento'), findsNothing);
+
+        // 4. Loading e error ocultam Arquivar (fail-closed)
+        for (final state in const [
+          AuthorizationLoadState.loading,
+          AuthorizationLoadState.error,
+        ]) {
+          await tester.pumpWidget(
+            buildRemoteEventsPage(
+              repo: repo,
+              snapshot: AuthorizationSnapshot(
+                loadState: state,
+                errorMessage: 'Falha de autorização',
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          expect(
+            find.byTooltip('Arquivar evento'),
+            findsNothing,
+            reason: 'state=$state',
+          );
+        }
+      },
+    );
+
+    testWidgets(
+      'C2-2) Arquivamento remoto exibe impacto real, impede duplo envio, invalida providers e atualiza hidratação após sucesso sem escrita local',
+      (tester) async {
+        await tester.binding.setSurfaceSize(const Size(1280, 1800));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+
+        final localStore = LocalAppStore(applyOperationalSeed: false);
+        final archiveCompleter = Completer<StoreResult>();
+        final hydration = _CountingHydrationNotifier(coordinatorASnapshot());
+        final repo = _FakeRemoteEventsRepository(events: [eventA, eventB]);
+        repo.onDelete = (id, confirmed) {
+          expect(confirmed, isTrue);
+          return archiveCompleter.future.then((res) {
+            if (res.ok) {
+              repo.events = [
+                for (final e in repo.events)
+                  if (e.id != id) e,
+              ];
+            }
+            return res;
+          });
+        };
+
+        await tester.pumpWidget(
+          buildRemoteEventsPage(
+            repo: repo,
+            snapshot: coordinatorASnapshot(),
+            localStore: localStore,
+            hydration: hydration,
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final container = ProviderScope.containerOf(
+          tester.element(find.byType(EventsPage)),
+        );
+        // Pré-aquece detail e days para comprovar invalidação pós-sucesso.
+        await container.read(eventDetailProvider(eventAId).future);
+        await container.read(eventDaysProvider(eventAId).future);
+        final watchBefore = repo.watchEventsCount;
+        final getBefore = repo.getEventCount;
+        final daysBefore = repo.daysForEventCount;
+
+        await tester.tap(
+          find.byKey(const Key('event-action-delete-$eventAId')),
+        );
+        await tester.pumpAndSettle();
+
+        // Diálogo exibe impacto real vindo da RPC e explica preservação do histórico.
+        expect(find.text('Arquivar evento'), findsWidgets);
+        expect(
+          find.textContaining('nenhum registro será apagado'),
+          findsOneWidget,
+        );
+        expect(find.text('• 3 passageiro(s)'), findsOneWidget);
+        expect(find.text('• 1 veículo(s)'), findsOneWidget);
+        expect(find.text('• 2 passagens registradas'), findsOneWidget);
+        expect(find.text('• 2 alocação(ões)'), findsOneWidget);
+        expect(find.text('• 1 check-in(s)'), findsOneWidget);
+        expect(find.textContaining('2 pagamento(s)'), findsOneWidget);
+        expect(find.text('• 1 comprovante(s)'), findsOneWidget);
+        expect(find.text('• 3 membro(s) de equipe'), findsOneWidget);
+        expect(
+          find.byKey(const Key('event-archive-financial-notice')),
+          findsOneWidget,
+        );
+        expect(repo.impactCalls, [eventAId]);
+
+        // Tenta acionar confirmação duas vezes enquanto a RPC está em voo.
+        final confirmBtn = find.byKey(
+          const Key('event-archive-confirm-button'),
+        );
+        await tester.tap(confirmBtn);
+        await tester.pump();
+        await tester.tap(confirmBtn, warnIfMissed: false);
+        await tester.pump();
+
+        expect(repo.deleteCalls, [eventAId]);
+        expect(hydration.refreshCalls, 0);
+
+        // Conclui com sucesso remoto.
+        archiveCompleter.complete(const StoreResult.ok());
+        await tester.pumpAndSettle();
+
+        expect(repo.watchEventsCount, greaterThan(watchBefore));
+        expect(hydration.refreshCalls, 1);
+        expect(find.text('Congresso Remoto A'), findsNothing);
+        expect(find.text('Assembleia Remota B'), findsOneWidget);
+        expect(localStore.listEvents(includeDeleted: true), isEmpty);
+
+        // Releitura confirma invalidação de detail e days.
+        await container.read(eventDetailProvider(eventAId).future);
+        await container.read(eventDaysProvider(eventAId).future);
+        expect(repo.getEventCount, greaterThan(getBefore));
+        expect(repo.daysForEventCount, greaterThan(daysBefore));
+      },
+    );
+
+    testWidgets(
+      'C2-3) Falha do servidor no arquivamento mantém o evento na lista, exibe erro e não invalida providers',
+      (tester) async {
+        await tester.binding.setSurfaceSize(const Size(1280, 1800));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+
+        final hydration = _CountingHydrationNotifier(adminSnapshot());
+        final repo = _FakeRemoteEventsRepository(events: [eventA]);
+        repo.onDelete = (_, __) async =>
+            const StoreResult.error('Sem permissão para esta operação.');
+
+        await tester.pumpWidget(
+          buildRemoteEventsPage(
+            repo: repo,
+            snapshot: adminSnapshot(),
+            hydration: hydration,
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final watchBefore = repo.watchEventsCount;
+
+        await tester.tap(
+          find.byKey(const Key('event-action-delete-$eventAId')),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byKey(const Key('event-archive-confirm-button')));
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const Key('event-archive-submit-error')),
+          findsOneWidget,
+        );
+        expect(find.text('Sem permissão para esta operação.'), findsOneWidget);
+        expect(hydration.refreshCalls, 0);
+        expect(repo.watchEventsCount, watchBefore);
+
+        // Fecha o diálogo e confirma que o evento segue intacto na tela.
+        await tester.tap(find.widgetWithText(TextButton, 'Cancelar'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Congresso Remoto A'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'C2-4) Erro na consulta de impacto bloqueia confirmação de arquivamento',
+      (tester) async {
+        await tester.binding.setSurfaceSize(const Size(1280, 1800));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+
+        final repo = _FakeRemoteEventsRepository(events: [eventA]);
+        repo.onDescribeImpact = (_) async =>
+            throw Exception('PERMISSION_DENIED');
+
+        await tester.pumpWidget(
+          buildRemoteEventsPage(repo: repo, snapshot: adminSnapshot()),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(
+          find.byKey(const Key('event-action-delete-$eventAId')),
+        );
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const Key('event-archive-load-error')),
+          findsOneWidget,
+        );
+        final confirmButton = tester.widget<FilledButton>(
+          find.byKey(const Key('event-archive-confirm-button')),
+        );
+        expect(confirmButton.onPressed, isNull);
+        expect(repo.deleteCalls, isEmpty);
+      },
+    );
+
+    testWidgets(
+      'C2-5) Regressão modo local: exclusão local preserva diálogo Excluir evento e LocalAppStore',
+      (tester) async {
+        await tester.binding.setSurfaceSize(const Size(1280, 1800));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+
+        final store = LocalAppStore(applyOperationalSeed: false);
+        store.signIn(name: 'Carlos', role: UserRole.coordinator);
+        final created = store.createEvent(
+          theme: 'Evento Local Para Excluir',
+          kind: EventKind.other,
+          start: DateTime(2027, 6, 1),
+          end: DateTime(2027, 6, 1),
+          dailyFareCents: 2000,
+        );
+        expect(created.ok, isTrue);
+        await store.flushPersist();
+
+        await tester.pumpWidget(
+          ProviderScope(
+            key: UniqueKey(),
+            overrides: [localStoreProvider.overrideWith((ref) => store)],
+            child: MaterialApp(theme: AppTheme.light, home: const EventsPage()),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.byTooltip('Excluir evento'), findsOneWidget);
+        expect(find.byTooltip('Arquivar evento'), findsNothing);
+
+        await tester.tap(find.byTooltip('Excluir evento'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Excluir evento'), findsOneWidget);
+        await tester.tap(find.widgetWithText(FilledButton, 'Excluir'));
+        await tester.pumpAndSettle();
+
+        expect(store.listEvents(), isEmpty);
       },
     );
   });

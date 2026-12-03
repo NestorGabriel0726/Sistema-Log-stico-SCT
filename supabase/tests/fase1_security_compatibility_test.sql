@@ -542,18 +542,29 @@ WITH upd AS (
 INSERT INTO _f1_n (k, n)
 SELECT 'upd_event', count(*)::INTEGER FROM upd;
 
-WITH del AS (
-    DELETE FROM public.events
-    WHERE id = '30000000-0000-4000-8000-000000000001'::UUID
-    RETURNING id
-)
-INSERT INTO _f1_n (k, n)
-SELECT 'del_event', count(*)::INTEGER FROM del;
+DO $$
+DECLARE
+    v_deleted INTEGER := 0;
+    v_blocked_by_priv BOOLEAN := false;
+BEGIN
+    BEGIN
+        DELETE FROM public.events
+        WHERE id = '30000000-0000-4000-8000-000000000001'::UUID;
+        GET DIAGNOSTICS v_deleted = ROW_COUNT;
+    EXCEPTION
+        WHEN insufficient_privilege THEN
+            v_deleted := 0;
+            v_blocked_by_priv := true;
+    END;
+
+    INSERT INTO _f1_n (k, n)
+    VALUES ('del_event', CASE WHEN v_blocked_by_priv AND v_deleted = 0 THEN 0 ELSE v_deleted + 1 END);
+END $$;
 
 SELECT ok(
     (SELECT n = 1 FROM _f1_n WHERE k = 'upd_event')
     AND (SELECT n = 0 FROM _f1_n WHERE k = 'del_event'),
-    '22. Coordenador atualiza seu evento mas não pode excluí-lo (DELETE exclusivo ADMIN)'
+    '22. Coordenador atualiza seu evento mas não pode excluí-lo fisicamente (DELETE revogado)'
 );
 
 -- ---------------------------------------------------------------------

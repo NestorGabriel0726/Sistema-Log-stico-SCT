@@ -1736,6 +1736,9 @@ class EventDeletionImpact {
   final int checkInCount;
   final int paidCents;
   final bool hasFinancialRecords;
+  final int paymentCount;
+  final int receiptCount;
+  final int staffCount;
 
   const EventDeletionImpact({
     required this.eventTheme,
@@ -1746,6 +1749,9 @@ class EventDeletionImpact {
     required this.checkInCount,
     required this.paidCents,
     required this.hasFinancialRecords,
+    this.paymentCount = 0,
+    this.receiptCount = 0,
+    this.staffCount = 0,
   });
 }
 
