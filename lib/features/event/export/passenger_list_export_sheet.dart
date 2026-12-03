@@ -2,10 +2,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/config/auth_mode.dart';
+import '../../../core/config/backend_mode.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../data/authorization_providers.dart';
 import '../../../data/providers.dart';
+import '../../../domain/models.dart';
+import '../../../domain/repositories/repositories_provider.dart';
 import 'passenger_list_export_delivery.dart';
 import 'passenger_list_export_models.dart';
 import 'passenger_list_export_options.dart';
@@ -72,6 +75,60 @@ class _PassengerListExportSheetState
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
     final isDark = theme.brightness == Brightness.dark;
+    final isSupabase = ref.watch(backendModeProvider) == BackendMode.supabase;
+
+    Widget body;
+    if (isSupabase) {
+      body = _buildRemoteBody(context, theme);
+    } else {
+      body = _buildLocalBody(context, theme);
+    }
+
+    return PopScope(
+      canPop: !_busy,
+      child: Padding(
+        padding: EdgeInsets.only(
+          left: AppSpacing.lg,
+          right: AppSpacing.lg,
+          top: AppSpacing.md,
+          bottom: MediaQuery.of(context).viewInsets.bottom + AppSpacing.lg,
+        ),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Center(
+                child: Container(
+                  width: 40,
+                  height: 4,
+                  margin: const EdgeInsets.only(bottom: AppSpacing.md),
+                  decoration: BoxDecoration(
+                    color: isDark
+                        ? AppColors.borderDark
+                        : AppColors.borderLight,
+                    borderRadius: BorderRadius.circular(AppSpacing.radiusFull),
+                  ),
+                ),
+              ),
+              Text('Exportar lista', style: theme.textTheme.titleMedium),
+              const SizedBox(height: AppSpacing.xs),
+              Text(
+                '${widget.vehicleName} · ${widget.dayLabel}',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: cs.onSurfaceVariant,
+                ),
+              ),
+              const SizedBox(height: AppSpacing.lg),
+              body,
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildLocalBody(BuildContext context, ThemeData theme) {
     final store = ref.watch(localStoreProvider);
     final authCtx = ref.watch(authModeProvider) == AuthMode.supabase
         ? ref.watch(authorizationContextProvider)
@@ -80,118 +137,254 @@ class _PassengerListExportSheetState
       store.user,
       authorizationContext: authCtx,
       eventId: widget.eventId,
+      vehicleId: widget.vehicleId,
     );
 
-    return Padding(
-      padding: EdgeInsets.only(
-        left: AppSpacing.lg,
-        right: AppSpacing.lg,
-        top: AppSpacing.md,
-        bottom: MediaQuery.of(context).viewInsets.bottom + AppSpacing.lg,
-      ),
-      child: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Center(
-              child: Container(
-                width: 40,
-                height: 4,
-                margin: const EdgeInsets.only(bottom: AppSpacing.md),
-                decoration: BoxDecoration(
-                  color: isDark ? AppColors.borderDark : AppColors.borderLight,
-                  borderRadius: BorderRadius.circular(AppSpacing.radiusFull),
+    if (!authorized) {
+      return _buildUnauthorized(
+        context,
+        theme,
+        'A exportação é restrita à coordenação do evento.',
+      );
+    }
+
+    return _buildOptionsForm(theme, onGenerate: _onGenerateLocal);
+  }
+
+  Widget _buildRemoteBody(BuildContext context, ThemeData theme) {
+    final access = ref.watch(eventEffectiveAccessProvider(widget.eventId));
+    final vehiclesAsync = ref.watch(eventVehiclesProvider(widget.eventId));
+    final daysAsync = ref.watch(eventDaysProvider(widget.eventId));
+    final allocationsAsync = ref.watch(
+      eventAllocationsProvider(widget.eventId),
+    );
+    final passengersAsync = ref.watch(eventPassengersProvider(widget.eventId));
+
+    final hasError =
+        access.hasError ||
+        vehiclesAsync.hasError ||
+        daysAsync.hasError ||
+        allocationsAsync.hasError ||
+        passengersAsync.hasError;
+
+    if (hasError) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            'Não foi possível carregar os dados remotos para exportação.',
+            style: theme.textTheme.bodyMedium?.copyWith(
+              color: AppColors.danger,
+            ),
+          ),
+          const SizedBox(height: AppSpacing.md),
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton(
+                  onPressed: _busy ? null : () => Navigator.of(context).pop(),
+                  child: const Text('Fechar'),
                 ),
               ),
-            ),
-            Text('Exportar lista', style: theme.textTheme.titleMedium),
-            const SizedBox(height: AppSpacing.xs),
-            Text(
-              '${widget.vehicleName} · ${widget.dayLabel}',
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: cs.onSurfaceVariant,
-              ),
-            ),
-            const SizedBox(height: AppSpacing.lg),
-            if (!authorized) ...[
-              Text(
-                'A exportação é restrita à coordenação do evento.',
-                style: theme.textTheme.bodyMedium?.copyWith(
-                  color: AppColors.danger,
+              const SizedBox(width: AppSpacing.sm),
+              Expanded(
+                child: FilledButton(
+                  onPressed: _busy ? null : _retryRemoteLoad,
+                  child: const Text('Tentar novamente'),
                 ),
-              ),
-              const SizedBox(height: AppSpacing.md),
-              OutlinedButton(
-                onPressed: () => Navigator.of(context).pop(),
-                child: const Text('Fechar'),
-              ),
-            ] else ...[
-              _sectionTitle(theme, 'Tipo da lista'),
-              _choice<PassengerListExportKind>(
-                value: _kind,
-                options: const [
-                  (
-                    PassengerListExportKind.full,
-                    'Completa — Capitão',
-                    'Documentos e campos manuais IDA/VOLTA.',
-                  ),
-                  (
-                    PassengerListExportKind.simple,
-                    'Simplificada — Passageiros',
-                    'Sem documentos pessoais nem check-in.',
-                  ),
-                ],
-                onChanged: (v) => setState(() => _kind = v),
-              ),
-              const SizedBox(height: AppSpacing.md),
-              _sectionTitle(theme, 'Formato'),
-              _choice<PassengerListExportFormat>(
-                value: _format,
-                options: const [
-                  (PassengerListExportFormat.pdf, 'PDF', 'Prévia e impressão.'),
-                  (
-                    PassengerListExportFormat.docx,
-                    'DOCX',
-                    'Arquivo Word editável.',
-                  ),
-                ],
-                onChanged: (v) => setState(() => _format = v),
-              ),
-              const SizedBox(height: AppSpacing.md),
-              _sectionTitle(theme, 'Ordenação'),
-              _choice<PassengerListSortMode>(
-                value: _sortMode,
-                options: const [
-                  (
-                    PassengerListSortMode.alphabetical,
-                    'Ordem alfabética',
-                    'Por nome completo.',
-                  ),
-                  (
-                    PassengerListSortMode.byStop,
-                    'Ordem por pontos de parada',
-                    'Sequência do veículo; sem ponto ao final.',
-                  ),
-                ],
-                onChanged: (v) => setState(() => _sortMode = v),
-              ),
-              const SizedBox(height: AppSpacing.lg),
-              FilledButton.icon(
-                onPressed: _canGenerate ? _onGenerate : null,
-                icon: _busy
-                    ? const SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(Icons.description_outlined, size: 18),
-                label: Text(_busy ? 'Gerando…' : 'Gerar documento'),
               ),
             ],
-          ],
-        ),
+          ),
+        ],
+      );
+    }
+
+    final isLoading =
+        access.isLoading ||
+        !access.isReady ||
+        vehiclesAsync.isLoading ||
+        daysAsync.isLoading ||
+        allocationsAsync.isLoading ||
+        passengersAsync.isLoading;
+
+    if (isLoading) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: AppSpacing.md),
+            child: Row(
+              children: [
+                SizedBox(
+                  width: 20,
+                  height: 20,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                ),
+                SizedBox(width: AppSpacing.md),
+                Expanded(
+                  child: Text('Carregando dados remotos para exportação...'),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: AppSpacing.sm),
+          OutlinedButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('Fechar'),
+          ),
+        ],
+      );
+    }
+
+    final authorized =
+        access.canExportLists && access.canAccessVehicle(widget.vehicleId);
+    if (!authorized) {
+      return _buildUnauthorized(
+        context,
+        theme,
+        'Você não tem permissão para exportar listas deste veículo.',
+      );
+    }
+
+    final vehicles = vehiclesAsync.valueOrNull ?? const <Vehicle>[];
+    final days = daysAsync.valueOrNull ?? const <EventDay>[];
+    final allocations = allocationsAsync.valueOrNull ?? const <Allocation>[];
+    final passengers = passengersAsync.valueOrNull ?? const <Passenger>[];
+
+    Vehicle? vehicle;
+    for (final v in vehicles) {
+      if (v.id == widget.vehicleId && v.eventId == widget.eventId) {
+        vehicle = v;
+        break;
+      }
+    }
+
+    if (vehicle == null) {
+      return _buildUnauthorized(
+        context,
+        theme,
+        'Veículo não encontrado neste evento. Atualize a tela e tente novamente.',
+      );
+    }
+
+    if (!days.any((d) => d.id == widget.dayId)) {
+      return _buildUnauthorized(
+        context,
+        theme,
+        'O dia selecionado não está mais disponível neste evento.',
+      );
+    }
+
+    return _buildOptionsForm(
+      theme,
+      onGenerate: () => _onGenerateRemote(
+        access: access,
+        vehicle: vehicle!,
+        days: days,
+        allocations: allocations,
+        passengers: passengers,
       ),
+    );
+  }
+
+  void _retryRemoteLoad() {
+    ref.invalidate(eventVehiclesProvider(widget.eventId));
+    ref.invalidate(eventDaysProvider(widget.eventId));
+    ref.invalidate(eventAllocationsProvider(widget.eventId));
+    ref.invalidate(eventPassengersProvider(widget.eventId));
+    final access = ref.read(eventEffectiveAccessProvider(widget.eventId));
+    if (access.hasError) {
+      ref.invalidate(authorizationHydrationProvider);
+      ref.invalidate(eventEffectiveAccessProvider(widget.eventId));
+    }
+  }
+
+  Widget _buildUnauthorized(
+    BuildContext context,
+    ThemeData theme,
+    String message,
+  ) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          message,
+          style: theme.textTheme.bodyMedium?.copyWith(color: AppColors.danger),
+        ),
+        const SizedBox(height: AppSpacing.md),
+        OutlinedButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Fechar'),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildOptionsForm(
+    ThemeData theme, {
+    required Future<void> Function() onGenerate,
+  }) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _sectionTitle(theme, 'Tipo da lista'),
+        _choice<PassengerListExportKind>(
+          value: _kind,
+          options: const [
+            (
+              PassengerListExportKind.full,
+              'Completa — Capitão',
+              'Documentos e campos manuais IDA/VOLTA.',
+            ),
+            (
+              PassengerListExportKind.simple,
+              'Simplificada — Passageiros',
+              'Sem documentos pessoais nem check-in.',
+            ),
+          ],
+          onChanged: (v) => setState(() => _kind = v),
+        ),
+        const SizedBox(height: AppSpacing.md),
+        _sectionTitle(theme, 'Formato'),
+        _choice<PassengerListExportFormat>(
+          value: _format,
+          options: const [
+            (PassengerListExportFormat.pdf, 'PDF', 'Prévia e impressão.'),
+            (PassengerListExportFormat.docx, 'DOCX', 'Arquivo Word editável.'),
+          ],
+          onChanged: (v) => setState(() => _format = v),
+        ),
+        const SizedBox(height: AppSpacing.md),
+        _sectionTitle(theme, 'Ordenação'),
+        _choice<PassengerListSortMode>(
+          value: _sortMode,
+          options: const [
+            (
+              PassengerListSortMode.alphabetical,
+              'Ordem alfabética',
+              'Por nome completo.',
+            ),
+            (
+              PassengerListSortMode.byStop,
+              'Ordem por pontos de parada',
+              'Sequência do veículo; sem ponto ao final.',
+            ),
+          ],
+          onChanged: (v) => setState(() => _sortMode = v),
+        ),
+        const SizedBox(height: AppSpacing.lg),
+        FilledButton.icon(
+          onPressed: _canGenerate ? onGenerate : null,
+          icon: _busy
+              ? const SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : const Icon(Icons.description_outlined, size: 18),
+          label: Text(_busy ? 'Gerando…' : 'Gerar documento'),
+        ),
+      ],
     );
   }
 
@@ -230,7 +423,7 @@ class _PassengerListExportSheetState
     );
   }
 
-  Future<void> _onGenerate() async {
+  Future<void> _onGenerateLocal() async {
     if (!_canGenerate || _busy) return;
     setState(() => _busy = true);
 
@@ -253,6 +446,76 @@ class _PassengerListExportSheetState
       authorizationContext: authCtx,
     );
 
+    await _finishGeneration(generated: generated, options: options);
+  }
+
+  Future<void> _onGenerateRemote({
+    required EventEffectiveAccess access,
+    required Vehicle vehicle,
+    required List<EventDay> days,
+    required List<Allocation> allocations,
+    required List<Passenger> passengers,
+  }) async {
+    if (!_canGenerate || _busy) return;
+    setState(() => _busy = true);
+
+    final options = PassengerListExportOptions(
+      kind: _kind!,
+      format: _format!,
+      sortMode: _sortMode!,
+    );
+
+    final currentAccess = ref.read(
+      eventEffectiveAccessProvider(widget.eventId),
+    );
+    final canExportVehicle =
+        access.isReady &&
+        access.canExportLists &&
+        access.canAccessVehicle(widget.vehicleId) &&
+        currentAccess.isReady &&
+        currentAccess.canExportLists &&
+        currentAccess.canAccessVehicle(widget.vehicleId);
+    final vehicleMatchesEvent = vehicle.eventId == widget.eventId;
+
+    final activeAllocations = allocations
+        .where(
+          (a) =>
+              a.vehicleId == widget.vehicleId &&
+              a.dayId == widget.dayId &&
+              a.isActive,
+        )
+        .toList(growable: false);
+    final passengersById = <String, Passenger>{
+      for (final p in passengers) p.id: p,
+    };
+
+    final generated = await PassengerListExportService.generateFromData(
+      eventId: widget.eventId,
+      vehicle: vehicleMatchesEvent ? vehicle : null,
+      vehicleId: widget.vehicleId,
+      days: days,
+      dayId: widget.dayId,
+      dayLabel: widget.dayLabel,
+      allocations: activeAllocations,
+      passengersById: passengersById,
+      options: options,
+      departureMinutes: null,
+      departureLabel: null,
+      authorizationContext: currentAccess.context,
+      authorizedOverride: canExportVehicle,
+    );
+
+    await _finishGeneration(generated: generated, options: options);
+  }
+
+  Future<void> _finishGeneration({
+    required ({
+      PassengerListExportResultUi result,
+      PassengerListGeneratedDocument? document,
+    })
+    generated,
+    required PassengerListExportOptions options,
+  }) async {
     if (!mounted) return;
 
     if (generated.document == null) {

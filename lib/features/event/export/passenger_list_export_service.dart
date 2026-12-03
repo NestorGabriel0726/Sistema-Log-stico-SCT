@@ -37,17 +37,20 @@ class PassengerListGeneratedDocument {
 /// Não escreve no store. Designação operacional de passageiro não autoriza.
 abstract class PassengerListExportService {
   /// Autorização local/demo: coordenação, ajudante, capitão e ajudante do capitão.
-  /// Com [AuthorizationContext], usa [PermissionResolver] (fail-closed).
+  /// Com [AuthorizationContext], usa [PermissionResolver] (fail-closed)
+  /// validando evento e escopo de veículo quando informado.
   static bool canExport(
     AppUser? user, {
     AuthorizationContext? authorizationContext,
     String? eventId,
+    String? vehicleId,
   }) {
     if (authorizationContext != null && eventId != null) {
       return const PermissionResolver().can(
         authorizationContext,
         SctPermission.exportLists,
         eventId: eventId,
+        vehicleId: vehicleId,
       );
     }
     if (user == null) return false;
@@ -57,7 +60,8 @@ abstract class PassengerListExportService {
         user.role == UserRole.captainHelper;
   }
 
-  /// Gera bytes sem entregar (útil para testes e prévia).
+  /// Gera bytes a partir de [LocalAppStore] (fluxo local), delegando
+  /// integralmente para [generateFromData].
   static Future<
     ({
       PassengerListExportResultUi result,
@@ -72,13 +76,96 @@ abstract class PassengerListExportService {
     required PassengerListExportOptions options,
     AuthorizationContext? authorizationContext,
   }) async {
-    final vehiclePreview = store.vehicleById(vehicleId);
-    final eventId = vehiclePreview?.eventId;
-    if (!canExport(
-      store.user,
-      authorizationContext: authorizationContext,
+    final vehicle = store.vehicleById(vehicleId);
+    final eventId = vehicle?.eventId ?? '';
+    final days = vehicle == null
+        ? const <EventDay>[]
+        : store.daysForEvent(vehicle.eventId);
+    final allocations = vehicle == null
+        ? const <Allocation>[]
+        : store.allocationsForVehicleDay(vehicleId, dayId);
+    final passengersById = <String, Passenger>{};
+    if (vehicle != null) {
+      for (final p in store.passengersForEvent(vehicle.eventId)) {
+        passengersById[p.id] = p;
+      }
+      void ensurePassenger(String? id) {
+        if (id == null || id.trim().isEmpty || passengersById.containsKey(id)) {
+          return;
+        }
+        final found = store.passengerById(id);
+        if (found != null) passengersById[found.id] = found;
+      }
+
+      for (final a in allocations) {
+        ensurePassenger(a.passengerId);
+        ensurePassenger(passengersById[a.passengerId]?.responsiblePassengerId);
+      }
+      ensurePassenger(vehicle.captainPassengerId);
+      ensurePassenger(vehicle.helperPassengerId);
+    }
+
+    return generateFromData(
       eventId: eventId,
-    )) {
+      vehicle: vehicle,
+      vehicleId: vehicleId,
+      days: days,
+      dayId: dayId,
+      dayLabel: dayLabel,
+      allocations: allocations,
+      passengersById: passengersById,
+      options: options,
+      departureMinutes: vehicle == null
+          ? null
+          : store.departureMinutesFor(vehicleId, dayId),
+      departureLabel: vehicle == null
+          ? null
+          : store.departureLabelFor(vehicleId, dayId),
+      user: store.user,
+      authorizationContext: authorizationContext,
+    );
+  }
+
+  /// Gera bytes a partir de dados explícitos (modo Supabase ou local),
+  /// sem depender de [LocalAppStore].
+  static Future<
+    ({
+      PassengerListExportResultUi result,
+      PassengerListGeneratedDocument? document,
+    })
+  >
+  generateFromData({
+    required String eventId,
+    required Vehicle? vehicle,
+    required String vehicleId,
+    required List<EventDay> days,
+    required String dayId,
+    required String dayLabel,
+    required List<Allocation> allocations,
+    required Map<String, Passenger> passengersById,
+    required PassengerListExportOptions options,
+    int? departureMinutes,
+    String? departureLabel,
+    AppUser? user,
+    AuthorizationContext? authorizationContext,
+    bool? authorizedOverride,
+  }) async {
+    final effectiveEventId = eventId.trim().isNotEmpty
+        ? eventId.trim()
+        : (vehicle?.eventId ?? '');
+    final baseAuthorized = authorizationContext != null
+        ? canExport(
+            user,
+            authorizationContext: authorizationContext,
+            eventId: effectiveEventId,
+            vehicleId: vehicleId,
+          )
+        : (authorizedOverride ?? canExport(user));
+    final authorized = authorizedOverride == null
+        ? baseAuthorized
+        : (baseAuthorized && authorizedOverride);
+
+    if (!authorized) {
       return (
         result: const PassengerListExportResultUi(
           status: PassengerListExportStatus.unauthorized,
@@ -88,8 +175,8 @@ abstract class PassengerListExportService {
       );
     }
 
-    final vehicle = store.vehicleById(vehicleId);
-    if (vehicle == null) {
+    if (vehicle == null ||
+        (effectiveEventId.isNotEmpty && vehicle.eventId != effectiveEventId)) {
       return (
         result: const PassengerListExportResultUi(
           status: PassengerListExportStatus.notFound,
@@ -98,7 +185,7 @@ abstract class PassengerListExportService {
         document: null,
       );
     }
-    final days = store.daysForEvent(vehicle.eventId);
+
     if (!days.any((d) => d.id == dayId)) {
       return (
         result: const PassengerListExportResultUi(
@@ -110,10 +197,14 @@ abstract class PassengerListExportService {
       );
     }
 
-    final prepared = PassengerListExportBuilder.prepare(
-      store: store,
+    final prepared = PassengerListExportBuilder.prepareFromData(
+      vehicle: vehicle,
       vehicleId: vehicleId,
       dayId: dayId,
+      allocations: allocations,
+      passengersById: passengersById,
+      departureMinutes: departureMinutes,
+      departureLabel: departureLabel,
       sortMode: options.sortMode,
     );
 

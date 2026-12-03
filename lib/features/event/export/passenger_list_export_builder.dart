@@ -8,9 +8,10 @@ import 'passenger_list_sorter.dart';
 
 /// Preparação somente leitura da lista de passageiros por veículo/dia (M3).
 ///
-/// Fonte: [LocalAppStore.allocationsForVehicleDay] filtrando alocações ativas.
 /// Não escreve no store e não consulta check-in digital.
 abstract class PassengerListExportBuilder {
+  /// Prepara a lista a partir de [LocalAppStore] (fluxo local), delegando
+  /// integralmente para [prepareFromData].
   static PassengerListExportResult prepare({
     required LocalAppStore store,
     required String vehicleId,
@@ -18,6 +19,60 @@ abstract class PassengerListExportBuilder {
     required PassengerListSortMode sortMode,
   }) {
     final vehicle = store.vehicleById(vehicleId);
+    if (vehicle == null) {
+      return prepareFromData(
+        vehicle: null,
+        vehicleId: vehicleId,
+        dayId: dayId,
+        allocations: const [],
+        passengersById: const {},
+        sortMode: sortMode,
+      );
+    }
+
+    final allocations = store.allocationsForVehicleDay(vehicleId, dayId);
+    final passengersById = <String, Passenger>{
+      for (final p in store.passengersForEvent(vehicle.eventId)) p.id: p,
+    };
+    void ensurePassenger(String? id) {
+      if (id == null || id.trim().isEmpty || passengersById.containsKey(id)) {
+        return;
+      }
+      final found = store.passengerById(id);
+      if (found != null) passengersById[found.id] = found;
+    }
+
+    for (final a in allocations) {
+      ensurePassenger(a.passengerId);
+      final p = passengersById[a.passengerId];
+      ensurePassenger(p?.responsiblePassengerId);
+    }
+    ensurePassenger(vehicle.captainPassengerId);
+    ensurePassenger(vehicle.helperPassengerId);
+
+    return prepareFromData(
+      vehicle: vehicle,
+      vehicleId: vehicleId,
+      dayId: dayId,
+      allocations: allocations,
+      passengersById: passengersById,
+      departureMinutes: store.departureMinutesFor(vehicleId, dayId),
+      departureLabel: store.departureLabelFor(vehicleId, dayId),
+      sortMode: sortMode,
+    );
+  }
+
+  /// Preparação pura a partir de dados explícitos (local ou remoto).
+  static PassengerListExportResult prepareFromData({
+    required Vehicle? vehicle,
+    required String vehicleId,
+    required String dayId,
+    required List<Allocation> allocations,
+    required Map<String, Passenger> passengersById,
+    required PassengerListSortMode sortMode,
+    int? departureMinutes,
+    String? departureLabel,
+  }) {
     if (vehicle == null) {
       return PassengerListExportResult(
         data: PassengerListExportData(
@@ -48,9 +103,10 @@ abstract class PassengerListExportBuilder {
     }
 
     final vehicleStops = _orderedStops(vehicle);
-    final active = store
-        .allocationsForVehicleDay(vehicleId, dayId)
-        .where((a) => a.isActive)
+    final active = allocations
+        .where(
+          (a) => a.vehicleId == vehicleId && a.dayId == dayId && a.isActive,
+        )
         .toList();
 
     final issues = <PassengerListExportIssue>[];
@@ -78,8 +134,10 @@ abstract class PassengerListExportBuilder {
       }
     }
 
+    Passenger? passengerById(String id) => passengersById[id];
+
     for (final allocation in active) {
-      final passenger = store.passengerById(allocation.passengerId);
+      final passenger = passengerById(allocation.passengerId);
       final stopResolution = _resolveStop(
         vehicle: vehicle,
         stopId: allocation.stopId,
@@ -156,7 +214,7 @@ abstract class PassengerListExportBuilder {
     }
 
     final enriched = _enrichColoGroups(
-      store: store,
+      passengerById: passengerById,
       draftRows: draftRows,
       issues: issues,
     );
@@ -166,18 +224,25 @@ abstract class PassengerListExportBuilder {
       mode: sortMode,
     );
 
-    final departureMinutes = store.departureMinutesFor(vehicleId, dayId);
-    final departureLabel = store.departureLabelFor(vehicleId, dayId);
+    final passengersByPersonId = <String, Passenger>{};
+    for (final p in passengersById.values) {
+      final pid = p.personId?.trim();
+      if (pid != null && pid.isNotEmpty) {
+        passengersByPersonId.putIfAbsent(pid, () => p);
+      }
+    }
 
     final header = PassengerListExportHeader(
       vehicleName: vehicle.name,
       captainName: CheckInVehicleTeam.captainDisplayName(
         vehicle: vehicle,
-        passengerById: store.passengerById,
+        passengerById: passengerById,
+        passengerByPersonId: (pid) => passengersByPersonId[pid],
       ),
       helperName: CheckInVehicleTeam.helperDisplayName(
         vehicle: vehicle,
-        passengerById: store.passengerById,
+        passengerById: passengerById,
+        passengerByPersonId: (pid) => passengersByPersonId[pid],
       ),
       stopNames: vehicleStops.map((s) => s.name).toList(growable: false),
       departureMinutes: departureMinutes,
@@ -224,7 +289,7 @@ abstract class PassengerListExportBuilder {
 
   /// Resolve vínculos COLO → responsável e atribui cor de grupo determinística.
   static List<PassengerListPassengerData> _enrichColoGroups({
-    required LocalAppStore store,
+    required Passenger? Function(String id) passengerById,
     required List<PassengerListPassengerData> draftRows,
     required List<PassengerListExportIssue> issues,
   }) {
@@ -237,12 +302,12 @@ abstract class PassengerListExportBuilder {
 
     for (final row in draftRows) {
       if (!row.isColo || row.isUnresolvedPassenger) continue;
-      final colo = store.passengerById(row.passengerId);
+      final colo = passengerById(row.passengerId);
       if (colo == null) continue;
 
       final display = ColoResponsibleDisplay.resolve(
         colo: colo,
-        passengerById: store.passengerById,
+        passengerById: passengerById,
       );
       if (display.inconsistent) {
         issues.add(
@@ -259,7 +324,7 @@ abstract class PassengerListExportBuilder {
       }
 
       final rid = colo.responsiblePassengerId!.trim();
-      final respName = store.passengerById(rid)!.name;
+      final respName = passengerById(rid)!.name;
       coloResolvedName[row.passengerId] = respName;
       coloGroupKey[row.passengerId] = rid;
       colosByResponsible.putIfAbsent(rid, () => <String>[]).add(row.fullName!);
