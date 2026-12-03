@@ -36,6 +36,66 @@ class SupabaseVehiclesRepository implements VehiclesRepository {
     return vehicleFromRow(row);
   }
 
+  static StoreResult _validateUpsertVehicleResponse(
+    dynamic data, {
+    required bool isCreate,
+    String? expectedVehicleId,
+  }) {
+    if (data is! Map) {
+      return const StoreResult.error(
+        'Resposta inválida do servidor ao salvar o veículo.',
+        errorCode: 'INVALID_RPC_RESPONSE',
+      );
+    }
+
+    if (data['success'] != true) {
+      final rawCode = data['code'] ?? data['error'];
+      if (rawCode != null && rawCode.toString().trim().isNotEmpty) {
+        final mapped = mapSupabaseError(rawCode.toString());
+        if (mapped.errorCode != null) {
+          return mapped;
+        }
+      }
+      return StoreResult.error(
+        isCreate
+            ? 'O servidor não confirmou o cadastro do veículo.'
+            : 'O servidor não confirmou a atualização do veículo.',
+        errorCode: 'RPC_OPERATION_NOT_CONFIRMED',
+      );
+    }
+
+    final vehicleId = data['vehicle_id']?.toString().trim() ?? '';
+    if (vehicleId.isEmpty) {
+      return const StoreResult.error(
+        'O servidor não retornou o identificador do veículo salvo.',
+        errorCode: 'INVALID_RPC_RESPONSE',
+      );
+    }
+
+    final expected = expectedVehicleId?.trim() ?? '';
+    if (!isCreate && expected.isNotEmpty && vehicleId != expected) {
+      return const StoreResult.error(
+        'O identificador retornado pelo servidor não corresponde ao veículo editado.',
+        errorCode: 'INVALID_RPC_RESPONSE',
+      );
+    }
+
+    return StoreResult.ok(vehicleId);
+  }
+
+  static List<Map<String, dynamic>> _serializeStops(List<VehicleStop> stops) {
+    return stops
+        .map(
+          (s) => {
+            'id': s.id,
+            'name': s.name.trim(),
+            'reference': s.reference?.trim(),
+            'sequence': s.sequence,
+          },
+        )
+        .toList();
+  }
+
   @override
   Future<StoreResult> addVehicle({
     required String eventId,
@@ -46,7 +106,7 @@ class SupabaseVehiclesRepository implements VehiclesRepository {
     List<VehicleStop> stops = const [],
   }) async {
     try {
-      await _client.rpc(
+      final data = await _client.rpc(
         'upsert_vehicle_with_stops',
         params: {
           'p_vehicle_id': null,
@@ -55,20 +115,11 @@ class SupabaseVehiclesRepository implements VehiclesRepository {
           'p_type': pgVehicleType(type),
           'p_physical_capacity': physicalCapacity,
           'p_local_capacity': localCapacity,
-          'p_stops': stops
-              .map(
-                (s) => {
-                  'id': s.id,
-                  'name': s.name,
-                  'reference': s.reference,
-                  'sequence': s.sequence,
-                },
-              )
-              .toList(),
+          'p_stops': _serializeStops(stops),
           'p_reassign_stops': <String, String>{},
         },
       );
-      return const StoreResult.ok();
+      return _validateUpsertVehicleResponse(data, isCreate: true);
     } catch (e) {
       return mapSupabaseError(e);
     }
@@ -80,29 +131,24 @@ class SupabaseVehiclesRepository implements VehiclesRepository {
     Map<String, String>? reassignStops,
   }) async {
     try {
-      await _client.rpc(
+      final data = await _client.rpc(
         'upsert_vehicle_with_stops',
         params: {
           'p_vehicle_id': vehicle.id,
           'p_event_id': vehicle.eventId,
-          'p_name': vehicle.name,
+          'p_name': vehicle.name.trim(),
           'p_type': pgVehicleType(vehicle.type),
           'p_physical_capacity': vehicle.physicalCapacity,
           'p_local_capacity': vehicle.localCapacity,
-          'p_stops': vehicle.stops
-              .map(
-                (s) => {
-                  'id': s.id,
-                  'name': s.name,
-                  'reference': s.reference,
-                  'sequence': s.sequence,
-                },
-              )
-              .toList(),
+          'p_stops': _serializeStops(vehicle.stops),
           'p_reassign_stops': reassignStops ?? <String, String>{},
         },
       );
-      return const StoreResult.ok();
+      return _validateUpsertVehicleResponse(
+        data,
+        isCreate: false,
+        expectedVehicleId: vehicle.id,
+      );
     } catch (e) {
       return mapSupabaseError(e);
     }

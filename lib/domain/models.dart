@@ -1718,12 +1718,21 @@ class StoreResult {
   final bool ok;
   final String message;
   final bool needsConfirm;
+  final String? errorCode;
 
-  const StoreResult.ok([this.message = 'OK']) : ok = true, needsConfirm = false;
+  const StoreResult.ok([this.message = 'OK'])
+    : ok = true,
+      needsConfirm = false,
+      errorCode = null;
 
-  const StoreResult.error(this.message) : ok = false, needsConfirm = false;
+  const StoreResult.error(this.message, {this.errorCode})
+    : ok = false,
+      needsConfirm = false;
 
-  const StoreResult.confirm(this.message) : ok = false, needsConfirm = true;
+  const StoreResult.confirm(this.message)
+    : ok = false,
+      needsConfirm = true,
+      errorCode = null;
 }
 
 @immutable

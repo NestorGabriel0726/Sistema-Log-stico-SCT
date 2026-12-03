@@ -3,7 +3,10 @@ import 'supabase_mappers.dart';
 
 StoreResult mapSupabaseError(Object error) {
   if (error is RemoteSchemaIncompatibleException) {
-    return StoreResult.error(error.message);
+    return StoreResult.error(
+      error.message,
+      errorCode: RemoteSchemaIncompatibleException.code,
+    );
   }
   final text = error.toString();
   if (text.contains(RemoteSchemaIncompatibleException.code)) {
@@ -17,6 +20,7 @@ StoreResult mapSupabaseError(Object error) {
           ? 'Schema remoto incompatível com o domínio atual. '
                 'Atualize o backend Supabase antes de continuar.'
           : detail,
+      errorCode: RemoteSchemaIncompatibleException.code,
     );
   }
   const codes = <String, String>{
@@ -30,6 +34,26 @@ StoreResult mapSupabaseError(Object error) {
     'PASSENGER_INACTIVE':
         'Este passageiro está cancelado ou inativo e não pode ser alterado.',
     'VEHICLE_NOT_FOUND': 'Veículo não encontrado.',
+    'VEHICLE_DOES_NOT_BELONG_TO_EVENT':
+        'O veículo informado não pertence a este evento.',
+    'INVALID_VEHICLE_NAME': 'Informe o nome do veículo.',
+    'INVALID_STOP_NAME': 'Informe o nome de todos os pontos de parada.',
+    'INVALID_STOP_SEQUENCE':
+        'A sequência dos pontos de parada é inválida ou duplicada.',
+    'CAPACITY_LESS_THAN_OCCUPANCY':
+        'A capacidade informada não pode ser menor que a ocupação atual do veículo.',
+    'OLD_STOP_DOES_NOT_BELONG_TO_VEHICLE':
+        'O ponto de parada original informado para reatribuição não pertence a este veículo.',
+    'NEW_STOP_DOES_NOT_BELONG_TO_VEHICLE':
+        'O ponto de parada de destino informado para reatribuição não pertence a este veículo.',
+    'INVALID_STOPS_PAYLOAD':
+        'Os dados dos pontos de parada enviados são inválidos.',
+    'INVALID_REASSIGN_PAYLOAD':
+        'Os dados de reatribuição de paradas enviados são inválidos.',
+    'VEHICLE_PHYSICAL_DELETE_FORBIDDEN':
+        'A exclusão física de veículos não é permitida.',
+    'VEHICLE_STOP_DELETE_FORBIDDEN':
+        'A exclusão direta de pontos de parada não é permitida.',
     'ALLOCATION_NOT_FOUND_OR_INACTIVE': 'Alocação não encontrada ou inativa.',
     'ALLOCATION_EVENT_MISMATCH':
         'A alocação não corresponde ao evento ou ao veículo informado.',
@@ -151,8 +175,8 @@ StoreResult mapSupabaseError(Object error) {
   };
   for (final entry in codes.entries) {
     if (RegExp('\\b${entry.key}\\b').hasMatch(text)) {
-      return StoreResult.error(entry.value);
+      return StoreResult.error(entry.value, errorCode: entry.key);
     }
   }
-  return StoreResult.error('Falha de comunicação com o servidor.');
+  return const StoreResult.error('Falha de comunicação com o servidor.');
 }

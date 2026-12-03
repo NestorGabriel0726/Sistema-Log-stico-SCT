@@ -1,0 +1,332 @@
+import 'dart:async';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:transport_logistics/data/repositories/supabase_error_mapper.dart';
+import 'package:transport_logistics/data/repositories/supabase_vehicles_repository.dart';
+import 'package:transport_logistics/domain/models.dart';
+
+class _RpcCall {
+  final String fn;
+  final Map<String, dynamic>? params;
+
+  const _RpcCall(this.fn, this.params);
+}
+
+class _FakePostgrestFilterBuilder extends Fake
+    implements PostgrestFilterBuilder<dynamic> {
+  final Future<dynamic> _future;
+
+  _FakePostgrestFilterBuilder(this._future);
+
+  @override
+  Future<U> then<U>(
+    FutureOr<U> Function(dynamic value) onValue, {
+    Function? onError,
+  }) {
+    return _future.then(onValue, onError: onError);
+  }
+
+  @override
+  Future<dynamic> catchError(
+    Function onError, {
+    bool Function(Object error)? test,
+  }) {
+    return _future.catchError(onError, test: test);
+  }
+
+  @override
+  Future<dynamic> whenComplete(FutureOr<void> Function() action) {
+    return _future.whenComplete(action);
+  }
+
+  @override
+  Future<dynamic> timeout(
+    Duration timeLimit, {
+    FutureOr<void> Function()? onTimeout,
+  }) {
+    return _future.timeout(timeLimit, onTimeout: onTimeout);
+  }
+
+  @override
+  Stream<dynamic> asStream() => _future.asStream();
+}
+
+class _FakeSupabaseClient extends Fake implements SupabaseClient {
+  final Future<dynamic> Function(String fn, Map<String, dynamic>? params) onRpc;
+  final List<_RpcCall> rpcCalls = <_RpcCall>[];
+  final List<String> fromCalls = <String>[];
+
+  _FakeSupabaseClient({required this.onRpc});
+
+  @override
+  PostgrestFilterBuilder<T> rpc<T>(
+    String fn, {
+    Map<String, dynamic>? params,
+    dynamic get = false,
+  }) {
+    rpcCalls.add(_RpcCall(fn, params == null ? null : Map.of(params)));
+    return _FakePostgrestFilterBuilder(onRpc(fn, params))
+        as PostgrestFilterBuilder<T>;
+  }
+
+  @override
+  SupabaseQueryBuilder from(String table) {
+    fromCalls.add(table);
+    throw StateError('Tabela "$table" não deve ser acessada diretamente.');
+  }
+}
+
+void main() {
+  const eventId = '11111111-1111-4111-8111-111111111111';
+  const vehicleId = '22222222-2222-4222-8222-222222222222';
+  const stop1Id = '33333333-3333-4333-8333-333333333331';
+  const stop2Id = '33333333-3333-4333-8333-333333333332';
+
+  group('SupabaseVehiclesRepository — contrato RPC e validação JSONB', () {
+    test(
+      'addVehicle chama upsert_vehicle_with_stops e valida success == true + vehicle_id',
+      () async {
+        final client = _FakeSupabaseClient(
+          onRpc: (fn, params) async => {
+            'success': true,
+            'vehicle_id': vehicleId,
+          },
+        );
+        final repo = SupabaseVehiclesRepository(client);
+
+        final res = await repo.addVehicle(
+          eventId: eventId,
+          name: '  Ônibus Central  ',
+          type: VehicleType.bus,
+          physicalCapacity: 46,
+          localCapacity: 40,
+          stops: const [
+            VehicleStop(
+              id: stop1Id,
+              name: '  Praça Central  ',
+              reference: ' Em frente ao banco ',
+              sequence: 1,
+            ),
+          ],
+        );
+
+        expect(res.ok, isTrue);
+        expect(res.message, vehicleId);
+        expect(client.fromCalls, isEmpty);
+        expect(client.rpcCalls, hasLength(1));
+        final call = client.rpcCalls.single;
+        expect(call.fn, 'upsert_vehicle_with_stops');
+        expect(call.params?['p_vehicle_id'], isNull);
+        expect(call.params?['p_event_id'], eventId);
+        expect(call.params?['p_name'], 'Ônibus Central');
+        expect(call.params?['p_type'], 'BUS');
+        expect(call.params?['p_physical_capacity'], 46);
+        expect(call.params?['p_local_capacity'], 40);
+        expect(call.params?['p_reassign_stops'], isEmpty);
+        final sentStops = call.params?['p_stops'] as List;
+        expect(sentStops, hasLength(1));
+        expect(sentStops.first['name'], 'Praça Central');
+        expect(sentStops.first['reference'], 'Em frente ao banco');
+      },
+    );
+
+    test(
+      'updateVehicle envia p_vehicle_id, paradas e p_reassign_stops e valida retorno',
+      () async {
+        final client = _FakeSupabaseClient(
+          onRpc: (fn, params) async => {
+            'success': true,
+            'vehicle_id': vehicleId,
+          },
+        );
+        final repo = SupabaseVehiclesRepository(client);
+
+        final res = await repo.updateVehicle(
+          const Vehicle(
+            id: vehicleId,
+            eventId: eventId,
+            name: '  Carro 2  ',
+            type: VehicleType.car,
+            physicalCapacity: 5,
+            localCapacity: 4,
+            stops: [
+              VehicleStop(id: stop2Id, name: 'Terminal Sul', sequence: 1),
+            ],
+          ),
+          reassignStops: const {stop1Id: stop2Id},
+        );
+
+        expect(res.ok, isTrue);
+        expect(res.message, vehicleId);
+        expect(client.rpcCalls, hasLength(1));
+        final call = client.rpcCalls.single;
+        expect(call.fn, 'upsert_vehicle_with_stops');
+        expect(call.params?['p_vehicle_id'], vehicleId);
+        expect(call.params?['p_name'], 'Carro 2');
+        expect(call.params?['p_type'], 'CAR');
+        expect(call.params?['p_reassign_stops'], const {stop1Id: stop2Id});
+      },
+    );
+
+    test(
+      'rejeita resposta JSONB inválida (null, tipo não-Map, sem vehicle_id ou divergente)',
+      () async {
+        final invalidPayloads = <dynamic>[
+          null,
+          'ok',
+          const ['success'],
+          <String, dynamic>{'success': true},
+          <String, dynamic>{'success': true, 'vehicle_id': '   '},
+        ];
+
+        for (final payload in invalidPayloads) {
+          final repo = SupabaseVehiclesRepository(
+            _FakeSupabaseClient(onRpc: (_, _) async => payload),
+          );
+          final res = await repo.addVehicle(
+            eventId: eventId,
+            name: 'Ônibus 1',
+            type: VehicleType.bus,
+            physicalCapacity: 40,
+            localCapacity: 40,
+          );
+          expect(res.ok, isFalse, reason: 'Payload inválido: $payload');
+          expect(res.errorCode, 'INVALID_RPC_RESPONSE');
+        }
+
+        // vehicle_id divergente em updateVehicle
+        final mismatchedRepo = SupabaseVehiclesRepository(
+          _FakeSupabaseClient(
+            onRpc: (_, _) async => {
+              'success': true,
+              'vehicle_id': '99999999-9999-4999-8999-999999999999',
+            },
+          ),
+        );
+        final mismatchRes = await mismatchedRepo.updateVehicle(
+          const Vehicle(
+            id: vehicleId,
+            eventId: eventId,
+            name: 'Ônibus 1',
+            type: VehicleType.bus,
+            physicalCapacity: 40,
+            localCapacity: 40,
+          ),
+        );
+        expect(mismatchRes.ok, isFalse);
+        expect(mismatchRes.errorCode, 'INVALID_RPC_RESPONSE');
+      },
+    );
+
+    test('rejeita resposta quando success é diferente de true', () async {
+      final nonTruePayloads = <Map<String, dynamic>>[
+        {'success': false, 'vehicle_id': vehicleId},
+        {'success': null, 'vehicle_id': vehicleId},
+        {'success': 'true', 'vehicle_id': vehicleId},
+        {'vehicle_id': vehicleId},
+      ];
+
+      for (final payload in nonTruePayloads) {
+        final repo = SupabaseVehiclesRepository(
+          _FakeSupabaseClient(onRpc: (_, _) async => payload),
+        );
+        final res = await repo.addVehicle(
+          eventId: eventId,
+          name: 'Ônibus 1',
+          type: VehicleType.bus,
+          physicalCapacity: 40,
+          localCapacity: 40,
+        );
+        expect(res.ok, isFalse, reason: 'Payload: $payload');
+        expect(res.errorCode, 'RPC_OPERATION_NOT_CONFIRMED');
+      }
+
+      // Se a resposta trouxer success=false com código conhecido, preserva o código
+      final codedRepo = SupabaseVehiclesRepository(
+        _FakeSupabaseClient(
+          onRpc: (_, _) async => {
+            'success': false,
+            'code': 'STOP_HAS_PASSENGERS',
+          },
+        ),
+      );
+      final codedRes = await codedRepo.addVehicle(
+        eventId: eventId,
+        name: 'Ônibus 1',
+        type: VehicleType.bus,
+        physicalCapacity: 40,
+        localCapacity: 40,
+      );
+      expect(codedRes.ok, isFalse);
+      expect(codedRes.errorCode, 'STOP_HAS_PASSENGERS');
+    });
+
+    test(
+      'propaga erros da RPC mapeados corretamente sem fallback local',
+      () async {
+        final d2aCases = <String, String>{
+          'PERMISSION_DENIED': 'Sem permissão',
+          'EVENT_NOT_FOUND': 'Evento não encontrado',
+          'EVENT_NOT_ACCEPTING_OPERATIONS': 'encerrado ou arquivado',
+          'INVALID_VEHICLE_NAME': 'nome do veículo',
+          'INVALID_STOP_NAME': 'nome de todos os pontos de parada',
+          'INVALID_STOP_SEQUENCE': 'sequência dos pontos de parada',
+          'VEHICLE_NOT_FOUND': 'Veículo não encontrado',
+          'VEHICLE_DOES_NOT_BELONG_TO_EVENT': 'não pertence a este evento',
+          'CAPACITY_LESS_THAN_OCCUPANCY': 'menor que a ocupação atual',
+          'STOP_HAS_PASSENGERS': 'passageiros vinculados',
+          'OLD_STOP_DOES_NOT_BELONG_TO_VEHICLE':
+              'ponto de parada original informado',
+          'NEW_STOP_DOES_NOT_BELONG_TO_VEHICLE':
+              'ponto de parada de destino informado',
+        };
+
+        for (final entry in d2aCases.entries) {
+          final repo = SupabaseVehiclesRepository(
+            _FakeSupabaseClient(
+              onRpc: (_, _) async {
+                throw PostgrestException(message: entry.key, code: 'P0001');
+              },
+            ),
+          );
+
+          final res = await repo.updateVehicle(
+            const Vehicle(
+              id: vehicleId,
+              eventId: eventId,
+              name: 'Ônibus 1',
+              type: VehicleType.bus,
+              physicalCapacity: 40,
+              localCapacity: 40,
+            ),
+          );
+
+          expect(res.ok, isFalse, reason: 'Código ${entry.key}');
+          expect(
+            res.errorCode,
+            entry.key,
+            reason: 'Deve preservar código técnico ${entry.key}',
+          );
+          expect(
+            res.message.toLowerCase(),
+            contains(entry.value.toLowerCase()),
+            reason: 'Mensagem clara esperada para ${entry.key}',
+          );
+        }
+      },
+    );
+
+    test('mapSupabaseError preserva códigos técnicos D.2A diretamente', () {
+      final res = mapSupabaseError(
+        const PostgrestException(
+          message: 'CAPACITY_LESS_THAN_OCCUPANCY',
+          code: 'P0001',
+        ),
+      );
+      expect(res.ok, isFalse);
+      expect(res.errorCode, 'CAPACITY_LESS_THAN_OCCUPANCY');
+      expect(res.message, contains('ocupação atual'));
+    });
+  });
+}
