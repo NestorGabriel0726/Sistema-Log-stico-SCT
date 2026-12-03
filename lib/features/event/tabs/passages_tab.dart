@@ -13,6 +13,7 @@ import '../../../core/widgets/ui_bits.dart';
 import '../../../data/authorization_providers.dart';
 import '../../../data/local_app_store.dart';
 import '../../../data/providers.dart';
+import '../../../data/repositories/supabase_error_mapper.dart';
 import '../../../domain/models.dart';
 import '../../../domain/repositories/repositories_provider.dart';
 import '../operational_typography.dart';
@@ -37,6 +38,9 @@ class _PassagesTabState extends ConsumerState<PassagesTab> {
   PassagesStatusFilter _filter = PassagesStatusFilter.all;
   CivilDate? _dateFilter;
   final _search = TextEditingController();
+  String? _deletingPassageId;
+
+  bool get _isDeletingRemotePassage => _deletingPassageId != null;
 
   @override
   void initState() {
@@ -336,6 +340,7 @@ class _PassagesTabState extends ConsumerState<PassagesTab> {
     BuildContext context,
     PassageGroup group,
   ) async {
+    if (_isDeletingRemotePassage) return;
     final access = ref.read(eventEffectiveAccessProvider(widget.eventId));
     if (!access.isReady || !access.canEditPassages) return;
     await Navigator.push<Object?>(
@@ -345,6 +350,118 @@ class _PassagesTabState extends ConsumerState<PassagesTab> {
             PassageFormPage(eventId: widget.eventId, passageId: group.id),
       ),
     );
+  }
+
+  Future<void> _onRemoteDeletePassagePressed(
+    PassageGroup group,
+    List<Passenger> passengers,
+  ) async {
+    if (_isDeletingRemotePassage) return;
+    final access = ref.read(eventEffectiveAccessProvider(widget.eventId));
+    if (!access.isReady || !access.canDeletePassages) return;
+
+    final confirmed = await _showRemoteDeletionConfirmDialog(
+      group: group,
+      passengers: passengers,
+    );
+    if (!confirmed || !mounted || _isDeletingRemotePassage) return;
+
+    final latestAccess = ref.read(eventEffectiveAccessProvider(widget.eventId));
+    if (!latestAccess.isReady || !latestAccess.canDeletePassages) {
+      await showStoreMessage(
+        context,
+        const StoreResult.error('Sem permissão para esta operação.'),
+      );
+      return;
+    }
+
+    setState(() => _deletingPassageId = group.id);
+    late final ({StoreResult result, List<String> orphanReceiptCandidates})
+    outcome;
+    try {
+      outcome = await ref
+          .read(passagesRepositoryProvider)
+          .deletePassage(passageId: group.id);
+    } catch (e) {
+      outcome = (
+        result: mapSupabaseError(e),
+        orphanReceiptCandidates: const <String>[],
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _deletingPassageId = null);
+      }
+    }
+
+    if (!mounted) return;
+    if (!outcome.result.ok) {
+      await showStoreMessage(context, outcome.result);
+      return;
+    }
+
+    ref.invalidate(eventPassagesProvider(widget.eventId));
+    ref.invalidate(eventPassengersProvider(widget.eventId));
+    if (latestAccess.canViewFinancialData) {
+      ref.invalidate(eventDetailProvider(widget.eventId));
+    }
+
+    await showStoreMessage(
+      context,
+      StoreResult.ok(
+        outcome.result.message.trim().isNotEmpty
+            ? outcome.result.message
+            : 'Passagem excluída com sucesso.',
+      ),
+    );
+  }
+
+  Future<bool> _showRemoteDeletionConfirmDialog({
+    required PassageGroup group,
+    required List<Passenger> passengers,
+  }) async {
+    final passengerCount = passengers.isNotEmpty
+        ? passengers.length
+        : group.passengerIds.length;
+    final passengerNames = passengers
+        .map((p) => p.name.trim())
+        .where((name) => name.isNotEmpty)
+        .join(', ');
+
+    final ok = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Excluir passagem'),
+        content: SingleChildScrollView(
+          child: Text(
+            'Comprador: ${group.buyerName}\n'
+            'Passageiros vinculados ($passengerCount)'
+            '${passengerNames.isNotEmpty ? ': $passengerNames' : ''}\n'
+            '\n'
+            'Tem certeza de que deseja excluir esta passagem? '
+            'A operação excluirá a passagem e os vínculos dos passageiros '
+            'correspondentes neste evento, preservando o cadastro das pessoas '
+            'e participações em outros eventos.\n'
+            '\n'
+            'Pagamentos e comprovantes não são apagados por esta ação: '
+            'se houver registros financeiros ou operacionais vinculados, '
+            'o servidor bloqueará a exclusão.',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: AppColors.danger),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Excluir passagem'),
+          ),
+        ],
+      ),
+    );
+    return ok ?? false;
   }
 
   Widget _buildRemote(BuildContext context, ThemeData theme, bool isDark) {
@@ -378,7 +495,8 @@ class _PassagesTabState extends ConsumerState<PassagesTab> {
       );
     }
 
-    final canEditPassages = access.canEditPassages;
+    final canEditPassages = access.isReady && access.canEditPassages;
+    final canDeletePassages = access.isReady && access.canDeletePassages;
     final canViewFinancialData = access.canViewFinancialData;
 
     final passagesAsync = ref.watch(eventPassagesProvider(widget.eventId));
@@ -479,155 +597,168 @@ class _PassagesTabState extends ConsumerState<PassagesTab> {
       return true;
     }).toList();
 
-    return Column(
-      children: [
-        Container(
-          color: isDark ? AppColors.surfaceDark : AppColors.surfaceLight,
-          padding: const EdgeInsets.fromLTRB(
-            AppSpacing.md,
-            AppSpacing.sm,
-            AppSpacing.md,
-            AppSpacing.sm,
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              TextField(
-                controller: _search,
-                onChanged: (_) => setState(() {}),
-                decoration: InputDecoration(
-                  hintText: showFinancial
-                      ? 'Buscar por comprador ou passageiro...'
-                      : 'Buscar por responsável ou passageiro...',
-                  prefixIcon: const Icon(Icons.search_rounded, size: 20),
-                  suffixIcon: _search.text.isNotEmpty
-                      ? IconButton(
-                          icon: const Icon(Icons.clear, size: 18),
-                          onPressed: () {
-                            _search.clear();
-                            setState(() {});
-                          },
-                        )
-                      : null,
-                  contentPadding: const EdgeInsets.symmetric(
-                    horizontal: AppSpacing.md,
-                    vertical: AppSpacing.sm,
+    return PopScope(
+      canPop: !_isDeletingRemotePassage,
+      child: Column(
+        children: [
+          Container(
+            color: isDark ? AppColors.surfaceDark : AppColors.surfaceLight,
+            padding: const EdgeInsets.fromLTRB(
+              AppSpacing.md,
+              AppSpacing.sm,
+              AppSpacing.md,
+              AppSpacing.sm,
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                TextField(
+                  controller: _search,
+                  onChanged: (_) => setState(() {}),
+                  decoration: InputDecoration(
+                    hintText: showFinancial
+                        ? 'Buscar por comprador ou passageiro...'
+                        : 'Buscar por responsável ou passageiro...',
+                    prefixIcon: const Icon(Icons.search_rounded, size: 20),
+                    suffixIcon: _search.text.isNotEmpty
+                        ? IconButton(
+                            icon: const Icon(Icons.clear, size: 18),
+                            onPressed: () {
+                              _search.clear();
+                              setState(() {});
+                            },
+                          )
+                        : null,
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: AppSpacing.md,
+                      vertical: AppSpacing.sm,
+                    ),
+                    isDense: true,
                   ),
-                  isDense: true,
                 ),
-              ),
-              const SizedBox(height: AppSpacing.sm),
-              Align(
-                alignment: Alignment.centerLeft,
-                child: Wrap(
-                  spacing: AppSpacing.sm,
-                  runSpacing: AppSpacing.xs,
-                  children: [
-                    _FilterBtn(
-                      label: 'Todas',
-                      count: base.length,
-                      selected: effectiveFilter == PassagesStatusFilter.all,
-                      onTap: () =>
-                          setState(() => _filter = PassagesStatusFilter.all),
-                    ),
-                    if (showFinancial && financialCounts != null)
+                const SizedBox(height: AppSpacing.sm),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: Wrap(
+                    spacing: AppSpacing.sm,
+                    runSpacing: AppSpacing.xs,
+                    children: [
                       _FilterBtn(
-                        label: 'Pend. financeira',
-                        count: financialCounts.finance,
-                        icon: Icons.error_outline,
-                        color: AppColors.danger,
-                        selected:
-                            effectiveFilter == PassagesStatusFilter.finance,
-                        onTap: () => setState(
-                          () => _filter = PassagesStatusFilter.finance,
-                        ),
-                      ),
-                    _FilterBtn(
-                      label: 'Pend. de dados',
-                      count: showFinancial && financialCounts != null
-                          ? financialCounts.data
-                          : dataPendingCount,
-                      icon: Icons.warning_amber_rounded,
-                      color: AppColors.warning,
-                      selected: effectiveFilter == PassagesStatusFilter.data,
-                      onTap: () =>
-                          setState(() => _filter = PassagesStatusFilter.data),
-                    ),
-                    if (showFinancial && financialCounts != null)
-                      _FilterBtn(
-                        label: 'Tudo OK',
-                        count: financialCounts.ok,
-                        icon: Icons.check_circle_outline,
-                        color: AppColors.success,
-                        selected: effectiveFilter == PassagesStatusFilter.ok,
+                        label: 'Todas',
+                        count: base.length,
+                        selected: effectiveFilter == PassagesStatusFilter.all,
                         onTap: () =>
-                            setState(() => _filter = PassagesStatusFilter.ok),
+                            setState(() => _filter = PassagesStatusFilter.all),
                       ),
-                  ],
+                      if (showFinancial && financialCounts != null)
+                        _FilterBtn(
+                          label: 'Pend. financeira',
+                          count: financialCounts.finance,
+                          icon: Icons.error_outline,
+                          color: AppColors.danger,
+                          selected:
+                              effectiveFilter == PassagesStatusFilter.finance,
+                          onTap: () => setState(
+                            () => _filter = PassagesStatusFilter.finance,
+                          ),
+                        ),
+                      _FilterBtn(
+                        label: 'Pend. de dados',
+                        count: showFinancial && financialCounts != null
+                            ? financialCounts.data
+                            : dataPendingCount,
+                        icon: Icons.warning_amber_rounded,
+                        color: AppColors.warning,
+                        selected: effectiveFilter == PassagesStatusFilter.data,
+                        onTap: () =>
+                            setState(() => _filter = PassagesStatusFilter.data),
+                      ),
+                      if (showFinancial && financialCounts != null)
+                        _FilterBtn(
+                          label: 'Tudo OK',
+                          count: financialCounts.ok,
+                          icon: Icons.check_circle_outline,
+                          color: AppColors.success,
+                          selected: effectiveFilter == PassagesStatusFilter.ok,
+                          onTap: () =>
+                              setState(() => _filter = PassagesStatusFilter.ok),
+                        ),
+                    ],
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
-        ),
-        Divider(
-          height: 1,
-          color: isDark ? AppColors.borderDark : AppColors.borderLight,
-        ),
-        Expanded(
-          child: filtered.isEmpty
-              ? EmptyState(
-                  icon: Icons.receipt_long_outlined,
-                  title: 'Nenhuma passagem',
-                  subtitle: eventPassages.isEmpty
-                      ? 'Nenhuma passagem registrada para este evento.'
-                      : 'Nenhuma passagem encontrada com os filtros atuais.',
-                )
-              : ListView.separated(
-                  padding: const EdgeInsets.all(AppSpacing.md),
-                  itemCount: filtered.length,
-                  separatorBuilder: (_, __) =>
-                      const SizedBox(height: AppSpacing.sm),
-                  itemBuilder: (context, i) {
-                    final g = filtered[i];
-                    final paxList = passengersOf(g);
-                    final names = paxList.map((p) => p.name).join(', ');
-                    if (showFinancial) {
-                      final expected =
-                          PassageFinancialCalculator.expectedCentsForPassage(
-                            passage: g,
-                            event: remoteEvent,
-                            passengerById: (id) => passengerById[id],
-                          );
-                      final paid = g.paidCents;
-                      final pending = expected - paid;
-                      final st = PassageFinancialCalculator.financialStatus(
-                        passage: g,
-                        event: remoteEvent,
-                        passengerById: (id) => passengerById[id],
-                      );
+          Divider(
+            height: 1,
+            color: isDark ? AppColors.borderDark : AppColors.borderLight,
+          ),
+          Expanded(
+            child: filtered.isEmpty
+                ? EmptyState(
+                    icon: Icons.receipt_long_outlined,
+                    title: 'Nenhuma passagem',
+                    subtitle: eventPassages.isEmpty
+                        ? 'Nenhuma passagem registrada para este evento.'
+                        : 'Nenhuma passagem encontrada com os filtros atuais.',
+                  )
+                : ListView.separated(
+                    padding: const EdgeInsets.all(AppSpacing.md),
+                    itemCount: filtered.length,
+                    separatorBuilder: (_, __) =>
+                        const SizedBox(height: AppSpacing.sm),
+                    itemBuilder: (context, i) {
+                      final g = filtered[i];
+                      final paxList = passengersOf(g);
+                      final names = paxList.map((p) => p.name).join(', ');
+                      if (showFinancial) {
+                        final expected =
+                            PassageFinancialCalculator.expectedCentsForPassage(
+                              passage: g,
+                              event: remoteEvent,
+                              passengerById: (id) => passengerById[id],
+                            );
+                        final paid = g.paidCents;
+                        final pending = expected - paid;
+                        final st = PassageFinancialCalculator.financialStatus(
+                          passage: g,
+                          event: remoteEvent,
+                          passengerById: (id) => passengerById[id],
+                        );
+                        return _RemotePassageCard(
+                          group: g,
+                          passengerNames: names,
+                          canEdit: canEditPassages,
+                          onEdit: () => _openRemotePassageEdit(context, g),
+                          canDelete: canDeletePassages,
+                          onDelete: () =>
+                              _onRemoteDeletePassagePressed(g, paxList),
+                          isDeleting: _isDeletingRemotePassage,
+                          isDeletingThis: _deletingPassageId == g.id,
+                          expected: expected,
+                          paid: paid,
+                          pending: pending,
+                          status: st,
+                          showFinancial: true,
+                        );
+                      }
                       return _RemotePassageCard(
                         group: g,
                         passengerNames: names,
                         canEdit: canEditPassages,
                         onEdit: () => _openRemotePassageEdit(context, g),
-                        expected: expected,
-                        paid: paid,
-                        pending: pending,
-                        status: st,
-                        showFinancial: true,
+                        canDelete: canDeletePassages,
+                        onDelete: () =>
+                            _onRemoteDeletePassagePressed(g, paxList),
+                        isDeleting: _isDeletingRemotePassage,
+                        isDeletingThis: _deletingPassageId == g.id,
+                        showFinancial: false,
                       );
-                    }
-                    return _RemotePassageCard(
-                      group: g,
-                      passengerNames: names,
-                      canEdit: canEditPassages,
-                      onEdit: () => _openRemotePassageEdit(context, g),
-                      showFinancial: false,
-                    );
-                  },
-                ),
-        ),
-      ],
+                    },
+                  ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -944,6 +1075,10 @@ class _RemotePassageCard extends StatelessWidget {
   final String passengerNames;
   final bool canEdit;
   final VoidCallback onEdit;
+  final bool canDelete;
+  final VoidCallback? onDelete;
+  final bool isDeleting;
+  final bool isDeletingThis;
   final bool showFinancial;
   final int? expected;
   final int? paid;
@@ -955,6 +1090,10 @@ class _RemotePassageCard extends StatelessWidget {
     required this.passengerNames,
     required this.canEdit,
     required this.onEdit,
+    this.canDelete = false,
+    this.onDelete,
+    this.isDeleting = false,
+    this.isDeletingThis = false,
     required this.showFinancial,
     this.expected,
     this.paid,
@@ -972,7 +1111,7 @@ class _RemotePassageCard extends StatelessWidget {
       color: isDark ? AppColors.surfaceDark : AppColors.surfaceLight,
       borderRadius: BorderRadius.circular(AppSpacing.radiusLg),
       child: InkWell(
-        onTap: canEdit ? onEdit : null,
+        onTap: (canEdit && !isDeleting) ? onEdit : null,
         borderRadius: BorderRadius.circular(AppSpacing.radiusLg),
         child: Container(
           decoration: BoxDecoration(
@@ -1027,10 +1166,26 @@ class _RemotePassageCard extends StatelessWidget {
                       Flexible(child: StatusChip.finance(status!)),
                     if (canEdit)
                       IconButton(
-                        onPressed: onEdit,
+                        onPressed: isDeleting ? null : onEdit,
                         icon: const Icon(Icons.edit_outlined, size: 18),
                         color: AppColors.brand,
                         tooltip: 'Editar passagem',
+                        visualDensity: VisualDensity.compact,
+                      ),
+                    if (canDelete)
+                      IconButton(
+                        onPressed: isDeleting ? null : onDelete,
+                        icon: isDeletingThis
+                            ? const SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : const Icon(Icons.delete_outline, size: 18),
+                        color: AppColors.danger,
+                        tooltip: 'Excluir passagem',
                         visualDensity: VisualDensity.compact,
                       ),
                   ],

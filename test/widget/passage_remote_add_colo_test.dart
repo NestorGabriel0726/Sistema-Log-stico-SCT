@@ -981,7 +981,8 @@ void main() {
         );
         expect(addPassengerBtn.onPressed, isNull);
 
-        // Botões de remoção de passageiro persistido permanecem desabilitados
+        // B.2.8.2B: Coordenador (canDeletePassages) tem remoção individual habilitada,
+        // mas a exclusão integral da passagem permanece bloqueada.
         final removeBtns = tester
             .widgetList<IconButton>(
               find.ancestor(
@@ -992,7 +993,7 @@ void main() {
             .toList();
         expect(removeBtns, isNotEmpty);
         for (final btn in removeBtns) {
-          expect(btn.onPressed, isNull);
+          expect(btn.onPressed, isNotNull);
         }
 
         // Sem botões de exclusão de passagem, registro de pagamento, rateio ou comprovantes

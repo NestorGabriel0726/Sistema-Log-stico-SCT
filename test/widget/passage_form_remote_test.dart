@@ -445,13 +445,14 @@ void main() {
       final addPassengerBtn = find.widgetWithText(FilledButton, 'Passageiro');
       expect(tester.widget<FilledButton>(addPassengerBtn).onPressed, isNull);
 
-      // Exclusão de passageiros persistidos desabilitada no modo remoto.
+      // Com B.2.8.2B, o Coordenador (canDeletePassages) visualiza a remoção
+      // individual habilitada, enquanto a edição não aciona remoção implícita.
       final removeBtns = tester.widgetList<IconButton>(
         find.widgetWithIcon(IconButton, Icons.delete_outline),
       );
       expect(removeBtns.length, 2);
       for (final btn in removeBtns) {
-        expect(btn.onPressed, isNull);
+        expect(btn.onPressed, isNotNull);
       }
 
       // Edita o nome do comprador e salva.

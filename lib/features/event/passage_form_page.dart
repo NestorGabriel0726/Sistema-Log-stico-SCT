@@ -17,6 +17,7 @@ import '../../core/widgets/receipt_view_modal.dart';
 import '../../core/widgets/ui_bits.dart';
 import '../../data/authorization_providers.dart';
 import '../../data/providers.dart';
+import '../../data/repositories/supabase_error_mapper.dart';
 import '../../domain/models.dart';
 import '../../domain/repositories/repositories_provider.dart';
 import 'operational_typography.dart';
@@ -184,6 +185,8 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
   final _drafts = <_Draft>[];
   bool _saving = false;
   bool _addingColo = false;
+  bool _removingPassenger = false;
+  String? _removingPassengerId;
   bool _existingLoadStarted = false;
   _ExistingLoadStatus _existingLoadStatus = _ExistingLoadStatus.idle;
   String? _existingLoadError;
@@ -557,7 +560,13 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
   }
 
   Future<void> _onRemovePassengerPressed(int index) async {
-    if (_saving || index < 0 || index >= _drafts.length) return;
+    if (_saving ||
+        _addingColo ||
+        _removingPassenger ||
+        index < 0 ||
+        index >= _drafts.length) {
+      return;
+    }
     final draft = _drafts[index];
 
     // Passageiro ainda não persistido (incluindo rascunhos draft_N na edição):
@@ -579,22 +588,7 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
 
     final isLocal = ref.read(backendModeProvider) == BackendMode.local;
     if (!isLocal) {
-      await showDialog<void>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Text('Remoção indisponível'),
-          content: const Text(
-            'A remoção segura de passageiros ainda não está disponível '
-            'no modo remoto.',
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('Entendi'),
-            ),
-          ],
-        ),
-      );
+      await _removeRemotePassenger(draft);
       return;
     }
 
@@ -707,6 +701,165 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
         ),
       );
     }
+  }
+
+  Future<void> _removeRemotePassenger(_Draft draft) async {
+    if (_saving || _addingColo || _removingPassenger) return;
+    final passengerId = draft.id?.trim() ?? '';
+    final passageId = widget.passageId?.trim() ?? '';
+    if (passengerId.isEmpty ||
+        passageId.isEmpty ||
+        _existingLoadStatus != _ExistingLoadStatus.loaded) {
+      return;
+    }
+
+    final access = ref.read(eventEffectiveAccessProvider(widget.eventId));
+    if (!access.isReady || !access.canDeletePassages) {
+      await showStoreMessage(
+        context,
+        StoreResult.error(
+          access.errorMessage ??
+              'Sem permissão para remover passageiros neste evento.',
+        ),
+      );
+      return;
+    }
+
+    if (_hasUnsavedRemoteChanges()) {
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Salve ou cancele as alterações primeiro'),
+          content: const Text(
+            'Existem alterações ainda não salvas nesta passagem. '
+            'Salve ou cancele essas alterações antes de remover um passageiro. '
+            'Nenhuma edição atual foi descartada.',
+          ),
+          actions: [
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Entendi'),
+            ),
+          ],
+        ),
+      );
+      return;
+    }
+
+    final confirmed = await _showRemoteRemovalConfirmDialog(draft);
+    if (!confirmed || !mounted) return;
+
+    // Revalidação imediata antes da chamada ao repositório (autorização e estado).
+    final currentAccess = ref.read(
+      eventEffectiveAccessProvider(widget.eventId),
+    );
+    if (!currentAccess.isReady || !currentAccess.canDeletePassages) {
+      await showStoreMessage(
+        context,
+        StoreResult.error(
+          currentAccess.errorMessage ??
+              'Sem permissão para remover passageiros neste evento.',
+        ),
+      );
+      return;
+    }
+
+    if (_hasUnsavedRemoteChanges()) {
+      await showStoreMessage(
+        context,
+        const StoreResult.error(
+          'Salve ou cancele as alterações pendentes antes de remover o passageiro.',
+        ),
+      );
+      return;
+    }
+
+    if (_saving || _addingColo || _removingPassenger) return;
+
+    setState(() {
+      _removingPassenger = true;
+      _removingPassengerId = passengerId;
+    });
+
+    ({StoreResult result, List<String> orphanReceiptCandidates}) outcome;
+    try {
+      outcome = await ref
+          .read(passagesRepositoryProvider)
+          .removePassengerFromPassage(
+            passageId: passageId,
+            passengerId: passengerId,
+          );
+    } catch (e) {
+      outcome = (
+        result: mapSupabaseError(e),
+        orphanReceiptCandidates: const <String>[],
+      );
+    } finally {
+      if (mounted) {
+        setState(() {
+          _removingPassenger = false;
+          _removingPassengerId = null;
+        });
+      }
+    }
+
+    if (!mounted) return;
+    if (!outcome.result.ok) {
+      await showStoreMessage(context, outcome.result);
+      return;
+    }
+
+    _invalidateRemotePassageProviders();
+    await _loadExisting();
+    if (!mounted) return;
+    await showStoreMessage(
+      context,
+      StoreResult.ok(
+        outcome.result.message.trim().isNotEmpty
+            ? outcome.result.message
+            : 'Passageiro removido com sucesso.',
+      ),
+    );
+  }
+
+  Future<bool> _showRemoteRemovalConfirmDialog(_Draft draft) async {
+    final passengerName = draft.name.text.trim().isEmpty
+        ? 'Passageiro sem nome'
+        : draft.name.text.trim();
+    final docNumber = draft.document.text.trim();
+    final docType = DocumentTypeCodec.labelFor(draft.documentType);
+    final docLine = docNumber.isEmpty ? '' : '\nDocumento: $docType $docNumber';
+
+    final ok = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Confirmar remoção do passageiro'),
+        content: SingleChildScrollView(
+          child: Text(
+            'Passageiro: $passengerName\n'
+            'Categoria: ${draft.category.label}'
+            '$docLine\n\n'
+            'Esta ação remove o passageiro apenas desta passagem e deste '
+            'evento. O cadastro da pessoa e participações em outros eventos '
+            'serão preservados. Pagamentos e comprovantes existentes não '
+            'serão alterados nem apagados.',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: AppColors.danger),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Confirmar remoção'),
+          ),
+        ],
+      ),
+    );
+    return ok ?? false;
   }
 
   Future<void> _showRemovalBlockedDialog(PassengerRemovalImpact impact) async {
@@ -884,7 +1037,7 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
     TransportEvent event,
     List<EventDay> days,
   ) async {
-    if (_saving || _addingColo) return;
+    if (_saving || _addingColo || _removingPassenger) return;
     if (ref.read(backendModeProvider) == BackendMode.local) return;
     if (!widget.isEditing ||
         widget.passageId == null ||
@@ -971,7 +1124,7 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
   }
 
   Future<void> _save({bool bypass = false}) async {
-    if (_saving) return;
+    if (_saving || _removingPassenger) return;
     final access = ref.read(eventEffectiveAccessProvider(widget.eventId));
     final authorized =
         access.isReady &&
@@ -1432,6 +1585,7 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
   }
 
   Future<void> _cancelForm() async {
+    if (_saving || _removingPassenger) return;
     await _discardPendingOrphans();
     await _popForm();
   }
@@ -1749,7 +1903,7 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
     }
 
     final hasRequiredPermission = widget.isEditing
-        ? access.canEditPassages
+        ? (access.canEditPassages || (!isLocal && access.canDeletePassages))
         : access.canRegisterPassages;
     if (!hasRequiredPermission) {
       return _buildStatusScaffold(
@@ -1877,7 +2031,10 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
     final days = daysAsync.value ?? const <EventDay>[];
     final localStore = isLocal ? ref.watch(localStoreProvider) : null;
     final isRemoteEditing = !isLocal && widget.isEditing;
-    final controlsDisabled = _saving;
+    final controlsDisabled =
+        _saving ||
+        _removingPassenger ||
+        (isRemoteEditing && !access.canEditPassages);
     final showFinancialHistory =
         widget.isEditing && (isLocal || access.canViewFinancialData);
 
@@ -1895,6 +2052,7 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
       canPop: _allowPop,
       onPopInvokedWithResult: (didPop, result) async {
         if (didPop) return;
+        if (_saving || _removingPassenger) return;
         await _discardPendingOrphans();
         await _popForm(result);
       },
@@ -1931,10 +2089,17 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
                         const SizedBox(width: AppSpacing.sm),
                         Expanded(
                           child: Text(
-                            'Edição remota ativa: você pode editar os dados '
-                            'da passagem e dos passageiros já cadastrados. '
-                            'Inclusão ou exclusão de passageiros, pagamentos '
-                            'e comprovantes continuam bloqueados nesta etapa.',
+                            access.canDeletePassages
+                                ? 'Edição remota ativa: você pode editar os dados '
+                                      'da passagem, incluir Colo e remover '
+                                      'passageiros elegíveis. Exclusão integral '
+                                      'da passagem, pagamentos e comprovantes '
+                                      'continuam bloqueados nesta etapa.'
+                                : 'Edição remota ativa: você pode editar os dados '
+                                      'da passagem e dos passageiros já '
+                                      'cadastrados. Exclusão integral da passagem, '
+                                      'pagamentos e comprovantes continuam '
+                                      'bloqueados nesta etapa.',
                             style: theme.textTheme.bodySmall?.copyWith(
                               fontWeight: FontWeight.w600,
                             ),
@@ -2430,18 +2595,30 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
                               ),
                             ),
                             const Spacer(),
-                            if (_drafts.length > 1)
+                            if (_drafts.length > 1 &&
+                                (!(isRemoteEditing && d.isPersisted) ||
+                                    (access.isReady &&
+                                        access.canDeletePassages)))
                               IconButton(
                                 tooltip: 'Remover passageiro',
                                 onPressed:
-                                    _saving ||
-                                        (isRemoteEditing && d.isPersisted)
+                                    _saving || _addingColo || _removingPassenger
                                     ? null
                                     : () => _onRemovePassengerPressed(i),
-                                icon: const Icon(
-                                  Icons.delete_outline,
-                                  color: AppColors.danger,
-                                ),
+                                icon:
+                                    _removingPassenger &&
+                                        _removingPassengerId == d.id
+                                    ? const SizedBox(
+                                        width: 18,
+                                        height: 18,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 2,
+                                        ),
+                                      )
+                                    : const Icon(
+                                        Icons.delete_outline,
+                                        color: AppColors.danger,
+                                      ),
                               ),
                           ],
                         ),
@@ -2988,7 +3165,9 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
                   children: [
                     Expanded(
                       child: OutlinedButton(
-                        onPressed: _saving ? null : _cancelForm,
+                        onPressed: (_saving || _removingPassenger)
+                            ? null
+                            : _cancelForm,
                         child: const Text('Cancelar'),
                       ),
                     ),

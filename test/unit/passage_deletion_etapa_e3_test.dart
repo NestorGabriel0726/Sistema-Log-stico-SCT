@@ -512,13 +512,12 @@ void main() {
   });
 
   group('Supabase', () {
-    test('bloqueia exclusão remota sem simular sucesso', () async {
+    test('não simula sucesso quando exclusão remota falha', () async {
       final repo = SupabasePassagesRepository(
         SupabaseClient('https://example.supabase.co', 'public-anon-key'),
       );
       final outcome = await repo.deletePassage(passageId: 'x');
       expect(outcome.result.ok, isFalse);
-      expect(outcome.result.message, contains('modo remoto'));
       expect(outcome.orphanReceiptCandidates, isEmpty);
     });
   });

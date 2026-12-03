@@ -243,25 +243,121 @@ class SupabasePassagesRepository implements PassagesRepository {
     required String passageId,
     required String passengerId,
   }) async {
-    return (
-      result: const StoreResult.error(
-        'A remoção segura de passageiros ainda não está disponível '
-        'no modo remoto.',
-      ),
-      orphanReceiptCandidates: const <String>[],
-    );
+    final trimmedPassageId = passageId.trim();
+    final trimmedPassengerId = passengerId.trim();
+    if (trimmedPassageId.isEmpty || trimmedPassengerId.isEmpty) {
+      return (
+        result: const StoreResult.error(
+          'Passageiro ou passagem inválidos para remoção.',
+        ),
+        orphanReceiptCandidates: const <String>[],
+      );
+    }
+
+    try {
+      final response = await _client.rpc(
+        'remove_passenger_from_passage',
+        params: {
+          'p_passage_id': trimmedPassageId,
+          'p_passenger_id': trimmedPassengerId,
+        },
+      );
+
+      if (response is Map &&
+          response['success'] == true &&
+          response['passage_id']?.toString().trim() == trimmedPassageId &&
+          response['removed_passenger_id']?.toString().trim() ==
+              trimmedPassengerId &&
+          (response['event_id']?.toString().trim().isNotEmpty ?? false) &&
+          response['remaining_passengers_count'] is int &&
+          (response['remaining_passengers_count'] as int) >= 1) {
+        return (
+          result: const StoreResult.ok('Passageiro removido com sucesso.'),
+          orphanReceiptCandidates: const <String>[],
+        );
+      }
+
+      return (
+        result: const StoreResult.error(
+          'Resposta inesperada do servidor ao remover o passageiro.',
+        ),
+        orphanReceiptCandidates: const <String>[],
+      );
+    } catch (e) {
+      return (
+        result: mapSupabaseError(e),
+        orphanReceiptCandidates: const <String>[],
+      );
+    }
   }
 
   @override
   Future<({StoreResult result, List<String> orphanReceiptCandidates})>
   deletePassage({required String passageId}) async {
-    return (
-      result: const StoreResult.error(
-        'A exclusão segura de passagens ainda não está disponível '
-        'no modo remoto.',
-      ),
-      orphanReceiptCandidates: const <String>[],
-    );
+    final trimmedPassageId = passageId.trim();
+    if (trimmedPassageId.isEmpty) {
+      return (
+        result: const StoreResult.error('Passagem inválida para exclusão.'),
+        orphanReceiptCandidates: const <String>[],
+      );
+    }
+
+    try {
+      final response = await _client.rpc(
+        'delete_passage',
+        params: {'p_passage_id': trimmedPassageId},
+      );
+
+      if (_isValidDeletePassageResponse(response, trimmedPassageId)) {
+        return (
+          result: const StoreResult.ok('Passagem excluída com sucesso.'),
+          orphanReceiptCandidates: const <String>[],
+        );
+      }
+
+      return (
+        result: const StoreResult.error(
+          'Resposta inesperada do servidor ao excluir a passagem.',
+        ),
+        orphanReceiptCandidates: const <String>[],
+      );
+    } catch (e) {
+      return (
+        result: mapSupabaseError(e),
+        orphanReceiptCandidates: const <String>[],
+      );
+    }
+  }
+
+  static bool _isValidDeletePassageResponse(
+    dynamic response,
+    String expectedPassageId,
+  ) {
+    if (response is! Map) return false;
+    if (response['success'] != true) return false;
+    if (response['passage_id']?.toString().trim() != expectedPassageId) {
+      return false;
+    }
+    final eventId = response['event_id']?.toString().trim();
+    if (eventId == null || eventId.isEmpty) return false;
+
+    final removedCount = response['removed_passengers_count'];
+    final removedColoCount = response['removed_colo_count'];
+    final removedIds = response['removed_passenger_ids'];
+
+    if (removedCount is! int || removedCount < 0) return false;
+    if (removedColoCount is! int ||
+        removedColoCount < 0 ||
+        removedColoCount > removedCount) {
+      return false;
+    }
+    if (removedIds is! List || removedIds.length != removedCount) {
+      return false;
+    }
+    for (final id in removedIds) {
+      if (id is! String || id.trim().isEmpty) return false;
+    }
+    return true;
   }
 
   @override

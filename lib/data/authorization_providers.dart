@@ -276,6 +276,7 @@ class EventEffectiveAccess {
   bool get canViewPassages => can(SctPermission.viewPassages);
   bool get canRegisterPassages => can(SctPermission.registerPassages);
   bool get canEditPassages => can(SctPermission.editPassages);
+  bool get canDeletePassages => can(SctPermission.deletePassages);
   bool get canExportLists => can(SctPermission.exportLists);
 
   bool get hasEventAccess =>
@@ -286,6 +287,7 @@ class EventEffectiveAccess {
           canAllocatePassengers ||
           canDesignateStaff ||
           canViewPassages ||
+          canDeletePassages ||
           canViewFinancialData);
 
   bool get isEnvironmentAdmin =>

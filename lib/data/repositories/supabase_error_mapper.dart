@@ -47,7 +47,7 @@ StoreResult mapSupabaseError(Object error) {
         'Você só pode realizar check-in no seu veículo atribuído.',
     'PASSAGE_NOT_FOUND': 'Passagem não encontrada.',
     'PASSAGE_NOT_ACTIVE':
-        'Esta passagem não está ativa e não aceita novos passageiros.',
+        'Esta passagem não está ativa e não aceita alterações.',
     'PASSENGER_NAME_REQUIRED': 'Informe o nome do passageiro.',
     'INVALID_DOCUMENT_TYPE':
         'Tipo de documento inválido. Selecione RG, CPF, Certidão ou Outro.',
@@ -108,6 +108,8 @@ StoreResult mapSupabaseError(Object error) {
         'Todos os dias de transporte do Colo devem estar nos dias do responsável.',
     'PASSAGE_CANNOT_BE_EMPTY':
         'A passagem precisa manter ao menos um passageiro.',
+    'CANNOT_REMOVE_LAST_PASSENGER':
+        'Não é possível remover o último passageiro da passagem.',
     'PASSENGERS_REQUIRED': 'Informe ao menos um passageiro.',
     'PASSENGER_DOES_NOT_BELONG_TO_PASSAGE':
         'O passageiro informado não pertence a esta passagem.',
@@ -127,6 +129,12 @@ StoreResult mapSupabaseError(Object error) {
         'Não é possível remover um passageiro com alocações ou check-ins registrados.',
     'CANNOT_REMOVE_PASSENGER_WITH_SHARED_OR_UNALLOCATED_PAYMENTS':
         'Não é possível remover o passageiro: há pagamentos vinculados à passagem.',
+    'PASSAGE_HAS_PAYMENTS':
+        'Esta passagem possui registros financeiros e não pode ser excluída.',
+    'PASSAGE_HAS_OPERATIONAL_RECORDS':
+        'Esta passagem possui registros operacionais vinculados e não pode ser excluída.',
+    'PASSAGE_PASSENGER_SHARED_WITH_OTHER_PASSAGE':
+        'Há passageiros vinculados a outra passagem. A exclusão não pode ser realizada.',
     'IMPLICIT_PASSENGER_REMOVAL_NOT_ALLOWED':
         'A atualização não pode excluir passageiros por omissão. Utilize uma operação de remoção segura.',
     'INVALID_CHECKIN_OUTCOME': 'Desfecho de check-in inválido.',

@@ -219,19 +219,22 @@ void main() {
     expect(store.passageById(created.passageId)!.paidCents, 6300);
   });
 
-  testWidgets('modo Supabase bloqueia na UI', (tester) async {
-    final store = signedStore();
-    final created = createPassage(store);
-    await pumpForm(
-      tester,
-      store,
-      created.passageId,
-      mode: BackendMode.supabase,
-    );
-    await tapRemoveFor(tester, 'Creusa UI');
+  testWidgets(
+    'modo Supabase sem autenticação remota bloqueia fail-closed sem fallback local',
+    (tester) async {
+      final store = signedStore();
+      final created = createPassage(store);
+      await pumpForm(
+        tester,
+        store,
+        created.passageId,
+        mode: BackendMode.supabase,
+      );
 
-    expect(find.text('Remoção indisponível'), findsOneWidget);
-    expect(find.textContaining('modo remoto'), findsOneWidget);
-    expect(store.passengerById(created.bId), isNotNull);
-  });
+      expect(find.text('Permissões indisponíveis'), findsOneWidget);
+      expect(find.text('Creusa UI'), findsNothing);
+      expect(find.byIcon(Icons.delete_outline), findsNothing);
+      expect(store.passengerById(created.bId), isNotNull);
+    },
+  );
 }
