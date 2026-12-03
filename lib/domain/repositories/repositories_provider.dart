@@ -93,6 +93,11 @@ final vehiclesRepositoryProvider = Provider<VehiclesRepository>((ref) {
   return LocalVehiclesRepository(ref.watch(localStoreProvider));
 });
 
+final eventVehiclesProvider = StreamProvider.autoDispose
+    .family<List<Vehicle>, String>((ref, eventId) {
+      return ref.watch(vehiclesRepositoryProvider).watchVehicles(eventId);
+    });
+
 final passengersRepositoryProvider = Provider<PassengersRepository>((ref) {
   if (ref.watch(backendModeProvider) == BackendMode.supabase) {
     final client = ref.watch(supabaseClientProvider);

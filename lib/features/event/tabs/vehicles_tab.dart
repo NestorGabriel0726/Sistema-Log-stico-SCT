@@ -25,11 +25,11 @@ class _VehiclesTabState extends ConsumerState<VehiclesTab> {
 
   void _showStopsDialog(
     BuildContext context,
-    WidgetRef ref,
     Vehicle vehicle,
-    String? dayId,
-  ) {
-    final store = ref.read(localStoreProvider);
+    String? dayId, {
+    required List<Allocation> allAllocations,
+    required Map<String, Passenger> passengersById,
+  }) {
     showDialog<void>(
       context: context,
       builder: (ctx) {
@@ -46,13 +46,15 @@ class _VehiclesTabState extends ConsumerState<VehiclesTab> {
                     itemBuilder: (itemCtx, idx) {
                       final s = vehicle.stops[idx];
                       final stopCs = Theme.of(itemCtx).colorScheme;
-                      final paxs = store
-                          .allocationsForStop(vehicle.id, s.id)
-                          .where((a) => dayId == null || a.dayId == dayId)
-                          .map(
+                      final paxs = allAllocations
+                          .where(
                             (a) =>
-                                store.passengerById(a.passengerId)?.name ?? '',
+                                a.vehicleId == vehicle.id &&
+                                a.stopId == s.id &&
+                                a.isActive &&
+                                (dayId == null || a.dayId == dayId),
                           )
+                          .map((a) => passengersById[a.passengerId]?.name ?? '')
                           .where((name) => name.isNotEmpty)
                           .toList();
                       return Column(
@@ -323,10 +325,71 @@ class _VehiclesTabState extends ConsumerState<VehiclesTab> {
       );
     }
 
-    final store = ref.watch(localStoreProvider);
-    final days = store.daysForEvent(widget.eventId);
-    _dayId ??= days.isEmpty ? null : days.first.id;
-    var vehicles = store.vehiclesForEvent(widget.eventId);
+    final daysAsync = ref.watch(eventDaysProvider(widget.eventId));
+    final vehiclesAsync = ref.watch(eventVehiclesProvider(widget.eventId));
+    final allocationsAsync = ref.watch(
+      eventAllocationsProvider(widget.eventId),
+    );
+    final passengersAsync = ref.watch(eventPassengersProvider(widget.eventId));
+
+    final firstError =
+        vehiclesAsync.asError?.error ??
+        daysAsync.asError?.error ??
+        allocationsAsync.asError?.error ??
+        passengersAsync.asError?.error;
+    if (firstError != null) {
+      return EmptyState(
+        icon: Icons.error_outline,
+        title: 'Não foi possível carregar os veículos',
+        subtitle: firstError.toString(),
+        action: OutlinedButton.icon(
+          onPressed: () {
+            ref.invalidate(eventVehiclesProvider(widget.eventId));
+            ref.invalidate(eventDaysProvider(widget.eventId));
+            ref.invalidate(eventAllocationsProvider(widget.eventId));
+            ref.invalidate(eventPassengersProvider(widget.eventId));
+          },
+          icon: const Icon(Icons.refresh_rounded, size: 18),
+          label: const Text('Tentar novamente'),
+        ),
+      );
+    }
+
+    final isLoading =
+        !vehiclesAsync.hasValue ||
+        !daysAsync.hasValue ||
+        !allocationsAsync.hasValue ||
+        !passengersAsync.hasValue;
+    if (isLoading) {
+      return const Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            CircularProgressIndicator(),
+            SizedBox(height: AppSpacing.md),
+            Text('Carregando veículos...'),
+          ],
+        ),
+      );
+    }
+
+    final days = daysAsync.requireValue;
+    final allVehicles = vehiclesAsync.requireValue;
+    final allAllocations = allocationsAsync.requireValue;
+    final allPassengers = passengersAsync.requireValue;
+
+    final selectedDayId = (_dayId != null && days.any((d) => d.id == _dayId))
+        ? _dayId
+        : (days.isEmpty ? null : days.first.id);
+
+    final vehiclesById = <String, Vehicle>{
+      for (final v in allVehicles) v.id: v,
+    };
+    final passengersById = <String, Passenger>{
+      for (final p in allPassengers) p.id: p,
+    };
+
+    var vehicles = allVehicles;
     if (access.hasVehicleScopeRestriction) {
       vehicles = vehicles.where((v) => access.canAccessVehicle(v.id)).toList();
     }
@@ -370,7 +433,7 @@ class _VehiclesTabState extends ConsumerState<VehiclesTab> {
                   ),
                   child: Row(
                     children: days.map((d) {
-                      final selected = _dayId == d.id;
+                      final selected = selectedDayId == d.id;
                       return Padding(
                         padding: const EdgeInsets.only(right: AppSpacing.sm),
                         child: ChoiceChip(
@@ -398,18 +461,21 @@ class _VehiclesTabState extends ConsumerState<VehiclesTab> {
             separatorBuilder: (_, __) => const SizedBox(height: AppSpacing.md),
             itemBuilder: (context, i) {
               final v = vehicles[i];
-              final dayId = _dayId;
+              final dayId = selectedDayId;
               final rows = dayId == null
                   ? <Allocation>[]
-                  : store.allocationsForVehicleDay(v.id, dayId);
+                  : (allAllocations
+                        .where((a) => a.vehicleId == v.id && a.dayId == dayId)
+                        .toList()
+                      ..sort((a, b) => a.position.compareTo(b.position)));
               final activeRows = rows.where((a) => a.isActive).toList();
               final occupiedSeats = activeRows.where((a) {
-                final p = store.passengerById(a.passengerId);
+                final p = passengersById[a.passengerId];
                 return p != null && p.occupiesSeat;
               }).length;
               final peopleTransported = activeRows.length;
               final coloCount = activeRows.where((a) {
-                final p = store.passengerById(a.passengerId);
+                final p = passengersById[a.passengerId];
                 return p?.category == PassengerCategory.colo;
               }).length;
               final availableSeats = v.localCapacity <= occupiedSeats
@@ -499,8 +565,13 @@ class _VehiclesTabState extends ConsumerState<VehiclesTab> {
                               ),
                               tooltip: 'Ver passageiros por parada',
                               color: AppColors.brand,
-                              onPressed: () =>
-                                  _showStopsDialog(context, ref, v, dayId),
+                              onPressed: () => _showStopsDialog(
+                                context,
+                                v,
+                                dayId,
+                                allAllocations: allAllocations,
+                                passengersById: passengersById,
+                              ),
                             ),
                           if (access.canExportLists && dayId != null)
                             IconButton(
@@ -597,6 +668,8 @@ class _VehiclesTabState extends ConsumerState<VehiclesTab> {
                         (a) => _AllocationTile(
                           allocation: a,
                           eventId: widget.eventId,
+                          vehiclesById: vehiclesById,
+                          passengersById: passengersById,
                         ),
                       ),
                     ] else if (dayId != null)
@@ -746,28 +819,40 @@ class _VehiclesTabState extends ConsumerState<VehiclesTab> {
 class _AllocationTile extends ConsumerWidget {
   final Allocation allocation;
   final String eventId;
-  const _AllocationTile({required this.allocation, required this.eventId});
+  final Map<String, Vehicle> vehiclesById;
+  final Map<String, Passenger> passengersById;
+  const _AllocationTile({
+    required this.allocation,
+    required this.eventId,
+    required this.vehiclesById,
+    required this.passengersById,
+  });
+
+  static VehicleStop? _findStop(Vehicle? vehicle, String? stopId) {
+    if (vehicle == null || stopId == null) return null;
+    for (final s in vehicle.stops) {
+      if (s.id == stopId) return s;
+    }
+    return null;
+  }
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final access = ref.watch(eventEffectiveAccessProvider(eventId));
-    final store = ref.watch(localStoreProvider);
-    final p = store.passengerById(allocation.passengerId);
-    final vehicle = store.vehicleById(allocation.vehicleId);
+    final p = passengersById[allocation.passengerId];
+    final vehicle = vehiclesById[allocation.vehicleId];
     final isCaptain = p != null && vehicle?.captainPassengerId == p.id;
     final isHelper = p != null && vehicle?.helperPassengerId == p.id;
-    final stop = allocation.stopId != null
-        ? store.stopById(allocation.vehicleId, allocation.stopId!)
-        : null;
+    final stop = _findStop(vehicle, allocation.stopId);
     final dest = allocation.relocatedToVehicleId == null
         ? null
-        : store.vehicleById(allocation.relocatedToVehicleId!);
+        : vehiclesById[allocation.relocatedToVehicleId!];
     final sub = allocation.substitutePassengerId == null
         ? null
-        : store.passengerById(allocation.substitutePassengerId!);
+        : passengersById[allocation.substitutePassengerId!];
     final replaced = allocation.replacedPassengerId == null
         ? null
-        : store.passengerById(allocation.replacedPassengerId!);
+        : passengersById[allocation.replacedPassengerId!];
     final name = p?.name ?? '—';
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
@@ -778,7 +863,7 @@ class _AllocationTile extends ConsumerWidget {
     final coloResponsible = p?.category == PassengerCategory.colo
         ? ColoResponsibleDisplay.resolve(
             colo: p!,
-            passengerById: store.passengerById,
+            passengerById: (id) => passengersById[id],
             prefix: 'Resp',
           )
         : null;

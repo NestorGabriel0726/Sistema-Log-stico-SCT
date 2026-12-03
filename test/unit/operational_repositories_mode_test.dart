@@ -186,6 +186,10 @@ void main() {
         vehiclesRepo.watchVehicles(eventId).first,
         throwsA(isA<StateError>()),
       );
+      await expectLater(
+        container.read(eventVehiclesProvider(eventId).future),
+        throwsA(isA<StateError>()),
+      );
       final addVeh = await vehiclesRepo.addVehicle(
         eventId: eventId,
         name: 'Ônibus Remoto',

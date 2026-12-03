@@ -7,10 +7,15 @@ import 'package:transport_logistics/core/config/backend_mode.dart';
 import 'package:transport_logistics/data/authorization_providers.dart';
 import 'package:transport_logistics/data/local_app_store.dart';
 import 'package:transport_logistics/data/providers.dart';
+import 'package:transport_logistics/data/repositories/local_allocations_repository.dart';
+import 'package:transport_logistics/data/repositories/local_events_repository.dart';
+import 'package:transport_logistics/data/repositories/local_passengers_repository.dart';
+import 'package:transport_logistics/data/repositories/local_vehicles_repository.dart';
 import 'package:transport_logistics/domain/authorization/authorization_hydration.dart';
 import 'package:transport_logistics/domain/authorization/authorization_models.dart';
 import 'package:transport_logistics/domain/authorization/sct_permission.dart';
 import 'package:transport_logistics/domain/models.dart';
+import 'package:transport_logistics/domain/repositories/repositories_provider.dart';
 import 'package:transport_logistics/features/event/tabs/vehicles_tab.dart';
 
 class _FixedHydrationNotifier extends AuthorizationHydrationNotifier {
@@ -125,6 +130,20 @@ Future<void> _pumpVehiclesTab(
         localStoreProvider.overrideWith((ref) => store),
         authModeProvider.overrideWith((ref) => authMode),
         backendModeProvider.overrideWith((ref) => backendMode),
+        if (backendMode == BackendMode.supabase) ...[
+          eventsRepositoryProvider.overrideWithValue(
+            LocalEventsRepository(store),
+          ),
+          vehiclesRepositoryProvider.overrideWithValue(
+            LocalVehiclesRepository(store),
+          ),
+          allocationsRepositoryProvider.overrideWithValue(
+            LocalAllocationsRepository(store),
+          ),
+          passengersRepositoryProvider.overrideWithValue(
+            LocalPassengersRepository(store),
+          ),
+        ],
         if (remoteSnapshot != null)
           authorizationHydrationProvider.overrideWith(
             () => _FixedHydrationNotifier(remoteSnapshot),
@@ -135,6 +154,7 @@ Future<void> _pumpVehiclesTab(
       ),
     ),
   );
+  await tester.pump();
   await tester.pump();
 }
 
