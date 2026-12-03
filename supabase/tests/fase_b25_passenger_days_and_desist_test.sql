@@ -285,8 +285,12 @@ BEGIN
     VALUES (v_payment_des, v_pass_des, 6000, 'PIX', now(), v_admin);
 
     -- Alocação propositalmente inconsistente (passageiro do Evento A alocado no veículo do Evento B)
+    -- para validar a guarda defensiva de mark_passenger_desisted contra eventuais registros legados;
+    -- desde E.1A a trigger de integridade bloqueia novos inserts inconsistentes.
+    ALTER TABLE public.passenger_allocations DISABLE TRIGGER trg_passenger_allocations_validate_integrity;
     INSERT INTO public.passenger_allocations (id, passenger_day_id, vehicle_id, position, status, assigned_by)
     VALUES (v_alloc_mismatch, v_pd_adult2_d2, v_veh_b1, 99, 'ACTIVE', v_admin);
+    ALTER TABLE public.passenger_allocations ENABLE TRIGGER trg_passenger_allocations_validate_integrity;
 
     INSERT INTO _b25_ids (k, v) VALUES
         ('admin',           v_admin),

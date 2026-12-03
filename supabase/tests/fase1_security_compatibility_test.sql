@@ -791,6 +791,10 @@ SELECT ok(
     '38. update_allocation_stop atualiza stop_id de forma atômica para parada do mesmo veículo'
 );
 
+-- Desde E.1A, EXECUTE em allocate_passenger é restrito a service_role até o gate financeiro remoto.
+RESET ROLE;
+GRANT SELECT, INSERT ON _f1_rpc TO service_role;
+SET LOCAL ROLE service_role;
 INSERT INTO _f1_rpc (k, result)
 SELECT 'alloc_colo',
        public.allocate_passenger(
@@ -798,6 +802,8 @@ SELECT 'alloc_colo',
            '40000000-0000-4000-8000-000000000001'::UUID, -- veh_1 (capacidade local = 1, já com 1 adulto)
            '41000000-0000-4000-8000-000000000002'::UUID
        );
+RESET ROLE;
+SET LOCAL ROLE authenticated;
 
 SELECT ok(
     (SELECT (result ->> 'success')::BOOLEAN FROM _f1_rpc WHERE k = 'alloc_colo')

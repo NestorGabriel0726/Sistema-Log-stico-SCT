@@ -333,6 +333,11 @@ SELECT throws_like(
 
 -- 8. Realocação atômica preserva índice único (origem RELOCATED, destino ACTIVE).
 -- A RPC roda em instrução separada: a mesma sentença não enxerga o UPDATE/INSERT.
+-- Desde E.1A, EXECUTE em relocate_passenger é restrito a service_role até o gate financeiro remoto.
+RESET ROLE;
+GRANT SELECT ON _bsi_ids TO service_role;
+GRANT SELECT, INSERT ON _bsi_json TO service_role;
+SET LOCAL ROLE service_role;
 INSERT INTO _bsi_json (k, v)
 SELECT 'relocate',
        public.relocate_passenger(
@@ -340,6 +345,8 @@ SELECT 'relocate',
            (SELECT v FROM _bsi_ids WHERE k = 'veh_2'),
            NULL
        );
+RESET ROLE;
+SET LOCAL ROLE authenticated;
 
 SELECT ok(
     (SELECT (v ->> 'success')::BOOLEAN FROM _bsi_json WHERE k = 'relocate')
