@@ -39,17 +39,40 @@ class SupabasePassengersRepository implements PassengersRepository {
     return passengerFromRow(row);
   }
 
+  static StoreResult _validateReplacePassengerDaysResponse(dynamic data) {
+    if (data is! Map) {
+      return const StoreResult.error(
+        'Resposta inválida do servidor ao atualizar os dias do passageiro.',
+        errorCode: 'INVALID_RPC_RESPONSE',
+      );
+    }
+    if (data['success'] != true) {
+      final rawCode = data['code'] ?? data['error'];
+      if (rawCode != null && rawCode.toString().trim().isNotEmpty) {
+        final mapped = mapSupabaseError(rawCode.toString());
+        if (mapped.errorCode != null) {
+          return mapped;
+        }
+      }
+      return const StoreResult.error(
+        'O servidor não confirmou a atualização dos dias do passageiro.',
+        errorCode: 'RPC_OPERATION_NOT_CONFIRMED',
+      );
+    }
+    return const StoreResult.ok();
+  }
+
   @override
   Future<StoreResult> updatePassengerDays({
     required String passengerId,
     required List<String> dayIds,
   }) async {
     try {
-      await _client.rpc(
+      final data = await _client.rpc(
         'replace_passenger_days',
         params: {'p_event_passenger_id': passengerId, 'p_day_ids': dayIds},
       );
-      return const StoreResult.ok();
+      return _validateReplacePassengerDaysResponse(data);
     } catch (e) {
       return mapSupabaseError(e);
     }

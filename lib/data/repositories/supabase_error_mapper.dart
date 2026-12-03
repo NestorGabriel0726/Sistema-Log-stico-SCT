@@ -92,6 +92,9 @@ StoreResult mapSupabaseError(Object error) {
         'Tipo de documento inválido. Selecione RG, CPF, Certidão ou Outro.',
     'PASSENGER_DAYS_REQUIRED':
         'Selecione ao menos um dia de viagem para o passageiro.',
+    'DAY_IDS_EMPTY': 'Selecione ao menos um dia de viagem para o passageiro.',
+    'INVALID_EVENT_DAYS':
+        'Um ou mais dias informados não pertencem a este evento.',
     'PASSENGER_ALREADY_IN_PASSAGE':
         'Este passageiro já está cadastrado nesta passagem.',
     'PASSENGER_ALREADY_IN_EVENT':
@@ -142,6 +145,8 @@ StoreResult mapSupabaseError(Object error) {
         'Colo exige um responsável cadastrado na mesma passagem.',
     'RESPONSIBLE_PASSENGER_NOT_FOUND': 'Responsável do Colo não encontrado.',
     'RESPONSIBLE_CANNOT_BE_SELF':
+        'O responsável do Colo não pode ser o próprio passageiro.',
+    'COLO_CANNOT_BE_SELF_RESPONSIBLE':
         'O responsável do Colo não pode ser o próprio passageiro.',
     'RESPONSIBLE_NOT_IN_SAME_PASSAGE':
         'O responsável do Colo deve pertencer à mesma passagem.',
