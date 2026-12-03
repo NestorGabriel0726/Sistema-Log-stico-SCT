@@ -65,11 +65,28 @@ class SupabaseEventsRepository implements EventsRepository {
     DateTime? preliminaryListDeadline,
     DateTime? finalListDeadline,
   }) async {
+    final trimmedTheme = theme.trim();
+    if (trimmedTheme.isEmpty) {
+      return const StoreResult.error('Informe o tema do evento.');
+    }
+    if (end.isBefore(start)) {
+      return const StoreResult.error(
+        'Data de término não pode ser anterior ao início.',
+      );
+    }
+    if (dailyFareCents < 0) {
+      return const StoreResult.error('Valor inválido.');
+    }
+    if (minimumPayingAge < 0) {
+      return const StoreResult.error(
+        'Informe uma idade mínima para cobrança válida (0 ou mais).',
+      );
+    }
     try {
       final data = await _client.rpc(
         'create_transport_event',
         params: {
-          'p_theme': theme.trim(),
+          'p_theme': trimmedTheme,
           'p_type': pgEventType(kind),
           'p_start_date': start.toIso8601String().split('T').first,
           'p_end_date': end.toIso8601String().split('T').first,
@@ -81,8 +98,18 @@ class SupabaseEventsRepository implements EventsRepository {
           'p_final_list_deadline': finalListDeadline?.toIso8601String(),
         },
       );
-      final id = data is Map ? data['event_id'] : null;
-      return StoreResult.ok(id?.toString() ?? 'OK');
+      if (data is! Map || data['success'] != true) {
+        return const StoreResult.error(
+          'Resposta inválida do servidor ao criar o evento.',
+        );
+      }
+      final eventId = data['event_id']?.toString().trim() ?? '';
+      if (eventId.isEmpty) {
+        return const StoreResult.error(
+          'O servidor não retornou o identificador do evento criado.',
+        );
+      }
+      return StoreResult.ok(eventId);
     } catch (e) {
       return mapSupabaseError(e);
     }
@@ -90,12 +117,33 @@ class SupabaseEventsRepository implements EventsRepository {
 
   @override
   Future<StoreResult> updateEvent(TransportEvent event) async {
+    final trimmedId = event.id.trim();
+    if (trimmedId.isEmpty) {
+      return const StoreResult.error('Evento inválido para atualização.');
+    }
+    final trimmedTheme = event.theme.trim();
+    if (trimmedTheme.isEmpty) {
+      return const StoreResult.error('Informe o tema do evento.');
+    }
+    if (event.endDate.isBefore(event.startDate)) {
+      return const StoreResult.error(
+        'Data de término não pode ser anterior ao início.',
+      );
+    }
+    if (event.dailyFareCents < 0) {
+      return const StoreResult.error('Valor inválido.');
+    }
+    if (event.minimumPayingAge < 0) {
+      return const StoreResult.error(
+        'Informe uma idade mínima para cobrança válida (0 ou mais).',
+      );
+    }
     try {
-      await _client.rpc(
+      final data = await _client.rpc(
         'update_transport_event',
         params: {
-          'p_event_id': event.id,
-          'p_theme': event.theme,
+          'p_event_id': trimmedId,
+          'p_theme': trimmedTheme,
           'p_type': pgEventType(event.kind),
           'p_start_date': event.startDate.toIso8601String().split('T').first,
           'p_end_date': event.endDate.toIso8601String().split('T').first,
@@ -110,6 +158,11 @@ class SupabaseEventsRepository implements EventsRepository {
           'p_status': pgEventStatus(event),
         },
       );
+      if (data is! Map || data['success'] != true) {
+        return const StoreResult.error(
+          'Resposta inválida do servidor ao atualizar o evento.',
+        );
+      }
       return const StoreResult.ok();
     } catch (e) {
       return mapSupabaseError(e);

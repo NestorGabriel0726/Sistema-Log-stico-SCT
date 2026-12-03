@@ -214,6 +214,91 @@ final authorizationContextProvider = Provider<AuthorizationContext>((ref) {
   return ref.watch(authorizationHydrationProvider).effectiveContext;
 });
 
+/// Visão fail-closed de autorização para criação de eventos no ambiente atual.
+///
+/// No modo remoto (`BackendMode.supabase`), exige autenticação remota ativa,
+/// hidratação concluída (`AuthorizationLoadState.ready`) e perfil de
+/// Administrador ativo no ambiente, conforme a RPC `create_transport_event`.
+class EventCreationAccess {
+  const EventCreationAccess({
+    required this.loadState,
+    required this.isRemote,
+    required this.canCreateEvent,
+    this.errorMessage,
+  });
+
+  final AuthorizationLoadState loadState;
+  final bool isRemote;
+  final bool canCreateEvent;
+  final String? errorMessage;
+
+  bool get isLoading => loadState == AuthorizationLoadState.loading;
+  bool get hasError => loadState == AuthorizationLoadState.error;
+  bool get isReady => loadState == AuthorizationLoadState.ready;
+  bool get isUnavailable => !isReady;
+}
+
+/// Fonte única e fail-closed de autorização para criação de eventos.
+final eventCreationAccessProvider = Provider<EventCreationAccess>((ref) {
+  final authMode = ref.watch(authModeProvider);
+  final backendMode = ref.watch(backendModeProvider);
+
+  if (backendMode == BackendMode.supabase) {
+    if (authMode != AuthMode.supabase) {
+      return const EventCreationAccess(
+        loadState: AuthorizationLoadState.error,
+        isRemote: true,
+        canCreateEvent: false,
+        errorMessage:
+            'O modo remoto Supabase exige autenticação remota ativa para '
+            'validar permissões de criação de eventos.',
+      );
+    }
+
+    final snapshot = ref.watch(authorizationHydrationProvider);
+    final ctx = snapshot.effectiveContext;
+    if (snapshot.loadState != AuthorizationLoadState.ready ||
+        ctx.userId == null ||
+        ctx.userId!.isEmpty) {
+      return EventCreationAccess(
+        loadState: snapshot.loadState,
+        isRemote: true,
+        canCreateEvent: false,
+        errorMessage: snapshot.errorMessage,
+      );
+    }
+
+    final canCreate =
+        ctx.hasValidSession &&
+        !ctx.isLocalDemo &&
+        ctx.isCongregationMember &&
+        ctx.membershipActive &&
+        ctx.isEnvironmentAdmin &&
+        (ctx.congregationId?.trim().isNotEmpty ?? false);
+
+    return EventCreationAccess(
+      loadState: AuthorizationLoadState.ready,
+      isRemote: true,
+      canCreateEvent: canCreate,
+    );
+  }
+
+  final user = ref.watch(localStoreProvider).user;
+  if (user == null) {
+    return const EventCreationAccess(
+      loadState: AuthorizationLoadState.idle,
+      isRemote: false,
+      canCreateEvent: false,
+    );
+  }
+
+  return EventCreationAccess(
+    loadState: AuthorizationLoadState.ready,
+    isRemote: false,
+    canCreateEvent: user.canManageEvent,
+  );
+});
+
 /// Visão fail-closed de acesso efetivo do usuário atual a um evento específico.
 ///
 /// Derivada exclusivamente do [PermissionResolver] e, no modo remoto, do

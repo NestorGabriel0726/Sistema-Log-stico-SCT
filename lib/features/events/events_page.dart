@@ -10,6 +10,7 @@ import '../../core/theme/app_spacing.dart';
 import '../../core/theme/theme_mode_provider.dart';
 import '../../core/widgets/demo_banner.dart';
 import '../../core/widgets/ui_bits.dart';
+import '../../data/authorization_providers.dart';
 import '../../data/identity_providers.dart';
 import '../../data/providers.dart';
 import '../../domain/models.dart';
@@ -26,7 +27,15 @@ class EventsPage extends ConsumerWidget {
     final catalog = ref.watch(eventsCatalogProvider);
     final isRemote = ref.watch(backendModeProvider) == BackendMode.supabase;
     final user = store.user;
-    final canManage = !isRemote && (user?.canManageEvent ?? false);
+    final creationAccess = isRemote
+        ? ref.watch(eventCreationAccessProvider)
+        : null;
+    final canManageLocal = !isRemote && (user?.canManageEvent ?? false);
+    final canCreate = isRemote
+        ? (creationAccess != null &&
+              creationAccess.isReady &&
+              creationAccess.canCreateEvent)
+        : canManageLocal;
     final headerName = isRemote ? 'Operação remota' : (user?.name ?? '');
     final headerRole = isRemote
         ? 'Eventos lidos do Supabase'
@@ -173,7 +182,7 @@ class EventsPage extends ConsumerWidget {
                     AppSpacing.lg,
                     AppSpacing.lg,
                     AppSpacing.lg,
-                    canManage ? 120 : AppSpacing.lg,
+                    canCreate ? 120 : AppSpacing.lg,
                   ),
                   sliver: catalog.when(
                     loading: () => const SliverFillRemaining(
@@ -210,6 +219,15 @@ class EventsPage extends ConsumerWidget {
                             const SizedBox(height: AppSpacing.sm),
                         itemBuilder: (context, index) {
                           final event = events[index];
+                          final canEditEvent = isRemote
+                              ? (() {
+                                  final access = ref.watch(
+                                    eventEffectiveAccessProvider(event.id),
+                                  );
+                                  return access.isReady &&
+                                      access.canManageEvent;
+                                })()
+                              : canManageLocal;
                           return _EventRow(
                             event: event,
                             passengers: isRemote
@@ -222,7 +240,7 @@ class EventsPage extends ConsumerWidget {
                                 ? null
                                 : store.passagesForEvent(event.id).length,
                             onTap: () => context.go('/events/${event.id}'),
-                            onEdit: canManage
+                            onEdit: canEditEvent
                                 ? () => Navigator.push(
                                     context,
                                     MaterialPageRoute(
@@ -231,7 +249,7 @@ class EventsPage extends ConsumerWidget {
                                     ),
                                   )
                                 : null,
-                            onDelete: canManage
+                            onDelete: canManageLocal
                                 ? () => _confirmDeleteEvent(context, ref, event)
                                 : null,
                           );
@@ -245,7 +263,7 @@ class EventsPage extends ConsumerWidget {
           ),
         ],
       ),
-      floatingActionButton: canManage
+      floatingActionButton: canCreate
           ? FloatingActionButton.extended(
               key: const Key('events-fab-new'),
               onPressed: () => Navigator.push(

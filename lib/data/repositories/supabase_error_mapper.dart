@@ -69,6 +69,8 @@ StoreResult mapSupabaseError(Object error) {
     'DEADLINE_PASSED': 'O prazo para inclusão de passagens já expirou.',
     'COORDINATOR_MEMBERSHIP_REQUIRED':
         'É necessário ter perfil de coordenador ativo na congregação.',
+    'MULTIPLE_CONGREGATIONS_SPECIFY_ONE':
+        'Mais de um ambiente ativo encontrado. Não foi possível identificar o ambiente do evento.',
     'EVENT_NOT_FOUND': 'Evento não encontrado.',
     'CHECKIN_NOT_FOUND': 'Check-in não encontrado.',
     'INVALID_EVENT_DATES': 'Data de término não pode ser anterior ao início.',
