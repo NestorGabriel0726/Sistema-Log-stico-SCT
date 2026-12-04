@@ -29,6 +29,12 @@ class PermissionResolver {
     }
     if (!ctx.isCongregationMember || !ctx.membershipActive) return false;
 
+    // Explicit vehicle arguments must belong to this event, even for broad
+    // roles. A null argument remains an event-level capability query.
+    if (vehicleId != null && !ctx.vehicleBelongsToEvent(vehicleId, eventId)) {
+      return false;
+    }
+
     // Administrador do ambiente: controle total sem depender de event_staff.
     if (ctx.isEnvironmentAdmin) return true;
 
@@ -64,6 +70,9 @@ class PermissionResolver {
         dir != 'RETURN' &&
         dir != 'IDA' &&
         dir != 'VOLTA') {
+      return false;
+    }
+    if (!ctx.isLocalDemo && !ctx.vehicleBelongsToEvent(vehicleId, eventId)) {
       return false;
     }
     return can(
@@ -231,11 +240,10 @@ class PermissionResolver {
     if (!ctx.hasValidSession) return false;
     if (ctx.userId != null && ctx.userId == targetUserId) return false;
     return canAssignRole(
-          ctx,
-          eventId: eventId,
-          targetRole: EventAccessRole.coordinatorHelper,
-        ) ||
-        ctx.isEnvironmentAdmin;
+      ctx,
+      eventId: eventId,
+      targetRole: EventAccessRole.coordinatorHelper,
+    );
   }
 
   bool _coordinatorAllows(SctPermission permission) {
