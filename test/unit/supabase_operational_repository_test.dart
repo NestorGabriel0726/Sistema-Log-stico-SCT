@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:transport_logistics/data/repositories/supabase_allocations_repository.dart';
 import 'package:transport_logistics/domain/models.dart';
+import 'package:transport_logistics/data/repositories/supabase_mappers.dart';
 
 class _RpcInvocation {
   final String fn;
@@ -65,6 +66,19 @@ class _FakeSupabaseClient implements SupabaseClient {
 }
 
 void main() {
+  test('operational history maps actual related IDs, never allocation IDs as vehicle IDs', () {
+    final row = <String,dynamic>{
+      'id':'old','event_passenger_id':'pax','event_day_id':'day','vehicle_id':'source',
+      'position':1,'status':'RELOCATED','relocated_to_allocation_id':'new-allocation',
+      'target_vehicle_id':'target-vehicle','replaced_passenger_id':'previous-pax',
+    };
+    final mapped=allocationFromRow(row);
+    expect(mapped.passengerId,'pax');
+    expect(mapped.dayId,'day');
+    expect(mapped.relocatedToVehicleId,'target-vehicle');
+    expect(mapped.replacedPassengerId,'previous-pax');
+    expect(allocationFromRow({...row,'target_vehicle_id':null}).relocatedToVehicleId,isNull);
+  });
   test('remote allocation uses authenticated wrapper and rejects unpaid', () async {
     final client = _FakeSupabaseClient(onRpc:(fn,params) async {
       throw const PostgrestException(message:'FINANCIAL_COVERAGE_PENDING',code:'P0001');

@@ -47,15 +47,12 @@ def main():
       rejected="TRAVEL_GROUP_CONFIRMATION_REQUIRED")
     moved=rpc("relocate_travel_group",{"p_allocation_ids":[a,b],"p_target_vehicle_id":TARGET,"p_stop_id":STOP})
     assert moved["count"]==2 and len(moved["allocation_ids"])==2
-    select= ("*, passenger_days!inner(event_day_id, event_passenger_id, event_passengers!inner(event_id))"
-             ", relocation_target:passenger_allocations!passenger_allocations_relocated_to_allocation_id_fkey(vehicle_id)"
-             ", replacement_source:passenger_allocations!passenger_allocations_replacement_from_allocation_id_fkey(passenger_days(event_passenger_id))")
-    query="/rest/v1/passenger_allocations?"+urllib.parse.urlencode({"select":select,"passenger_days.event_passengers.event_id":"eq."+EVENT})
-    def rows():
-        return {r["id"]:r for r in request(key,query,token=token)}
+    query="/rest/v1/operational_allocation_history?"+urllib.parse.urlencode({"select":"*","event_id":"eq."+EVENT})
+    def rows(who=token):
+        return {r["id"]:r for r in request(key,query,token=who)}
     history=rows()
-    assert history[a]["status"]=="RELOCATED" and history[a]["relocation_target"]=={"vehicle_id":TARGET}
-    active={r["passenger_days"]["event_passenger_id"]:r for r in history.values() if r["status"]=="ACTIVE"}
+    assert history[a]["status"]=="RELOCATED" and history[a]["target_vehicle_id"]==TARGET
+    active={r["event_passenger_id"]:r for r in history.values() if r["status"]=="ACTIVE"}
     assert set(active)=={guardian,child}
     assert all(r["stop_id"]==STOP and r["vehicle_id"]==TARGET for r in active.values())
     rpc("mark_passenger_desisted",{"p_allocation_id":active[guardian]["id"],"p_reason":"No orphan"},
@@ -66,9 +63,12 @@ def main():
     replacement=rpc("substitute_allocated_passenger",{"p_allocation_id":a2,"p_substitute_passenger_id":sub,"p_stop_id":None})
     history=rows()
     assert history[a2]["status"]=="DESISTED" and history[a2]["replacement_passenger_id"]==sub
-    assert history[replacement["allocation_id"]]["replacement_source"]["passenger_days"]["event_passenger_id"]==guardian
+    assert history[replacement["allocation_id"]]["replaced_passenger_id"]==guardian
     assert history[replacement["allocation_id"]]["status"]=="ACTIVE"
-    print("PASS: authenticated operational API, group lifecycle, RLS denial and history relationships")
+    assert len(rows(helper_token))==len(history)
+    outsider,outsider_token=signup(key,"outsider205@example.test")
+    assert not rows(outsider_token), "operational history leaked to nonmember"
+    print("PASS: authenticated operational API, group lifecycle, RLS denial and history projection")
 
 
 if __name__=="__main__":

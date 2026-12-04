@@ -101,7 +101,21 @@ def main():
     race("last seat",allocate(g3),allocate(g4),"VEHICLE_FULL",auth=AUTH)
     state(p3,BUS,1,0,0)
     state(p4,BUS,0,0,0)
-    print("5 authenticated operational group concurrency scenarios passed")
+    # Check-in must follow the same root locks as group movement. Preserve
+    # history on the old allocation instead of copying it to the new vehicle.
+    active=ids_for(p3)
+    old=active[0]
+    def checkin(a):
+        return f"public.set_checkin_outcome('{a}','OUTBOUND','ATTENDED',true)"
+    race("check-in / relocate",checkin(old),move(active,TARGET),auth=AUTH)
+    assert sql(f"SELECT count(*) FROM public.check_ins WHERE passenger_allocation_id='{old}'")=="1"
+    state(p3,TARGET,1,1,0)
+    active=ids_for(p3)
+    race("relocate / stale check-in",move(active,BUS),checkin(active[0]),
+         "ALLOCATION_NOT_FOUND_OR_INACTIVE",auth=AUTH)
+    state(p3,BUS,1,2,0)
+    assert sql(f"SELECT count(*) FROM public.check_ins WHERE passenger_allocation_id='{active[0]}'")=="0"
+    print("7 authenticated operational group concurrency scenarios passed")
 
 
 if __name__ == "__main__":

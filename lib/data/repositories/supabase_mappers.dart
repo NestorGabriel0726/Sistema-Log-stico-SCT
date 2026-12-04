@@ -400,15 +400,10 @@ PassageGroup passageFromRow(Map<String, dynamic> row) {
 
 Allocation allocationFromRow(Map<String, dynamic> row) {
   final pd = row['passenger_days'];
-  String passengerId = '';
-  String dayId = '';
-  if (pd is Map) {
-    passengerId = '${pd['event_passenger_id'] ?? ''}';
-    dayId = '${pd['event_day_id'] ?? ''}';
-  }
-  final target = row['relocation_target'];
-  final source = row['replacement_source'];
-  final sourceDay = source is Map ? source['passenger_days'] : null;
+  final passengerId = row['event_passenger_id'] as String? ??
+      (pd is Map ? pd['event_passenger_id'] as String? : null) ?? '';
+  final dayId = row['event_day_id'] as String? ??
+      (pd is Map ? pd['event_day_id'] as String? : null) ?? '';
   return Allocation(
     id: '${row['id']}',
     passengerId: passengerId,
@@ -418,11 +413,11 @@ Allocation allocationFromRow(Map<String, dynamic> row) {
     status: allocationStatusFromPg(row['status']),
     relocatedToVehicleId: row['relocated_to_allocation_id'] == null
         ? null
-        : (target is Map ? target['vehicle_id'] as String? : row['target_vehicle_id'] as String?),
+        : row['target_vehicle_id'] as String?,
     substitutePassengerId: row['replacement_passenger_id'] == null
         ? null
         : '${row['replacement_passenger_id']}',
-    replacedPassengerId: sourceDay is Map ? sourceDay['event_passenger_id'] as String? : null,
+    replacedPassengerId: row['replaced_passenger_id'] as String?,
     stopId: row['stop_id'] == null ? null : '${row['stop_id']}',
   );
 }

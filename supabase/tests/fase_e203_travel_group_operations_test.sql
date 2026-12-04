@@ -80,5 +80,9 @@ SELECT throws_ok($q$SELECT public.relocate_travel_group(ARRAY(SELECT id FROM leg
 RESET ROLE;
 SELECT is((SELECT count(*) FROM public.passenger_allocations WHERE id IN(SELECT id FROM legacy_ids) AND status='ACTIVE' AND vehicle_id=pg_temp.key(9)),2::bigint,'rollback keeps both original records active');
 SELECT is((SELECT count(*) FROM public.passenger_allocations WHERE passenger_day_id IN(SELECT day FROM pax WHERE name IN ('Legacy guardian','Legacy paying child')) AND status='RELOCATED'),0::bigint,'no partial relocation history');
+SELECT ok(NOT has_table_privilege('anon','public.operational_allocation_history','SELECT')
+ AND has_table_privilege('authenticated','public.operational_allocation_history','SELECT')
+ AND NOT has_table_privilege('authenticated','public.operational_allocation_history','UPDATE'),'history projection read-only and private');
+SELECT is((SELECT count(*) FROM public.operational_allocation_history WHERE replacement_from_allocation_id IS NOT NULL AND replaced_passenger_id IS NOT NULL AND event_id=pg_temp.key(4)),1::bigint,'replacement history projected with actual passenger ID');
 SELECT * FROM finish();
 ROLLBACK;

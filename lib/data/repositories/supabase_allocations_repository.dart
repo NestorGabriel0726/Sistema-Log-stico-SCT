@@ -11,15 +11,12 @@ class SupabaseAllocationsRepository implements AllocationsRepository {
 
   final SupabaseClient _client;
 
-  static const _historyRelations =
-      ', relocation_target:passenger_allocations!passenger_allocations_relocated_to_allocation_id_fkey(vehicle_id)'
-      ', replacement_source:passenger_allocations!passenger_allocations_replacement_from_allocation_id_fkey(passenger_days(event_passenger_id))';
-
   static List<Allocation> _readRows(dynamic rows) {
     if (rows is! List) throw const FormatException('Lista remota inválida.');
     return rows.map((row) {
       if (row is! Map<String, dynamic> ||
           row['id'] is! String || row['vehicle_id'] is! String ||
+          row['event_passenger_id'] is! String || row['event_day_id'] is! String ||
           !const ['ACTIVE', 'RELOCATED', 'DESISTED', 'CANCELLED'].contains(row['status'])) {
         throw const FormatException('Alocação remota inválida.');
       }
@@ -79,12 +76,9 @@ class SupabaseAllocationsRepository implements AllocationsRepository {
     bool activeOnly = true,
   }) async {
     var query = _client
-        .from('passenger_allocations')
-        .select(
-          '*, passenger_days!inner(event_day_id, event_passenger_id, event_passengers!inner(event_id))'
-          '$_historyRelations',
-        )
-        .eq('passenger_days.event_passengers.event_id', eventId);
+        .from('operational_allocation_history')
+        .select()
+        .eq('event_id', eventId);
     if (activeOnly) {
       query = query.eq('status', 'ACTIVE');
     }
@@ -98,10 +92,10 @@ class SupabaseAllocationsRepository implements AllocationsRepository {
     String dayId,
   ) async {
     final rows = await _client
-        .from('passenger_allocations')
-        .select('*, passenger_days!inner(event_day_id, event_passenger_id)$_historyRelations')
+        .from('operational_allocation_history')
+        .select()
         .eq('vehicle_id', vehicleId)
-        .eq('passenger_days.event_day_id', dayId)
+        .eq('event_day_id', dayId)
         .order('position');
     return _readRows(rows);
   }
