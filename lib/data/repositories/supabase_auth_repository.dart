@@ -20,6 +20,20 @@ class SupabaseAuthRepository implements AuthRepository {
   final _identityController = StreamController<IdentitySession>.broadcast();
   StreamSubscription<AuthState>? _authSub;
   bool _listening = false;
+  bool _signingOut = false;
+  int _identityGeneration = 0;
+
+  bool _isCurrent(Session session, int generation) =>
+      !_signingOut && generation == _identityGeneration &&
+      _client.auth.currentSession?.accessToken == session.accessToken;
+
+  void _clearIdentity() {
+    _identityGeneration++;
+    _account = null;
+    _memberships = const [];
+    _selected = null;
+    _emit();
+  }
 
   @override
   AppUser? get currentUser {
@@ -215,8 +229,15 @@ class SupabaseAuthRepository implements AuthRepository {
 
   @override
   Future<List<EnvironmentMembership>> listMyEnvironments() async {
-    await _refreshMemberships();
-    return List.unmodifiable(_memberships);
+    final session = _client.auth.currentSession;
+    final generation = _identityGeneration;
+    if (session == null || _signingOut) return const [];
+    final memberships = await _readMemberships();
+    if (!_isCurrent(session, generation)) {
+      throw StateError('Sessão alterada durante a consulta de ambientes.');
+    }
+    // Permission polling must not mutate another session's identity cache.
+    return List.unmodifiable(memberships);
   }
 
   @override
@@ -226,7 +247,9 @@ class SupabaseAuthRepository implements AuthRepository {
     required String state,
     String? code,
   }) async {
-    if (_client.auth.currentSession == null) {
+    final session = _client.auth.currentSession;
+    final generation = _identityGeneration;
+    if (session == null || _signingOut) {
       return const StoreResult.error('Faça login antes de criar o ambiente.');
     }
     final trimmedName = name.trim();
@@ -243,6 +266,9 @@ class SupabaseAuthRepository implements AuthRepository {
     }
     try {
       await _client.rpc('ensure_profile_exists');
+      if (!_isCurrent(session, generation)) {
+        return const StoreResult.error('Sessão alterada.');
+      }
       final raw = await _client.rpc(
         'create_sct_environment',
         params: {
@@ -252,6 +278,9 @@ class SupabaseAuthRepository implements AuthRepository {
           'p_code': code?.trim().isEmpty == true ? null : code?.trim(),
         },
       );
+      if (!_isCurrent(session, generation)) {
+        return const StoreResult.error('Sessão alterada.');
+      }
       final map = Map<String, dynamic>.from(raw as Map);
       final membership = EnvironmentMembership(
         environmentId: '${map['environment_id'] ?? map['congregation_id']}',
@@ -275,9 +304,17 @@ class SupabaseAuthRepository implements AuthRepository {
 
   @override
   Future<StoreResult> selectEnvironment(String environmentId) async {
-    await _refreshMemberships();
+    final session = _client.auth.currentSession;
+    if (session == null || _signingOut) {
+      return const StoreResult.error('Sessão autenticada necessária.');
+    }
+    final generation = ++_identityGeneration;
+    final memberships = await _readMemberships();
+    if (!_isCurrent(session, generation)) {
+      return const StoreResult.error('Sessão alterada.');
+    }
     EnvironmentMembership? match;
-    for (final m in _memberships) {
+    for (final m in memberships) {
       if (m.environmentId == environmentId && m.isActive) {
         match = m;
         break;
@@ -288,6 +325,7 @@ class SupabaseAuthRepository implements AuthRepository {
         'Ambiente não encontrado para esta conta.',
       );
     }
+    _memberships = memberships;
     _selected = match;
     _emit();
     return const StoreResult.ok();
@@ -295,21 +333,20 @@ class SupabaseAuthRepository implements AuthRepository {
 
   @override
   Future<void> signOut() async {
-    await _client.auth.signOut();
-    _account = null;
-    _memberships = const [];
-    _selected = null;
-    _emit();
+    _signingOut = true;
+    _clearIdentity();
+    try {
+      await _client.auth.signOut();
+    } finally {
+      _signingOut = false;
+    }
   }
 
   @override
   Future<IdentitySession> restoreSession() async {
     final session = _client.auth.currentSession;
-    if (session == null) {
-      _account = null;
-      _memberships = const [];
-      _selected = null;
-      _emit();
+    if (session == null || _signingOut) {
+      _clearIdentity();
       return _snapshot();
     }
     await _hydrateFromSession(session);
@@ -323,28 +360,30 @@ class SupabaseAuthRepository implements AuthRepository {
     _authSub = _client.auth.onAuthStateChange.listen((data) async {
       final session = data.session;
       if (session == null) {
-        _account = null;
-        _memberships = const [];
-        _selected = null;
-        _emit();
+        _clearIdentity();
         return;
       }
-      await _hydrateFromSession(session);
+      if (!_signingOut) await _hydrateFromSession(session);
     });
   }
 
   void dispose() {
+    _identityGeneration++;
     _authSub?.cancel();
     _identityController.close();
   }
 
   Future<void> _hydrateFromSession(Session session) async {
+    if (_signingOut || _client.auth.currentSession?.accessToken != session.accessToken) return;
     final user = session.user;
+    if (_account != null && _account!.id != user.id) _clearIdentity();
+    final generation = ++_identityGeneration;
     try {
       await _client.rpc('ensure_profile_exists');
     } catch (_) {
       // Perfil pode ser criado pelo trigger; falha aqui não bloqueia a sessão.
     }
+    if (!_isCurrent(session, generation)) return;
 
     String fullName = '';
     String email = user.email ?? '';
@@ -360,6 +399,7 @@ class SupabaseAuthRepository implements AuthRepository {
         if (profileEmail.isNotEmpty) email = profileEmail;
       }
     } catch (_) {}
+    if (!_isCurrent(session, generation)) return;
 
     if (fullName.trim().isEmpty) {
       final meta = user.userMetadata ?? {};
@@ -368,6 +408,9 @@ class SupabaseAuthRepository implements AuthRepository {
           : '${meta['full_name'] ?? meta['name']}'.trim();
     }
 
+    final memberships = await _readMemberships();
+    if (!_isCurrent(session, generation)) return;
+    _memberships = memberships;
     _account = AuthAccount(
       id: user.id,
       fullName: fullName,
@@ -375,7 +418,6 @@ class SupabaseAuthRepository implements AuthRepository {
       emailConfirmed:
           user.emailConfirmedAt != null || session.accessToken.isNotEmpty,
     );
-    await _refreshMemberships();
     if (_selected == null && _memberships.length == 1) {
       _selected = _memberships.first;
     } else if (_selected != null) {
@@ -391,11 +433,8 @@ class SupabaseAuthRepository implements AuthRepository {
     _emit();
   }
 
-  Future<void> _refreshMemberships() async {
-    if (_client.auth.currentUser == null) {
-      _memberships = const [];
-      return;
-    }
+  Future<List<EnvironmentMembership>> _readMemberships() async {
+    if (_client.auth.currentUser == null) return const [];
     try {
       final rows = await _client.rpc('get_my_congregations');
       final list = <EnvironmentMembership>[];
@@ -408,9 +447,9 @@ class SupabaseAuthRepository implements AuthRepository {
           }
         }
       }
-      _memberships = list;
+      return list;
     } catch (_) {
-      _memberships = const [];
+      return const [];
     }
   }
 
