@@ -104,10 +104,11 @@ void main() {
     final client = _FakeSupabaseClient(onRpc:(fn,params) async=>{'success':true,'replaced_allocation_id':'wrong'});
     final repo = SupabaseAllocationsRepository(client);
     expect((await repo.markDesisted(allocationId:'a',substitute:const PassengerDraft(name:'New',dayIds:['day']))).ok,isFalse);
-    expect(client.calls,isEmpty);
+    expect(client.calls.single.fn,'substitute_new_passenger');
+    expect(client.calls.single.params?['p_name'],'New');
     expect((await repo.markDesisted(allocationId:'a',substitute:const PassengerDraft(id:'pax',name:'Registered',dayIds:['day']))).ok,isFalse);
-    expect(client.calls.single.fn,'substitute_allocated_passenger');
-    expect(client.calls.single.params?['p_substitute_passenger_id'],'pax');
+    expect(client.calls.last.fn,'substitute_allocated_passenger');
+    expect(client.calls.last.params?['p_substitute_passenger_id'],'pax');
   });
   test('transfer substitution requires the complete confirmed group',() async {
     final client=_FakeSupabaseClient(onRpc:(_,_) async=>{'success':true,'replaced_allocation_id':'old','allocation_id':'new','count':2});

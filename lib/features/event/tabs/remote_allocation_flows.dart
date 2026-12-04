@@ -197,8 +197,20 @@ Future<void> remoteDesist(BuildContext context, WidgetRef ref, String eventId, A
     if (choice == 'sub') {
       if (!_authorized(ref,eventId)) return;
       final options = snapshot.free(current.dayId,vehicle.id);
+      // Already-present substitutes keep their original allocation.
+      final sameVehicle = <String,Allocation>{};
+      for (final a in snapshot.allocations.where((a) => a.isActive &&
+          a.dayId == current.dayId && a.vehicleId == current.vehicleId && a.id != current.id)) {
+        final p = snapshot.passenger(a.passengerId);
+        if (p == null) continue;
+        options.add(p);
+        sameVehicle[p.id] = a;
+      }
       final transfers = <String,List<Allocation>>{};
-      final descriptions = <String,String>{};
+      final descriptions = <String,String>{
+        for (final p in options.where((p) => sameVehicle.containsKey(p.id)))
+          p.id: '${p.category.label} · Já neste veículo',
+      };
       final transferRepo = repo is RemoteAllocationSubstitution ? repo as RemoteAllocationSubstitution : null;
       if (transferRepo != null) {
         for (final a in snapshot.allocations.where((a) => a.isActive &&
@@ -206,18 +218,61 @@ Future<void> remoteDesist(BuildContext context, WidgetRef ref, String eventId, A
           final p = snapshot.passenger(a.passengerId);
           final source = snapshot.vehicle(a.vehicleId);
           final members = snapshot.group(a);
-          if (p == null || source == null || members == null) continue;
+          if (p == null || p.category == PassengerCategory.colo || source == null || members == null) continue;
           options.add(p);
           transfers[p.id] = members;
           descriptions[p.id] = '${p.category.label} · ${source.name} · transferir';
         }
       }
       options.sort((a,b)=>a.name.toLowerCase().compareTo(b.name.toLowerCase()));
-      final chosen = await _pickPassenger(context,options,
-        'Selecione um substituto já cadastrado e quitado', details: descriptions);
-      if (chosen == null || !context.mounted) return;
-      final stop = vehicle.stops.isEmpty ? null : await _pickStop(context,vehicle);
-      if (!context.mounted || (vehicle.stops.isNotEmpty && stop == null)) return;
+      final access = ref.read(eventEffectiveAccessProvider(eventId));
+      final choice = await showModalBottomSheet<Object>(context: context, builder: (ctx) => ListView(children:[
+        const ListTile(title: Text('Dados do substituto')),
+        if (access.canEditPassages)
+          ListTile(leading: const Icon(Icons.person_add), title: const Text('Cadastrar novo substituto'),
+            onTap: () => Navigator.pop(ctx, 'new')),
+        for (final p in options)
+          ListTile(title: Text(p.name), subtitle: Text(descriptions[p.id] ?? p.category.label),
+            onTap: () => Navigator.pop(ctx, p)),
+      ]));
+      if (choice == null || !context.mounted) return;
+      if (choice == 'new') {
+        final draft = await _newSubstitute(context,snapshot,passenger,current);
+        if (draft == null || !context.mounted) return;
+        final stop = vehicle.stops.isEmpty ? null : await _pickStop(context,vehicle);
+        if (!context.mounted || (vehicle.stops.isNotEmpty && stop == null)) return;
+        final ok = await confirmDialog(context,
+          'Cadastrar ${draft.name} na mesma passagem e substituir ${passenger.name}? O pagamento não será transferido.');
+        if (!ok || !context.mounted || !_authorized(ref,eventId) ||
+            !ref.read(eventEffectiveAccessProvider(eventId)).canEditPassages) return;
+        final result = await repo.markDesisted(allocationId:current.id,substitute:draft,substituteStopId:stop?.id);
+        if (context.mounted) {
+          ref.invalidate(eventPassengersProvider(eventId));
+          ref.invalidate(eventPassagesProvider(eventId));
+        }
+        await _refreshResult(context,ref,eventId,result);
+        return;
+      }
+      if (choice is! Passenger) return;
+      final chosen = choice;
+      String? stopId;
+      if (sameVehicle.containsKey(chosen.id)) {
+        final stop = await showDialog<String>(context:context,builder:(ctx)=>AlertDialog(
+          title:const Text('Ponto de embarque do substituto'),
+          content:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[
+            ListTile(title:const Text('Manter ponto atual'),onTap:()=>Navigator.pop(ctx,'')),
+            for(final s in vehicle.stops)
+              ListTile(title:Text(s.name),onTap:()=>Navigator.pop(ctx,s.id)),
+          ])),
+          actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Cancelar'))],
+        ));
+        if (stop == null || !context.mounted) return;
+        stopId=stop.isEmpty?null:stop;
+      } else {
+        final stop = vehicle.stops.isEmpty ? null : await _pickStop(context,vehicle);
+        if (!context.mounted || (vehicle.stops.isNotEmpty && stop == null)) return;
+        stopId=stop?.id;
+      }
       final transfer = transfers[chosen.id];
       final ok = await confirmDialog(context,
         'Substituir ${passenger.name} por ${chosen.name}? '
@@ -228,10 +283,10 @@ Future<void> remoteDesist(BuildContext context, WidgetRef ref, String eventId, A
         ? await transferRepo.substituteWithRelocation(
             allocationId: current.id, substitutePassengerId: chosen.id,
             substituteAllocationIds: transfer.map((a)=>a.id).toList(),
-            stopId: stop?.id, confirmed: true)
+            stopId: stopId, confirmed: true)
         : await repo.markDesisted(allocationId:current.id,
             substitute:PassengerDraft(id:chosen.id,name:chosen.name,category:chosen.category,dayIds:[current.dayId]),
-            substituteStopId:stop?.id);
+            substituteStopId:stopId);
       await _refreshResult(context,ref,eventId,result);
       return;
     }
@@ -268,3 +323,66 @@ Future<void> remoteEditStop(BuildContext context, WidgetRef ref, String eventId,
       allocationId:current.id,stopId:selection.isEmpty?null:selection);
     await _refreshResult(context,ref,eventId,result);
   });
+
+Future<PassengerDraft?> _newSubstitute(BuildContext context,_Snapshot snapshot,Passenger outgoing,Allocation allocation) =>
+    showDialog<PassengerDraft>(context:context,builder:(_)=>_NewSubstituteDialog(
+      dayId:allocation.dayId,
+      guardians:snapshot.passengers.where((p)=>p.id!=outgoing.id &&
+        p.passageId==outgoing.passageId && p.category!=PassengerCategory.colo &&
+        snapshot.allocations.any((a)=>a.isActive && a.passengerId==p.id &&
+          a.dayId==allocation.dayId && a.vehicleId==allocation.vehicleId)).toList(),
+    ));
+
+class _NewSubstituteDialog extends StatefulWidget {
+  const _NewSubstituteDialog({required this.dayId,required this.guardians});
+  final String dayId;
+  final List<Passenger> guardians;
+  @override
+  State<_NewSubstituteDialog> createState()=>_NewSubstituteDialogState();
+}
+class _NewSubstituteDialogState extends State<_NewSubstituteDialog> {
+  final _name=TextEditingController();
+  final _document=TextEditingController();
+  PassengerCategory _category=PassengerCategory.adult;
+  String _type='CPF';
+  String? _guardian;
+  DateTime? _birth;
+  @override
+  void dispose(){_name.dispose();_document.dispose();super.dispose();}
+  @override
+  Widget build(BuildContext context){
+    final colo=_category==PassengerCategory.colo;
+    return AlertDialog(title:const Text('Novo substituto'),
+      content:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[
+        const Text('O cadastro pertence à mesma passagem. O gate financeiro permanece obrigatório.'),
+        TextField(controller:_name,decoration:const InputDecoration(labelText:'Nome completo'),onChanged:(_)=>setState((){})),
+        DropdownButtonFormField<PassengerCategory>(initialValue:_category,
+          decoration:const InputDecoration(labelText:'Categoria'),
+          items:[for(final c in PassengerCategory.values) DropdownMenuItem(value:c,child:Text(c.label))],
+          onChanged:(v)=>setState(()=>_category=v??PassengerCategory.adult)),
+        if(colo)...[
+          DropdownButtonFormField<String>(initialValue:_type,decoration:const InputDecoration(labelText:'Tipo de documento'),
+            items:[for(final t in ['CPF','RG','CERTIDAO','OTHER']) DropdownMenuItem(value:t,child:Text(t))],
+            onChanged:(v)=>setState(()=>_type=v??'CPF')),
+          TextField(controller:_document,decoration:const InputDecoration(labelText:'Número do documento'),onChanged:(_)=>setState((){})),
+          ListTile(title:Text(_birth==null?'Data de nascimento':'${_birth!.day}/${_birth!.month}/${_birth!.year}'),
+            trailing:const Icon(Icons.calendar_today),onTap:()async{
+              final date=await showDatePicker(context:context,initialDate:_birth??DateTime.now(),firstDate:DateTime(1900),lastDate:DateTime.now());
+              if(mounted && date!=null)setState(()=>_birth=date);
+            }),
+          DropdownButtonFormField<String>(initialValue:_guardian,decoration:const InputDecoration(labelText:'Responsável'),
+            items:[for(final p in widget.guardians) DropdownMenuItem(value:p.id,child:Text(p.name))],
+            onChanged:(v)=>setState(()=>_guardian=v)),
+        ],
+      ])),
+      actions:[
+        TextButton(onPressed:()=>Navigator.pop(context),child:const Text('Cancelar')),
+        FilledButton(onPressed:_name.text.trim().isEmpty ||
+          (colo&&(_birth==null||_document.text.trim().isEmpty||_guardian==null))?null:()=>Navigator.pop(context,
+            PassengerDraft(name:_name.text.trim(),category:_category,dayIds:[widget.dayId],
+              birthDate:colo?_birth:null,documentType:colo?_type:null,
+              documentNumber:colo?_document.text.trim():null,responsiblePassengerId:colo?_guardian:null)),
+          child:const Text('Continuar')),
+      ]);
+  }
+}

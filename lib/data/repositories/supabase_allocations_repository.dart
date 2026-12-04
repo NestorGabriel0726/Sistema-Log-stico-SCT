@@ -1,6 +1,7 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../domain/models.dart';
+import '../../core/utils/document_type_codec.dart';
 import '../../domain/repositories/allocations_repository.dart';
 import 'supabase_error_mapper.dart';
 import 'supabase_mappers.dart';
@@ -44,7 +45,7 @@ class SupabaseAllocationsRepository implements AllocationsRepository, RemoteAllo
           errorCode: 'INVALID_RPC_RESPONSE',
         );
       }
-      if ((rpc == 'substitute_allocated_passenger' || rpc == 'substitute_with_relocation') &&
+      if ((rpc == 'substitute_allocated_passenger' || rpc == 'substitute_with_relocation' || rpc == 'substitute_new_passenger') &&
           (data['allocation_id'] is! String || (data['allocation_id'] as String).isEmpty)) {
         return const StoreResult.error('Substituição não confirmada. Atualize a lista.',
           errorCode: 'INVALID_RPC_RESPONSE');
@@ -149,8 +150,20 @@ class SupabaseAllocationsRepository implements AllocationsRepository, RemoteAllo
     if (substitute != null) {
       final id = substitute.id?.trim();
       if (id == null || id.isEmpty) {
-        return const StoreResult.error(
-          'Cadastre e quite o substituto antes de selecioná-lo no modo remoto.');
+        return _mutate('substitute_new_passenger', {
+          'p_allocation_id': allocationId,
+          'p_name': substitute.name.trim(),
+          'p_category': switch (substitute.category) {
+            PassengerCategory.adult => 'ADULT',
+            PassengerCategory.minor => 'MINOR',
+            PassengerCategory.colo => 'COLO',
+          },
+          'p_document_type': DocumentTypeCodec.normalize(substitute.documentType),
+          'p_document_number': substitute.documentNumber?.trim(),
+          'p_birth_date': substitute.birthDate?.toIso8601String().split('T').first,
+          'p_responsible_passenger_id': substitute.responsiblePassengerId,
+          'p_stop_id': substituteStopId,
+        }, idKey: 'replaced_allocation_id', expectedId: allocationId);
       }
       return _mutate('substitute_allocated_passenger', {
         'p_allocation_id': allocationId, 'p_substitute_passenger_id': id,
