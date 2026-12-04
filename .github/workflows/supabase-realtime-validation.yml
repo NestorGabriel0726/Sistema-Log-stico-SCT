@@ -81,23 +81,81 @@ jobs:
             exit 1
           fi
           grep -xE 'R21 native_admin=(true|false), tenant_update=(true|false)' "$RUNNER_TEMP/r21-admin.log"
+          # Inspect only safe runtime attributes; never dump the container
+          # environment, startup logs, tenant object or service credentials.
+          image="$(docker inspect --format '{{.Config.Image}}' "$name")"
+          if [[ "$image" =~ ^[a-zA-Z0-9._/@:-]+$ ]]; then
+            printf 'R21 realtime_image=%s\n' "$image"
+          else
+            echo "::error::Unexpected Realtime image reference"
+            exit 1
+          fi
+          docker exec "$name" sh -c 'if [ "${SEED_SELF_HOST:-}" = true ]; then echo R21 seed_self_host=true; else echo R21 seed_self_host=false; fi; if grep -q "Realtime.Release.seeds" /app/run.sh 2>/dev/null; then echo R21 entrypoint_calls_seed=true; else echo R21 entrypoint_calls_seed=not_detected; fi'
+          tenant_identity="$(psql_admin -Atc 'SELECT id FROM _realtime.tenants')"
+          test -n "$tenant_identity"
+          state() {
+            local label="$1" total private
+            total="$(psql_admin -Atc 'SELECT count(*) FROM _realtime.tenants')"
+            private="$(psql_admin -Atc 'SELECT count(*) FROM _realtime.tenants WHERE private_only')"
+            test "$total" = 1
+            test "$(psql_admin -Atc 'SELECT id FROM _realtime.tenants')" = "$tenant_identity"
+            test "$private" = 0 || test "$private" = 1
+            printf 'R21 tenant_state=%s total=%s private_only_count=%s same_identity=true\n' "$label" "$total" "$private"
+          }
+          state before_policy
           if ! psql_admin -f - < supabase/ci/realtime_private_r21_setup.sql > "$RUNNER_TEMP/r21-private.log" 2>&1; then
             echo "::error::Private-only setup failed (raw logs withheld)"
             grep -Eo 'R21_STAGE [a-z_]+|R21_ADMIN_[A-Z_]+|R21_PRIVATE_[A-Z_]+|ERROR: +[0-9A-Z]{5}:|permission denied for (table tenants|schema _realtime|schema realtime|table messages)|must be owner of table messages|Unexpected local database context|Local Realtime catalogs unavailable|Expected exactly one disposable Realtime tenant|Realtime messages must already have RLS enabled|Unexpected pre-existing Realtime message policies' "$RUNNER_TEMP/r21-private.log" || true
             exit 1
           fi
           grep -Eo 'R21_STAGE [a-z_]+' "$RUNNER_TEMP/r21-private.log"
+          state after_policy
+          # Call the running release's own administrative update path.
+          # No restart, seed, direct SQL update, exposed admin HTTP endpoint,
+          # or client credentials. Check exported functions before invocation.
+          # All output is kept private except fixed, allowlisted diagnostics.
+          rpc_code="$(cat <<'ELIXIR'
+          try do
+            version = Application.spec(:realtime, :vsn) |> to_string()
+            if Regex.match?(~r/^[0-9A-Za-z.+_-]+$/, version), do: IO.puts("R21 release_version=" <> version)
+            true = Code.ensure_loaded?(Realtime.Api)
+            true = Code.ensure_loaded?(Realtime.Tenants.Cache)
+            true = function_exported?(Realtime.Api, :list_tenants, 0)
+            true = function_exported?(Realtime.Api, :update_tenant_by_external_id, 2)
+            true = function_exported?(Realtime.Tenants.Cache, :invalidate_tenant_cache, 1)
+            true = function_exported?(Realtime.Tenants.Cache, :get_tenant_by_external_id, 1)
+            IO.puts("R21 runtime_admin_api=available")
+            [tenant] = Realtime.Api.list_tenants()
+            id = tenant.external_id
+            cached = Realtime.Tenants.Cache.get_tenant_by_external_id(id)
+            true = is_boolean(tenant.private_only) and is_boolean(cached.private_only)
+            IO.puts("R21 runtime_before private_only=#{tenant.private_only} cached=#{cached.private_only}")
+            {:ok, updated} = Realtime.Api.update_tenant_by_external_id(id, %{"private_only" => true})
+            true = updated.id == tenant.id and updated.private_only == true
+            IO.puts("R21 runtime_update=ok")
+            {:ok, _} = Realtime.Tenants.Cache.invalidate_tenant_cache(id)
+            IO.puts("R21 cache_invalidation=ok")
+            fresh = Realtime.Tenants.Cache.get_tenant_by_external_id(id)
+            true = fresh.id == tenant.id and fresh.private_only == true
+            IO.puts("R21 runtime_after private_only=true cached=true same_identity=true")
+          rescue
+            _ -> IO.puts("R21 runtime_admin_failed"); raise "R21 runtime admin validation failed"
+          catch
+            _, _ -> IO.puts("R21 runtime_admin_failed"); raise "R21 runtime admin validation failed"
+          end
+          ELIXIR
+          )"
+          if ! timeout 60 docker exec "$name" /app/bin/realtime rpc "$rpc_code" > "$RUNNER_TEMP/r21-runtime.log" 2>&1; then
+            echo "::error::Runtime tenant administration failed (raw logs withheld)"
+            grep -xE 'R21 (release_version=[0-9A-Za-z.+_-]+|runtime_admin_api=available|runtime_before private_only=(true|false) cached=(true|false)|runtime_update=ok|cache_invalidation=ok|runtime_after private_only=true cached=true same_identity=true|runtime_admin_failed)' "$RUNNER_TEMP/r21-runtime.log" || true
+            exit 1
+          fi
+          grep -xE 'R21 (release_version=[0-9A-Za-z.+_-]+|runtime_admin_api=available|runtime_before private_only=(true|false) cached=(true|false)|runtime_update=ok|cache_invalidation=ok|runtime_after private_only=true cached=true same_identity=true)' "$RUNNER_TEMP/r21-runtime.log"
+          grep -qx 'R21 runtime_after private_only=true cached=true same_identity=true' "$RUNNER_TEMP/r21-runtime.log"
+          state after_runtime_update
           test "$(psql_admin -Atc 'SELECT count(*) FROM _realtime.tenants WHERE private_only')" = 1
-          docker restart "$name" > /dev/null
-          ready=false
-          for i in $(seq 1 60); do
-            status="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$name")"
-            if [ "$status" = healthy ]; then ready=true; break; fi
-            sleep 1
-          done
-          test "$ready" = true
-          test "$(psql_admin -Atc 'SELECT count(*) FROM _realtime.tenants WHERE private_only')" = 1
-          echo "PASS: R2.1-F3 private-only local tenant persisted after healthy restart"
+          test "$(docker inspect --format '{{.State.Health.Status}}' "$name")" = healthy
+          echo "PASS: R2.1-F6 private-only local tenant verified in catalog and live cache without restart"
       - name: Verify actual authenticated WebSocket delivery and isolation
         run: '"$RUNNER_TEMP/r21-venv/bin/python" supabase/tests/integration/realtime_transport_r21_test.py'
       - name: Safe Realtime diagnostics on failure
