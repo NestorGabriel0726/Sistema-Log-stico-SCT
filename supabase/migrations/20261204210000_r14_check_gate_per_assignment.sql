@@ -201,8 +201,9 @@ BEGIN
 
     -- Evaluate the event switch for the assignment that actually grants
     -- this operation on this vehicle. Another role cannot bypass a switch.
-    IF NOT public._can_operate_enabled_vehicle_check(
-        v_event_id, v_alloc.vehicle_id, 'perform_checkin'
+    IF NOT (
+        public.can_operate_vehicle_check(v_event_id, v_alloc.vehicle_id, 'perform_checkin')
+        AND public._can_operate_enabled_vehicle_check(v_event_id, v_alloc.vehicle_id, 'perform_checkin')
     ) THEN
         IF v_has_captain_role AND NOT COALESCE(v_captain_enabled, true) THEN
             RAISE EXCEPTION 'CHECKIN_DISABLED_FOR_CAPTAIN';
@@ -329,8 +330,9 @@ BEGIN
 
     -- Evaluate the event switch for the assignment that actually grants
     -- this operation on this vehicle. Another role cannot bypass a switch.
-    IF NOT public._can_operate_enabled_vehicle_check(
-        v_event_id, v_alloc.vehicle_id, 'perform_checkout'
+    IF NOT (
+        public.can_operate_vehicle_check(v_event_id, v_alloc.vehicle_id, 'perform_checkout')
+        AND public._can_operate_enabled_vehicle_check(v_event_id, v_alloc.vehicle_id, 'perform_checkout')
     ) THEN
         IF v_has_captain_role AND NOT COALESCE(v_captain_enabled, true) THEN
             RAISE EXCEPTION 'CHECKIN_DISABLED_FOR_CAPTAIN';
