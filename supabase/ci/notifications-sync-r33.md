@@ -23,3 +23,5 @@ cutoff, duplicate signals and recovery), existing full SQL/Flutter regression,
 and the real isolated SDK integration with two authenticated sessions, concurrent
 mark-read, outage, environment switch and logout. Not homologated until the
 actual workflows for the exact commit pass.
+
+F1: Flutter CI 163 detected malformed integration source caused by replacement-string expansion of the Dart regex end anchor. Restored the original R2 test body byte-for-byte, apart from the R3.3 invocation, and verified the regex and single main declaration. Revalidation required.
