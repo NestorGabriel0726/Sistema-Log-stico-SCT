@@ -237,7 +237,7 @@ class _PassengerListExportSheetState
     }
 
     final authorized =
-        access.canExportLists && access.canAccessVehicle(widget.vehicleId);
+        access.canExportVehicleList(widget.vehicleId);
     if (!authorized) {
       return _buildUnauthorized(
         context,
@@ -470,11 +470,9 @@ class _PassengerListExportSheetState
     );
     final canExportVehicle =
         access.isReady &&
-        access.canExportLists &&
-        access.canAccessVehicle(widget.vehicleId) &&
+        access.canExportVehicleList(widget.vehicleId) &&
         currentAccess.isReady &&
-        currentAccess.canExportLists &&
-        currentAccess.canAccessVehicle(widget.vehicleId);
+        currentAccess.canExportVehicleList(widget.vehicleId);
     final vehicleMatchesEvent = vehicle.eventId == widget.eventId;
 
     final activeAllocations = allocations
