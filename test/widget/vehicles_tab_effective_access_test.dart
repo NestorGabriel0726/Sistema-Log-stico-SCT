@@ -232,6 +232,7 @@ void main() {
               isCongregationMember: true,
               membershipActive: true,
               eventCongregationIds: {fx.eventId: 'cong-1'},
+              vehicleEventIds: {fx.vehicle1Id: fx.eventId, fx.vehicle2Id: fx.eventId},
               assignments: [
                 AccessAssignment(
                   id: 'a-helper',
@@ -262,7 +263,7 @@ void main() {
     );
 
     testWidgets(
-      'Capitão remoto vê apenas o veículo autorizado e nenhuma ação administrativa',
+      'Capitão remoto vê e exporta toda a frota sem ações administrativas',
       (tester) async {
         final fx = _buildFixtureStore(localRole: null);
 
@@ -300,7 +301,8 @@ void main() {
         );
 
         expect(find.text('Ônibus 01'), findsOneWidget);
-        expect(find.text('Ônibus 02'), findsNothing);
+        expect(find.text('Ônibus 02'), findsOneWidget);
+        expect(find.byTooltip('Exportar lista'), findsNWidgets(2));
         expect(find.byTooltip('Editar veículo'), findsNothing);
         expect(find.byTooltip('Gerenciar equipe do veículo'), findsNothing);
         expect(find.text('Alocar passageiro'), findsNothing);
@@ -322,7 +324,7 @@ void main() {
     );
 
     testWidgets(
-      'Ajudante de Capitão remoto não recebe acesso administrativo e fica restrito ao veículo autorizado',
+      'Ajudante de Capitão remoto consulta toda a frota e só opera veículo autorizado',
       (tester) async {
         final fx = _buildFixtureStore(localRole: null);
 
@@ -360,7 +362,8 @@ void main() {
           ),
         );
 
-        expect(find.text('Ônibus 01'), findsNothing);
+        expect(find.text('Ônibus 01'), findsOneWidget);
+        expect(find.byTooltip('Exportar lista'), findsNWidgets(2));
         expect(find.text('Ônibus 02'), findsOneWidget);
         expect(find.byTooltip('Editar veículo'), findsNothing);
         expect(find.byTooltip('Gerenciar equipe do veículo'), findsNothing);
@@ -409,7 +412,8 @@ void main() {
         );
 
         expect(find.text('Ônibus 01'), findsOneWidget);
-        expect(find.text('Ônibus 02'), findsNothing);
+        expect(find.text('Ônibus 02'), findsOneWidget);
+        expect(find.byTooltip('Exportar lista'), findsNWidgets(2));
         expect(find.text('Alocar passageiro'), findsNothing);
         expect(find.byTooltip('Ações'), findsOneWidget);
 
@@ -563,6 +567,7 @@ void main() {
               isCongregationMember: true,
               membershipActive: true,
               eventCongregationIds: {fxCoord.eventId: 'cong-1'},
+              vehicleEventIds: {fxCoord.vehicle1Id: fxCoord.eventId, fxCoord.vehicle2Id: fxCoord.eventId},
               assignments: [
                 AccessAssignment(
                   id: 'a-coord-real',
