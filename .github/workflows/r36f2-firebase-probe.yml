@@ -29,6 +29,8 @@ jobs:
           channel: stable
           flutter-version: '3.50.1'
           cache: true
+      - name: Test offline preparation and lock gates
+        run: python3 -m unittest discover -s tool/ci/r36f2 -p 'test_prepare.py'
       - name: Prepare isolated copy
         shell: bash
         run: |
@@ -59,12 +61,13 @@ jobs:
           # promotion via GitHub connector; no secrets, configs or APK uploads.
           echo "R36F2_LOCK_GIT_BLOB=$(git hash-object pubspec.lock)"
           sed 's/^/R36F2_LOCK|/' pubspec.lock
+          cp pubspec.lock "$RUNNER_TEMP/r36f2-resolved.lock"
       - name: Compile FID contracts and inert widget tests
         shell: bash
         run: |
           set -euo pipefail
           cd "$PROBE"
-          flutter analyze lib/r36f2_probe.dart lib/r36f2_fid_surface.dart test/r36f2_sdk_probe_test.dart
+          flutter analyze --no-pub lib/r36f2_probe.dart lib/r36f2_fid_surface.dart test/r36f2_sdk_probe_test.dart
           flutter test --no-pub test/r36f2_sdk_probe_test.dart
           echo 'PASS: R3.6-F2 FID register/onRegistered/unregister compile-only contracts'
       - name: Android debug and release build plus packaged manifest gates
@@ -88,7 +91,7 @@ jobs:
             fi
             echo "PASS: R3.6-F2 Android $variant SDK probe compiled and manifest verified"
           done
-          cmp pubspec.lock "$GITHUB_WORKSPACE/tool/ci/r36f2/firebase-pubspec.lock" || test "$GITHUB_REF" = refs/heads/sct/r36f2-preflight
+          cmp pubspec.lock "$RUNNER_TEMP/r36f2-resolved.lock"
           echo 'PASS: R3.6-F2 mandatory offline SDK probe gates verified'
       - name: Verify normal checkout unchanged
         if: always()

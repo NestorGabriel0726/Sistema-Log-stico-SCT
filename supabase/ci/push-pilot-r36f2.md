@@ -34,3 +34,5 @@ https://pub.dev/documentation/firebase_messaging/latest/firebase_messaging/Fireb
 https://firebase.google.com/docs/cloud-messaging/flutter/get-started
 https://supabase.com/changelog.md
 Do not initiate F3 before approval of full gate.
+
+Preventive review additions: four stdlib tests for manifest flags, packaged permission/ID checks, exact lock preservation and checkout guard; run before SDK resolution. Preflight branch also runs the unchanged normal SCT 1413 tests, three Web tests and all five builds, with exact Flutter 3.50.1. Probe refuses nested worktrees; no Firebase SDK imports in normal app. Candidate lock checksum rechecked after both builds. Current baseline uses Supabase CLI 3.2.0 already pinned; no upgrade/downgrade. F1 Database 122 passed 62 migrations, 1124 pgTAP, Deno and worker; Realtime 79 passed E and accumulated gates; Flutter 187 analyze/test 1413 passed, full matrix initially pending.

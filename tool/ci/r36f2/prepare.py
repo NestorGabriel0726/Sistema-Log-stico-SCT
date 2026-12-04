@@ -51,7 +51,6 @@ def patch_manifest(source):
         ET.SubElement(app, "meta-data", {A + "name": name, A + "value": value, T + "replace": "android:value"})
     ET.SubElement(app, "provider", {
         A + "name": "com.google.firebase.provider.FirebaseInitProvider",
-        A + "authorities": PROBE_ID + ".firebaseinitprovider",
         T + "node": "remove",
     })
     return ET.tostring(root, encoding="unicode") + "\n"
@@ -59,8 +58,8 @@ def patch_manifest(source):
 
 def prepare(root, templates):
     root = root.resolve()
-    # Never accept a checkout/worktree: export has no .git.
-    if (root / ".git").exists() or root == templates.resolve() or templates.resolve().is_relative_to(root):
+    # Never accept a checkout/worktree, even a nested directory.
+    if any((parent / ".git").exists() for parent in (root, *root.parents)) or root == templates.resolve() or templates.resolve().is_relative_to(root):
         raise ValueError("Use an exported disposable copy outside the checkout")
     for name in ("google-services.json", "GoogleService-Info.plist", "firebase_options.dart"):
         if any(root.rglob(name)):
