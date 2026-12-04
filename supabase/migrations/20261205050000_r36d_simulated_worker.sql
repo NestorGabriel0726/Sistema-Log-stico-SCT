@@ -1,14 +1,30 @@
 -- R3.6-D. Simulation only. No runtime login or external secret is provisioned.
+-- PG16+ automatically grants ADMIN on a new role to a non-superuser
+-- CREATEROLE creator. This is not an API or runtime membership.
+SET LOCAL createrole_self_grant = '';
 DO $$
+DECLARE worker_oid oid; owner_oid oid;
 BEGIN
+ IF current_user <> 'postgres' THEN RAISE EXCEPTION 'UNEXPECTED_WORKER_MIGRATION_OWNER'; END IF;
+ SELECT oid INTO STRICT owner_oid FROM pg_catalog.pg_roles WHERE rolname='postgres';
  IF NOT EXISTS(SELECT 1 FROM pg_catalog.pg_roles WHERE rolname='sct_push_worker_simulated') THEN
   CREATE ROLE sct_push_worker_simulated NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS NOREPLICATION;
  END IF;
- IF EXISTS(SELECT 1 FROM pg_catalog.pg_roles WHERE rolname='sct_push_worker_simulated'
+ SELECT oid INTO STRICT worker_oid FROM pg_catalog.pg_roles WHERE rolname='sct_push_worker_simulated';
+ IF EXISTS(SELECT 1 FROM pg_catalog.pg_roles WHERE oid=worker_oid
    AND (rolcanlogin OR rolsuper OR rolcreatedb OR rolcreaterole OR rolinherit OR rolbypassrls OR rolreplication))
- OR EXISTS(SELECT 1 FROM pg_catalog.pg_auth_members m JOIN pg_catalog.pg_roles r
-   ON r.oid=m.roleid OR r.oid=m.member WHERE r.rolname='sct_push_worker_simulated')
+ OR EXISTS(SELECT 1 FROM pg_catalog.pg_auth_members m WHERE m.member=worker_oid
+    OR (m.roleid=worker_oid AND (m.member<>owner_oid OR m.inherit_option)))
  THEN RAISE EXCEPTION 'UNSAFE_SIMULATED_WORKER_ROLE'; END IF;
+ -- Explicit owner-only SET ROLE for disposable acceptance and administration.
+ -- The already privileged database owner does not inherit worker privileges.
+ GRANT sct_push_worker_simulated TO postgres WITH INHERIT FALSE, SET TRUE;
+ IF EXISTS(SELECT 1 FROM pg_catalog.pg_auth_members m WHERE m.member=worker_oid
+    OR (m.roleid=worker_oid AND (m.member<>owner_oid OR m.inherit_option)))
+ OR NOT pg_catalog.pg_has_role('postgres','sct_push_worker_simulated','SET')
+ OR EXISTS(SELECT 1 FROM pg_catalog.pg_roles r WHERE r.rolname IN ('anon','authenticated','service_role','authenticator')
+    AND pg_catalog.pg_has_role(r.oid,worker_oid,'MEMBER'))
+ THEN RAISE EXCEPTION 'UNSAFE_SIMULATED_WORKER_ROLE_MEMBERSHIP'; END IF;
 END; $$;
 ALTER TABLE sct_push_private.jobs ADD COLUMN worker_run_id uuid,
  ADD COLUMN outcome_class text CHECK(outcome_class IN ('accepted','transient','configuration','unregistered','invalid_argument','ambiguous'));

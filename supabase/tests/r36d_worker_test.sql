@@ -1,5 +1,5 @@
 BEGIN;
-SELECT plan(51);
+SELECT plan(56);
 -- Isolate this rollback-only test from any pre-existing disposable fixtures.
 DELETE FROM sct_push_private.outbox;
 INSERT INTO auth.users(id,email) VALUES ('e3650000-0000-4000-8000-000000000001','r365-a@example.test');
@@ -8,6 +8,11 @@ INSERT INTO public.congregations(id,name,city,state) VALUES ('e3650000-0000-4000
 INSERT INTO public.congregation_members(congregation_id,user_id,role,status) VALUES ('e3650000-0000-4000-8000-000000000003','e3650000-0000-4000-8000-000000000001','ADMIN','ACTIVE');
 INSERT INTO auth.sessions(id,user_id,created_at,updated_at) VALUES ('e3650000-0000-4000-8000-000000000005','e3650000-0000-4000-8000-000000000001',now(),now());
 SELECT ok(EXISTS(SELECT 1 FROM pg_roles WHERE rolname='sct_push_worker_simulated' AND NOT rolcanlogin AND NOT rolsuper AND NOT rolbypassrls),'restricted no-login worker');
+SELECT ok(NOT EXISTS(SELECT 1 FROM pg_auth_members m JOIN pg_roles r ON r.oid=m.member WHERE r.rolname='sct_push_worker_simulated'),'worker inherits no other role');
+SELECT ok(NOT EXISTS(SELECT 1 FROM pg_auth_members m JOIN pg_roles r ON r.oid=m.roleid JOIN pg_roles member ON member.oid=m.member WHERE r.rolname='sct_push_worker_simulated' AND (member.rolname<>'postgres' OR m.inherit_option)),'only non-inheriting owner membership');
+SELECT ok(pg_has_role('postgres','sct_push_worker_simulated','SET'),'owner can assume worker for isolated validation');
+SELECT ok(NOT EXISTS(SELECT 1 FROM pg_roles r WHERE r.rolname IN ('anon','authenticated','service_role','authenticator') AND pg_has_role(r.oid,'sct_push_worker_simulated'::regrole,'MEMBER')),'no direct or indirect API role membership');
+SELECT ok(NOT has_function_privilege('authenticator','sct_push_private.worker_acquire()','EXECUTE'),'API gateway denied worker wrapper');
 SELECT ok(NOT has_schema_privilege('authenticated','sct_push_private','USAGE'),'client no schema usage');
 SELECT ok(NOT has_schema_privilege('sct_push_worker_simulated','sct_device_private','USAGE'),'worker no proof schema');
 SELECT ok(NOT has_table_privilege('sct_push_worker_simulated','sct_push_private.jobs','SELECT'),'worker no direct job reads');
