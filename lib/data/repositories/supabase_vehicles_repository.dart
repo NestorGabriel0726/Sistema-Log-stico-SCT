@@ -265,5 +265,5 @@ class SupabaseVehiclesRepository implements VehiclesRepository, RemoteVehicleDep
   }
 
   @override
-  Stream<List<Vehicle>> watchVehicles(String eventId) => SupabaseRealtimeHub(_client).watchSnapshots(['vehicles', 'vehicle_stops'], () => listVehicles(eventId));
+  Stream<List<Vehicle>> watchVehicles(String eventId) => SupabaseRealtimeHub(_client).watchSnapshots(['vehicles', 'vehicle_stops'], () => listVehicles(eventId), eventId: eventId);
 }
