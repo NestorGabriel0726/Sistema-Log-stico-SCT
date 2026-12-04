@@ -9,7 +9,9 @@ final identitySessionControllerProvider =
       final controller = IdentitySessionController(
         authRepository: ref.watch(authRepositoryProvider),
         invitationsRepository: ref.watch(invitationsRepositoryProvider),
-        localStore: ref.watch(localStoreProvider),
+        // Depend on the store instance, not each notification. Logout mutates
+        // that store before awaiting Auth; rebuilding here disposes its caller.
+        localStore: ref.watch(localStoreProvider.notifier),
       );
       // Fire-and-forget restore; UI observa `session.restoring`.
       // ChangeNotifierProvider já chama dispose() no notifier.

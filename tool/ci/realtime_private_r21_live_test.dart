@@ -953,7 +953,22 @@ Future<void> _verifyOperationalDependencies(SupabaseClient reader, String key) a
       expect(received.periodTotalCents, 10000);
       expect(received.periodTransactionCount, 3);
       final restoredScope = observerScope()!;
-      await observerIdentity.signOut();
+      stdout.writeln('R27_INTEGRATED regrant and authoritative reconciliation verified');
+      try {
+        await observerIdentity.signOut();
+      } on AssertionError catch (error) {
+        final message = error.toString();
+        // Classify only known framework diagnostics; never print raw values.
+        final category = message.contains('used after being disposed')
+            ? 'disposed_notifier'
+            : message.contains('Cannot use ref functions')
+                ? 'outdated_provider_ref' : 'other_assertion';
+        stdout.writeln('R27_LOGOUT category=$category');
+        rethrow;
+      }
+      expect(identical(o.read(identitySessionControllerProvider), observerIdentity), isTrue);
+      expect(observerIdentity.account, isNull);
+      expect(observer.auth.currentSession, isNull);
       await _until(() => observerScope() == null &&
           withoutObsoleteOperationalData(o.read(financial)).hasValue == false);
       expect(restoredScope.isCurrent(), isFalse);

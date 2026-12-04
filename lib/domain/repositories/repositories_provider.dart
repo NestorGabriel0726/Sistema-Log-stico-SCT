@@ -55,7 +55,7 @@ final authRepositoryProvider = Provider<AuthRepository>((ref) {
       return repo;
     }
   }
-  return LocalAuthRepository(ref.watch(localStoreProvider));
+  return LocalAuthRepository(ref.watch(localStoreProvider.notifier));
 });
 
 /// Convites seguem o modo de autenticação (não o backend operacional).

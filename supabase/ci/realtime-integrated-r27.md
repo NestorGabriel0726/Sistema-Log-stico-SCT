@@ -36,3 +36,14 @@ reject that state under _assert_allocation_financial_gate. The test now
 requires the exact FINANCIAL_COVERAGE_PENDING denial before paying the
 remaining 1000, then allocates and checks in while the observer remains
 offline and revoked. No financial gate or authorization is relaxed.
+
+Realtime #49 verified the financial gate, paid allocation, live check-in,
+revocation and denied reconnect. The final controller signOut call raised
+an assertion after successful regrant. The identity provider subscribed to
+all LocalAppStore changes; signOut changes that store synchronously before
+notifying the controller and calling Auth. Depend on the store notifier
+instance instead of its changing state (including the local Auth adapter).
+A focused provider regression and explicit SDK/controller logout checks
+must pass alongside the existing integrated scenario. The precise assertion
+category was not present in #49; the next run classifies only known framework
+assertions, without printing raw error text. No security rule changes.

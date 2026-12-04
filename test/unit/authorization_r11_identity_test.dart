@@ -1,6 +1,10 @@
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:transport_logistics/data/identity_providers.dart';
+import 'package:transport_logistics/data/providers.dart';
+import 'package:transport_logistics/domain/repositories/repositories_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:transport_logistics/data/identity_session_controller.dart';
@@ -119,6 +123,38 @@ class _Client extends Fake implements SupabaseClient {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUp(() => SharedPreferences.setMockInitialValues({}));
+
+  test('R2.7 provider retains identity controller across local store logout notification', () async {
+    final auth = _ControlledAuth();
+    final container = ProviderContainer(overrides: [
+      authRepositoryProvider.overrideWithValue(auth),
+      invitationsRepositoryProvider.overrideWithValue(const LocalInvitationsRepository()),
+      localStoreProvider.overrideWith((ref) => LocalAppStore(applyOperationalSeed: false)),
+    ]);
+    addTearDown(() async {
+      container.dispose();
+      await auth.changes.close();
+    });
+    final listener = container.listen(identitySessionControllerProvider, (_, __) {});
+    addTearDown(listener.close);
+    final identity = container.read(identitySessionControllerProvider);
+    await auth.restoreEntered.future;
+    await Future<void>.delayed(Duration.zero);
+    expect(identity.account?.id, _account.id);
+    final pending = Completer<void>();
+    auth.nextSignOut = pending;
+    final logout = identity.signOut();
+    expect(identity.account, isNull);
+    expect(identical(container.read(identitySessionControllerProvider), identity), isTrue);
+    auth.changes.add(_old);
+    await Future<void>.delayed(Duration.zero);
+    expect(identity.account, isNull);
+    pending.complete();
+    await logout;
+    expect(container.read(identitySessionControllerProvider).account, isNull);
+    expect(identical(container.read(identitySessionControllerProvider), identity), isTrue);
+    await container.read(localStoreProvider).flushPersist();
+  });
 
   test('R1.1 controller logout immediately closes authority and discards late restore', () async {
     final auth = _ControlledAuth();
