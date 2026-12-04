@@ -152,16 +152,18 @@ SELECT throws_like(
 );
 
 -- 6. Auto-promoção de role em congregation_members bloqueada por RLS
+-- Capture the affected-row count before checking the persisted role.
+WITH upd AS (
+    UPDATE public.congregation_members
+    SET role = 'ADMIN'::public.member_role
+    WHERE user_id = '77777777-7777-4777-8777-777777777777'::UUID
+    RETURNING id
+)
+SELECT count(*) AS dbsec_t6_updated FROM upd
+\gset
+
 SELECT ok(
-    (
-        WITH upd AS (
-            UPDATE public.congregation_members
-            SET role = 'ADMIN'::public.member_role
-            WHERE user_id = '77777777-7777-4777-8777-777777777777'::UUID
-            RETURNING id
-        )
-        SELECT count(*) = 0 FROM upd
-    )
+    :dbsec_t6_updated = 0
     AND (
         SELECT role FROM public.congregation_members
         WHERE user_id = '77777777-7777-4777-8777-777777777777'::UUID
