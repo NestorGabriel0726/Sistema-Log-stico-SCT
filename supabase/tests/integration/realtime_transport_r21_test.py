@@ -106,7 +106,7 @@ class Subscriber:
                     assert len(actual)==len(self.configs), "subscription bindings missing"
                     for requested,confirmed in zip(self.configs,actual):
                         for field in ("event","schema","table","filter"):
-                            assert confirmed.get(field,"")==requested.get(field,""), "subscription binding differs"
+                            assert (confirmed.get(field) or "")==(requested.get(field) or ""), "subscription binding differs"
                     self.ready.set()
                 elif event=="postgres_changes":
                     data=payload.get("data",{})
@@ -258,8 +258,13 @@ def main():
             for e in sub.snapshot()[before[name]:]:
                 table=e.get("table")
                 row=e.get("record",{}).get("id")
-                if table in rows and row==rows[table]:
-                    assert table in allowed[name],f"{name}: unauthorized {table} payload"
+                # Only changes in the dedicated fixture are committed in
+                # this phase. No protected table may arrive at a denied role,
+                # regardless of record id or whether a payload is incomplete.
+                if table=="events" and row==EXT_EVENT:
+                    assert name=="external",f"{name}: external event metadata leaked"
+                    continue
+                assert table in allowed[name],f"{name}: unauthorized {table} payload"
         assert not clients["anon"].snapshot(), "anonymous client received data"
         print("PASS: R2.1 ten published tables, authenticated role matrix, financial and personal payload isolation")
 
