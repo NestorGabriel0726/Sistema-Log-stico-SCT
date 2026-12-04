@@ -38,7 +38,7 @@ concurrency:
 
 jobs:
   realtime-transport:
-    if: (github.ref == 'refs/heads/sct/supabase-integracao-final' || github.ref == 'refs/heads/sct/r36f3-preflight')
+    if: (github.ref == 'refs/heads/sct/supabase-integracao-final' || github.ref == 'refs/heads/sct/r36f3-preflight' || github.ref == 'refs/heads/sct/r36f4-preflight')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:

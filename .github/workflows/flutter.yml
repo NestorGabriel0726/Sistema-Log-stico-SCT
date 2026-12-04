@@ -35,11 +35,11 @@ jobs:
         run: flutter test
 
       - name: R3.6-E Web simulation contract
-        if: github.ref == 'refs/heads/sct/supabase-integracao-final' || github.ref == 'refs/heads/sct/r36f2-preflight' || github.ref == 'refs/heads/sct/r36f3-preflight'
+        if: github.ref == 'refs/heads/sct/supabase-integracao-final' || github.ref == 'refs/heads/sct/r36f2-preflight' || github.ref == 'refs/heads/sct/r36f3-preflight' || github.ref == 'refs/heads/sct/r36f4-preflight'
         run: node --test tool/ci/r36e_web_simulation_test.mjs
 
   r36e-platform-build:
-    if: github.ref == 'refs/heads/sct/supabase-integracao-final' || github.ref == 'refs/heads/sct/r36f2-preflight' || github.ref == 'refs/heads/sct/r36f3-preflight'
+    if: github.ref == 'refs/heads/sct/supabase-integracao-final' || github.ref == 'refs/heads/sct/r36f2-preflight' || github.ref == 'refs/heads/sct/r36f3-preflight' || github.ref == 'refs/heads/sct/r36f4-preflight'
     strategy:
       fail-fast: false
       matrix:
