@@ -484,5 +484,5 @@ class SupabasePassagesRepository implements PassagesRepository, RemotePaymentMai
   }
 
   @override
-  Stream<List<PassageGroup>> watchPassages(String eventId) => SupabaseRealtimeHub(_client).watchSnapshots(['passages','payments','payment_allocations','passage_passengers','payment_receipts'], () => listPassages(eventId));
+  Stream<List<PassageGroup>> watchPassages(String eventId) => SupabaseRealtimeHub(_client).watchSnapshots(['passages','payments','payment_allocations','passage_passengers','payment_receipts'], () => listPassages(eventId), eventId: eventId);
 }
