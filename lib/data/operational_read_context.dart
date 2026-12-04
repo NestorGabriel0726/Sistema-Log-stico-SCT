@@ -75,17 +75,18 @@ class OperationalReadScope {
     }
   }
 
-  Future<void> requirePayment(String paymentId) async {
+  Future<void> requirePayment(String paymentId, {String? eventId}) async {
     check();
     final row = await client.from('payments')
-        .select('id,passages!inner(events!inner(congregation_id))')
+        .select('id,passages!inner(events!inner(id,congregation_id))')
         .eq('id', paymentId)
         .eq('passages.events.congregation_id', environmentId).maybeSingle();
     check();
     final passage = row?['passages'];
     final event = passage is Map ? passage['events'] : null;
     if (row == null || row['id'] != paymentId || event is! Map ||
-        event['congregation_id'] != environmentId) {
+        event['congregation_id'] != environmentId ||
+        (eventId != null && event['id'] != eventId)) {
       throw StateError('Pagamento indisponível no ambiente selecionado.');
     }
   }

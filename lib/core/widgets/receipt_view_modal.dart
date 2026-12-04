@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import '../services/receipt_storage_service.dart';
+import '../../app/operational_ui_boundary.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_spacing.dart';
 
@@ -25,6 +26,7 @@ class ReceiptViewModal extends StatefulWidget {
     String? fileName,
     Uint8List? bytes,
   }) async {
+    if (!OperationalUiBoundary.isCurrent(context)) return;
     final effectivePath = filePath ?? path ?? '';
     await showGeneralDialog<void>(
       context: context,
@@ -48,6 +50,15 @@ class ReceiptViewModal extends StatefulWidget {
 
 class _ReceiptViewModalState extends State<ReceiptViewModal> {
   late final Future<Uint8List?> _loadFuture;
+  MemoryImage? _memoryImage;
+
+  @override
+  void dispose() {
+    final image = _memoryImage;
+    if (image != null) PaintingBinding.instance.imageCache.evict(image);
+    _memoryImage = null;
+    super.dispose();
+  }
 
   @override
   void initState() {
@@ -59,6 +70,7 @@ class _ReceiptViewModalState extends State<ReceiptViewModal> {
 
   @override
   Widget build(BuildContext context) {
+    if (!OperationalUiBoundary.isCurrent(context)) return const SizedBox.shrink();
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
     final name =
@@ -181,13 +193,14 @@ class _ReceiptViewModalState extends State<ReceiptViewModal> {
                     );
                   }
 
+                  final image = _memoryImage ??= MemoryImage(data);
                   return InteractiveViewer(
                     minScale: 0.5,
                     maxScale: 5.0,
                     clipBehavior: Clip.none,
                     child: Center(
-                      child: Image.memory(
-                        data,
+                      child: Image(
+                        image: image,
                         fit: BoxFit.contain,
                         filterQuality: FilterQuality.high,
                       ),

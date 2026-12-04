@@ -232,7 +232,9 @@ final receiptsRepositoryProvider = Provider<ReceiptsRepository>((ref) {
   if (ref.watch(backendModeProvider) == BackendMode.supabase) {
     final client = ref.watch(supabaseClientProvider);
     if (client == null) return const UnavailableReceiptsRepository();
-    return SupabaseReceiptsRepository(client);
+    return SupabaseReceiptsRepository(client,
+      readScope: () => ref.read(operationalReadScopeProvider),
+    );
   }
   return LocalReceiptsRepository();
 });

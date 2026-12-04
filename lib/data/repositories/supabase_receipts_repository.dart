@@ -6,11 +6,25 @@ import 'package:uuid/uuid.dart';
 import '../../domain/models.dart';
 import '../../domain/repositories/receipts_repository.dart';
 import 'supabase_error_mapper.dart';
+import '../operational_read_context.dart';
 
 class SupabaseReceiptsRepository implements ReceiptsRepository, RemoteReceiptAccess {
-  SupabaseReceiptsRepository(this._client);
+  SupabaseReceiptsRepository(this._client, {this.readScope});
 
   final SupabaseClient _client;
+  final OperationalReadScope? Function()? readScope;
+
+  OperationalReadScope? _captureScope() {
+    if (readScope == null) return null;
+    final scope = readScope!();
+    if (scope == null) throw StateError('Contexto operacional indisponível.');
+    scope.check();
+    return scope;
+  }
+
+  static const _obsoleteUpload = StoreResult.error(
+    'Contexto alterado. O envio pode precisar de revisão; consulte o histórico antes de repetir.',
+  );
   static const bucket = 'payment-receipts';
   static const int maxFileSizeBytes = 10 * 1024 * 1024; // 10 MB
   static const Set<String> allowedMimeTypes = {
@@ -78,7 +92,13 @@ class SupabaseReceiptsRepository implements ReceiptsRepository, RemoteReceiptAcc
     };
     final path = '${eventId.trim()}/${paymentId.trim()}/${const Uuid().v4()}.$extension';
     var uploadedToStorage = false;
+    OperationalReadScope? scope;
     try {
+      scope = _captureScope();
+      if (scope != null) {
+        await scope.requirePayment(paymentId.trim(), eventId: eventId.trim());
+        scope.check();
+      }
       await _client.storage
           .from(bucket)
           .uploadBinary(
@@ -87,6 +107,10 @@ class SupabaseReceiptsRepository implements ReceiptsRepository, RemoteReceiptAcc
             fileOptions: FileOptions(contentType: cleanMime, upsert: false),
           );
       uploadedToStorage = true;
+      if (scope != null) {
+        await scope.requirePayment(paymentId.trim(), eventId: eventId.trim());
+        scope.check();
+      }
       final metadata=await _client.from('payment_receipts').insert({
         'payment_id': paymentId.trim(),
         'storage_path': path,
@@ -94,6 +118,7 @@ class SupabaseReceiptsRepository implements ReceiptsRepository, RemoteReceiptAcc
         'mime_type': cleanMime,
         'uploaded_by': _client.auth.currentUser?.id,
       }).select('id,payment_id,storage_path').single();
+      scope?.check();
       if (metadata['id'] is! String || metadata['payment_id']!=paymentId.trim() ||
           metadata['storage_path']!=path) {
         return const StoreResult.error('Envio não confirmado. Consulte os comprovantes antes de repetir.',
@@ -101,12 +126,18 @@ class SupabaseReceiptsRepository implements ReceiptsRepository, RemoteReceiptAcc
       }
       return StoreResult.ok(path);
     } catch (e) {
+      // Never reconcile or send a second request using a replacement session.
+      if (readScope != null && (scope == null || !scope.isCurrent())) {
+        return _obsoleteUpload;
+      }
       // A failed HTTP response can hide a successful metadata commit.
       // Check the exact path before any cleanup; never delete a referenced file.
       if (uploadedToStorage) {
         try {
+          scope?.check();
           final existing=await _client.from('payment_receipts').select('id,payment_id')
             .eq('storage_path',path).maybeSingle();
+          scope?.check();
           if (existing!=null && existing['payment_id']==paymentId.trim()) {
             return StoreResult.ok(path);
           }
@@ -125,8 +156,11 @@ class SupabaseReceiptsRepository implements ReceiptsRepository, RemoteReceiptAcc
 
   @override
   Future<List<RemoteReceiptAttachment>> listForPayment(String paymentId) async {
+    final scope = _captureScope();
+    if (scope != null) await scope.requirePayment(paymentId);
     final rows=await _client.from('payment_receipts').select('id,payment_id,storage_path,file_name,mime_type')
       .eq('payment_id',paymentId).order('created_at');
+    if (scope != null) await scope.requirePayment(paymentId);
     return rows.map((row) {
       final path=row['storage_path'];
       if(row['payment_id']!=paymentId || row['id'] is! String || path is! String ||
@@ -141,7 +175,16 @@ class SupabaseReceiptsRepository implements ReceiptsRepository, RemoteReceiptAcc
 
   @override
   Future<List<int>> download(RemoteReceiptAttachment attachment) async {
+    final scope = _captureScope();
+    if (scope != null) {
+      final parts = attachment.storagePath.split('/');
+      if (parts.length != 3 || parts[1] != attachment.paymentId) {
+        throw const FormatException('Comprovante inválido.');
+      }
+      await scope.requirePayment(attachment.paymentId, eventId: parts[0]);
+    }
     final bytes=await _client.storage.from(bucket).download(attachment.storagePath);
+    scope?.check();
     if(bytes.isEmpty || bytes.length>maxFileSizeBytes) throw const FormatException('Comprovante inválido.');
     return bytes;
   }
@@ -149,9 +192,16 @@ class SupabaseReceiptsRepository implements ReceiptsRepository, RemoteReceiptAcc
   @override
   Future<Uri?> signedDownloadUrl(String storagePath) async {
     try {
+      final scope = _captureScope();
+      if (scope != null) {
+        final parts = storagePath.split('/');
+        if (parts.length != 3) return null;
+        await scope.requirePayment(parts[1], eventId: parts[0]);
+      }
       final url = await _client.storage
           .from(bucket)
           .createSignedUrl(storagePath, 60 * 10);
+      scope?.check();
       return Uri.tryParse(url);
     } catch (_) {
       return null;
