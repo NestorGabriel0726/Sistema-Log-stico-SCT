@@ -680,15 +680,15 @@ class _VehiclesTabState extends ConsumerState<VehiclesTab> {
     };
 
     var vehicles = allVehicles;
-    if (access.hasVehicleScopeRestriction) {
-      vehicles = vehicles.where((v) => access.canAccessVehicle(v.id)).toList();
+    if (access.isRemote || access.hasVehicleScopeRestriction) {
+      vehicles = vehicles.where((v) => access.canViewVehicleList(v.id)).toList();
     }
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
     final cs = theme.colorScheme;
 
     if (vehicles.isEmpty) {
-      final isVehicleScoped = access.hasVehicleScopeRestriction;
+      final isVehicleScoped = !access.isRemote && access.hasVehicleScopeRestriction;
       return EmptyState(
         icon: Icons.directions_bus_outlined,
         title: isVehicleScoped
@@ -863,7 +863,7 @@ class _VehiclesTabState extends ConsumerState<VehiclesTab> {
                                 passengersById: passengersById,
                               ),
                             ),
-                          if (access.canExportLists && dayId != null)
+                          if (access.canExportVehicleList(v.id) && dayId != null)
                             IconButton(
                               icon: const Icon(
                                 Icons.file_download_outlined,
