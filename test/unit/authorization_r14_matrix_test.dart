@@ -139,6 +139,36 @@ void main() {
     expect(resolver.can(remaining, SctPermission.performCheckOut, eventId: event, vehicleId: bus), isFalse);
   });
 
+  test('R1.4 event switches gate each qualifying check assignment', () {
+    final split = context(grants: [
+      grant(EventAccessRole.busCaptain, vehicles: const [otherBus]),
+      captainHelper,
+    ]);
+    final mixed = context(grants: [captain, helper]);
+    bool enabled(AuthorizationContext ctx, SctPermission permission,
+        String vehicle, bool captainOn, bool helperOn) =>
+        resolver.canOperateEnabledCheck(ctx, permission,
+          eventId: event, vehicleId: vehicle,
+          captainEnabled: captainOn, helperEnabled: helperOn);
+    const checkIn = SctPermission.performCheckIn;
+    const checkOut = SctPermission.performCheckOut;
+    expect(enabled(split, checkOut, bus, true, false), isFalse);
+    expect(enabled(split, checkOut, otherBus, true, false), isTrue);
+    expect(enabled(split, checkOut, bus, false, true), isTrue);
+    expect(enabled(split, checkOut, otherBus, false, true), isFalse);
+    expect(enabled(split, checkIn, bus, false, true), isFalse);
+    expect(enabled(split, checkOut, bus, false, false), isFalse);
+    expect(enabled(mixed, checkIn, bus, false, false), isTrue);
+    expect(enabled(mixed, checkIn, otherBus, false, false), isTrue);
+    expect(enabled(mixed, checkOut, bus, false, false), isFalse);
+    expect(enabled(mixed, checkOut, bus, true, false), isTrue);
+    expect(enabled(mixed, checkOut, otherBus, true, true), isFalse);
+    expect(enabled(context(admin: true), checkOut, bus, false, false), isTrue);
+    expect(enabled(context(grants: [coordinator]), checkIn, bus, false, false), isTrue);
+    expect(enabled(context(admin: true), checkOut, 'wrong-bus', true, true), isFalse);
+    expect(enabled(context(admin: true, active: false), checkOut, bus, true, true), isFalse);
+  });
+
   test('R1.4 stale, foreign and revoked assignments cannot grant authority', () {
     final invalid = [
       context(admin: true, active: false, grants: [coordinator]),
