@@ -149,6 +149,10 @@ final checkInRepositoryProvider = Provider<CheckInRepository>((ref) {
   return LocalCheckInRepository(ref.watch(localStoreProvider));
 });
 
+final eventCheckInsProvider = StreamProvider.autoDispose.family<List<CheckInRecord>, String>((ref,eventId) {
+  return ref.watch(checkInRepositoryProvider).watchCheckIns(eventId);
+});
+
 final receiptsRepositoryProvider = Provider<ReceiptsRepository>((ref) {
   if (ref.watch(backendModeProvider) == BackendMode.supabase) {
     final client = ref.watch(supabaseClientProvider);

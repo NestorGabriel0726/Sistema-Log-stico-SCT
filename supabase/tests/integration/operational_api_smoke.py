@@ -109,8 +109,20 @@ def main():
     assert history[new_allocation]["replacement_passenger_id"]==guardian
     assert history[guardian_allocation]["status"]=="ACTIVE"
     assert len(rows(helper_token))==len(history)
+    # F: real API check-in and checkout are operation permissions, not directions.
+    outbound={"p_allocation_id":guardian_allocation,"p_trip_direction":"OUTBOUND","p_outcome":"ABSENT","p_confirm_early":False}
+    rpc("set_checkin_outcome",outbound)
+    inbound=dict(outbound,p_trip_direction="RETURN",p_outcome="ATTENDED",p_confirm_early=True)
+    rpc("set_checkin_outcome",inbound)
+    check_query="/rest/v1/operational_checkin_records?"+urllib.parse.urlencode({"select":"*","event_id":"eq."+EVENT})
+    def check_rows(who=token):
+        return request(key,check_query,token=who)
+    assert {r["trip_direction"]:r["outcome"] for r in check_rows()}=={"OUTBOUND":"ABSENT","RETURN":"ATTENDED"}
+    rpc("revert_checkin",{"p_allocation_id":guardian_allocation,"p_trip_direction":"OUTBOUND"})
+    assert {r["trip_direction"]:r["outcome"] for r in check_rows()}=={"RETURN":"ATTENDED"}
     outsider,outsider_token=signup(key,"outsider205@example.test")
     assert not rows(outsider_token), "operational history leaked to nonmember"
+    assert not check_rows(outsider_token), "check-in leaked to nonmember"
     print("PASS: authenticated operational API, group lifecycle, RLS denial and history projection")
 
 

@@ -2,6 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/formatters.dart';
+import '../../../core/config/backend_mode.dart';
+import '../../../data/authorization_providers.dart';
+import '../../../domain/authorization/sct_permission.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/widgets/ui_bits.dart';
@@ -140,11 +143,13 @@ class _CheckInTabState extends ConsumerState<CheckInTab> {
     required CheckInOutcome outcome,
     required String? passengerName,
   }) async {
+    if (!_canRemoteOperation(allocationId,SctPermission.performCheckIn)) return;
     final repo = ref.read(checkInRepositoryProvider);
     var r = await repo.setCheckInOutcome(allocationId, direction, outcome);
     if (!context.mounted) return;
     if (outcome == CheckInOutcome.attended &&
         (r.needsConfirm ||
+            r.errorCode == 'EARLY_CHECKIN_BLOCKED' ||
             r.message.contains('CHECKIN_EARLY_REQUIRES_CONFIRMATION') ||
             r.message.contains('ainda não começou'))) {
       final confirmed = await confirmDialog(
@@ -152,7 +157,7 @@ class _CheckInTabState extends ConsumerState<CheckInTab> {
         'O evento ainda não começou hoje. Deseja registrar o comparecimento antecipado?',
         title: 'Check-in Antecipado',
       );
-      if (confirmed && context.mounted) {
+      if (confirmed && context.mounted && _canRemoteOperation(allocationId,SctPermission.performCheckIn)) {
         r = await repo.setCheckInOutcome(
           allocationId,
           direction,
@@ -164,6 +169,7 @@ class _CheckInTabState extends ConsumerState<CheckInTab> {
       }
     }
     if (!context.mounted) return;
+    if (ref.read(backendModeProvider)==BackendMode.supabase) ref.invalidate(eventCheckInsProvider(widget.eventId));
     if (r.ok) {
       final name = passengerName ?? 'passageiro';
       final msg = outcome == CheckInOutcome.attended
@@ -193,11 +199,12 @@ class _CheckInTabState extends ConsumerState<CheckInTab> {
       'Deseja voltar ${_legLabel(direction).toLowerCase()} de ${passengerName ?? 'passageiro'} para Pendente?',
       title: 'Voltar a Pendente',
     );
-    if (!ok || !context.mounted) return;
+    if (!ok || !context.mounted || !_canRemoteOperation(allocationId,SctPermission.performCheckOut)) return;
     final r = await ref
         .read(checkInRepositoryProvider)
         .revertCheckIn(allocationId, direction);
     if (!context.mounted) return;
+    if (ref.read(backendModeProvider)==BackendMode.supabase) ref.invalidate(eventCheckInsProvider(widget.eventId));
     if (r.ok) {
       ScaffoldMessenger.of(context).hideCurrentSnackBar();
       ScaffoldMessenger.of(context).showSnackBar(
@@ -212,6 +219,27 @@ class _CheckInTabState extends ConsumerState<CheckInTab> {
     } else {
       await showStoreMessage(context, r);
     }
+  }
+
+  bool _canRemoteOperation(String allocationId, SctPermission permission) {
+    if (ref.read(backendModeProvider) != BackendMode.supabase) return true;
+    final access=ref.read(eventEffectiveAccessProvider(widget.eventId));
+    final data=ref.read(eventAllocationsProvider(widget.eventId));
+    if (!access.isReady || data.isLoading || data.hasError) return false;
+    final allocation=data.valueOrNull?.where((a)=>a.id==allocationId && a.isActive).firstOrNull;
+    final event=ref.read(eventDetailProvider(widget.eventId)).valueOrNull;
+    if (allocation==null || event==null || !_eventAllowsCheck(access,event)) return false;
+    return access.can(permission,vehicleId:allocation.vehicleId);
+  }
+
+  bool _eventAllowsCheck(EventEffectiveAccess access,TransportEvent event) {
+    if (!access.isReady) return false;
+    if (access.context.isEnvironmentAdmin || access.canManageEvent) return true;
+    final roles=access.roles.map((r)=>r.name).toSet();
+    if (roles.contains('busCaptain') && !event.captainCheckinEnabled) return false;
+    if (roles.contains('captainHelper') && !event.helperCheckinEnabled &&
+        !roles.contains('busCaptain') && !roles.contains('coordinatorHelper')) return false;
+    return true;
   }
 
   Future<void> _openSegmentActions(
@@ -268,7 +296,7 @@ class _CheckInTabState extends ConsumerState<CheckInTab> {
                       ),
                     ),
                     const SizedBox(height: 12),
-                    if (status != CheckInSegmentStatus.attended)
+                    if (status != CheckInSegmentStatus.attended && _canRemoteOperation(allocationId,SctPermission.performCheckIn))
                       ListTile(
                         contentPadding: EdgeInsets.zero,
                         leading: const Icon(Icons.check_circle_outline),
@@ -295,7 +323,7 @@ class _CheckInTabState extends ConsumerState<CheckInTab> {
                           );
                         },
                       ),
-                    if (status != CheckInSegmentStatus.absent)
+                    if (status != CheckInSegmentStatus.absent && _canRemoteOperation(allocationId,SctPermission.performCheckIn))
                       ListTile(
                         contentPadding: EdgeInsets.zero,
                         leading: const Icon(Icons.person_off_outlined),
@@ -322,7 +350,7 @@ class _CheckInTabState extends ConsumerState<CheckInTab> {
                           );
                         },
                       ),
-                    if (status != CheckInSegmentStatus.pending)
+                    if (status != CheckInSegmentStatus.pending && _canRemoteOperation(allocationId,SctPermission.performCheckOut))
                       ListTile(
                         contentPadding: EdgeInsets.zero,
                         leading: const Icon(Icons.restart_alt_rounded),
@@ -372,23 +400,88 @@ class _CheckInTabState extends ConsumerState<CheckInTab> {
 
   @override
   Widget build(BuildContext context) {
-    final store = ref.watch(localStoreProvider);
-    final event = store.eventById(widget.eventId)!;
-    final user = store.user!;
+    final remote=ref.watch(backendModeProvider)==BackendMode.supabase;
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
     final cs = theme.colorScheme;
-
-    if (!user.canCheckIn(event)) {
-      return const EmptyState(
-        icon: Icons.lock_outline,
-        title: 'Check-in bloqueado',
-        subtitle:
-            'O coordenador ainda não liberou o check-in para o seu perfil.',
-      );
+    late final TransportEvent event;
+    late final List<EventDay> days;
+    late final List<Vehicle> vehicles;
+    late final bool Function(String) vehicleAuthorized;
+    late final Passenger? Function(String) passengerById;
+    late final Vehicle? Function(String) vehicleById;
+    late final List<Allocation> Function(String,String) allocationsForVehicleDay;
+    late final List<Allocation> allAllocations;
+    late final CheckInSegmentStatus Function(String,String) segmentStatus;
+    late final bool scoped;
+    if (remote) {
+      final access=ref.watch(eventEffectiveAccessProvider(widget.eventId));
+      final eventAsync=ref.watch(eventDetailProvider(widget.eventId));
+      final dayAsync=ref.watch(eventDaysProvider(widget.eventId));
+      final vehicleAsync=ref.watch(eventVehiclesProvider(widget.eventId));
+      final passengerAsync=ref.watch(eventPassengersProvider(widget.eventId));
+      final allocationAsync=ref.watch(eventAllocationsProvider(widget.eventId));
+      final checkAsync=ref.watch(eventCheckInsProvider(widget.eventId));
+      final sources=<AsyncValue<dynamic>>[eventAsync,dayAsync,vehicleAsync,passengerAsync,allocationAsync,checkAsync];
+      if (access.hasError || sources.any((s)=>s.hasError)) {
+        return EmptyState(icon:Icons.cloud_off_outlined,title:'Check-in indisponível',
+          subtitle:'Não foi possível confirmar os dados remotos.',
+          action:OutlinedButton(onPressed:(){
+            ref.invalidate(eventDetailProvider(widget.eventId));
+            ref.invalidate(eventDaysProvider(widget.eventId));
+            ref.invalidate(eventVehiclesProvider(widget.eventId));
+            ref.invalidate(eventPassengersProvider(widget.eventId));
+            ref.invalidate(eventAllocationsProvider(widget.eventId));
+            ref.invalidate(eventCheckInsProvider(widget.eventId));
+          },child:const Text('Tentar novamente')));
+      }
+      if (!access.isReady || sources.any((s)=>s.isLoading || !s.hasValue)) {
+        return const Center(child:CircularProgressIndicator());
+      }
+      final loadedEvent=eventAsync.requireValue;
+      if (loadedEvent==null || !_eventAllowsCheck(access,loadedEvent)) {
+        return const EmptyState(icon:Icons.lock_outline,title:'Check-in bloqueado',
+          subtitle:'O coordenador ainda não liberou o check-in para o seu perfil.');
+      }
+      event=loadedEvent;
+      days=dayAsync.requireValue;
+      final allVehicles=vehicleAsync.requireValue;
+      final allPassengers=passengerAsync.requireValue;
+      allAllocations=allocationAsync.requireValue;
+      final records=checkAsync.requireValue;
+      vehicleAuthorized=(id)=>access.can(SctPermission.performCheckIn,vehicleId:id) ||
+          access.can(SctPermission.performCheckOut,vehicleId:id);
+      vehicles=allVehicles.where((v)=>v.eventId==widget.eventId && vehicleAuthorized(v.id)).toList();
+      scoped=access.hasVehicleScopeRestriction;
+      passengerById=(id)=>allPassengers.where((p)=>p.id==id && p.eventId==widget.eventId).firstOrNull;
+      vehicleById=(id)=>allVehicles.where((v)=>v.id==id && v.eventId==widget.eventId).firstOrNull;
+      allocationsForVehicleDay=(vehicleId,dayId)=>allAllocations.where((a)=>a.vehicleId==vehicleId && a.dayId==dayId).toList();
+      segmentStatus=(id,dir)=>records.where((r)=>r.allocationId==id && r.direction==dir).firstOrNull?.segmentStatus??CheckInSegmentStatus.pending;
+      if (allAllocations.any((a)=>a.isActive && vehicles.any((v)=>v.id==a.vehicleId) && passengerById(a.passengerId)==null)) {
+        return const EmptyState(icon:Icons.error_outline,title:'Dados operacionais incompletos',
+          subtitle:'Atualize a lista antes de registrar embarques.');
+      }
+    } else {
+      final store=ref.watch(localStoreProvider);
+      event=store.eventById(widget.eventId)!;
+      final user=store.user!;
+      if (!user.canCheckIn(event)) {
+        return const EmptyState(icon: Icons.lock_outline,title:'Check-in bloqueado',
+          subtitle:'O coordenador ainda não liberou o check-in para o seu perfil.');
+      }
+      days=store.daysForEvent(widget.eventId);
+      vehicles=_visibleVehicles(store,user);
+      scoped=user.role==UserRole.captain || user.role==UserRole.captainHelper;
+      vehicleAuthorized=(id)=>_isVehicleAuthorized(user,id);
+      passengerById=store.passengerById;
+      vehicleById=store.vehicleById;
+      allocationsForVehicleDay=store.allocationsForVehicleDay;
+      allAllocations=store.allocationsForEvent(widget.eventId,activeOnly:false);
+      segmentStatus=store.checkInSegmentStatus;
     }
+    VehicleStop? stopById(String vehicleId,String stopId) =>
+        vehicleById(vehicleId)?.stops.where((s)=>s.id==stopId).firstOrNull;
 
-    final days = store.daysForEvent(widget.eventId);
     if (days.isEmpty) {
       return const EmptyState(
         icon: Icons.calendar_today_outlined,
@@ -398,10 +491,8 @@ class _CheckInTabState extends ConsumerState<CheckInTab> {
       );
     }
 
-    final vehicles = _visibleVehicles(store, user);
     if (vehicles.isEmpty) {
-      final isCaptain =
-          user.role == UserRole.captain || user.role == UserRole.captainHelper;
+      final isCaptain = scoped;
       return EmptyState(
         icon: Icons.directions_bus_outlined,
         title: isCaptain
@@ -422,7 +513,7 @@ class _CheckInTabState extends ConsumerState<CheckInTab> {
         _dayId = initialDay;
         if (initialVehicle != null &&
             vehicles.any((v) => v.id == initialVehicle) &&
-            _isVehicleAuthorized(user, initialVehicle)) {
+            vehicleAuthorized(initialVehicle)) {
           _vehicleId = initialVehicle;
         }
       }
@@ -434,7 +525,7 @@ class _CheckInTabState extends ConsumerState<CheckInTab> {
     }
     if (_vehicleId != null &&
         (!vehicles.any((v) => v.id == _vehicleId) ||
-            !_isVehicleAuthorized(user, _vehicleId!))) {
+            !vehicleAuthorized(_vehicleId!))) {
       _vehicleId = null;
     }
 
@@ -450,14 +541,13 @@ class _CheckInTabState extends ConsumerState<CheckInTab> {
         day: currentDay,
         vehicles: vehicles,
         occupancyFor: (vehicleId) {
-          final active = store
-              .allocationsForVehicleDay(vehicleId, _dayId!)
+          final active = allocationsForVehicleDay(vehicleId, _dayId!)
               .where((a) => a.isActive);
           var people = 0;
           var seats = 0;
           for (final a in active) {
             people++;
-            final p = store.passengerById(a.passengerId);
+            final p = passengerById(a.passengerId);
             if (p != null && p.occupiesSeat) seats++;
           }
           return (people: people, seats: seats);
@@ -467,7 +557,7 @@ class _CheckInTabState extends ConsumerState<CheckInTab> {
       );
     }
 
-    if (!_isVehicleAuthorized(user, _vehicleId!)) {
+    if (!vehicleAuthorized(_vehicleId!)) {
       return EmptyState(
         icon: Icons.lock_outline,
         title: 'Veículo não autorizado',
@@ -485,7 +575,7 @@ class _CheckInTabState extends ConsumerState<CheckInTab> {
     final currentVehicle = vehicles.firstWhere((v) => v.id == _vehicleId);
 
     // Alocações do veículo e dia selecionados
-    final vehicleDayAllocs = store.allocationsForVehicleDay(
+    final vehicleDayAllocs = allocationsForVehicleDay(
       currentVehicle.id,
       _dayId!,
     );
@@ -501,18 +591,17 @@ class _CheckInTabState extends ConsumerState<CheckInTab> {
       filterColo: _filterColo,
       filterStopId: _filterStopId,
       searchQuery: _search.text,
-      passengerById: store.passengerById,
+      passengerById: passengerById,
     );
     final displayList = CheckInListQuery.applySort(
       list: filteredList,
       sortAlpha: _sortAlpha,
-      passengerById: store.passengerById,
+      passengerById: passengerById,
     );
 
     // Indicadores alinhados à lista filtrada (somente ativos operacionais)
-    final metrics = CheckInListMetrics.fromDisplayList(
-      displayList: displayList,
-      store: store,
+    final metrics = CheckInListMetrics.fromData(
+      displayList: displayList,passengerById:passengerById,segmentStatus:segmentStatus,
     );
     final scopeLabel = _hasContentFilters
         ? 'Lista filtrada · ${currentVehicle.name} · ${currentDay.label}'
@@ -588,7 +677,7 @@ class _CheckInTabState extends ConsumerState<CheckInTab> {
                 child: _CheckInVehicleTeamPanel(
                   key: ValueKey('checkin-team-${currentVehicle.id}'),
                   vehicle: currentVehicle,
-                  passengerById: store.passengerById,
+                  passengerById: passengerById,
                 ),
               ),
 
@@ -847,7 +936,7 @@ class _CheckInTabState extends ConsumerState<CheckInTab> {
                                     label: Text(
                                       _filterStopId == null
                                           ? 'Parada: Todas'
-                                          : 'Parada: ${store.stopById(currentVehicle.id, _filterStopId!)?.name ?? '—'}',
+                                          : 'Parada: ${stopById(currentVehicle.id, _filterStopId!)?.name ?? '—'}',
                                     ),
                                     backgroundColor: _filterStopId != null
                                         ? AppColors.brand.withValues(
@@ -974,19 +1063,19 @@ class _CheckInTabState extends ConsumerState<CheckInTab> {
                   ),
                   itemBuilder: (context, i) {
                     final a = displayList[i];
-                    final p = store.passengerById(a.passengerId);
+                    final p = passengerById(a.passengerId);
                     final isCaptain =
-                        p != null && currentVehicle.captainPassengerId == p.id;
+                        p != null && currentVehicle.isCaptainPassenger(p);
                     final isHelper =
-                        p != null && currentVehicle.helperPassengerId == p.id;
+                        p != null && currentVehicle.isHelperPassenger(p);
                     final stop = a.stopId != null
-                        ? store.stopById(a.vehicleId, a.stopId!)
+                        ? stopById(a.vehicleId, a.stopId!)
                         : null;
-                    final outStatus = store.checkInSegmentStatus(
+                    final outStatus = segmentStatus(
                       a.id,
                       'OUTBOUND',
                     );
-                    final returnStatus = store.checkInSegmentStatus(
+                    final returnStatus = segmentStatus(
                       a.id,
                       'RETURN',
                     );
@@ -994,14 +1083,14 @@ class _CheckInTabState extends ConsumerState<CheckInTab> {
                         outStatus == CheckInSegmentStatus.attended &&
                         returnStatus == CheckInSegmentStatus.attended;
                     final sub = a.substitutePassengerId != null
-                        ? store.passengerById(a.substitutePassengerId!)
+                        ? passengerById(a.substitutePassengerId!)
                         : null;
                     final replacedId = CheckInListQuery.replacedPassengerIdOf(
                       allocation: a,
                       sameDayAllocs: vehicleDayAllocs,
                     );
                     final replaced = replacedId != null
-                        ? store.passengerById(replacedId)
+                        ? passengerById(replacedId)
                         : null;
 
                     Widget segmentControls({required bool expanded}) {
@@ -1138,7 +1227,7 @@ class _CheckInTabState extends ConsumerState<CheckInTab> {
                                   final display =
                                       ColoResponsibleDisplay.resolve(
                                         colo: p!,
-                                        passengerById: store.passengerById,
+                                        passengerById: passengerById,
                                       );
                                   return Text(
                                     display.label,
@@ -1209,7 +1298,7 @@ class _CheckInTabState extends ConsumerState<CheckInTab> {
                             else if (a.status == AllocationStatus.relocated)
                               Text(
                                 a.relocatedToVehicleId != null
-                                    ? 'Realocado (origem) → ${store.vehicleById(a.relocatedToVehicleId!)?.name ?? 'outro veículo'}'
+                                    ? 'Realocado (origem) → ${vehicleById(a.relocatedToVehicleId!)?.name ?? 'outro veículo'}'
                                     : 'Realocado (origem)',
                                 style: OperationalTypography.secondary(
                                   theme.textTheme,
@@ -1232,12 +1321,7 @@ class _CheckInTabState extends ConsumerState<CheckInTab> {
                               )
                             else if (CheckInListQuery.isRelocationDestination(
                               allocation: a,
-                              sameDayAllocs: store
-                                  .allocationsForEvent(
-                                    widget.eventId,
-                                    activeOnly: false,
-                                  )
-                                  .where((x) => x.dayId == a.dayId),
+                              sameDayAllocs: allAllocations.where((x) => x.dayId == a.dayId),
                             ))
                               Text(
                                 'Recebido por realocação',

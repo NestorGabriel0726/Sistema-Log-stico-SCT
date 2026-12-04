@@ -11,8 +11,21 @@ class SupabaseCheckInRepository implements CheckInRepository {
 
   final SupabaseClient _client;
 
-  String _direction(String raw) =>
-      raw.toUpperCase() == 'RETURN' ? 'RETURN' : 'OUTBOUND';
+  String _direction(String raw) => switch(raw.trim().toUpperCase()) {
+    'OUTBOUND' || 'IDA' => 'OUTBOUND',
+    'RETURN' || 'VOLTA' => 'RETURN',
+    _ => throw const FormatException('Trecho inválido.'),
+  };
+
+  StoreResult _validate(dynamic data,{CheckInOutcome? outcome}) {
+    if (data is! Map || data['success']!=true ||
+        (outcome!=null && (data['outcome']!=pgCheckInOutcome(outcome) ||
+          data['checkin_id'] is! String || (data['checkin_id'] as String).isEmpty))) {
+      return const StoreResult.error('Registro não confirmado pelo servidor.',
+        errorCode:'INVALID_RPC_RESPONSE');
+    }
+    return const StoreResult.ok();
+  }
 
   @override
   Future<bool> hasCheckIn(String allocationId, String direction) async {
@@ -33,7 +46,7 @@ class SupabaseCheckInRepository implements CheckInRepository {
     bool confirmEarly = false,
   }) async {
     try {
-      await _client.rpc(
+      final data=await _client.rpc(
         'perform_checkin',
         params: {
           'p_allocation_id': allocationId,
@@ -41,7 +54,7 @@ class SupabaseCheckInRepository implements CheckInRepository {
           'p_confirm_early': confirmEarly,
         },
       );
-      return const StoreResult.ok();
+      return _validate(data,outcome:CheckInOutcome.attended);
     } catch (e) {
       return mapSupabaseError(e);
     }
@@ -55,7 +68,7 @@ class SupabaseCheckInRepository implements CheckInRepository {
     bool confirmEarly = false,
   }) async {
     try {
-      await _client.rpc(
+      final data=await _client.rpc(
         'set_checkin_outcome',
         params: {
           'p_allocation_id': allocationId,
@@ -64,7 +77,7 @@ class SupabaseCheckInRepository implements CheckInRepository {
           'p_confirm_early': confirmEarly,
         },
       );
-      return const StoreResult.ok();
+      return _validate(data,outcome:outcome);
     } catch (e) {
       return mapSupabaseError(e);
     }
@@ -76,14 +89,14 @@ class SupabaseCheckInRepository implements CheckInRepository {
     String direction,
   ) async {
     try {
-      await _client.rpc(
+      final data=await _client.rpc(
         'revert_checkin',
         params: {
           'p_allocation_id': allocationId,
           'p_trip_direction': _direction(direction),
         },
       );
-      return const StoreResult.ok();
+      return _validate(data);
     } catch (e) {
       return mapSupabaseError(e);
     }
@@ -100,17 +113,17 @@ class SupabaseCheckInRepository implements CheckInRepository {
 
   Future<List<CheckInRecord>> _list(String eventId) async {
     final rows = await _client
-        .from('check_ins')
-        .select(
-          '*, passenger_allocations!inner(passenger_days!inner(event_passengers!inner(event_id)))',
-        )
-        .eq(
-          'passenger_allocations.passenger_days.event_passengers.event_id',
-          eventId,
-        );
-    return (rows as List)
-        .whereType<Map<String, dynamic>>()
-        .map(checkInFromRow)
-        .toList();
+        .from('operational_checkin_records')
+        .select()
+        .eq('event_id',eventId);
+    return (rows as List).map((row) {
+      if (row is! Map<String,dynamic> || row['passenger_allocation_id'] is! String ||
+          !const ['OUTBOUND','RETURN'].contains(row['trip_direction']) ||
+          !const ['ATTENDED','ABSENT'].contains(row['outcome']) ||
+          DateTime.tryParse(row['checked_in_at']?.toString()??'')==null) {
+        throw const FormatException('Registro de check-in remoto inválido.');
+      }
+      return checkInFromRow(row);
+    }).toList(growable:false);
   }
 }

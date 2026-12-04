@@ -638,7 +638,7 @@ void main() {
       expect(find.text('Veículos'), findsOneWidget);
       expect(find.text('Passageiros'), findsOneWidget);
       expect(find.text('Ônibus'), findsNothing);
-      expect(find.text('Check-in'), findsNothing);
+      expect(find.text('Check-in'), findsOneWidget);
       expect(find.byType(FloatingActionButton), findsNothing);
 
       // Abre a aba Passagens.

@@ -52,6 +52,13 @@ class CheckInListMetrics {
   static CheckInListMetrics fromDisplayList({
     required List<Allocation> displayList,
     required LocalAppStore store,
+  }) => fromData(displayList:displayList, passengerById:store.passengerById,
+      segmentStatus:store.checkInSegmentStatus);
+
+  static CheckInListMetrics fromData({
+    required List<Allocation> displayList,
+    required Passenger? Function(String) passengerById,
+    required CheckInSegmentStatus Function(String,String) segmentStatus,
   }) {
     final active = <Allocation>[];
     var inactive = 0;
@@ -73,12 +80,12 @@ class CheckInListMetrics {
     var seats = 0;
 
     for (final a in active) {
-      final p = store.passengerById(a.passengerId);
+      final p = passengerById(a.passengerId);
       if (p != null) {
         if (p.category == PassengerCategory.colo) colo++;
         if (p.occupiesSeat) seats++;
       }
-      switch (store.checkInSegmentStatus(a.id, 'OUTBOUND')) {
+      switch (segmentStatus(a.id, 'OUTBOUND')) {
         case CheckInSegmentStatus.attended:
           outAttended++;
         case CheckInSegmentStatus.absent:
@@ -86,7 +93,7 @@ class CheckInListMetrics {
         case CheckInSegmentStatus.pending:
           outPending++;
       }
-      switch (store.checkInSegmentStatus(a.id, 'RETURN')) {
+      switch (segmentStatus(a.id, 'RETURN')) {
         case CheckInSegmentStatus.attended:
           inAttended++;
         case CheckInSegmentStatus.absent:
