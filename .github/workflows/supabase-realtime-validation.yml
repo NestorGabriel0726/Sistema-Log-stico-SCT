@@ -59,6 +59,19 @@ jobs:
           fi
       - name: Verify actual authenticated WebSocket delivery and isolation
         run: '"$RUNNER_TEMP/r21-venv/bin/python" supabase/tests/integration/realtime_transport_r21_test.py'
+      - name: Safe Realtime diagnostics on failure
+        if: failure()
+        run: |
+          # Never display container env, raw logs, connection URLs or JWTs.
+          name="$(docker ps -a --format '{{.Names}}' | grep '^supabase_realtime_' | head -n 1 || true)"
+          if [ -n "$name" ]; then
+            docker inspect --format 'realtime_running={{.State.Running}} restart_count={{.RestartCount}} exit_code={{.State.ExitCode}}' "$name" || true
+            docker inspect --format '{{if .State.Health}}realtime_health={{.State.Health.Status}}{{else}}realtime_health=unavailable{{end}}' "$name" || true
+            # Classify server log lines without printing their contents.
+            docker logs "$name" 2>&1 | python3 -c 'import sys,re; from collections import Counter; c=Counter(); patterns={"replication":r"replication|wal2json|logical slot","subscription":r"subscription|postgres_changes","auth_error":r"invalid.jwt|unauthorized|jwt.signature","database_error":r"database.error|connection refused|timeout","error":r"error|exception"}; [c.update(k for k,p in patterns.items() if re.search(p,line,re.I)) for line in sys.stdin]; print("R2.1-F1 server diagnostic counts:", dict(c))' || true
+          else
+            echo "realtime_container=unavailable"
+          fi
       - name: Stop isolated stack
         if: always()
         run: |
