@@ -26,6 +26,7 @@ import 'package:transport_logistics/data/notification_providers.dart';
 import 'package:transport_logistics/data/repositories/supabase_notifications_repository.dart';
 import 'package:transport_logistics/domain/repositories/notifications_repository.dart';
 import 'package:transport_logistics/domain/repositories/notification_devices_repository.dart';
+import 'package:transport_logistics/domain/repositories/device_proof_repository.dart';
 import 'package:transport_logistics/data/repositories/supabase_auth_repository.dart';
 import 'package:transport_logistics/features/notifications/notification_navigation.dart';
 import 'package:transport_logistics/data/repositories/supabase_events_repository.dart';
@@ -1213,6 +1214,30 @@ Future<void> _verifyNotificationSync(String key, String email, String password) 
       await _sql("DELETE FROM public.congregation_members WHERE user_id='$user' AND congregation_id='$_otherCongregation'");
       await expectLater(bOther.open(), throwsA(isA<PostgrestException>()));
       stdout.writeln('PASS: R3.5 real session registry, token isolation, environment retirement, logout and membership revocation');
+      final proof=DeviceProofRepository(environmentId:_congregation,
+        checkScope:() {
+          if (b.auth.currentSession==null) throw StateError('Retired session');
+        },
+        rpc:(name,params) async=>await b.rpc(name,params:params));
+      final status=await proof.status();
+      final secured=await proof.select(generation:status['generation'] as int,revision:status['revision'] as int);
+      final rev=await proof.consent(secured,true);
+      const endpoint='r36b-synthetic-sdk-endpoint';
+      final challenge=await proof.begin(generation:secured.generation,revision:rev,
+        platform:NotificationDevicePlatform.android,token:endpoint);
+      expect(RegExp(r'^[0-9a-f-]{36}$').hasMatch(challenge),isTrue);
+      await expectLater(proof.complete(generation:secured.generation,revision:rev,challengeId:challenge,nonce:List.filled(64,'a').join()),throwsA(isA<PostgrestException>()));
+      final nonce=await _sql("SELECT sct_device_private.simulate_proof_delivery('$challenge','$endpoint')");
+      final verified=await proof.complete(generation:secured.generation,revision:rev,challengeId:challenge,nonce:nonce);
+      expect(verified,rev+1);
+      expect(await _sql("SELECT count(*) FROM sct_device_private.active_bindings"),'0');
+      expect(await _sql("SELECT count(*) FROM sct_device_private.simulated_verified_bindings WHERE proof_id='$challenge'"),'1');
+      await expectLater(proof.complete(generation:secured.generation,revision:verified,challengeId:challenge,nonce:nonce),throwsA(isA<PostgrestException>()));
+      await expectLater(deviceB.open(),throwsA(isA<PostgrestException>()));
+      expect(await b.rpc('clear_secure_notification_device_context',params:{
+        'p_congregation_id':_congregation,'p_generation':secured.generation,'p_revision':verified}),isTrue);
+      expect(await _sql("SELECT count(*) FROM sct_device_private.simulated_verified_bindings WHERE proof_id='$challenge'"),'0');
+      stdout.writeln('PASS: R3.6-B live simulated proof, replay and legacy bypass denied, fenced revocation, zero real destinations');
     } finally {
       await sub.cancel();
     }

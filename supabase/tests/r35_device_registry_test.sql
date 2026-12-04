@@ -29,9 +29,9 @@ SELECT throws_ok($$SELECT public.open_notification_device_context('e3500000-0000
 SELECT is((public.open_notification_device_context('e3500000-0000-4000-8000-000000000003')->>'revision')::bigint,0::bigint,'independent session');
 SELECT throws_ok($$SELECT public.register_notification_device('e3500000-0000-4000-8000-000000000003',1,0,'WEB','r35-synthetic-token-two')$$,'42501','DEVICE_TOKEN_UNAVAILABLE','live token cannot be stolen');
 RESET ROLE;
-SELECT is((SELECT count(*) FROM sct_device_private.active_bindings),1::bigint,'one active binding');
+SELECT is((SELECT count(*) FROM sct_device_private.logical_bindings),1::bigint,'one active binding');
 UPDATE sct_device_private.bindings SET expires_at=now()-interval '1 second' WHERE session_id='e3500000-0000-4000-8000-000000000005';
-SELECT is((SELECT count(*) FROM sct_device_private.active_bindings),0::bigint,'expired token ineligible');
+SELECT is((SELECT count(*) FROM sct_device_private.logical_bindings),0::bigint,'expired token ineligible');
 SET LOCAL ROLE authenticated;
 SET LOCAL request.jwt.claim.sub='e3500000-0000-4000-8000-000000000002';
 SET LOCAL request.jwt.claims='{"sub":"e3500000-0000-4000-8000-000000000002","role":"authenticated","session_id":"e3500000-0000-4000-8000-000000000006"}';
@@ -47,7 +47,7 @@ SELECT ok(public.unregister_notification_device('e3500000-0000-4000-8000-0000000
 SELECT throws_ok($$SELECT public.register_notification_device('e3500000-0000-4000-8000-000000000004',2,2,'IOS','r35-synthetic-token-three')$$,'42501','STALE_DEVICE_CONTEXT','unregister invalidates pending rotation');
 RESET ROLE;
 DELETE FROM public.congregation_members WHERE user_id='e3500000-0000-4000-8000-000000000002' AND congregation_id='e3500000-0000-4000-8000-000000000003';
-SELECT is((SELECT count(*) FROM sct_device_private.active_bindings),0::bigint,'membership deletion retires token');
+SELECT is((SELECT count(*) FROM sct_device_private.logical_bindings),0::bigint,'membership deletion retires token');
 SET LOCAL ROLE authenticated;
 SET LOCAL request.jwt.claim.sub='e3500000-0000-4000-8000-000000000001';
 SET LOCAL request.jwt.claims='{"sub":"e3500000-0000-4000-8000-000000000001","role":"authenticated","session_id":"e3500000-0000-4000-8000-000000000005"}';

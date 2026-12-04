@@ -34,7 +34,7 @@ def main():
         first.close()
         if worker.ident is not None: worker.join(25)
     assert not worker.is_alive() and result.get("returncode") != 0 and "42501" in result.get("stderr", "") and "STALE_DEVICE_CONTEXT" in result.get("stderr", ""), "stale rotation did not produce the expected denial"
-    assert sql(f"SELECT count(*) FROM sct_device_private.active_bindings WHERE session_id='{S}'") == "1"
+    assert sql(f"SELECT count(*) FROM sct_device_private.logical_bindings WHERE session_id='{S}'") == "1"
     assert sql(f"SELECT revision FROM sct_device_private.bindings WHERE session_id='{S}'") == "1"
     print("PASS: R3.5 concurrent compare-and-swap, single active token")
 if __name__ == "__main__":

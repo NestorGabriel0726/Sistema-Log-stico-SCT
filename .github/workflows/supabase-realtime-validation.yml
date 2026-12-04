@@ -10,6 +10,10 @@ on:
       - 'lib/data/repositories/supabase_notifications_repository.dart'
       - 'lib/data/notification_providers.dart'
       - 'lib/data/notification_device_providers.dart'
+      - 'lib/data/device_proof_providers.dart'
+      - 'lib/data/device_revocation_journal.dart'
+      - 'lib/domain/repositories/device_proof_repository.dart'
+      - 'test/unit/device_proof_r36b_test.dart'
       - 'lib/domain/repositories/notification_devices_repository.dart'
       - 'lib/data/repositories/supabase_auth_repository.dart'
       - 'test/unit/notification_devices_r35_test.dart'
@@ -211,6 +215,8 @@ jobs:
           echo "PASS: R3.4 mandatory SDK navigation marker verified"
           grep -Fq 'PASS: R3.5 real session registry, token isolation, environment retirement, logout and membership revocation' "$RUNNER_TEMP/r33-sdk-validation.log"
           echo "PASS: R3.5 mandatory SDK device marker verified"
+          grep -Fq 'PASS: R3.6-B live simulated proof, replay and legacy bypass denied, fenced revocation, zero real destinations' "$RUNNER_TEMP/r33-sdk-validation.log"
+          echo "PASS: R3.6-B mandatory SDK proof marker verified"
       - name: Safe Realtime diagnostics on failure
         if: failure()
         run: |

@@ -9,6 +9,7 @@ import '../../domain/models.dart';
 import '../../domain/repositories/auth_repository.dart';
 import 'supabase_error_mapper.dart';
 import 'supabase_realtime.dart';
+import '../device_revocation_journal.dart';
 
 class SupabaseAuthRepository implements AuthRepository {
   SupabaseAuthRepository(this._client);
@@ -378,9 +379,12 @@ class SupabaseAuthRepository implements AuthRepository {
     _clearIdentity();
     try {
       if (session != null) {
+        await DeviceRevocationJournal.instance.retire(SupabaseRealtimeHub.sessionStamp(session));
         await _releaseDeviceContext('close_notification_device_session', {}, session);
       }
-      await _client.auth.signOut();
+      if (session == null || SupabaseRealtimeHub.sessionStamp(_client.auth.currentSession) == SupabaseRealtimeHub.sessionStamp(session)) {
+        await _client.auth.signOut();
+      }
     } finally {
       _signingOut = false;
     }
@@ -426,6 +430,12 @@ class SupabaseAuthRepository implements AuthRepository {
       _identityStamp = stamp;
     }
     final generation = ++_identityGeneration;
+    // Retry only for this exact restored Auth session; never use another
+    // account/session's JWT to reconcile an offline retirement.
+    if (await DeviceRevocationJournal.instance.isRetired(stamp, failClosed: false) && _isCurrent(session, generation)) {
+      await _releaseDeviceContext('close_notification_device_session', {}, session);
+    }
+    if (!_isCurrent(session, generation)) return;
     try {
       await _client.rpc('ensure_profile_exists');
     } catch (_) {
