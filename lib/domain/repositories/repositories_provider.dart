@@ -242,6 +242,32 @@ final passagesRepositoryProvider = Provider<PassagesRepository>((ref) {
   return LocalPassagesRepository(ref.watch(localStoreProvider));
 });
 
+// Security-invoker view already deployed by the financial migration.
+// No new publication, security-definer function or grant.
+final eventFinancialTotalsProvider = StreamProvider.autoDispose
+    .family<List<RemotePassageTotals>, String>((ref, eventId) {
+      final client = ref.watch(supabaseClientProvider);
+      if (ref.watch(backendModeProvider) != BackendMode.supabase || client == null) {
+        return Stream.error(StateError('Resumo financeiro remoto indisponível.'));
+      }
+      final hub = SupabaseRealtimeHub(client);
+      ref.onDispose(() => unawaited(hub.dispose()));
+      return distinctOperationalSnapshots(
+        _watchOperational(ref, () => hub.watchSnapshots(
+          FinancialRealtimeDependencies.summaries, () async {
+            final rows = await client.from('passage_financial_summary')
+              .select('passage_id,event_id,total_expected_cents,total_paid_cents')
+              .eq('event_id', eventId).neq('passage_status', 'CANCELLED')
+              .order('passage_id');
+            return rows.map((row) => RemotePassageTotals.fromRow(row, eventId))
+              .toList(growable: false);
+          }, eventId: eventId,
+        ), eventId: eventId, financial: true),
+        (items) => jsonEncode(items.map((item) =>
+          [item.passageId, item.expectedCents, item.paidCents]).toList()),
+      );
+    });
+
 final eventPassagesProvider = StreamProvider.autoDispose
     .family<List<PassageGroup>, String>((ref, eventId) {
       final repo = ref.watch(passagesRepositoryProvider);

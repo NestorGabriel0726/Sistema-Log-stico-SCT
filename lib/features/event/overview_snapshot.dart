@@ -1,4 +1,5 @@
 import '../../domain/models.dart';
+import '../../data/repositories/financial_realtime_dependencies.dart';
 import '../../core/utils/passage_financial_calculator.dart';
 import '../../core/utils/allocation_seat_occupancy.dart';
 
@@ -19,6 +20,7 @@ class OverviewSnapshot {
     required List<Vehicle> vehicles,
     required List<Allocation> allocations,
     required List<PassageGroup>? passages,
+    List<RemotePassageTotals>? serverTotals,
   }) {
     final pax = {for (final p in passengers) p.id: p};
     final dayIds = days.map((d) => d.id).toSet();
@@ -35,9 +37,25 @@ class OverviewSnapshot {
     var expected = 0, paid = 0, pix = 0, cash = 0, unknown = 0;
     if (passages != null) {
       final linked = <String>{};
+      final paymentIds = <String>{};
+      final totalsByPassage = {for (final t in serverTotals ?? <RemotePassageTotals>[]) t.passageId: t};
+      if (serverTotals != null && (totalsByPassage.length != serverTotals.length ||
+          totalsByPassage.length != passages.length)) {
+        throw const FormatException('Resumo financeiro incompleto.');
+      }
       for (final g in passages) {
         if (g.eventId != event.id || g.passengerIds.any((id) => !pax.containsKey(id) || !linked.add(id))) {
           throw const FormatException('Vínculos financeiros incompletos.');
+        }
+        if (serverTotals != null) {
+          final total = totalsByPassage[g.id];
+          final expectedForPassage = g.passengerIds.fold<int>(0, (sum, id) =>
+              sum + PassageFinancialCalculator.expectedCentsForPassenger(pax[id]!, event));
+          if (total == null || total.expectedCents != expectedForPassage ||
+              total.paidCents != g.paidCents ||
+              g.paymentRecords.any((r) => !paymentIds.add(r.id))) {
+            throw const FormatException('Dados financeiros aguardando sincronização.');
+          }
         }
         paid += g.paidCents;
         if (g.paymentRecords.isEmpty) {

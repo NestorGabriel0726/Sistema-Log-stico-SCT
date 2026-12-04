@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/formatters.dart';
 import '../../../core/config/backend_mode.dart';
+import '../../../core/config/supabase_client.dart';
 import '../../../data/authorization_providers.dart';
 import '../../../domain/authorization/sct_permission.dart';
 import '../../../domain/repositories/repositories_provider.dart';
@@ -86,8 +87,11 @@ class _OverviewTabState extends ConsumerState<OverviewTab> {
       final vehiclesData = ref.watchOperational(eventVehiclesProvider(widget.eventId));
       final allocationsData = ref.watchOperational(eventAllocationsProvider(widget.eventId));
       final passagesData = showFinance ? ref.watchOperational(eventPassagesProvider(widget.eventId)) : null;
+      final totalsData = showFinance && ref.watch(supabaseClientProvider) != null
+          ? ref.watchOperational(eventFinancialTotalsProvider(widget.eventId)) : null;
       final sources = <AsyncValue<dynamic>>[eventData, daysData, passengersData, vehiclesData,
-        allocationsData, if (passagesData != null) passagesData];
+        allocationsData, if (passagesData != null) passagesData,
+        if (totalsData != null) totalsData];
       Widget unavailable() => EmptyState(icon: Icons.cloud_off_outlined,
         title: 'Visão geral indisponível', subtitle: 'Não foi possível confirmar os dados remotos.',
         action: OutlinedButton(onPressed: () {
@@ -96,7 +100,10 @@ class _OverviewTabState extends ConsumerState<OverviewTab> {
           ref.invalidate(eventPassengersProvider(widget.eventId));
           ref.invalidate(eventVehiclesProvider(widget.eventId));
           ref.invalidate(eventAllocationsProvider(widget.eventId));
-          if (showFinance) ref.invalidate(eventPassagesProvider(widget.eventId));
+          if (showFinance) {
+            ref.invalidate(eventPassagesProvider(widget.eventId));
+            ref.invalidate(eventFinancialTotalsProvider(widget.eventId));
+          }
         }, child: const Text('Tentar novamente')));
       if (sources.any((s) => s.hasError)) return unavailable();
       if (sources.any((s) => s.isLoading || !s.hasValue)) {
@@ -110,7 +117,8 @@ class _OverviewTabState extends ConsumerState<OverviewTab> {
       try {
         final snapshot = OverviewSnapshot.fromData(event: event, days: remoteDays,
           passengers: passengersData.requireValue, vehicles: vehiclesData.requireValue,
-          allocations: allocationsData.requireValue, passages: remotePassages);
+          allocations: allocationsData.requireValue, passages: remotePassages,
+          serverTotals: totalsData?.requireValue);
         finance = snapshot.finance;
         byMethod = snapshot.byMethod;
         perDay = snapshot.perDay;
