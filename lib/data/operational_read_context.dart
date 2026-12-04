@@ -49,10 +49,10 @@ class OperationalReadScope {
   final int generation;
   final Object owner;
   final bool Function() isCurrent;
-  final String? authority;
+  final OperationalAuthorityEpoch? authority;
 
   void check() {
-    if (!isCurrent()) throw StateError('Contexto operacional alterado.');
+    if (!isCurrent() || authority?.isCurrent == false) throw StateError('Contexto operacional alterado.');
   }
 
   @override
@@ -131,20 +131,15 @@ final operationalReadScopeProvider = Provider<OperationalReadScope?>((ref) {
       stamp == null) {
     return null;
   }
-  final authority = ref.watch(operationalAuthorityProvider);
+  final authority = ref.watch(operationalAuthorityEpochProvider);
   final context = ref.read(authorizationContextProvider);
-  if (authority == null || context.userId != user ||
+  if (authority == null || !authority.isCurrent || context.userId != user ||
       context.congregationId != environment) return null;
-  var active = true;
-  ref.listen(operationalAuthorityProvider, (_, next) {
-    if (next != authority) active = false;
-  });
-  ref.onDispose(() => active = false);
   return OperationalReadScope(client: client, environmentId: environment,
       userId: user, stamp: stamp, generation: generation, owner: identity, authority: authority,
       isCurrent: () {
     final current = client.auth.currentSession;
-    return active && SupabaseRealtimeHub.sessionStamp(current) == stamp &&
+    return authority.isCurrent && SupabaseRealtimeHub.sessionStamp(current) == stamp &&
         current?.user.id == user && identity.session.account?.id == user &&
         identity.environmentGeneration == generation &&
         selectedOperationalEnvironment(identity.session, stamp,

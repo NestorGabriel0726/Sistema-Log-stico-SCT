@@ -309,6 +309,27 @@ String? operationalAuthorityFingerprint(AuthorizationSnapshot snapshot) {
 final operationalAuthorityProvider = Provider<String?>((ref) =>
     ref.watch(authorizationHydrationProvider.select(operationalAuthorityFingerprint)));
 
+/// Shared lifetime across equivalent SDK token refreshes. An A/B/A
+/// permission transition always creates a new lifetime, not a reused key.
+class OperationalAuthorityEpoch {
+  OperationalAuthorityEpoch(this.fingerprint);
+  final String fingerprint;
+  bool _active = true;
+  bool get isCurrent => _active;
+  void invalidate() => _active = false;
+}
+
+final operationalAuthorityEpochProvider = Provider<OperationalAuthorityEpoch?>((ref) {
+  final fingerprint = ref.watch(operationalAuthorityProvider);
+  if (fingerprint == null) return null;
+  final epoch = OperationalAuthorityEpoch(fingerprint);
+  ref.listen(authorizationHydrationProvider, (_, next) {
+    if (operationalAuthorityFingerprint(next) != fingerprint) epoch.invalidate();
+  });
+  ref.onDispose(epoch.invalidate);
+  return epoch;
+});
+
 /// Contexto efetivo fail-closed (vazio se loading/error).
 final authorizationContextProvider = Provider<AuthorizationContext>((ref) {
   return ref.watch(authorizationHydrationProvider).effectiveContext;
