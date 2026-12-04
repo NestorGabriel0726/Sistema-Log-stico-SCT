@@ -427,6 +427,43 @@ def main():
     assert not vehicle_check(check_event,check_bus,"perform_checkout",sessions["coordinator_helper"])
     print("PASS: R1.4 independent mixed-role grants in both assignment orders and selective revocation")
 
+    # Event switches must disable only the assignment that contributes a
+    # permission. A captain role on another vehicle cannot bypass a disabled
+    # captain-helper role. Conversely, a disabled captain role must not veto
+    # a coordinator-helper's independent check-in grant.
+    mixed_c=assign("captain","COORDINATOR_HELPER",p_permissions={"perform_checkin":True})
+    mixed_d=assign("captain_helper","BUS_CAPTAIN",p_vehicle_ids=[check_other_bus])
+    def switches(captain_on,helper_on):
+        assert rpc("patch_event_checkin_settings",{"p_event_id":check_event,
+            "p_captain_checkin_enabled":captain_on,"p_helper_checkin_enabled":helper_on})["success"]
+    def gated(name,index,operation,rejected=None):
+        params={"p_allocation_id":check_allocations[index],"p_trip_direction":"RETURN"}
+        if operation=="set_checkin_outcome":
+            params.update(p_outcome="ABSENT",p_confirm_early=False)
+        before=r12_records()
+        result=rpc(operation,params,who=sessions[name],rejected=rejected)
+        if rejected:
+            assert r12_records()==before,f"R1.4 {name}: denied gate changed records"
+        else:
+            assert result["success"]
+    switches(True,False)
+    gated("captain_helper",0,"revert_checkin","CHECKIN_DISABLED_FOR_HELPER")
+    gated("captain_helper",1,"revert_checkin")
+    switches(False,True)
+    gated("captain_helper",0,"revert_checkin")
+    gated("captain_helper",1,"revert_checkin","CHECKIN_DISABLED_FOR_CAPTAIN")
+    gated("captain",1,"set_checkin_outcome")
+    gated("captain",0,"set_checkin_outcome")
+    gated("captain",0,"revert_checkin","CHECKIN_DISABLED_FOR_CAPTAIN")
+    switches(False,False)
+    gated("captain_helper",0,"revert_checkin","CHECKIN_DISABLED_FOR_CAPTAIN")
+    gated("captain",1,"set_checkin_outcome")
+    switches(True,True)
+    assert rpc("revoke_event_access",{"p_assignment_id":mixed_c})["success"]
+    assert rpc("revoke_event_access",{"p_assignment_id":mixed_d})["success"]
+    print("PASS: R1.4 event check switches respect individual assignments, vehicle scope and independent grants")
+
+
 
 
 
