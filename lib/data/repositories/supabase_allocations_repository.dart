@@ -220,11 +220,5 @@ class SupabaseAllocationsRepository implements AllocationsRepository, RemoteAllo
   }, idKey: 'allocation_id', expectedId: allocationId);
 
   @override
-  Stream<List<Allocation>> watchForEvent(String eventId) async* {
-    yield await listForEvent(eventId, activeOnly: false);
-    final hub = SupabaseRealtimeHub(_client);
-    await for (final _ in hub.watchTables(['passenger_allocations'])) {
-      yield await listForEvent(eventId, activeOnly: false);
-    }
-  }
+  Stream<List<Allocation>> watchForEvent(String eventId) => SupabaseRealtimeHub(_client).watchSnapshots(['passenger_allocations'], () => listForEvent(eventId, activeOnly: false));
 }

@@ -484,16 +484,5 @@ class SupabasePassagesRepository implements PassagesRepository, RemotePaymentMai
   }
 
   @override
-  Stream<List<PassageGroup>> watchPassages(String eventId) async* {
-    yield await listPassages(eventId);
-    final hub = SupabaseRealtimeHub(_client);
-    await for (final _ in hub.watchTables([
-      'passages',
-      'payments',
-      'payment_allocations',
-      'passage_passengers',
-    ])) {
-      yield await listPassages(eventId);
-    }
-  }
+  Stream<List<PassageGroup>> watchPassages(String eventId) => SupabaseRealtimeHub(_client).watchSnapshots(['passages','payments','payment_allocations','passage_passengers','payment_receipts'], () => listPassages(eventId));
 }

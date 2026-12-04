@@ -42,3 +42,18 @@ Quando um dispositivo perde a conectividade:
 1. O aplicativo exibe indicador visual contextual (`● Reconectando...`);
 2. Bloqueia temporariamente submissões que dependam de confirmação atômica;
 3. Ao restabelecer a conexão, o canal reativa a subscrição e executa uma query de reconciliação de estado, garantindo que nenhum evento perdido permaneça defasado.
+
+
+## 4. Contrato implementado na branch de integração final
+
+As listas de eventos, veículos, passageiros, passagens, alocações e check-ins
+fazem uma leitura autenticada inicial e reconciliam a cada 10 segundos enquanto
+houver uma assinatura ativa. Notificações INSERT/UPDATE e reconexões também
+disparam leitura quando a publicação do servidor estiver habilitada.
+DELETE é reconciliado por SELECT sob RLS, não por payload de exclusão.
+Não são habilitadas novas publicações de dados pessoais ou financeiros por
+esta alteração. Requisições concorrentes de leitura do mesmo stream são
+coalescidas; erros não encerram permanentemente a sincronização. A autoridade
+para escritas permanece no banco. O intervalo é uma tentativa de atualização,
+não garantia de entrega em dez segundos. A sincronização de permissões,
+detalhes/dias, anexos e testes de dois dispositivos ainda requer homologação.

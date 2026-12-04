@@ -103,13 +103,7 @@ class SupabaseCheckInRepository implements CheckInRepository {
   }
 
   @override
-  Stream<List<CheckInRecord>> watchCheckIns(String eventId) async* {
-    yield await _list(eventId);
-    final hub = SupabaseRealtimeHub(_client);
-    await for (final _ in hub.watchTables(['check_ins'])) {
-      yield await _list(eventId);
-    }
-  }
+  Stream<List<CheckInRecord>> watchCheckIns(String eventId) => SupabaseRealtimeHub(_client).watchSnapshots(['check_ins'], () => _list(eventId));
 
   Future<List<CheckInRecord>> _list(String eventId) async {
     final rows = await _client

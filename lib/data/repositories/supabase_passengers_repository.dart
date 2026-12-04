@@ -79,15 +79,5 @@ class SupabasePassengersRepository implements PassengersRepository {
   }
 
   @override
-  Stream<List<Passenger>> watchPassengers(String eventId) async* {
-    yield await listPassengers(eventId);
-    final hub = SupabaseRealtimeHub(_client);
-    await for (final _ in hub.watchTables([
-      'event_passengers',
-      'passenger_days',
-      'passage_passengers',
-    ])) {
-      yield await listPassengers(eventId);
-    }
-  }
+  Stream<List<Passenger>> watchPassengers(String eventId) => SupabaseRealtimeHub(_client).watchSnapshots(['event_passengers','passenger_days','passage_passengers'], () => listPassengers(eventId));
 }

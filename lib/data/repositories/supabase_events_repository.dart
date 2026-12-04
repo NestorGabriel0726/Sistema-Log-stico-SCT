@@ -332,11 +332,5 @@ class SupabaseEventsRepository implements EventsRepository {
   @override
   Stream<List<TransportEvent>> watchEvents({
     bool includeDeleted = false,
-  }) async* {
-    yield await listEvents(includeDeleted: includeDeleted);
-    final hub = SupabaseRealtimeHub(_client);
-    await for (final _ in hub.watchTables(['events', 'event_days'])) {
-      yield await listEvents(includeDeleted: includeDeleted);
-    }
-  }
+  }) => SupabaseRealtimeHub(_client).watchSnapshots(['events', 'event_days'], () => listEvents(includeDeleted: includeDeleted));
 }
