@@ -128,6 +128,11 @@ SELECT is((SELECT state FROM sct_push_private.jobs WHERE id=(SELECT id FROM sct_
 DO $$ BEGIN PERFORM sct_notification_private.emit('e3630000-0000-4000-8000-000000000003','e3630000-0000-4000-8000-000000000009','EVENT_UPDATED','EVENT','{}','r36c:event','e3630000-0000-4000-8000-000000000001'); END $$;
 SELECT is(sct_push_private.expand_one((SELECT id FROM public.notifications WHERE occurrence_key='r36c:event')),1,'admin event notification eligible');
 SELECT set_config('r36c.event_lease',(SELECT lease_id::text FROM sct_push_private.claim(50,(SELECT id FROM public.notifications WHERE occurrence_key='r36c:event'))),true) IS NOT NULL;
+-- RESET ROLE alone does not remove transaction-local JWT claims.
+-- Apply the independent owner fixture mutation without a recipient JWT.
+SET LOCAL request.jwt.claim.sub='';
+SET LOCAL request.jwt.claims='{}';
+DO $$ BEGIN IF auth.uid() IS NOT NULL THEN RAISE EXCEPTION 'R36C_FIXTURE_JWT_NOT_CLEARED'; END IF; END $$;
 UPDATE public.congregation_members SET role='MEMBER' WHERE user_id='e3630000-0000-4000-8000-000000000001' AND congregation_id='e3630000-0000-4000-8000-000000000003';
 SELECT ok(NOT sct_push_private.begin_simulated_attempt((SELECT id FROM sct_push_private.jobs WHERE notification_id=(SELECT id FROM public.notifications WHERE occurrence_key='r36c:event')),current_setting('r36c.event_lease')::uuid),'role revoked after claim');
 SELECT is((SELECT state FROM sct_push_private.jobs WHERE id=(SELECT id FROM sct_push_private.jobs WHERE notification_id=(SELECT id FROM public.notifications WHERE occurrence_key='r36c:event'))),'suppressed','role-revoked job terminal');
@@ -166,6 +171,8 @@ SELECT is(sct_push_private.expand_one((SELECT id FROM public.notifications WHERE
 SELECT set_config('r36c.after_start_lease',(SELECT lease_id::text FROM sct_push_private.claim(50,(SELECT id FROM public.notifications WHERE occurrence_key='r36c:after_start'))),true) IS NOT NULL;
 SELECT ok(sct_push_private.begin_simulated_attempt((SELECT id FROM sct_push_private.jobs WHERE notification_id=(SELECT id FROM public.notifications WHERE occurrence_key='r36c:after_start')),current_setting('r36c.after_start_lease')::uuid),'starts before read');
 SET LOCAL ROLE authenticated;
+SET LOCAL request.jwt.claim.sub='e3630000-0000-4000-8000-000000000001';
+SET LOCAL request.jwt.claims='{"sub":"e3630000-0000-4000-8000-000000000001","role":"authenticated","session_id":"e3630000-0000-4000-8000-000000000005"}';
 SELECT ok(public.mark_notification_read('e3630000-0000-4000-8000-000000000003',(SELECT id FROM public.notifications WHERE occurrence_key='r36c:after_start')),'read during simulated attempt');
 RESET ROLE;
 SELECT ok(sct_push_private.finish_simulated_attempt((SELECT id FROM sct_push_private.jobs WHERE notification_id=(SELECT id FROM public.notifications WHERE occurrence_key='r36c:after_start')),current_setting('r36c.after_start_lease')::uuid,'simulated_completed'),'fenced finish recorded');
