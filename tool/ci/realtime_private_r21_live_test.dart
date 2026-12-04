@@ -6,12 +6,19 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:transport_logistics/core/config/backend_mode.dart';
+import 'package:transport_logistics/core/config/supabase_client.dart';
+import 'package:transport_logistics/data/operational_read_context.dart';
+import 'package:transport_logistics/domain/repositories/repositories_provider.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:transport_logistics/data/repositories/supabase_realtime.dart';
 
 const _url = 'http://127.0.0.1:54321';
 const _congregation = 'e2210000-0000-4000-8000-000000000003';
 const _event = 'e2210000-0000-4000-8000-000000000004';
+const _otherCongregation = 'e2210000-0000-4000-8000-000000000015';
+const _otherEvent = 'e2210000-0000-4000-8000-000000000016';
 
 Future<String> _localKey() async {
   if (Platform.environment['GITHUB_ACTIONS'] != 'true' ||
@@ -292,6 +299,76 @@ void main() {
       expect(newRead.length, 1);
       step('r22_verified');
       stdout.writeln('PASS: R2.2 logout cancels old channels and same-account relogin rejects obsolete read');
+
+      step('r22_scope_fixture');
+      await _sql("""
+        INSERT INTO public.congregation_members(congregation_id,user_id,role,status)
+        VALUES ('$_otherCongregation','$id','MEMBER','ACTIVE');
+      """);
+      // Positive control: RLS allows both memberships. Client selection must
+      // narrow the catalog and deny the other event before operational reads.
+      final both = await client.from('events').select('id');
+      expect(both.any((row) => row['id'] == _event), isTrue);
+      expect(both.any((row) => row['id'] == _otherEvent), isTrue);
+      var generation = 1;
+      var activeEnvironment = _congregation;
+      final owner = Object();
+      OperationalReadScope scope() {
+        final g = generation;
+        final env = activeEnvironment;
+        return OperationalReadScope(
+          client: client, environmentId: env, userId: id,
+          stamp: renewedStamp!, generation: g, owner: owner,
+          isCurrent: () => generation == g && activeEnvironment == env &&
+              SupabaseRealtimeHub.sessionStamp(client.auth.currentSession) == renewedStamp,
+        );
+      }
+      final selected = StateProvider<OperationalReadScope?>((_) => scope());
+      final container = ProviderContainer(overrides: [
+        backendModeProvider.overrideWithValue(BackendMode.supabase),
+        supabaseClientProvider.overrideWithValue(client),
+        operationalReadScopeProvider.overrideWith((ref) => ref.watch(selected)),
+      ]);
+      final catalogSub = container.listen(eventsCatalogProvider, (_, __) {});
+      try {
+        step('r22_selected_catalog');
+        final first = await container.read(eventsCatalogProvider.future)
+            .timeout(const Duration(seconds: 20));
+        expect(first.any((e) => e.id == _event), isTrue);
+        expect(first.any((e) => e.id == _otherEvent), isFalse);
+        final repo = container.read(eventsRepositoryProvider);
+        expect(await repo.getEvent(_otherEvent), isNull);
+        await expectLater(scope().requireEvent(_otherEvent), throwsStateError);
+        final delayed = Completer<int>();
+        final lease = OperationalReadLease(scope(), eventId: _event);
+        final started = Completer<void>();
+        final old = lease.read(() {
+          started.complete();
+          return delayed.future;
+        });
+        final rejection = expectLater(old, throwsStateError);
+        await started.future.timeout(const Duration(seconds: 10));
+        step('r22_switch_environment');
+        activeEnvironment = _otherCongregation;
+        generation++;
+        container.read(selected.notifier).state = scope();
+        final transitional = withoutObsoleteOperationalData(
+            container.read(eventsCatalogProvider));
+        expect(transitional.valueOrNull?.any((e) => e.id == _event) ?? false, isFalse);
+        delayed.complete(99);
+        await rejection;
+        final second = await container.read(eventsCatalogProvider.future)
+            .timeout(const Duration(seconds: 20));
+        expect(second.any((e) => e.id == _otherEvent), isTrue);
+        expect(second.any((e) => e.id == _event), isFalse);
+        expect(await repo.getEvent(_event), isNull);
+        await expectLater(scope().requireEvent(_event), throwsStateError);
+        step('r22_environment_verified');
+        stdout.writeln('PASS: R2.2 selected congregation catalog, foreign event denial and obsolete Riverpod read isolation');
+      } finally {
+        catalogSub.close();
+        container.dispose();
+      }
     } catch (error, stack) {
       final line = RegExp(r'realtime_private_r21_live_test\.dart:(\d+):\d+')
           .firstMatch(stack.toString())?.group(1) ?? 'unavailable';
