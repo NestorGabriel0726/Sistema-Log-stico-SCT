@@ -483,22 +483,44 @@ SELECT throws_like(
 
 -- 13. revert_checkin pelo Capitão reverte apenas OUTBOUND preservando RETURN
 SELECT pg_temp._f12_set_jwt('91000000-0000-4000-8000-000000000005'::UUID, 'f12.capt.v1@sct.test');
+
+-- Confirmar o estado inicial e guardar o registro de volta antes da RPC.
+SELECT EXISTS (
+    SELECT 1 FROM public.check_ins
+    WHERE passenger_allocation_id = '97000000-0000-4000-8000-000000000001'::UUID
+      AND trip_direction = 'OUTBOUND'::public.trip_direction
+      AND outcome = 'ABSENT'::public.check_in_outcome
+) AS f12_t13_outbound_before,
+COALESCE((
+    SELECT pg_catalog.to_jsonb(ci) FROM public.check_ins ci
+    WHERE passenger_allocation_id = '97000000-0000-4000-8000-000000000001'::UUID
+      AND trip_direction = 'RETURN'::public.trip_direction
+      AND outcome = 'ATTENDED'::public.check_in_outcome
+), 'null'::JSONB) AS f12_t13_return_before
+\gset
+
+-- A RPC mantém SET search_path = '' próprio; ler seus efeitos depois.
+SELECT public.revert_checkin(
+    '97000000-0000-4000-8000-000000000001'::UUID,
+    'OUTBOUND'::public.trip_direction
+) AS f12_t13_revert_result
+\gset
+
 SELECT ok(
-    (
-        public.revert_checkin(
-            '97000000-0000-4000-8000-000000000001'::UUID,
-            'OUTBOUND'::public.trip_direction
-        )->>'success'
-    )::BOOLEAN = true
+    :'f12_t13_outbound_before'::BOOLEAN
+    AND :'f12_t13_return_before'::JSONB <> 'null'::JSONB
+    AND (:'f12_t13_revert_result'::JSONB->>'success')::BOOLEAN = true
     AND NOT EXISTS (
         SELECT 1 FROM public.check_ins
         WHERE passenger_allocation_id = '97000000-0000-4000-8000-000000000001'::UUID
           AND trip_direction = 'OUTBOUND'::public.trip_direction
     )
     AND EXISTS (
-        SELECT 1 FROM public.check_ins
+        SELECT 1 FROM public.check_ins ci
         WHERE passenger_allocation_id = '97000000-0000-4000-8000-000000000001'::UUID
           AND trip_direction = 'RETURN'::public.trip_direction
+          AND outcome = 'ATTENDED'::public.check_in_outcome
+          AND pg_catalog.to_jsonb(ci) = :'f12_t13_return_before'::JSONB
     ),
     '13. revert_checkin executa sob search_path='''' revertendo somente a direção informada'
 );
