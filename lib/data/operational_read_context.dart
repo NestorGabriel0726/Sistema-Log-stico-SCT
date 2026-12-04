@@ -8,6 +8,7 @@ import '../core/config/backend_mode.dart';
 import '../core/config/supabase_client.dart';
 import '../domain/identity_models.dart';
 import 'identity_providers.dart';
+import 'authorization_providers.dart';
 import 'repositories/supabase_realtime.dart';
 
 /// Explicit selection only. Membership and JWT correlation are separate from
@@ -38,6 +39,7 @@ class OperationalReadScope {
     required this.generation,
     required this.owner,
     required this.isCurrent,
+    this.authority,
   });
 
   final SupabaseClient client;
@@ -47,6 +49,7 @@ class OperationalReadScope {
   final int generation;
   final Object owner;
   final bool Function() isCurrent;
+  final String? authority;
 
   void check() {
     if (!isCurrent()) throw StateError('Contexto operacional alterado.');
@@ -57,12 +60,12 @@ class OperationalReadScope {
       other is OperationalReadScope && identical(other.client, client) &&
       identical(other.owner, owner) &&
       other.environmentId == environmentId && other.userId == userId &&
-      other.stamp == stamp && other.generation == generation;
+      other.stamp == stamp && other.generation == generation && other.authority == authority;
 
   @override
   int get hashCode =>
       Object.hash(identityHashCode(client), identityHashCode(owner),
-          environmentId, userId, stamp, generation);
+          environmentId, userId, stamp, generation, authority);
 
   Future<void> requireEvent(String eventId) async {
     check();
@@ -128,11 +131,20 @@ final operationalReadScopeProvider = Provider<OperationalReadScope?>((ref) {
       stamp == null) {
     return null;
   }
+  final authority = ref.watch(operationalAuthorityProvider);
+  final context = ref.read(authorizationContextProvider);
+  if (authority == null || context.userId != user ||
+      context.congregationId != environment) return null;
+  var active = true;
+  ref.listen(operationalAuthorityProvider, (_, next) {
+    if (next != authority) active = false;
+  });
+  ref.onDispose(() => active = false);
   return OperationalReadScope(client: client, environmentId: environment,
-      userId: user, stamp: stamp, generation: generation, owner: identity,
+      userId: user, stamp: stamp, generation: generation, owner: identity, authority: authority,
       isCurrent: () {
     final current = client.auth.currentSession;
-    return SupabaseRealtimeHub.sessionStamp(current) == stamp &&
+    return active && SupabaseRealtimeHub.sessionStamp(current) == stamp &&
         current?.user.id == user && identity.session.account?.id == user &&
         identity.environmentGeneration == generation &&
         selectedOperationalEnvironment(identity.session, stamp,
