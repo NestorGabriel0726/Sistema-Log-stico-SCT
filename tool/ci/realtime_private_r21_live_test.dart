@@ -36,39 +36,100 @@ Future<String> _localKey() async {
   return key;
 }
 
+// Fixed stage names and allowlisted error categories only. Never stringify
+// an exception, response, channel topic, token or user identifier.
+String _safeError(Object error) {
+  if (error is AuthException) {
+    final status = error.statusCode;
+    final safeStatus = const {'400', '401', '403', '422', '429', '500', '502', '503'}
+        .contains(status) ? status : 'other';
+    final code = error.code;
+    final safeCode = const {
+      'email_address_invalid', 'email_address_not_authorized',
+      'email_exists', 'user_already_exists', 'invalid_credentials',
+      'email_not_confirmed', 'over_request_rate_limit',
+      'over_email_send_rate_limit', 'signup_disabled',
+      'validation_failed', 'unexpected_failure', 'weak_password',
+      'bad_jwt', 'session_not_found',
+    }.contains(code) ? code : 'other';
+    return 'auth status=$safeStatus code=$safeCode';
+  }
+  if (error is PostgrestException) {
+    final code = error.code;
+    final safeCode = const {
+      '42501', '23503', '23505', '23514', '23502', 'P0001',
+      'PGRST116', 'PGRST301', 'PGRST302', 'PGRST303',
+    }.contains(code) ? code : 'other';
+    return 'postgrest code=$safeCode';
+  }
+  if (error is TimeoutException) return 'timeout';
+  if (error is SocketException) return 'socket';
+  if (error is HttpException) return 'http';
+  if (error is ProcessException) return 'process';
+  if (error is StateError) return 'state';
+  if (error is TestFailure) return 'assertion';
+  if (error is FormatException) return 'format';
+  if (error is _FixtureSqlFailure) return 'sql state=${error.state}';
+  return 'unexpected';
+}
+
+class _FixtureSqlFailure implements Exception {
+  const _FixtureSqlFailure(this.state);
+  final String state;
+}
+
 Future<String> _sql(String statement) async {
   final result = await Process.run(
     'psql',
     ['-XAtq', '-w', '-h', '127.0.0.1', '-p', '54322', '-U', 'postgres',
-      '-d', 'postgres', '-v', 'ON_ERROR_STOP=1', '-c', statement],
+      '-d', 'postgres', '-v', 'ON_ERROR_STOP=1', '-v', 'VERBOSITY=verbose', '-c', statement],
     environment: {'PGPASSWORD': 'postgres'},
   );
-  if (result.exitCode != 0) throw StateError('Local fixture SQL failed');
+  if (result.exitCode != 0) {
+    final match = RegExp(r'(?:ERROR|FATAL):\s+([0-9A-Z]{5}):')
+        .firstMatch(result.stderr as String);
+    throw _FixtureSqlFailure(match?.group(1) ?? 'unavailable');
+  }
   return (result.stdout as String).trim();
 }
 
 void main() {
   test('R2.1-F7 actual Flutter hub receives authenticated private CDC', () async {
-    final key = await _localKey();
-    final client = SupabaseClient(_url, key);
-    final hub = SupabaseRealtimeHub(client);
+    SupabaseClient? cleanupClient;
+    SupabaseRealtimeHub? cleanupHub;
     StreamIterator<void>? iterator;
+    var stage = 'local_key';
+    void step(String next) {
+      stdout.writeln('R21_SDK completed=$stage next=$next');
+      stage = next;
+    }
+    stdout.writeln('R21_SDK begin=$stage');
     try {
+      final key = await _localKey();
+      step('client_create');
+      final client = cleanupClient = SupabaseClient(_url, key);
+      final hub = cleanupHub = SupabaseRealtimeHub(client);
+      step('anonymous_no_channel');
       // Direct SDK uses no anonymous subscription before sign-in.
       await expectLater(hub.watchTables(['events']), emitsDone);
       expect(client.getChannels(), isEmpty);
+      step('auth_signup');
       final random = Random.secure();
       final password = List.generate(40, (_) => random.nextInt(16).toRadixString(16)).join();
       final email = 'r21-sdk-${DateTime.now().microsecondsSinceEpoch}@example.test';
       await client.auth.signUp(email: email, password: password);
       if (client.auth.currentSession == null) {
+        step('auth_password_login');
         await client.auth.signInWithPassword(email: email, password: password);
       }
+      step('auth_session');
+      expect(client.auth.currentSession != null, isTrue);
       final id = client.auth.currentUser?.id;
       if (id == null || !RegExp(r'^[0-9a-f-]{36}$').hasMatch(id)) {
         throw StateError('Invalid synthetic Auth session');
       }
       // Existing fixture and actual membership policy, no client bypass.
+      step('fixture_membership');
       await _sql("""
         INSERT INTO public.profiles(id,email,full_name)
         SELECT id,email,'R21 SDK member' FROM auth.users WHERE id='$id'
@@ -76,31 +137,45 @@ void main() {
         INSERT INTO public.congregation_members(congregation_id,user_id,role,status)
         VALUES ('$_congregation','$id','MEMBER','ACTIVE');
       """);
+      step('authenticated_read');
       final visible = await client.from('events').select('id').eq('id', _event);
       expect(visible.length, 1);
+      step('private_channel_create');
       iterator = StreamIterator(hub.watchTables(['events'], eventId: _event));
+      step('private_channel_ready');
       expect(await iterator.moveNext().timeout(const Duration(seconds: 30)), isTrue);
+      step('channel_count');
       expect(client.getChannels().length, 1);
       // watchTables has no timer; a second notification must come from the
       // subscribed SDK channel, not the authenticated read fallback.
+      step('committed_update');
       final next = iterator.moveNext();
       final changed = await _sql("""
         UPDATE public.events SET theme='R21 SDK committed marker'
         WHERE id='$_event' RETURNING id;
       """);
       expect(changed == _event, isTrue);
+      step('cdc_delivery');
       expect(await next.timeout(const Duration(seconds: 20)), isTrue);
+      step('updated_authenticated_read');
       final current = await client.from('events').select('theme').eq('id', _event).single();
       expect(current['theme'], 'R21 SDK committed marker');
       // The real hub exposes only void invalidations, not row payloads.
-      print('PASS: R2.1-F7 real Flutter private CDC and authenticated snapshot');
-    } catch (_) {
-      // Do not emit SDK exception bodies (could include credentials).
-      fail('R2.1-F7 real Flutter private channel validation failed');
+      step('verified');
+      stdout.writeln('PASS: R2.1-F7 real Flutter private CDC and authenticated snapshot');
+    } catch (error, stack) {
+      final line = RegExp(r'realtime_private_r21_live_test\.dart:(\d+):\d+')
+          .firstMatch(stack.toString())?.group(1) ?? 'unavailable';
+      fail('R2.1-F8 SDK failed stage=$stage category=${_safeError(error)} line=$line');
     } finally {
-      await iterator?.cancel();
-      await hub.dispose();
-      await client.dispose();
+      // Cleanup must not replace an original diagnostic with a raw SDK error.
+      try {
+        await iterator?.cancel();
+        await cleanupHub?.dispose();
+        await cleanupClient?.dispose();
+      } catch (error) {
+        fail('R2.1-F8 SDK cleanup failed category=${_safeError(error)}');
+      }
     }
   }, timeout: const Timeout(Duration(minutes: 2)));
 }
