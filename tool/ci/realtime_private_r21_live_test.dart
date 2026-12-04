@@ -162,6 +162,164 @@ Future<void> _awaitChannelCount(SupabaseClient client, int count) async {
   }
 }
 
+/// Local TCP fault injection: the SDK uses real HTTP and WebSocket traffic
+/// through a loopback-only proxy. Cutting it destroys existing sockets and
+/// rejects new connections until restored. Never changes the server tenant.
+class _LocalLink {
+  _LocalLink(this.server);
+  final ServerSocket server;
+  final _sockets = <Socket>{};
+  bool _online = true;
+  int _generation = 0;
+
+  static Future<_LocalLink> start() async {
+    final server = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+    final link = _LocalLink(server);
+    server.listen((socket) => unawaited(link._accept(socket)));
+    return link;
+  }
+
+  String get url => 'http://127.0.0.1:${server.port}';
+
+  Future<void> _accept(Socket downstream) async {
+    if (!_online) {
+      downstream.destroy();
+      return;
+    }
+    final generation = _generation;
+    _sockets.add(downstream);
+    Socket? upstream;
+    try {
+      final peer = await Socket.connect(InternetAddress.loopbackIPv4, 54321,
+          timeout: const Duration(seconds: 5));
+      upstream = peer;
+      if (!_online || generation != _generation) {
+        peer.destroy();
+        downstream.destroy();
+        return;
+      }
+      _sockets.add(peer);
+      Future<void> forward(Socket from, Socket to) async {
+        try {
+          await from.pipe(to);
+        } catch (_) {
+          from.destroy();
+          to.destroy();
+        }
+      }
+      await Future.wait([forward(downstream, peer), forward(peer, downstream)]);
+    } catch (_) {
+      downstream.destroy();
+      upstream?.destroy();
+    } finally {
+      _sockets.remove(downstream);
+      _sockets.remove(upstream);
+    }
+  }
+
+  void cut() {
+    _online = false;
+    _generation++;
+    for (final socket in List.of(_sockets)) { socket.destroy(); }
+    _sockets.clear();
+  }
+
+  void restore() => _online = true;
+
+  Future<void> dispose() async {
+    cut();
+    await server.close();
+  }
+}
+
+Future<void> _until(bool Function() predicate, {int seconds = 40}) async {
+  final deadline = DateTime.now().add(Duration(seconds: seconds));
+  while (!predicate()) {
+    if (DateTime.now().isAfter(deadline)) throw TimeoutException('Recovery barrier');
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+  }
+}
+
+Future<void> _verifyNetworkRecovery(String key, String email, String password) async {
+  final link = await _LocalLink.start();
+  final storage = _MemoryPkceStorage();
+  final client = SupabaseClient(link.url, key, authOptions: AuthClientOptions(
+    authFlowType: AuthFlowType.pkce, pkceAsyncStorage: storage,
+  ));
+  final hub = SupabaseRealtimeHub(client);
+  StreamSubscription<void>? transport;
+  StreamSubscription<String>? snapshots;
+  var signals = 0;
+  var transportErrors = 0;
+  var readErrors = 0;
+  final values = <String>[];
+  try {
+    await client.auth.signInWithPassword(email: email, password: password);
+    final stamp = SupabaseRealtimeHub.sessionStamp(client.auth.currentSession);
+    expect(stamp, isNotNull);
+    transport = hub.watchTables(['events'], eventId: _event).listen(
+      (_) => signals++, onError: (Object _) => transportErrors++,
+    );
+    snapshots = hub.watchSnapshots<String>(['events'], () async {
+      final row = await client.from('events').select('theme').eq('id', _event).single();
+      return row['theme'] as String;
+    }, eventId: _event).listen(values.add, onError: (Object _) => readErrors++);
+    await _until(() => signals > 0 && values.isNotEmpty);
+    await _awaitChannelCount(client, 2);
+    final initial = values.last;
+    stdout.writeln('R23_NETWORK ready');
+    link.cut();
+    await _until(() => transportErrors > 0);
+    final missed = await _sql("""
+      UPDATE public.events SET theme='R23 disconnected marker'
+      WHERE id='$_event' RETURNING id;
+    """);
+    expect(missed == _event, isTrue);
+    await _until(() => readErrors > 0);
+    expect(values.last, initial);
+    expect(values, isNot(contains('R23 disconnected marker')));
+    final beforeReconnect = signals;
+    stdout.writeln('R23_NETWORK missed commit and read error verified');
+    link.restore();
+    await _until(() => signals > beforeReconnect &&
+        values.contains('R23 disconnected marker'), seconds: 65);
+    expect(SupabaseRealtimeHub.sessionStamp(client.auth.currentSession) == stamp, isTrue);
+    await _awaitChannelCount(client, 2);
+    stdout.writeln('R23_NETWORK private rejoin and authenticated reconciliation verified');
+    // Prove live CDC independently of the periodic read path.
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    final beforeUpdate = signals;
+    final changed = await _sql("""
+      UPDATE public.events SET theme='R23 recovered CDC marker'
+      WHERE id='$_event' RETURNING id;
+    """);
+    expect(changed == _event, isTrue);
+    await _until(() => signals > beforeUpdate && values.contains('R23 recovered CDC marker'));
+    // Unexpected closure of one owned channel must recreate that slot only.
+    final first = client.getChannels().first;
+    final beforeClose = signals;
+    await client.removeChannel(first);
+    await _until(() => signals > beforeClose && client.getChannels().length == 2,
+        seconds: 40);
+    expect(client.getChannels().contains(first), isFalse);
+    await transport.cancel();
+    transport = null;
+    await snapshots.cancel();
+    snapshots = null;
+    await _awaitChannelCount(client, 0);
+    stdout.writeln('PASS: R2.3 actual TCP interruption, missed commit reconciliation, private CDC recovery and owned-channel replacement');
+  } finally {
+    await transport?.cancel();
+    await snapshots?.cancel();
+    // Restore connectivity for deterministic unsubscribe cleanup.
+    link.restore();
+    await hub.dispose();
+    await client.dispose();
+    await link.dispose();
+    storage.clear();
+  }
+}
+
 void main() {
   test('R2.1-F7 actual Flutter hub receives authenticated private CDC', () async {
     SupabaseClient? cleanupClient;
@@ -369,6 +527,9 @@ void main() {
         catalogSub.close();
         container.dispose();
       }
+      step('r23_network_recovery');
+      await _verifyNetworkRecovery(key, email, password);
+      step('r23_verified');
     } catch (error, stack) {
       final line = RegExp(r'realtime_private_r21_live_test\.dart:(\d+):\d+')
           .firstMatch(stack.toString())?.group(1) ?? 'unavailable';
@@ -387,5 +548,5 @@ void main() {
         pkceStorage.clear();
       }
     }
-  }, timeout: const Timeout(Duration(minutes: 2)));
+  }, timeout: const Timeout(Duration(minutes: 4)));
 }
