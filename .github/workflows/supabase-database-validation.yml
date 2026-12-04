@@ -5,6 +5,7 @@ on:
     branches:
       - teste-cursor
       - cursor/etapa-1-7-pgtap-5923
+      - sct/supabase-integracao-final
     paths:
       - "supabase/**"
       - ".github/workflows/supabase-database-validation.yml"
@@ -333,7 +334,7 @@ jobs:
         run: supabase test db
 
       - name: Affected RPC regressions
-        if: always() && !cancelled() && steps.database.outcome == 'success' && github.ref == 'refs/heads/cursor/etapa-1-7-pgtap-5923'
+        if: always() && !cancelled() && steps.database.outcome == 'success' && (github.ref == 'refs/heads/cursor/etapa-1-7-pgtap-5923' || github.ref == 'refs/heads/sct/supabase-integracao-final')
         run: |
           failed=0
           for suite in backend_security_integrity fase1_security_compatibility fase_b24_colo_and_passenger_delete_guards fase_b25_passenger_days_and_desist fase_b263_update_passage_financial_guard fase_b272a_add_colo_passenger fase_b282a_remove_passenger_from_passage fase_b283a_delete_passage_and_financial_hardening fase_d43_passengers_and_people_security; do
@@ -342,7 +343,7 @@ jobs:
           exit "$failed"
 
       - name: Validate financial RPCs on the development branch
-        if: always() && !cancelled() && steps.database.outcome == 'success' && github.ref == 'refs/heads/cursor/etapa-1-7-pgtap-5923'
+        if: always() && !cancelled() && steps.database.outcome == 'success' && (github.ref == 'refs/heads/cursor/etapa-1-7-pgtap-5923' || github.ref == 'refs/heads/sct/supabase-integracao-final')
         run: |
           python3 --version
           psql --version
@@ -352,13 +353,13 @@ jobs:
           python3 supabase/tests/concurrency/fase_e1b31_financial_rpcs_concurrency_test.py
 
       - name: Compound passage and event RPC validation
-        if: always() && !cancelled() && steps.database.outcome == 'success' && github.ref == 'refs/heads/cursor/etapa-1-7-pgtap-5923'
+        if: always() && !cancelled() && steps.database.outcome == 'success' && (github.ref == 'refs/heads/cursor/etapa-1-7-pgtap-5923' || github.ref == 'refs/heads/sct/supabase-integracao-final')
         run: |
           supabase test db supabase/tests/fase_e1b32_compound_operations_test.sql
           python3 supabase/tests/concurrency/fase_e1b32_compound_concurrency_test.py
 
       - name: Financial allocation gate validation
-        if: always() && !cancelled() && steps.database.outcome == 'success' && github.ref == 'refs/heads/cursor/etapa-1-7-pgtap-5923'
+        if: always() && !cancelled() && steps.database.outcome == 'success' && (github.ref == 'refs/heads/cursor/etapa-1-7-pgtap-5923' || github.ref == 'refs/heads/sct/supabase-integracao-final')
         run: |
           supabase test db supabase/tests/fase_e1a_allocations_security_hardening_test.sql
           supabase test db supabase/tests/fase_e1b4_allocation_financial_gate_test.sql
@@ -366,11 +367,11 @@ jobs:
           python3 supabase/tests/concurrency/fase_e1b4_allocation_gate_concurrency_test.py
 
       - name: Verify authenticated financial API contracts
-        if: always() && !cancelled() && steps.database.outcome == 'success' && github.ref == 'refs/heads/cursor/etapa-1-7-pgtap-5923'
+        if: always() && !cancelled() && steps.database.outcome == 'success' && (github.ref == 'refs/heads/cursor/etapa-1-7-pgtap-5923' || github.ref == 'refs/heads/sct/supabase-integracao-final')
         run: python3 supabase/tests/integration/financial_api_smoke.py
 
       - name: Operational allocation integrity validation
-        if: always() && !cancelled() && steps.database.outcome == 'success' && github.ref == 'refs/heads/cursor/etapa-1-7-pgtap-5923'
+        if: always() && !cancelled() && steps.database.outcome == 'success' && (github.ref == 'refs/heads/cursor/etapa-1-7-pgtap-5923' || github.ref == 'refs/heads/sct/supabase-integracao-final')
         run: |
           supabase test db supabase/tests/fase_d2a_vehicle_security_and_delete_guard_test.sql
           supabase test db supabase/tests/fase_d2a1_vehicle_stops_rls_test.sql
@@ -378,6 +379,7 @@ jobs:
           python3 supabase/tests/concurrency/fase_e201_operational_concurrency_test.py
           supabase test db supabase/tests/fase_e203_travel_group_operations_test.sql
           supabase test db supabase/tests/fase_e207_local_substitution_parity_test.sql
+          supabase test db supabase/tests/fase_e3_vehicle_day_schedule_test.sql
           python3 supabase/tests/concurrency/fase_e204_group_concurrency_test.py
           python3 supabase/tests/integration/operational_api_smoke.py
 

@@ -2,7 +2,7 @@ name: Flutter CI
 
 on:
   push:
-    branches: [main, master, cursor/etapa-1-7-pgtap-5923]
+    branches: [main, master, cursor/etapa-1-7-pgtap-5923, sct/supabase-integracao-final]
   pull_request:
     branches: [main, master]
 
@@ -22,7 +22,7 @@ jobs:
 
       - name: Analyze
         run: |
-          if [ "$GITHUB_REF" = "refs/heads/cursor/etapa-1-7-pgtap-5923" ]; then
+          if [ "$GITHUB_REF" = "refs/heads/cursor/etapa-1-7-pgtap-5923" ] || [ "$GITHUB_REF" = "refs/heads/sct/supabase-integracao-final" ]; then
             # Flutter 3.47 reports existing framework deprecations as info.
             # Keep warnings and errors fatal, and keep informational diagnostics visible.
             flutter analyze --no-fatal-infos

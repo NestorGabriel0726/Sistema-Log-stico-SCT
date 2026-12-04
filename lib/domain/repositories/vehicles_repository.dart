@@ -32,3 +32,10 @@ abstract class VehiclesRepository {
 
   Stream<List<Vehicle>> watchVehicles(String eventId);
 }
+
+/// Remote-only write contract; local scheduling remains unchanged.
+abstract interface class RemoteVehicleDepartureRepository {
+  Future<StoreResult> setDeparture({
+    required String vehicleId, required String dayId, required int? departureMinutes,
+  });
+}

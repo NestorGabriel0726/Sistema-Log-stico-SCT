@@ -6,7 +6,7 @@ import 'supabase_error_mapper.dart';
 import 'supabase_mappers.dart';
 import 'supabase_realtime.dart';
 
-class SupabaseVehiclesRepository implements VehiclesRepository {
+class SupabaseVehiclesRepository implements VehiclesRepository, RemoteVehicleDepartureRepository {
   SupabaseVehiclesRepository(this._client);
 
   final SupabaseClient _client;
@@ -15,7 +15,7 @@ class SupabaseVehiclesRepository implements VehiclesRepository {
   Future<List<Vehicle>> listVehicles(String eventId) async {
     final rows = await _client
         .from('vehicles')
-        .select('*, vehicle_stops(*)')
+        .select('*, vehicle_stops(*), vehicle_day_schedules(*)')
         .eq('event_id', eventId)
         .neq('status', 'INACTIVE')
         .order('name');
@@ -29,7 +29,7 @@ class SupabaseVehiclesRepository implements VehiclesRepository {
   Future<Vehicle?> getVehicle(String id) async {
     final row = await _client
         .from('vehicles')
-        .select('*, vehicle_stops(*)')
+        .select('*, vehicle_stops(*), vehicle_day_schedules(*)')
         .eq('id', id)
         .maybeSingle();
     if (row == null) return null;
@@ -241,6 +241,27 @@ class SupabaseVehiclesRepository implements VehiclesRepository {
     } catch (e) {
       return mapSupabaseError(e);
     }
+  }
+
+  @override
+  Future<StoreResult> setDeparture({
+    required String vehicleId, required String dayId, required int? departureMinutes,
+  }) async {
+    if (departureMinutes != null && !VehicleDaySchedule.isValidDepartureMinutes(departureMinutes)) {
+      return const StoreResult.error('Horário de saída inválido.');
+    }
+    try {
+      final data = await _client.rpc('set_vehicle_day_departure', params: {
+        'p_vehicle_id': vehicleId, 'p_event_day_id': dayId, 'p_departure_minutes': departureMinutes,
+      });
+      if (data is! Map || data['success'] != true || data['vehicle_id'] != vehicleId ||
+          data['event_day_id'] != dayId || !data.containsKey('departure_minutes') ||
+          data['departure_minutes'] != departureMinutes) {
+        return const StoreResult.error('Horário não confirmado. Atualize a lista.',
+          errorCode: 'INVALID_RPC_RESPONSE');
+      }
+      return const StoreResult.ok();
+    } catch (e) { return mapSupabaseError(e); }
   }
 
   @override

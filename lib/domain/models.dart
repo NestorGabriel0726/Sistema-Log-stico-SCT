@@ -847,6 +847,8 @@ class Vehicle {
   final int physicalCapacity;
   final int localCapacity;
   final List<VehicleStop> stops;
+  // Remote projection only. Local schedules remain owned by LocalAppStore.
+  final List<VehicleDaySchedule> remoteDepartureSchedules;
   final String? captainPassengerId;
   final String? captainPersonId;
   final String? captainName;
@@ -862,6 +864,7 @@ class Vehicle {
     required this.physicalCapacity,
     required this.localCapacity,
     this.stops = const [],
+    this.remoteDepartureSchedules = const [],
     this.captainPassengerId,
     this.captainPersonId,
     this.captainName,
@@ -871,6 +874,8 @@ class Vehicle {
   });
 
   int get capacity => localCapacity;
+
+  VehicleDaySchedule? remoteDepartureFor(String dayId) => remoteDepartureSchedules.where((s) => s.dayId == dayId).firstOrNull;
 
   bool isCaptainPassenger(Passenger p) =>
       (captainPersonId != null &&
@@ -907,6 +912,7 @@ class Vehicle {
       physicalCapacity: physicalCapacity ?? this.physicalCapacity,
       localCapacity: localCapacity ?? this.localCapacity,
       stops: stops ?? this.stops,
+      remoteDepartureSchedules: remoteDepartureSchedules,
       captainPassengerId: clearCaptain
           ? null
           : (captainPassengerId ?? this.captainPassengerId),

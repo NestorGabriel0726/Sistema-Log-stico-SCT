@@ -5,6 +5,10 @@ import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/widgets/ui_bits.dart';
 import '../../../data/providers.dart';
+import '../../../data/authorization_providers.dart';
+import '../../../core/config/backend_mode.dart';
+import '../../../domain/repositories/repositories_provider.dart';
+import '../../../domain/repositories/vehicles_repository.dart';
 import '../../../domain/models.dart';
 
 /// Callback opcional para testes (substitui [showTimePicker]).
@@ -53,8 +57,21 @@ class VehicleDepartureScheduleSection extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final store = ref.watch(localStoreProvider);
-    final days = store.daysForEvent(eventId);
+    final remote = ref.watch(backendModeProvider) == BackendMode.supabase;
+    final store = remote ? null : ref.watch(localStoreProvider);
+    final remoteDays = remote ? ref.watch(eventDaysProvider(eventId)) : null;
+    final remoteVehicles = remote ? ref.watch(eventVehiclesProvider(eventId)) : null;
+    if (remote && (remoteDays!.hasError || remoteVehicles!.hasError)) {
+      return const Text('Não foi possível carregar os horários remotos.');
+    }
+    if (remote && (remoteDays!.isLoading || remoteVehicles!.isLoading ||
+        !remoteDays.hasValue || !remoteVehicles.hasValue)) {
+      return const LinearProgressIndicator();
+    }
+    final days = remote ? remoteDays!.requireValue : store!.daysForEvent(eventId);
+    final vehicle = remote ? remoteVehicles!.requireValue.where((v) => v.id == vehicleId).firstOrNull : null;
+    if (remote && vehicle == null) return const Text('Veículo não encontrado.');
+    final editable = canEdit && (!remote || ref.watch(eventEffectiveAccessProvider(eventId)).canManageEvent);
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
     final isDark = theme.brightness == Brightness.dark;
@@ -92,7 +109,7 @@ class VehicleDepartureScheduleSection extends ConsumerWidget {
             color: cs.onSurfaceVariant,
           ),
         ),
-        if (!canEdit) ...[
+        if (!editable) ...[
           const SizedBox(height: AppSpacing.xs),
           Text(
             'Somente o coordenador pode alterar os horários de saída.',
@@ -124,7 +141,7 @@ class VehicleDepartureScheduleSection extends ConsumerWidget {
           )
         else
           ...days.map((day) {
-            final label = store.departureLabelFor(vehicleId, day.id);
+            final label = remote ? vehicle?.remoteDepartureFor(day.id)?.departureLabel : store!.departureLabelFor(vehicleId, day.id);
             final configured = label != null;
             return Container(
               key: dayRowKey(day.id),
@@ -178,7 +195,7 @@ class VehicleDepartureScheduleSection extends ConsumerWidget {
                         children: [
                           TextButton(
                             key: timeButtonKey(day.id),
-                            onPressed: canEdit
+                            onPressed: editable
                                 ? () => _pickTime(context, ref, day: day)
                                 : null,
                             child: Text(
@@ -191,7 +208,7 @@ class VehicleDepartureScheduleSection extends ConsumerWidget {
                               ),
                             ),
                           ),
-                          if (canEdit && configured)
+                          if (editable && configured)
                             IconButton(
                               key: clearButtonKey(day.id),
                               tooltip: 'Limpar horário',
@@ -216,8 +233,10 @@ class VehicleDepartureScheduleSection extends ConsumerWidget {
     WidgetRef ref, {
     required EventDay day,
   }) async {
-    final store = ref.read(localStoreProvider);
-    final currentMinutes = store.departureMinutesFor(vehicleId, day.id);
+    final remote = ref.read(backendModeProvider) == BackendMode.supabase;
+    final currentMinutes = remote
+        ? ref.read(eventVehiclesProvider(eventId)).valueOrNull?.where((v) => v.id == vehicleId).firstOrNull?.remoteDepartureFor(day.id)?.departureMinutes
+        : ref.read(localStoreProvider).departureMinutesFor(vehicleId, day.id);
     final initial = currentMinutes == null
         ? const TimeOfDay(hour: 6, minute: 0)
         : TimeOfDay(hour: currentMinutes ~/ 60, minute: currentMinutes % 60);
@@ -245,24 +264,36 @@ class VehicleDepartureScheduleSection extends ConsumerWidget {
       picked.hour,
       picked.minute,
     );
-    final result = store.setVehicleDayDeparture(
-      vehicleId: vehicleId,
-      dayId: day.id,
-      departureMinutes: minutes,
-    );
+    final result = remote
+        ? await _writeRemote(ref, day.id, minutes)
+        : ref.read(localStoreProvider).setVehicleDayDeparture(
+            vehicleId: vehicleId, dayId: day.id, departureMinutes: minutes);
     if (context.mounted) {
       await showStoreMessage(context, result);
     }
   }
 
   Future<void> _clear(BuildContext context, WidgetRef ref, EventDay day) async {
-    final store = ref.read(localStoreProvider);
-    final result = store.clearVehicleDayDeparture(
-      vehicleId: vehicleId,
-      dayId: day.id,
-    );
+    final result = ref.read(backendModeProvider) == BackendMode.supabase
+        ? await _writeRemote(ref, day.id, null)
+        : ref.read(localStoreProvider).clearVehicleDayDeparture(vehicleId: vehicleId, dayId: day.id);
     if (context.mounted) {
       await showStoreMessage(context, result);
     }
+  }
+
+  Future<StoreResult> _writeRemote(WidgetRef ref, String dayId, int? minutes) async {
+    final access = ref.read(eventEffectiveAccessProvider(eventId));
+    if (!canEdit || !access.isReady || !access.canManageEvent) {
+      return const StoreResult.error('Sem permissão.');
+    }
+    final repo = ref.read(vehiclesRepositoryProvider);
+    if (repo is! RemoteVehicleDepartureRepository) {
+      return const StoreResult.error('Horários remotos indisponíveis.');
+    }
+    final result = await (repo as RemoteVehicleDepartureRepository).setDeparture(
+      vehicleId: vehicleId, dayId: dayId, departureMinutes: minutes);
+    if (ref.context.mounted) ref.invalidate(eventVehiclesProvider(eventId));
+    return result;
   }
 }

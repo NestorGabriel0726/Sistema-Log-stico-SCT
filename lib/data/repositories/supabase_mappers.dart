@@ -227,6 +227,20 @@ Vehicle vehicleFromRow(Map<String, dynamic> row) {
     }
     stops.sort((a, b) => a.sequence.compareTo(b.sequence));
   }
+  final schedules = <VehicleDaySchedule>[];
+  final rawSchedules = row['vehicle_day_schedules'];
+  if (rawSchedules != null) {
+    if (rawSchedules is! List) throw const FormatException('Horários remotos inválidos.');
+    for (final s in rawSchedules) {
+      if (s is! Map || s['vehicle_id'] != row['id'] ||
+          s['event_day_id'] is! String || s['departure_minutes'] is! int ||
+          !VehicleDaySchedule.isValidDepartureMinutes(s['departure_minutes'] as int)) {
+        throw const FormatException('Horário remoto inválido.');
+      }
+      schedules.add(VehicleDaySchedule(vehicleId: row['id'] as String,
+        dayId: s['event_day_id'] as String, departureMinutes: s['departure_minutes'] as int));
+    }
+  }
   return Vehicle(
     id: '${row['id']}',
     eventId: '${row['event_id']}',
@@ -235,6 +249,7 @@ Vehicle vehicleFromRow(Map<String, dynamic> row) {
     physicalCapacity: (row['physical_capacity'] as num?)?.toInt() ?? 0,
     localCapacity: (row['local_capacity'] as num?)?.toInt() ?? 0,
     stops: stops,
+    remoteDepartureSchedules: List.unmodifiable(schedules),
     captainPassengerId: row['captain_passenger_id'] as String?,
     captainPersonId: row['operational_captain_person_id'] as String?,
     captainName:

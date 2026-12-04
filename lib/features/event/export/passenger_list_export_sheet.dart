@@ -499,8 +499,8 @@ class _PassengerListExportSheetState
       allocations: activeAllocations,
       passengersById: passengersById,
       options: options,
-      departureMinutes: null,
-      departureLabel: null,
+      departureMinutes: vehicle.remoteDepartureFor(widget.dayId)?.departureMinutes,
+      departureLabel: vehicle.remoteDepartureFor(widget.dayId)?.departureLabel,
       authorizationContext: currentAccess.context,
       authorizedOverride: canExportVehicle,
     );

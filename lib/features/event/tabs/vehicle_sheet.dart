@@ -852,43 +852,6 @@ Future<void> showVehicleSheet(
 
                         const SizedBox(height: AppSpacing.lg),
                         if (existing != null) ...[
-                          if (access.isRemote)
-                            Container(
-                              padding: const EdgeInsets.all(AppSpacing.md),
-                              decoration: BoxDecoration(
-                                color: isDark
-                                    ? AppColors.surfaceDark
-                                    : AppColors.surfaceLight,
-                                borderRadius: BorderRadius.circular(12),
-                                border: Border.all(
-                                  color: isDark
-                                      ? AppColors.borderDark
-                                      : AppColors.borderLight,
-                                ),
-                              ),
-                              child: Row(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Icon(
-                                    Icons.schedule_outlined,
-                                    size: 18,
-                                    color: cs.onSurfaceVariant,
-                                  ),
-                                  const SizedBox(width: AppSpacing.sm),
-                                  Expanded(
-                                    child: Text(
-                                      'Horários de saída por dia do evento ainda não '
-                                      'estão disponíveis no modo remoto.',
-                                      style: theme.textTheme.bodySmall
-                                          ?.copyWith(
-                                            color: cs.onSurfaceVariant,
-                                          ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            )
-                          else
                             VehicleDepartureScheduleSection(
                               eventId: eventId,
                               vehicleId: existing.id,
@@ -898,7 +861,7 @@ Future<void> showVehicleSheet(
                               canEdit: access.canManageEvent,
                             ),
                           const SizedBox(height: AppSpacing.lg),
-                        ] else if (!access.isRemote) ...[
+                        ] else ...[
                           Text(
                             'Após salvar o veículo, edite-o novamente para configurar '
                             'os horários de saída por dia do evento.',
