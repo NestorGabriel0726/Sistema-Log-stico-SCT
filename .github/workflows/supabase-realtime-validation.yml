@@ -7,6 +7,8 @@ on:
     paths:
       - 'supabase/**'
       - 'lib/data/repositories/supabase_realtime.dart'
+      - 'test/unit/realtime_transport_r21_test.dart'
+      - 'tool/ci/realtime_private_r21_live_test.dart'
       - '.github/workflows/supabase-realtime-validation.yml'
   workflow_dispatch:
 
@@ -37,6 +39,13 @@ jobs:
         run: |
           python3 -m venv "$RUNNER_TEMP/r21-venv"
           "$RUNNER_TEMP/r21-venv/bin/python" -m pip install --disable-pip-version-check 'websockets==16.0'
+      - name: Install Flutter SDK for actual client validation
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Install Flutter dependencies
+        run: flutter pub get
       - name: Start isolated local stack WITH Realtime
         env:
           SUPABASE_DB_MIGRATIONS_ENABLED: "false"
@@ -172,6 +181,10 @@ jobs:
           echo "PASS: R2.1-F6 private-only local tenant verified in catalog and live cache without restart"
       - name: Verify actual authenticated WebSocket delivery and isolation
         run: '"$RUNNER_TEMP/r21-venv/bin/python" supabase/tests/integration/realtime_transport_r21_test.py'
+      - name: Verify actual Flutter private channel and authenticated read
+        env:
+          SCT_R21_LIVE_TEST: "1"
+        run: flutter test --no-pub tool/ci/realtime_private_r21_live_test.dart
       - name: Safe Realtime diagnostics on failure
         if: failure()
         run: |
