@@ -351,6 +351,13 @@ jobs:
           supabase test db supabase/tests/fase_e1b32_compound_operations_test.sql
           python3 supabase/tests/concurrency/fase_e1b32_compound_concurrency_test.py
 
+      - name: Financial allocation gate validation
+        if: always() && !cancelled() && steps.database.outcome == 'success' && github.ref == 'refs/heads/cursor/etapa-1-7-pgtap-5923'
+        run: |
+          supabase test db supabase/tests/fase_e1a_allocations_security_hardening_test.sql
+          supabase test db supabase/tests/fase_e1b4_allocation_financial_gate_test.sql
+          python3 supabase/tests/concurrency/fase_e1b4_allocation_gate_concurrency_test.py
+
       - name: Run full pgTAP database test suite
         if: github.ref != 'refs/heads/cursor/etapa-1-7-pgtap-5923'
         run: supabase test db

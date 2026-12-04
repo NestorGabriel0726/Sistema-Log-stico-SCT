@@ -238,6 +238,19 @@ BEGIN
         (v_pd_cap_a_d1, v_ep_cap_a, v_day_1),
         (v_pd_cap_b_d1, v_ep_cap_b, v_day_1);
 
+    -- E.1B.4: the previously valid allocation cases now need explicit coverage.
+    UPDATE public.event_passengers SET birth_date_snapshot = DATE '2024-05-01' WHERE id = v_ep_colo;
+    INSERT INTO public.passages(id,event_id,buyer_person_id,buyer_name_snapshot,created_by)
+    VALUES ('e1ab0000-0000-4000-8000-000000000001',v_ev_open,v_p1,'Adulto 1 E1A',v_admin);
+    INSERT INTO public.passage_passengers(passage_id,event_passenger_id)
+    VALUES ('e1ab0000-0000-4000-8000-000000000001',v_ep_1),
+           ('e1ab0000-0000-4000-8000-000000000001',v_ep_colo);
+    INSERT INTO public.payments(id,passage_id,amount_cents,payment_method,allocations_known,registered_by)
+    VALUES ('e1ab0000-0000-4000-8000-000000000002','e1ab0000-0000-4000-8000-000000000001',6000,'PIX',true,v_admin);
+    INSERT INTO public.payment_allocations(payment_id,passenger_day_id,amount_cents)
+    VALUES ('e1ab0000-0000-4000-8000-000000000002',v_pd_1_d1,3000),
+           ('e1ab0000-0000-4000-8000-000000000002',v_pd_1_d2,3000);
+
     -- Alocações pré-existentes válidas para testar relocate e redução de capacidade
     INSERT INTO public.passenger_allocations (id, passenger_day_id, vehicle_id, position, status, stop_id, assigned_by)
     VALUES
