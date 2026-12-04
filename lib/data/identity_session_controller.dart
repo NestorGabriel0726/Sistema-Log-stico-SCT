@@ -32,6 +32,9 @@ class IdentitySessionController extends ChangeNotifier {
   StreamSubscription<IdentitySession>? _sub;
   String? _lastError;
   String? _lastInviteLink;
+  int _sessionGeneration = 0;
+  bool _signingOut = false;
+  bool _disposed = false;
 
   IdentitySession get session => _session;
   String? get lastError => _lastError;
@@ -43,19 +46,32 @@ class IdentitySessionController extends ChangeNotifier {
       (_session.memberships.isEmpty ? null : _session.memberships.first);
 
   Future<void> start() async {
+    final generation = ++_sessionGeneration;
     _session = const IdentitySession(restoring: true);
     notifyListeners();
     final pending = await _loadPendingInvite();
-    try {
-      final restored = await _auth.restoreSession();
-      _session = restored.copyWith(restoring: false, pendingInvite: pending);
-    } catch (e) {
-      _lastError = e.toString();
-      _session = IdentitySession(restoring: false, pendingInvite: pending);
+    if (_disposed) return;
+    if (generation == _sessionGeneration && !_signingOut) {
+      try {
+        final restored = await _auth.restoreSession();
+        if (!_disposed && generation == _sessionGeneration && !_signingOut) {
+          _session = restored.copyWith(restoring: false, pendingInvite: pending);
+          notifyListeners();
+        }
+      } catch (e) {
+        if (!_disposed && generation == _sessionGeneration && !_signingOut) {
+          _lastError = e.toString();
+          _session = IdentitySession(restoring: false, pendingInvite: pending);
+          notifyListeners();
+        }
+      }
     }
-    notifyListeners();
+    if (_disposed) return;
     await _sub?.cancel();
+    if (_disposed) return;
     _sub = _auth.identityChanges.listen((value) {
+      if (_disposed || _signingOut) return;
+      _sessionGeneration++;
       _session = value.copyWith(
         restoring: false,
         pendingInvite: _session.pendingInvite,
@@ -296,22 +312,33 @@ class IdentitySessionController extends ChangeNotifier {
   }
 
   Future<void> signOut() async {
+    _sessionGeneration++;
+    _signingOut = true;
     final pending = _session.pendingInvite;
-    await _auth.signOut();
-    _store.signOut();
     _session = IdentitySession(pendingInvite: pending);
+    _store.signOut();
     notifyListeners();
+    try {
+      await _auth.signOut();
+    } finally {
+      _signingOut = false;
+    }
   }
 
   Future<void> _syncFromAuth() async {
+    if (_disposed || _signingOut) return;
+    final generation = ++_sessionGeneration;
     final pending = _session.pendingInvite;
     final restored = await _auth.restoreSession();
+    if (_disposed || _signingOut || generation != _sessionGeneration) return;
     _session = restored.copyWith(restoring: false, pendingInvite: pending);
     notifyListeners();
   }
 
   @override
   void dispose() {
+    _disposed = true;
+    _sessionGeneration++;
     _sub?.cancel();
     super.dispose();
   }
