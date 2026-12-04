@@ -822,12 +822,12 @@ SELECT ok(
 
 -- O vínculo de metadados exige objeto correspondente no bucket privado.
 SELECT throws_ok(
-    $ INSERT INTO public.payment_receipts (payment_id, storage_path, file_name, mime_type, uploaded_by)
+    $receipt$ INSERT INTO public.payment_receipts (payment_id, storage_path, file_name, mime_type, uploaded_by)
        VALUES (
          (SELECT v FROM _b283_ids WHERE k = 'ph_payment'),
          (SELECT v::TEXT FROM _b283_ids WHERE k = 'event') || '/' || (SELECT v::TEXT FROM _b283_ids WHERE k = 'ph_payment') || '/extra.webp',
          'extra.webp', 'image/webp', (SELECT v FROM _b283_ids WHERE k = 'coord')
-       ); $,
+       ); $receipt$,
     '42501', NULL,
     'Metadados sem objeto correspondente no Storage são rejeitados'
 );
