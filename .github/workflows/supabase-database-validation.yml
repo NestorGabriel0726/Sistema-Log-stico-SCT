@@ -363,6 +363,14 @@ jobs:
         if: always() && !cancelled() && steps.database.outcome == 'success' && github.ref == 'refs/heads/cursor/etapa-1-7-pgtap-5923'
         run: python3 supabase/tests/integration/financial_api_smoke.py
 
+      - name: Operational allocation integrity validation
+        if: always() && !cancelled() && steps.database.outcome == 'success' && github.ref == 'refs/heads/cursor/etapa-1-7-pgtap-5923'
+        run: |
+          supabase test db supabase/tests/fase_d2a_vehicle_security_and_delete_guard_test.sql
+          supabase test db supabase/tests/fase_d2a1_vehicle_stops_rls_test.sql
+          supabase test db supabase/tests/fase_e201_operational_integrity_test.sql
+          python3 supabase/tests/concurrency/fase_e201_operational_concurrency_test.py
+
       - name: Run full pgTAP database test suite
         if: github.ref != 'refs/heads/cursor/etapa-1-7-pgtap-5923'
         run: supabase test db
