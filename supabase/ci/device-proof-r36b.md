@@ -1,0 +1,34 @@
+# R3.6-B — Device proof hardening candidate
+
+Baseline 68c3acd (approved architecture). No dispatch, queue, real provider,
+credentials, hosted operations or R3.6-C. Migration authored in repository;
+local CLI unavailable here; clean reset in disposable CI required.
+
+Legacy R3.5 logical register remains testable with a non-secret marker and
+hash; legacy logical view renamed logical_bindings. active_bindings is
+intentionally empty. The secure mode is irreversible for a session and
+legacy open/register cannot mutate it. Legacy clear is no-op for secure
+mode; exact CAS clear replaces it in auth selection. Logout tombstone and
+membership revocation invalidate proof via trigger. All proofs simulated:
+private test-only adapter has no grant to API roles or service_role.
+Simulated proof never populates active_bindings. Public begin returns UUID
+only; random 256-bit challenge, SHA-256 digest, five-minute expiry, single
+delivery/consumption; consent exact revision, rate limit five starts per
+account and token per hour. Global transaction lock preserves R3.5
+serialization. Proof rotates via CAS, invalidates prior simulated binding
+for same hash. No replay of obsolete context, no token returned.
+
+Envelope encryption uses pgcrypto AES-256 with random per-challenge DEK
+wrapped by versioned random DB-local KEK. Key table private; no external
+credential. This protects against unauthorized API/row exposure, not a
+privileged DBA or full database compromise. Production KMS/secret boundary,
+IP-based rate limit, provider/project identity, platform attestation,
+native installation-key binding and delivery are deferred gates (no real
+provider in B). Legacy hash reservation is not a proof. Proof expires after
+24h; no delivery while offline or simulated. No token persisted in Flutter.
+
+Offline logout local controller retires lease; server close best effort.
+No guarantee of instant server revocation offline. No actual delivery is
+possible in B. Persisted non-sensitive revocation marker/reconciliation
+and native endpoint cancellation require further explicit implementation
+and testing before any real delivery. Test marker and regression required.

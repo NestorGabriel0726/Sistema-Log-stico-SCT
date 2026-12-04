@@ -334,8 +334,21 @@ class SupabaseAuthRepository implements AuthRepository {
       // Best effort: no raw token/error logging. The old client scope is
       // already retired by the identity controller; the next open also
       // retires the server generation. Do not block existing auth flows.
-      await _releaseDeviceContext('clear_notification_device_context',
-        {'p_congregation_id': previous}, session);
+      // Capture a server fence before sending cleanup; an older cleanup
+      // cannot retire a later A-B-A selection.
+      try {
+        final status = await _client.rpc('notification_device_context_status')
+            .timeout(const Duration(seconds: 3));
+        if (_isCurrent(session, generation) && status is Map &&
+            status['congregation_id'] == previous) {
+          await _releaseDeviceContext('clear_secure_notification_device_context', {
+            'p_congregation_id': previous, 'p_generation': status['generation'],
+            'p_revision': status['revision'],
+          }, session);
+        }
+      } catch (_) {
+        // No fallback to the unfenced cleanup. Local lease already retired.
+      }
       if (!_isCurrent(session, generation)) {
         return const StoreResult.error('Sessão alterada.');
       }
