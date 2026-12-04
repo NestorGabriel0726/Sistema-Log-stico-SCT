@@ -135,12 +135,12 @@ SELECT ok(
 
 -- 4. Reutilização de convite já aceito é bloqueada
 SELECT throws_ok(
-    $
+    $$
     SELECT public.accept_environment_invitation(
         (SELECT v::UUID FROM _dbsec_vars WHERE k = 'inv_valid_id'),
         (SELECT v FROM _dbsec_vars WHERE k = 'inv_valid_token')
     )
-    $,
+    $$,
     'P0001',
     'INVITATION_ALREADY_ACCEPTED',
     '4. Convite já aceito não pode ser reutilizado'
