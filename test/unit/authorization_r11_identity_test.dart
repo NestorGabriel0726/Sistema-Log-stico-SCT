@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -11,6 +12,7 @@ import 'package:transport_logistics/data/identity_session_controller.dart';
 import 'package:transport_logistics/data/local_app_store.dart';
 import 'package:transport_logistics/data/repositories/local_invitations_repository.dart';
 import 'package:transport_logistics/data/repositories/supabase_auth_repository.dart';
+import 'package:transport_logistics/data/device_revocation_journal.dart';
 import 'package:transport_logistics/domain/identity_models.dart';
 import 'package:transport_logistics/domain/models.dart';
 import 'package:transport_logistics/domain/repositories/auth_repository.dart';
@@ -225,6 +227,42 @@ void main() {
     expect((await stale).isAuthenticated, isFalse);
     expect(repo.currentAccount, isNull);
     expect(repo.currentEnvironment, isNull);
+    expect(client.calls, ['ensure_profile_exists']);
+  });
+
+  test('R3.6-B F1 restore reconciles only its own retired session', () async {
+    const sessionId = 'e3620000-0000-4000-8000-000000000001';
+    final claims = base64Url.encode(utf8.encode(jsonEncode({'session_id': sessionId})));
+    final client = _Client();
+    final repo = SupabaseAuthRepository(client);
+    addTearDown(repo.dispose);
+    await DeviceRevocationJournal.instance.retire(('a-user', sessionId));
+    client.fakeAuth.session = _FakeSession('e30.$claims.synthetic', 'a-user');
+    final profile = Completer<dynamic>();
+    client.nextProfile = profile;
+    final restoration = repo.restoreSession();
+    expect(client.calls, ['ensure_profile_exists']);
+    profile.complete(null);
+    expect((await restoration).account?.id, 'a-user');
+    expect(client.calls, ['ensure_profile_exists', 'close_notification_device_session', 'get_my_congregations']);
+  });
+
+  test('R3.6-B F1 external logout aborts retired session reconciliation', () async {
+    const sessionId = 'e3620000-0000-4000-8000-000000000002';
+    final claims = base64Url.encode(utf8.encode(jsonEncode({'session_id': sessionId})));
+    final client = _Client();
+    final repo = SupabaseAuthRepository(client);
+    addTearDown(repo.dispose);
+    await DeviceRevocationJournal.instance.retire(('a-user', sessionId));
+    client.fakeAuth.session = _FakeSession('e30.$claims.synthetic', 'a-user');
+    final profile = Completer<dynamic>();
+    client.nextProfile = profile;
+    final restoration = repo.restoreSession();
+    expect(client.calls, ['ensure_profile_exists']);
+    client.fakeAuth.session = null;
+    expect((await repo.restoreSession()).isAuthenticated, isFalse);
+    profile.complete(null);
+    expect((await restoration).isAuthenticated, isFalse);
     expect(client.calls, ['ensure_profile_exists']);
   });
 

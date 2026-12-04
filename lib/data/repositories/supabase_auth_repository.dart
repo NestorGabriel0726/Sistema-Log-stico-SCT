@@ -430,18 +430,26 @@ class SupabaseAuthRepository implements AuthRepository {
       _identityStamp = stamp;
     }
     final generation = ++_identityGeneration;
-    // Retry only for this exact restored Auth session; never use another
-    // account/session's JWT to reconcile an offline retirement.
-    if (await DeviceRevocationJournal.instance.isRetired(stamp, failClosed: false) && _isCurrent(session, generation)) {
-      await _releaseDeviceContext('close_notification_device_session', {}, session);
-    }
-    if (!_isCurrent(session, generation)) return;
     try {
       await _client.rpc('ensure_profile_exists');
     } catch (_) {
       // Perfil pode ser criado pelo trigger; falha aqui não bloqueia a sessão.
     }
     if (!_isCurrent(session, generation)) return;
+
+    // Preserve R1.1's initial hydration request and its cancellation fence.
+    // Reconcile only a known session UUID, before publishing restored identity.
+    // Never use another account/session's JWT for the retired binding.
+    if (DeviceRevocationJournal.keyForStamp(stamp) != null) {
+      final retired = await DeviceRevocationJournal.instance.isRetired(
+        stamp, failClosed: false,
+      );
+      if (!_isCurrent(session, generation)) return;
+      if (retired) {
+        await _releaseDeviceContext('close_notification_device_session', {}, session);
+        if (!_isCurrent(session, generation)) return;
+      }
+    }
 
     String fullName = '';
     String email = user.email ?? '';
