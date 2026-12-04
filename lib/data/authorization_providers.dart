@@ -62,11 +62,13 @@ final authorizationHydrationProvider =
 
 class AuthorizationHydrationNotifier extends Notifier<AuthorizationSnapshot> {
   var _generation = 0;
+  var _lifecycle = 0;
   Timer? _refreshTimer;
   int? _inFlight;
 
   void _invalidateRequests() {
     _generation++;
+    _lifecycle++;
     _inFlight = null;
     _refreshTimer?.cancel();
     _refreshTimer = null;
@@ -226,9 +228,11 @@ class AuthorizationHydrationNotifier extends Notifier<AuthorizationSnapshot> {
 
   /// Invalida e recarrega após mutações do painel.
   Future<StoreResult> runMutating(Future<StoreResult> Function() op) async {
+    final lifecycle = _lifecycle;
     final session = ref.read(identitySessionControllerProvider).session;
     final result = await op();
-    if (identical(ref.read(identitySessionControllerProvider).session, session)) {
+    if (lifecycle == _lifecycle &&
+        identical(ref.read(identitySessionControllerProvider).session, session)) {
       await refresh();
     }
     return result;
