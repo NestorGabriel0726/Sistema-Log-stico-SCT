@@ -33,3 +33,5 @@ Preflight: Node 22 executed six tests using Deno.test shim against the
 portable JavaScript implementation. Deno/PG/Supabase CLI not installed in
 the local authoring environment; full Deno/SQL integration remains CI gate.
 No previous migration modified.
+
+Acceptance: 51 new pgTAP assertions, six portable unit tests executed with Node 22 and exact Git blob hashes verified (6691489459d42a77549d9d75e5ec06130ef1400e and 40e32db884fe0c0e46161f48933060dcb82cee7f). Local Node HTTP loopback preflight passed fixed body, no authorization header and header-only response. Deno v2.5.6 pinned in DB CI; actual integrated Deno/psql test asserts simultaneous run acquisition, denied direct access, 200/429/503/400/403 through fake local HTTP, retry deadline, unread history, no early retry, persistent breaker and zero real destinations. SQL tests cover exact proof invalidation, rotation and crash fencing. The integration fixture clears only disposable outbox rows after previous suites, never hosted data. No new Flutter production changes. Final CI gate required.

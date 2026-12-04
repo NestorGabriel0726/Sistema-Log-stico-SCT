@@ -407,6 +407,23 @@ jobs:
           supabase test db supabase/tests/r36c_outbox_test.sql
           python3 supabase/tests/concurrency/r36c_outbox_concurrency_test.py
 
+      - name: Setup Deno for R3.6-D simulated worker
+        if: always() && !cancelled() && steps.database.outcome == 'success' && github.ref == 'refs/heads/sct/supabase-integracao-final'
+        uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+        with:
+          deno-version: v2.5.6
+
+      - name: R3.6-D restricted simulated worker acceptance
+        if: always() && !cancelled() && steps.database.outcome == 'success' && github.ref == 'refs/heads/sct/supabase-integracao-final'
+        run: |
+          set -euo pipefail
+          supabase test db supabase/tests/r36d_worker_test.sql
+          deno test --no-prompt supabase/functions/push-notification/worker_test.mjs
+          deno test --no-prompt --allow-net=127.0.0.1 --allow-run=psql supabase/tests/integration/r36d_worker_live_test.mjs | tee "$RUNNER_TEMP/r36d-worker.log"
+          grep -Fq 'PASS: R3.6-D concurrent restricted service identity and denied direct access' "$RUNNER_TEMP/r36d-worker.log"
+          grep -Fq 'PASS: R3.6-D live restricted worker, loopback HTTP, Retry-After, redacted payload and persistent circuit, zero real destinations' "$RUNNER_TEMP/r36d-worker.log"
+          echo 'PASS: R3.6-D mandatory worker markers verified'
+
       - name: Run hardened SECURITY DEFINER, RLS, policies & ACL audit
         if: always() && !cancelled() && steps.database.outcome == 'success'
         env:

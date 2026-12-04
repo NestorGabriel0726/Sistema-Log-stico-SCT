@@ -51,8 +51,8 @@ LANGUAGE plpgsql SET search_path='' AS $$
 DECLARE c sct_push_private.worker_control%ROWTYPE;
 BEGIN
  SELECT * INTO c FROM sct_push_private.worker_control WHERE singleton FOR UPDATE;
- RETURN p_run IS NOT NULL AND c.run_id IS NOT DISTINCT FROM p_run
-  AND c.run_until>pg_catalog.clock_timestamp() AND NOT c.circuit_open;
+ RETURN coalesce(p_run IS NOT NULL AND c.run_id IS NOT DISTINCT FROM p_run
+  AND c.run_until>pg_catalog.clock_timestamp() AND NOT c.circuit_open,false);
 END; $$;
 
 CREATE FUNCTION sct_push_private.worker_acquire() RETURNS uuid
@@ -60,7 +60,7 @@ LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $$
 DECLARE c sct_push_private.worker_control%ROWTYPE; fence uuid;
 BEGIN
  SELECT * INTO c FROM sct_push_private.worker_control WHERE singleton FOR UPDATE;
- IF c.circuit_open OR (c.run_until IS NOT NULL AND c.run_until>pg_catalog.clock_timestamp()) THEN RETURN NULL; END IF;
+ IF NOT FOUND OR c.circuit_open OR (c.run_until IS NOT NULL AND c.run_until>pg_catalog.clock_timestamp()) THEN RETURN NULL; END IF;
  fence:=pg_catalog.gen_random_uuid();
  UPDATE sct_push_private.worker_control SET run_id=fence,run_until=pg_catalog.clock_timestamp()+interval '60 seconds' WHERE singleton;
  RETURN fence;
