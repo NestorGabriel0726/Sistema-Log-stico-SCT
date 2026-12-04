@@ -239,7 +239,7 @@ class PushClientController extends ChangeNotifier {
       await action(epoch);
       _check(epoch);
     } catch (_) {
-      if (isCurrent && epoch == _epoch) {
+      if (isCurrent && epoch == _epoch && !_retiredLocally) {
         _enabled = false;
         _stopSignals();
         // A failed operation may have committed consent before a lost reply.
