@@ -13,7 +13,7 @@ INSERT INTO public.vehicle_stops(id,vehicle_id,name,sequence) VALUES
 CREATE TEMP TABLE family AS SELECT (public.create_passage_group(pg_temp.key(4),'Local parity',30000,'PIX',
  (SELECT jsonb_agg(jsonb_build_object('name',n,'category','ADULT','day_ids',jsonb_build_array(pg_temp.key(5)),
  'allocations',jsonb_build_array(jsonb_build_object('event_day_id',pg_temp.key(5),'amount_cents',10000))))
- FROM unnest(ARRAY['Outgoing','Already present','Third']) n)))->>'passage_id')::uuid AS id;
+ FROM unnest(ARRAY['Outgoing','Already present','Third']) n))->>'passage_id')::uuid AS id;
 CREATE TEMP VIEW pax AS SELECT ep.id,ep.full_name_snapshot AS name,pd.id AS day FROM public.event_passengers ep
  JOIN public.passenger_days pd ON pd.event_passenger_id=ep.id WHERE ep.event_id=pg_temp.key(4);
 CREATE TEMP VIEW current_alloc AS SELECT a.*,p.name FROM public.passenger_allocations a
