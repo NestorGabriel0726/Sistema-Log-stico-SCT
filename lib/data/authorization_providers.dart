@@ -442,6 +442,24 @@ class EventEffectiveAccess {
     return authorizedVehicleIds.contains(id);
   }
 
+  /// Lists are event-wide, whereas vehicle workspace operations remain scoped.
+  /// Preserve the legacy local/demo gate; remote reads require a known vehicle
+  /// in this event and the event-level list permission.
+  bool canViewVehicleList(String vehicleId) {
+    if (!isRemote) return canAccessVehicle(vehicleId);
+    return hasEventAccess &&
+        can(SctPermission.viewPassengerLists) &&
+        context.vehicleBelongsToEvent(vehicleId, eventId);
+  }
+
+  bool canExportVehicleList(String vehicleId) =>
+      canExportLists && canViewVehicleList(vehicleId);
+
+  /// Raw passage records contain financial data in the remote database.
+  /// The operational lists use a separate non-financial projection.
+  bool get canReadPassageRecords =>
+      canViewPassages && (!isRemote || canViewFinancialData);
+
   /// Autorização específica para registrar desistência operacional em [vehicleId].
   ///
   /// Independente de [canAllocatePassengers]: bloqueia em loading/erro e respeita
