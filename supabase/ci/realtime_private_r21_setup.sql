@@ -1,6 +1,7 @@
--- R2.1-F3 experiment: disposable Actions stack only, NOT a migration.
-BEGIN;
-DO $$
+-- R2.1-F7: verify the deployed migration in the disposable stack.
+-- This file no longer creates any policy. The production migration is
+-- exercised by both CI workflows; runtime settings remain local-only.
+DO $r21$
 BEGIN
     IF current_database() <> 'postgres' OR current_setting('port') <> '5432'
        OR inet_server_addr() IS NOT NULL OR current_user <> 'supabase_admin' THEN
@@ -19,50 +20,19 @@ BEGIN
     ) THEN
         RAISE EXCEPTION 'Realtime messages must already have RLS enabled';
     END IF;
-    IF EXISTS (SELECT 1 FROM pg_policies
-               WHERE schemaname='realtime' AND tablename='messages') THEN
-        RAISE EXCEPTION 'Unexpected pre-existing Realtime message policies';
-    END IF;
-    -- R2.1-F6: configuration is changed by the running Realtime service
-    -- after this transaction. Do not bypass its tenant cache with SQL.
     IF NOT has_table_privilege(current_user, '_realtime.tenants', 'UPDATE') THEN
         RAISE EXCEPTION 'R21_ADMIN_TENANT_UPDATE_DENIED';
     END IF;
     RAISE NOTICE 'R21_STAGE tenant_preflight';
-END;
-$$;
--- No new grants, writes or changes to the original business-table RLS.
--- Private channel admission is not row authorization: CDC still uses RLS.
-DO $$
-BEGIN
-    RAISE NOTICE 'R21_STAGE policy_create';
-    IF NOT EXISTS (
-        SELECT 1 FROM pg_class c JOIN pg_namespace ns ON ns.oid=c.relnamespace
-        WHERE ns.nspname='realtime' AND c.relname='messages'
-          AND (pg_has_role(current_user,c.relowner,'USAGE')
-               OR EXISTS (SELECT 1 FROM pg_roles WHERE rolname=current_user AND rolsuper))
-    ) THEN
-        RAISE EXCEPTION 'R21_ADMIN_MESSAGES_OWNER_REQUIRED';
-    END IF;
-END;
-$$;
-CREATE POLICY sct_r21_private_channel_read
-ON realtime.messages FOR SELECT TO authenticated
-USING (
-    (SELECT auth.uid()) IS NOT NULL
-    AND extension = 'broadcast'
-    AND (SELECT realtime.topic()) LIKE 'sct-r21-%'
-);
-DO $$
-BEGIN
-    IF NOT EXISTS (
+    IF (SELECT count(*) FROM pg_policies WHERE schemaname='realtime'
+         AND tablename='messages') <> 1 OR NOT EXISTS (
         SELECT 1 FROM pg_policies WHERE schemaname='realtime' AND tablename='messages'
           AND policyname='sct_r21_private_channel_read' AND cmd='SELECT'
           AND roles=ARRAY['authenticated']::name[]
+          AND with_check IS NULL
     ) THEN
         RAISE EXCEPTION 'R21_PRIVATE_POLICY_NOT_SET';
     END IF;
-    RAISE NOTICE 'R21_STAGE policy_created';
+    RAISE NOTICE 'R21_STAGE migrated_policy_verified';
 END;
-$$;
-COMMIT;
+$r21$;
