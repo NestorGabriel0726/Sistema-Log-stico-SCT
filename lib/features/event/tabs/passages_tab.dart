@@ -494,7 +494,7 @@ class _PassagesTabState extends ConsumerState<PassagesTab> {
       );
     }
 
-    if (!access.canViewPassages) {
+    if (!access.canReadPassageRecords) {
       return const Center(
         child: EmptyState(
           icon: Icons.lock_outline,
