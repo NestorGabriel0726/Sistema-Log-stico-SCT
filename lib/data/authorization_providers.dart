@@ -63,105 +63,98 @@ final authorizationHydrationProvider =
 class AuthorizationHydrationNotifier extends Notifier<AuthorizationSnapshot> {
   var _generation = 0;
   Timer? _refreshTimer;
-  bool _periodicRefreshRunning=false;
+  int? _inFlight;
+
+  void _invalidateRequests() {
+    _generation++;
+    _inFlight = null;
+    _refreshTimer?.cancel();
+    _refreshTimer = null;
+  }
 
   @override
   AuthorizationSnapshot build() {
-    _generation++;
-    _refreshTimer?.cancel();
-    _periodicRefreshRunning=false;
-    ref.onDispose(() {
-      _generation++;
-      _refreshTimer?.cancel();
-      _refreshTimer=null;
-    });
+    _invalidateRequests();
+    ref.onDispose(_invalidateRequests);
     final identity = ref.watch(identitySessionControllerProvider);
     final session = identity.session;
     final account = session.account;
     final env = identity.environment;
 
     if (ref.watch(authModeProvider) != AuthMode.supabase) {
-      return const AuthorizationSnapshot(
-        loadState: AuthorizationLoadState.idle,
-      );
+      return const AuthorizationSnapshot(loadState: AuthorizationLoadState.idle);
     }
-
     if (session.restoring) {
-      return const AuthorizationSnapshot(
-        loadState: AuthorizationLoadState.loading,
-      );
+      return const AuthorizationSnapshot(loadState: AuthorizationLoadState.loading);
     }
-
     if (account == null || env == null || !env.isActive) {
-      return const AuthorizationSnapshot(
-        loadState: AuthorizationLoadState.idle,
-      );
+      return const AuthorizationSnapshot(loadState: AuthorizationLoadState.idle);
     }
 
-    // Only live remote sessions need periodic ACL reconciliation. Do not
-    // create timers for demo/fake repositories or a missing SDK client.
-    if (ref.watch(supabaseClientProvider)!=null) {
-      _refreshTimer=Timer.periodic(const Duration(seconds:20), (_) {
-        if (_periodicRefreshRunning || state.isLoading) return;
-        _periodicRefreshRunning=true;
-        final generation=_generation;
-        unawaited(_refresh(quiet:true).whenComplete(() {
-          if (_generation>=generation+1) _periodicRefreshRunning=false;
-        }));
+    // Only live remote sessions need periodic ACL reconciliation.
+    if (ref.watch(supabaseClientProvider) != null) {
+      _refreshTimer = Timer.periodic(const Duration(seconds: 20), (_) {
+        if (_inFlight != null || state.isLoading) return;
+        unawaited(_refresh(quiet: true));
       });
     }
-    // Capture generation so a queued hydration cannot reopen a cleared session.
-    final generation=_generation;
-    Future.microtask(() { if (generation==_generation) return refresh(); });
-    return AuthorizationSnapshot(
-      loadState: AuthorizationLoadState.loading,
-      context: AuthorizationContext(
-        userId: account.id,
-        congregationId: env.environmentId,
-        isEnvironmentAdmin: env.isAdmin,
-        isCongregationMember: true,
-        membershipActive: env.isActive,
-      ),
-    );
+    final generation = _generation;
+    Future.microtask(() {
+      if (generation == _generation) return refresh();
+    });
+    return const AuthorizationSnapshot(loadState: AuthorizationLoadState.loading);
   }
 
   /// Recarrega do backend. Em falha → estado error (fail-closed, sem cache antigo).
-  Future<void> refresh() => _refresh(quiet:false);
+  Future<void> refresh() => _refresh(quiet: false);
 
   Future<void> _refresh({required bool quiet}) async {
     final identity = ref.read(identitySessionControllerProvider);
-    final account = identity.account;
+    final session = identity.session;
+    final account = session.account;
     var env = identity.environment;
-    if (account == null || env == null || !env.isActive) {
-      state = const AuthorizationSnapshot(
-        loadState: AuthorizationLoadState.idle,
-      );
+    final gen = ++_generation;
+    if (ref.read(authModeProvider) != AuthMode.supabase ||
+        session.restoring ||
+        account == null ||
+        env == null ||
+        !env.isActive) {
+      _inFlight = null;
+      state = const AuthorizationSnapshot(loadState: AuthorizationLoadState.idle);
       return;
     }
 
-    final gen = ++_generation;
-    if (!quiet || !state.isReady) state = state.copyWith(
-      loadState: AuthorizationLoadState.loading,
-      clearError: true,
-      context: AuthorizationContext(
-        userId: account.id,
-        congregationId: env.environmentId,
-        isEnvironmentAdmin: env.isAdmin,
-        isCongregationMember: true,
-        membershipActive: env.isActive,
-      ),
-    );
+    _inFlight = gen;
+    // An obsolete response must not publish state, perform subsequent reads,
+    // or release the lock belonging to a newer request.
+    bool isCurrent() {
+      if (gen != _generation) return false;
+      final current = ref.read(identitySessionControllerProvider);
+      return gen == _generation &&
+          identical(current, identity) &&
+          identical(current.session, session);
+    }
+
+    if (!quiet || !state.isReady) {
+      state = const AuthorizationSnapshot(loadState: AuthorizationLoadState.loading);
+    }
 
     try {
       final repo = ref.read(accessAssignmentsRepositoryProvider);
       if (repo is SupabaseAccessAssignmentsRepository) {
-        final auth=ref.read(authRepositoryProvider);
-        final memberships=await auth.listMyEnvironments().timeout(const Duration(seconds:10));
-        if (gen!=_generation) return;
-        final environmentId=env.environmentId;
-        final current=memberships.where((m)=>m.environmentId==environmentId && m.isActive).firstOrNull;
-        if(current==null) throw StateError('Vínculo com o ambiente não confirmado.');
-        env=current;
+        final auth = ref.read(authRepositoryProvider);
+        final memberships = await auth.listMyEnvironments().timeout(
+          const Duration(seconds: 10),
+        );
+        if (!isCurrent()) return;
+        final environmentId = env.environmentId;
+        final current = memberships.where(
+          (m) => m.environmentId == environmentId && m.isActive,
+        ).firstOrNull;
+        if (current == null) {
+          throw StateError('Vínculo com o ambiente não confirmado.');
+        }
+        env = current;
       }
       if (repo is MemoryAccessAssignmentsRepository) {
         repo.setActor(
@@ -174,29 +167,28 @@ class AuthorizationHydrationNotifier extends Notifier<AuthorizationSnapshot> {
       final myAssignments = await repo.listForUser(
         congregationId: env.environmentId,
         userId: account.id,
-      ).timeout(const Duration(seconds:10));
-      final events = await repo.listEventSummaries(env.environmentId).timeout(const Duration(seconds:10));
+      ).timeout(const Duration(seconds: 10));
+      if (!isCurrent()) return;
+      final events = await repo.listEventSummaries(env.environmentId).timeout(
+        const Duration(seconds: 10),
+      );
+      if (!isCurrent()) return;
       final vehicles = await repo.listVehicleSummaries(
         congregationId: env.environmentId,
-      ).timeout(const Duration(seconds:10));
+      ).timeout(const Duration(seconds: 10));
+      if (!isCurrent()) return;
 
-      List<EnvironmentMemberSummary> members = const [];
-      List<AccessAssignment> managed = myAssignments;
-      if (env.isAdmin) {
-        members = await repo.listMembers(env.environmentId).timeout(const Duration(seconds:10));
-        managed = await repo.listForEnvironment(env.environmentId).timeout(const Duration(seconds:10));
-      } else {
-        // Coordenador: tenta listar membros/atribuições gerenciáveis.
-        try {
-          members = await repo.listMembers(env.environmentId).timeout(const Duration(seconds:10));
-          managed = await repo.listForEnvironment(env.environmentId).timeout(const Duration(seconds:10));
-        } catch (_) {
-          members = const [];
-          managed = myAssignments;
-        }
-      }
-
-      if (gen != _generation) return;
+      // The remote RPCs are scoped for active members, including non-admins.
+      // A failure here may mean membership was revoked during hydration;
+      // never publish a ready snapshot built from earlier successful reads.
+      final members = await repo.listMembers(env.environmentId).timeout(
+        const Duration(seconds: 10),
+      );
+      if (!isCurrent()) return;
+      final managed = await repo.listForEnvironment(env.environmentId).timeout(
+        const Duration(seconds: 10),
+      );
+      if (!isCurrent()) return;
 
       final eventCong = {for (final e in events) e.id: e.congregationId};
       final vehicleEvents = {for (final v in vehicles) v.id: v.eventId};
@@ -222,28 +214,28 @@ class AuthorizationHydrationNotifier extends Notifier<AuthorizationSnapshot> {
         loadedAt: DateTime.now(),
       );
     } catch (e) {
-      if (gen != _generation) return;
-      // Fail-closed: não preserva autorizações antigas.
+      if (!isCurrent()) return;
       state = AuthorizationSnapshot(
         loadState: AuthorizationLoadState.error,
-        context: const AuthorizationContext(),
         errorMessage: e.toString(),
       );
+    } finally {
+      if (_inFlight == gen) _inFlight = null;
     }
   }
 
   /// Invalida e recarrega após mutações do painel.
   Future<StoreResult> runMutating(Future<StoreResult> Function() op) async {
+    final session = ref.read(identitySessionControllerProvider).session;
     final result = await op();
-    await refresh();
+    if (identical(ref.read(identitySessionControllerProvider).session, session)) {
+      await refresh();
+    }
     return result;
   }
 
   void clear() {
-    _generation++;
-    _refreshTimer?.cancel();
-    _refreshTimer=null;
-    _periodicRefreshRunning=false;
+    _invalidateRequests();
     state = const AuthorizationSnapshot(loadState: AuthorizationLoadState.idle);
   }
 }
