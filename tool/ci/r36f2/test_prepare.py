@@ -24,6 +24,18 @@ def lock(*packages):
 
 
 class ProbeTests(unittest.TestCase):
+    def test_probe_gradle_memory_only_changes_exact_jvm_limits(self):
+        original = ("org.gradle.jvmargs=-Xmx1024m -XX:MaxMetaspaceSize=512m "
+                    "-XX:ReservedCodeCacheSize=128m -XX:+HeapDumpOnOutOfMemoryError "
+                    "-Dfile.encoding=UTF-8\norg.gradle.workers.max=1\n"
+                    "org.gradle.parallel=false\nkotlin.compiler.execution.strategy=in-process\n")
+        expected = original.replace("-Xmx1024m", "-Xmx3072m").replace(
+            "MaxMetaspaceSize=512m", "MaxMetaspaceSize=1536m").replace(
+            "ReservedCodeCacheSize=128m", "ReservedCodeCacheSize=256m")
+        self.assertEqual(p.probe_gradle_properties(original), expected)
+        with self.assertRaises(ValueError):
+            p.probe_gradle_properties(original.replace("MaxMetaspaceSize=512m", "MaxMetaspaceSize=256m"))
+
     def test_manifest_removes_real_links_and_flags(self):
         root = ET.fromstring(p.patch_manifest(MANIFEST))
         app = root.find("application")

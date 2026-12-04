@@ -94,6 +94,10 @@ jobs:
               test -s build/app/outputs/mapping/release/mapping.txt
             fi
             echo "PASS: R3.6-F2 Android $variant SDK probe compiled and manifest verified"
+            if test "$variant" = debug; then
+              # Release lint/R8 must not inherit the debug daemon's class metadata.
+              (cd android && bash ./gradlew --stop)
+            fi
           done
           cmp pubspec.lock "$RUNNER_TEMP/r36f2-resolved.lock"
           echo 'PASS: R3.6-F2 mandatory offline SDK probe gates verified'

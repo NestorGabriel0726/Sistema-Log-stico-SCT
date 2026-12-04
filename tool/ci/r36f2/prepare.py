@@ -56,6 +56,18 @@ def patch_manifest(source):
     return ET.tostring(root, encoding="unicode") + "\n"
 
 
+def probe_gradle_properties(source):
+    # The standard SCT runs with a small heap/metaspace on user hardware.
+    # Only the isolated hosted build probe needs additional JVM memory.
+    for old, new in (
+        ("-Xmx1024m", "-Xmx3072m"),
+        ("-XX:MaxMetaspaceSize=512m", "-XX:MaxMetaspaceSize=1536m"),
+        ("-XX:ReservedCodeCacheSize=128m", "-XX:ReservedCodeCacheSize=256m"),
+    ):
+        source = replace_once(source, old, new)
+    return source
+
+
 def prepare(root, templates):
     root = root.resolve()
     # Never accept a checkout/worktree, even a nested directory.
@@ -80,7 +92,7 @@ def prepare(root, templates):
     gradle.write_text(source)
     # CI-only memory setting; original SCT memory tuning unchanged.
     props = root / "android/gradle.properties"
-    props.write_text(replace_once(props.read_text(), "-Xmx1024m", "-Xmx3072m"))
+    props.write_text(probe_gradle_properties(props.read_text()))
     main = root / "android/app/src/main/AndroidManifest.xml"
     main.write_text(patch_manifest(main.read_text()))
     # Debug/profile overlays must not restore network permissions.
