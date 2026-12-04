@@ -201,8 +201,13 @@ class _LocalLink {
       _sockets.add(peer);
       Future<void> forward(Socket from, Socket to) async {
         try {
-          await from.pipe(to);
+          await for (final bytes in from) {
+            to.add(bytes);
+            await to.flush();
+          }
         } catch (_) {
+          // A cut intentionally terminates both sides of the link.
+        } finally {
           from.destroy();
           to.destroy();
         }
@@ -296,16 +301,26 @@ Future<void> _verifyNetworkRecovery(String key, String email, String password) a
     expect(changed == _event, isTrue);
     await _until(() => signals > beforeUpdate && values.contains('R23 recovered CDC marker'));
     // Unexpected closure of one owned channel must recreate that slot only.
-    final first = client.getChannels().first;
-    final beforeClose = signals;
-    await client.removeChannel(first);
-    await _until(() => signals > beforeClose && client.getChannels().length == 2,
-        seconds: 40);
-    expect(client.getChannels().contains(first), isFalse);
-    await transport.cancel();
-    transport = null;
+    // Isolate the transport-only watch first: the SDK can reorder channels
+    // after reconnect, so list position alone cannot establish ownership.
     await snapshots.cancel();
     snapshots = null;
+    await _awaitChannelCount(client, 1);
+    final first = client.getChannels().single;
+    final beforeClose = signals;
+    await client.removeChannel(first);
+    await _until(() => signals > beforeClose && client.getChannels().length == 1,
+        seconds: 40);
+    expect(client.getChannels().contains(first), isFalse);
+    final afterReplacement = signals;
+    final replacementChanged = await _sql("""
+      UPDATE public.events SET theme='R23 replacement CDC marker'
+      WHERE id='$_event' RETURNING id;
+    """);
+    expect(replacementChanged == _event, isTrue);
+    await _until(() => signals > afterReplacement);
+    await transport.cancel();
+    transport = null;
     await _awaitChannelCount(client, 0);
     stdout.writeln('PASS: R2.3 actual TCP interruption, missed commit reconciliation, private CDC recovery and owned-channel replacement');
   } finally {

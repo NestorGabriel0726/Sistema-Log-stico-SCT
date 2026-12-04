@@ -28,3 +28,8 @@ loopback TCP proxy that drops active sockets, rejects traffic, commits a
 missed change, restores the link, verifies authenticated reconciliation,
 subsequent live CDC, and an owned channel replacement. Existing R2.1/R2.2
 tests remain mandatory. No hosted operation. R2.4+ and R3 not started.
+
+Validation fix: forward TCP bytes explicitly through Socket.add/flush
+(the Dart Socket consumer's generic type differs from its stream type).
+Identify the remaining transport-only channel after cancelling the
+snapshot watch, not by list order, and verify CDC after replacement.
