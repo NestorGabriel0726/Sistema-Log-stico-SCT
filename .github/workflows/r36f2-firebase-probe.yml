@@ -39,6 +39,10 @@ jobs:
           export PROBE="$RUNNER_TEMP/r36f2-offline"
           mkdir "$PROBE"
           git archive HEAD | tar -x -C "$PROBE"
+          # First resolve the original application using the exact same SDK.
+          (cd "$PROBE" && flutter pub get)
+          cp "$PROBE/pubspec.lock" "$RUNNER_TEMP/r36f2-sdk-baseline.lock"
+          python3 tool/ci/r36f2/prepare.py verify-sdk-baseline pubspec.lock "$RUNNER_TEMP/r36f2-sdk-baseline.lock"
           # The template directory is OUTSIDE the exported copy.
           python3 tool/ci/r36f2/prepare.py prepare "$PROBE" "$GITHUB_WORKSPACE/tool/ci/r36f2"
           echo "PROBE=$PROBE" >> "$GITHUB_ENV"
@@ -56,7 +60,7 @@ jobs:
             test "$GITHUB_REF" = refs/heads/sct/r36f2-preflight
             flutter pub get
           fi
-          python3 "$GITHUB_WORKSPACE/tool/ci/r36f2/prepare.py" verify-lock "$GITHUB_WORKSPACE/pubspec.lock" pubspec.lock
+          python3 "$GITHUB_WORKSPACE/tool/ci/r36f2/prepare.py" verify-lock "$RUNNER_TEMP/r36f2-sdk-baseline.lock" pubspec.lock
           # Lockfile has package metadata only. Emit exact lines for reviewed
           # promotion via GitHub connector; no secrets, configs or APK uploads.
           echo "R36F2_LOCK_GIT_BLOB=$(git hash-object pubspec.lock)"

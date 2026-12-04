@@ -143,6 +143,33 @@ def lock_packages(file):
     return dict(zip(chunks[1::2], (v.rstrip() for v in chunks[2::2])))
 
 
+def version(stanza):
+    match = re.search(r'(?m)^    version: "([^"]+)"$', stanza)
+    if not match:
+        raise ValueError("Invalid package version")
+    return match.group(1)
+
+
+def verify_sdk_baseline(committed, resolved):
+    before, after = lock_packages(committed), lock_packages(resolved)
+    # This exact delta was already observed in Flutter CI 187, without
+    # Firebase, using the pinned Flutter 3.50.1 SDK. Fail on any new drift.
+    expected = {
+        "meta": ("1.18.3", "1.19.0"),
+        "test_api": ("0.7.12", "0.7.14"),
+        "vector_math": ("2.4.0", "2.4.4"),
+    }
+    changed = {k for k in before if before[k] != after.get(k)}
+    if changed != set(expected) or after.keys() - before.keys() != {"listen"}:
+        raise ValueError("Unexpected baseline SDK lock delta")
+    for name, pair in expected.items():
+        if (version(before[name]), version(after[name])) != pair:
+            raise ValueError(f"Unexpected baseline SDK version: {name}")
+    if version(after["listen"]) != "1.0.1":
+        raise ValueError("Unexpected baseline listen version")
+    print("PASS: R3.6-F2 pinned Flutter baseline lock delta matches CI 187")
+
+
 def verify_lock(base, candidate):
     before, after = lock_packages(base), lock_packages(candidate)
     changed = sorted(k for k, value in before.items() if after.get(k) != value)
@@ -163,6 +190,9 @@ def main():
     p.add_argument("templates", type=Path)
     p = commands.add_parser("verify-manifest")
     p.add_argument("file", type=Path)
+    p = commands.add_parser("verify-sdk-baseline")
+    p.add_argument("committed", type=Path)
+    p.add_argument("resolved", type=Path)
     p = commands.add_parser("verify-lock")
     p.add_argument("baseline", type=Path)
     p.add_argument("candidate", type=Path)
@@ -171,6 +201,8 @@ def main():
         prepare(args.root, args.templates)
     elif args.action == "verify-manifest":
         verify_manifest(args.file)
+    elif args.action == "verify-sdk-baseline":
+        verify_sdk_baseline(args.committed, args.resolved)
     else:
         verify_lock(args.baseline, args.candidate)
 

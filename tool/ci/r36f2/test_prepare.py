@@ -73,6 +73,22 @@ class ProbeTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 p.verify_lock(base, candidate)
 
+    def test_sdk_baseline_allows_only_confirmed_flutter_delta(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp) / "base.lock"
+            resolved = Path(tmp) / "resolved.lock"
+            supabase = package("supabase_flutter", "2.18.3")
+            base.write_text(lock(supabase, package("meta", "1.18.3"),
+                package("test_api", "0.7.12"), package("vector_math", "2.4.0")))
+            stable = lock(supabase, package("meta", "1.19.0"),
+                package("test_api", "0.7.14"), package("vector_math", "2.4.4"),
+                package("listen", "1.0.1"))
+            resolved.write_text(stable)
+            p.verify_sdk_baseline(base, resolved)
+            resolved.write_text(stable.replace('version: "2.18.3"', 'version: "3.0.0"'))
+            with self.assertRaises(ValueError):
+                p.verify_sdk_baseline(base, resolved)
+
     def test_export_guard_refuses_checkout(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
