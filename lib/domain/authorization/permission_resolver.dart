@@ -83,6 +83,30 @@ class PermissionResolver {
     );
   }
 
+  /// Event switches apply to each contributing assignment, never to an
+  /// unrelated role held by the same account.
+  bool canOperateEnabledCheck(
+    AuthorizationContext ctx,
+    SctPermission permission, {
+    required String eventId,
+    required String vehicleId,
+    required bool captainEnabled,
+    required bool helperEnabled,
+  }) {
+    if (permission != SctPermission.performCheckIn &&
+        permission != SctPermission.performCheckOut) return false;
+    if (!can(ctx, permission, eventId: eventId, vehicleId: vehicleId)) {
+      return false;
+    }
+    if (ctx.isLocalDemo || ctx.isEnvironmentAdmin) return true;
+    return ctx.assignmentsForEvent(eventId).any((a) {
+      if (a.role == EventAccessRole.busCaptain && !captainEnabled) return false;
+      if (a.role == EventAccessRole.captainHelper && !helperEnabled) return false;
+      return _assignmentGrants(ctx, a, permission,
+          eventId: eventId, vehicleId: vehicleId);
+    });
+  }
+
   /// Desistência operacional em um veículo específico (espelha `mark_passenger_desisted`).
   ///
   /// Independente de [SctPermission.allocatePassengers] para Capitão e Ajudante
