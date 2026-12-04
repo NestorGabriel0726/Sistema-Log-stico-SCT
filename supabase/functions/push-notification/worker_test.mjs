@@ -58,3 +58,16 @@ Deno.test('R3.6-D loopback restriction', () => {
     let denied=false;try{loopbackAdapter(endpoint);}catch(_){denied=true;}ok(denied);
   }
 });
+
+Deno.test('R3.6-D repository uses fixed parameterized restricted contracts', async () => {
+  const {createRestrictedWorkerRepository}=await import('./repository.mjs');
+  const calls=[];
+  const repo=createRestrictedWorkerRepository(async(sql,params)=>{calls.push([sql,params]);return 1;});
+  const id='e3650000-0000-4000-8000-000000000001';
+  await repo.begin(id,{id,lease:id});
+  ok(calls[0][0].includes('worker_begin($1::uuid,$2::uuid,$3::uuid)'));
+  eq(calls[0][1],[id,id,id]);
+  let denied=false;try{await repo.claim("x'); DROP TABLE jobs; --");}catch(_){denied=true;}ok(denied);
+  denied=false;try{await repo.finish(id,{id,lease:id},{kind:'transient',delay:10});}catch(_){denied=true;}ok(denied);
+  eq(calls.length,1);
+});

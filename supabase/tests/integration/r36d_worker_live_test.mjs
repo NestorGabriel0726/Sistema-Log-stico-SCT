@@ -1,4 +1,5 @@
 import { loopbackAdapter, runWorker } from '../../functions/push-notification/worker.mjs';
+import { createRestrictedWorkerRepository } from '../../functions/push-notification/repository.mjs';
 const U='e3660000-0000-4000-8000-000000000001';
 const E='e3660000-0000-4000-8000-000000000003';
 const S='e3660000-0000-4000-8000-000000000005';
@@ -15,16 +16,18 @@ async function query(sql, asWorker=false, expectDenied=false){
   if(!result.success)throw new Error('isolated database operation failed');
   return decoder.decode(result.stdout).trim();
 }
-async function wrapped(name,args=''){return JSON.parse(await query("SELECT coalesce(to_jsonb(sct_push_private."+name+"("+args+")),'null'::jsonb)",true));}
-const repo={
-  acquire:()=>wrapped('worker_acquire'),
-  maintain:r=>wrapped('worker_maintain',qid(r)),
-  claim:r=>wrapped('worker_claim',qid(r)),
-  begin:(r,j)=>wrapped('worker_begin',[qid(r),qid(j.id),qid(j.lease)].join(',')),
-  finish:(r,j,o)=>{if(!['accepted','transient','configuration','unregistered','invalid_argument','ambiguous'].includes(o.kind)||!(o.delay===null||Number.isInteger(o.delay)&&o.delay>=60&&o.delay<=900))throw new Error('invalid classification');
-    return wrapped('worker_finish',[qid(r),qid(j.id),qid(j.lease),"'"+o.kind+"'",o.delay??'NULL'].join(','));},
-  release:r=>wrapped('worker_release',qid(r)),
-};
+// psql is a local test-only bridge. Production contract uses parameter
+// binding; this bridge serializes only validated UUIDs, integers and enums.
+const repo=createRestrictedWorkerRepository(async (sql,params)=>{
+  const bound=sql.replace(/\$(\d+)/g,(_,index)=>{
+    const value=params[Number(index)-1];
+    if(value===null)return 'NULL';
+    if(Number.isInteger(value))return String(value);
+    if(typeof value==='string'&&['accepted','transient','configuration','unregistered','invalid_argument','ambiguous'].includes(value))return "'"+value+"'";
+    return qid(value);
+  });
+  return JSON.parse(await query(bound,true));
+});
 async function emit(key){if(!/^[a-z]+$/.test(key))throw new Error('invalid fixture key');await query("SELECT sct_notification_private.emit('"+E+"',NULL,'ACCESS_CHANGED','ACCESS','{}','r366:"+key+"','"+U+"')");}
 async function state(key){return query("SELECT j.state FROM sct_push_private.jobs j JOIN public.notifications n ON n.id=j.notification_id WHERE n.occurrence_key='r366:"+key+"'");}
 Deno.test('R3.6-D restricted PostgreSQL worker and actual loopback provider',async()=>{
