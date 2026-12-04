@@ -188,7 +188,18 @@ jobs:
       - name: Verify actual Flutter private channel and authenticated read
         env:
           SCT_R21_LIVE_TEST: "1"
-        run: flutter test --no-pub tool/ci/realtime_private_r21_live_test.dart
+        run: |
+          set -o pipefail
+          umask 077
+          flutter test --no-pub --reporter expanded tool/ci/realtime_private_r21_live_test.dart | tee "$RUNNER_TEMP/r33-sdk-validation.log"
+          # Fail closed if the test compiles but the R3.3 scenario is omitted.
+          for marker in \
+            'PASS: R3.3 two authenticated SDK sessions, paginated history, cutoff and concurrent idempotent mark-read' \
+            'PASS: R3.3 real outage reconciliation, environment switch and logout discard obsolete notifications' \
+            'PASS: R3.3 same-account relogin, persistent history and different-account isolation'; do
+            grep -Fq "$marker" "$RUNNER_TEMP/r33-sdk-validation.log" || { echo "::error::Required R3.3 live scenario was not verified"; exit 1; }
+          done
+          echo "PASS: R3.3 mandatory SDK acceptance markers verified"
       - name: Safe Realtime diagnostics on failure
         if: failure()
         run: |
@@ -206,4 +217,4 @@ jobs:
         if: always()
         run: |
           supabase stop --no-backup > /dev/null 2>&1 || true
-          rm -f "$RUNNER_TEMP/r21-start.log" "$RUNNER_TEMP/r21-reset.log" "$RUNNER_TEMP/r21-private.log" "$RUNNER_TEMP/r21-admin.log" "$RUNNER_TEMP/r21-runtime.log"
+          rm -f "$RUNNER_TEMP/r33-sdk-validation.log" "$RUNNER_TEMP/r21-start.log" "$RUNNER_TEMP/r21-reset.log" "$RUNNER_TEMP/r21-private.log" "$RUNNER_TEMP/r21-admin.log" "$RUNNER_TEMP/r21-runtime.log"

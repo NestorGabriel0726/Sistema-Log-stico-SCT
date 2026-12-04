@@ -1026,9 +1026,10 @@ Future<void> _verifyNotificationSync(String key, String email, String password) 
     OperationalReadScope scope(SupabaseClient c, String env) {
       final stamp = SupabaseRealtimeHub.sessionStamp(c.auth.currentSession)!;
       final captured = generation;
-      return OperationalReadScope(client: c, environmentId: env, userId: user,
+      final account = c.auth.currentUser!.id;
+      return OperationalReadScope(client: c, environmentId: env, userId: account,
           stamp: stamp, generation: captured, owner: owner,
-          isCurrent: () => captured == generation &&
+          isCurrent: () => (!identical(c, a) || captured == generation) &&
               SupabaseRealtimeHub.sessionStamp(c.auth.currentSession) == stamp);
     }
     // Use a real provider on A and a second SDK-backed repository on B.
@@ -1039,7 +1040,8 @@ Future<void> _verifyNotificationSync(String key, String email, String password) 
     c.listen(notificationsProvider, (_, __) {});
     c.listen(unreadNotificationsProvider, (_, __) {});
     final reader = repoA = c.read(notificationsRepositoryProvider)!;
-    final writer = repoB = createSupabaseNotificationsRepository(scope(b, _congregation), hubB, pageSize: 1);
+    final writer = repoB = createSupabaseNotificationsRepository(scope(b, _congregation), hubB,
+        pageSize: 1, reconcileInterval: const Duration(days: 1));
     final observed = <NotificationSnapshot>[];
     final sub = writer.watch().listen(observed.add, onError: (Object _) {});
     try {
@@ -1066,13 +1068,17 @@ Future<void> _verifyNotificationSync(String key, String email, String password) 
       await emit(_event, 'R33 newer event');
       await _until(() => c.read(unreadNotificationsProvider).valueOrNull == firstCount + 2 &&
           observed.last.total == initial + 2);
-      await writer.markAllRead(snapshot);
+      expect(await writer.markAllRead(snapshot), firstCount + 1);
       await _until(() => c.read(unreadNotificationsProvider).valueOrNull == 1 &&
           observed.last.unreadCount == 1);
       final newest = observed.last.page(limit: 1).single;
       expect(newest.isUnread, isTrue);
       final parallel = await Future.wait([writer.markRead(newest.id), reader.markRead(newest.id)]);
       expect(parallel, [true, true]);
+      final committedRead = (await writer.load()).page(limit: 1).single.readAt;
+      expect(committedRead, isNotNull);
+      expect(await writer.markRead(newest.id), isTrue);
+      expect((await writer.load()).page(limit: 1).single.readAt, committedRead);
       await _until(() => c.read(unreadNotificationsProvider).valueOrNull == 0 &&
           observed.last.unreadCount == 0);
       stdout.writeln('PASS: R3.3 two authenticated SDK sessions, paginated history, cutoff and concurrent idempotent mark-read');
@@ -1100,7 +1106,51 @@ Future<void> _verifyNotificationSync(String key, String email, String password) 
       expect(c.read(notificationsProvider).hasValue, isFalse);
       await expectLater(otherRepo.markRead(first.id), throwsStateError);
       await _awaitChannelCount(a, 0);
+      expect(writer.isCurrent, isTrue);
+      expect((await writer.load()).unreadCount, 1);
       stdout.writeln('PASS: R3.3 real outage reconciliation, environment switch and logout discard obsolete notifications');
+
+      // New login of the same account must obtain a new lease and read
+      // persistent state, never resurrect an old repository or snapshot.
+      await a.auth.signInWithPassword(email: email, password: password);
+      generation++;
+      c.read(selected.notifier).state = scope(a, _otherCongregation);
+      await _until(() => c.read(notificationsProvider).hasValue);
+      expect(c.read(notificationsProvider).requireValue.page().every(
+          (n) => n.recipientId == user && n.environmentId == _otherCongregation), isTrue);
+      await expectLater(otherRepo.load(), throwsStateError);
+      await a.auth.signOut();
+      c.read(selected.notifier).state = null;
+
+      // A different real account in the SAME environment cannot read or
+      // mark the prior account's notification, even with its identifier.
+      final otherEmail = 'r33-isolation-${DateTime.now().microsecondsSinceEpoch}@example.test';
+      final random = Random.secure();
+      final otherPassword = List.generate(40, (_) => random.nextInt(16).toRadixString(16)).join();
+      await a.auth.signUp(email: otherEmail, password: otherPassword);
+      if (a.auth.currentSession == null) {
+        await a.auth.signInWithPassword(email: otherEmail, password: otherPassword);
+      }
+      final otherUser = a.auth.currentUser!.id;
+      expect(otherUser, isNot(user));
+      expect(RegExp(r'^[0-9a-f-]{36}$').hasMatch(otherUser), isTrue);
+      await _sql("""
+        INSERT INTO public.profiles(id,email,full_name)
+        SELECT id,email,'R33 isolation fixture' FROM auth.users WHERE id='$otherUser'
+        ON CONFLICT (id) DO NOTHING;
+        INSERT INTO public.congregation_members(congregation_id,user_id,role,status)
+        VALUES ('$_congregation','$otherUser','MEMBER','ACTIVE');
+      """);
+      generation++;
+      c.read(selected.notifier).state = scope(a, _congregation);
+      await _until(() => c.read(notificationsProvider).hasValue);
+      expect(c.read(notificationsProvider).requireValue.total, 0);
+      final isolated = c.read(notificationsRepositoryProvider)!;
+      expect(await isolated.markRead(first.id), isFalse);
+      expect((await isolated.load()).total, 0);
+      expect(writer.isCurrent, isTrue);
+      expect((await writer.load()).unreadCount, 1);
+      stdout.writeln('PASS: R3.3 same-account relogin, persistent history and different-account isolation');
     } finally {
       await sub.cancel();
     }
@@ -1332,6 +1382,9 @@ void main() {
       step('r24_operational_dependencies');
       await _verifyOperationalDependencies(client, key);
       step('r24_verified');
+      step('r33_notification_sync');
+      await _verifyNotificationSync(key, email, password);
+      step('r33_verified');
     } catch (error, stack) {
       final line = RegExp(r'realtime_private_r21_live_test\.dart:(\d+):\d+')
           .firstMatch(stack.toString())?.group(1) ?? 'unavailable';

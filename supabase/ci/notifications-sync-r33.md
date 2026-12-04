@@ -25,3 +25,5 @@ mark-read, outage, environment switch and logout. Not homologated until the
 actual workflows for the exact commit pass.
 
 F1: Flutter CI 163 detected malformed integration source caused by replacement-string expansion of the Dart regex end anchor. Restored the original R2 test body byte-for-byte, apart from the R3.3 invocation, and verified the regex and single main declaration. Revalidation required.
+
+F2: Database 99 passed; Flutter 164 reported unused_element; Realtime 56 passed only the R2/R3.2 controls. Restored the missing R3.3 invocation, added mandatory live acceptance markers (including distinct-account and same-account relogin), disabled periodic polling in the second SDK observer to exercise CDC, and verified the R2 main remains byte-identical after removing the R3.3 invocation. Full revalidation required.
