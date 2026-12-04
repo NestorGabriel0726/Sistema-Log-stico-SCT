@@ -115,7 +115,15 @@ def main():
          "ALLOCATION_NOT_FOUND_OR_INACTIVE",auth=AUTH)
     state(p3,BUS,1,2,0)
     assert sql(f"SELECT count(*) FROM public.check_ins WHERE passenger_allocation_id='{active[0]}'")=="0"
-    print("7 authenticated operational group concurrency scenarios passed")
+    old=ids_for(p3)[0]
+    sub=execute(allocate(g4,TARGET),"allocation_id")
+    transfer=f"public.substitute_with_relocation('{old}','{g4}',{array([sub])},NULL)"
+    race("transfer substitute / stale source desist",transfer,single(sub),
+         "ALLOCATION_NOT_FOUND_OR_INACTIVE",auth=AUTH)
+    state(p3,BUS,0,2,1)
+    state(p4,BUS,1,1,0)
+    assert sql(f"SELECT count(*) FROM public.passenger_allocations WHERE replacement_from_allocation_id='{old}' AND status='ACTIVE'")=="1"
+    print("8 authenticated operational group concurrency scenarios passed")
 
 
 if __name__ == "__main__":

@@ -6,7 +6,7 @@ import 'supabase_error_mapper.dart';
 import 'supabase_mappers.dart';
 import 'supabase_realtime.dart';
 
-class SupabaseAllocationsRepository implements AllocationsRepository {
+class SupabaseAllocationsRepository implements AllocationsRepository, RemoteAllocationSubstitution {
   SupabaseAllocationsRepository(this._client);
 
   final SupabaseClient _client;
@@ -44,7 +44,7 @@ class SupabaseAllocationsRepository implements AllocationsRepository {
           errorCode: 'INVALID_RPC_RESPONSE',
         );
       }
-      if (rpc == 'substitute_allocated_passenger' &&
+      if ((rpc == 'substitute_allocated_passenger' || rpc == 'substitute_with_relocation') &&
           (data['allocation_id'] is! String || (data['allocation_id'] as String).isEmpty)) {
         return const StoreResult.error('Substituição não confirmada. Atualize a lista.',
           errorCode: 'INVALID_RPC_RESPONSE');
@@ -160,6 +160,27 @@ class SupabaseAllocationsRepository implements AllocationsRepository {
     return _mutate('mark_passenger_desisted', {
       'p_allocation_id': allocationId, 'p_reason': 'Desistência',
     });
+  }
+
+  @override
+  Future<StoreResult> substituteWithRelocation({
+    required String allocationId,
+    required String substitutePassengerId,
+    required List<String> substituteAllocationIds,
+    String? stopId,
+    bool confirmed = false,
+  }) async {
+    if (substituteAllocationIds.isEmpty ||
+        substituteAllocationIds.toSet().length != substituteAllocationIds.length) {
+      return const StoreResult.error('Grupo de viagem inválido.');
+    }
+    if (!confirmed) return const StoreResult.confirm('Confirmar transferência do grupo substituto?');
+    return _mutate('substitute_with_relocation', {
+      'p_allocation_id': allocationId,
+      'p_substitute_passenger_id': substitutePassengerId,
+      'p_substitute_allocation_ids': substituteAllocationIds,
+      'p_stop_id': stopId,
+    }, idKey: 'replaced_allocation_id', expectedId: allocationId, count: substituteAllocationIds.length);
   }
 
   @override

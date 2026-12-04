@@ -5,6 +5,7 @@ import '../../../core/config/backend_mode.dart';
 import '../../../core/widgets/ui_bits.dart';
 import '../../../data/authorization_providers.dart';
 import '../../../domain/models.dart';
+import '../../../domain/repositories/allocations_repository.dart';
 import '../../../domain/repositories/repositories_provider.dart';
 
 // Prevent overlapping dialogs and writes for the same event in this client.
@@ -104,12 +105,12 @@ Future<void> _refreshResult(BuildContext context, WidgetRef ref, String eventId,
 Future<void> _unavailable(BuildContext context) =>
     showStoreMessage(context, const StoreResult.error('Dados operacionais incompletos. Atualize a lista.'));
 
-Future<Passenger?> _pickPassenger(BuildContext context, List<Passenger> options, String title) =>
+Future<Passenger?> _pickPassenger(BuildContext context, List<Passenger> options, String title, {Map<String,String> details = const {}}) =>
     showModalBottomSheet<Passenger>(context: context, builder: (ctx) => ListView(
       children: [
         ListTile(title: Text(title)),
         if (options.isEmpty) const ListTile(title: Text('Nenhum passageiro disponível neste dia.')),
-        for (final p in options) ListTile(title: Text(p.name), subtitle: Text(p.category.label),
+        for (final p in options) ListTile(title: Text(p.name), subtitle: Text(details[p.id] ?? p.category.label),
           onTap: () => Navigator.pop(ctx, p)),
       ],
     ));
@@ -195,17 +196,42 @@ Future<void> remoteDesist(BuildContext context, WidgetRef ref, String eventId, A
     final repo = ref.read(allocationsRepositoryProvider);
     if (choice == 'sub') {
       if (!_authorized(ref,eventId)) return;
-      final chosen = await _pickPassenger(context,snapshot.free(current.dayId,vehicle.id),
-        'Selecione um substituto já cadastrado e quitado');
+      final options = snapshot.free(current.dayId,vehicle.id);
+      final transfers = <String,List<Allocation>>{};
+      final descriptions = <String,String>{};
+      final transferRepo = repo is RemoteAllocationSubstitution ? repo as RemoteAllocationSubstitution : null;
+      if (transferRepo != null) {
+        for (final a in snapshot.allocations.where((a) => a.isActive &&
+            a.dayId == current.dayId && a.vehicleId != current.vehicleId)) {
+          final p = snapshot.passenger(a.passengerId);
+          final source = snapshot.vehicle(a.vehicleId);
+          final members = snapshot.group(a);
+          if (p == null || source == null || members == null) continue;
+          options.add(p);
+          transfers[p.id] = members;
+          descriptions[p.id] = '${p.category.label} · ${source.name} · transferir';
+        }
+      }
+      options.sort((a,b)=>a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+      final chosen = await _pickPassenger(context,options,
+        'Selecione um substituto já cadastrado e quitado', details: descriptions);
       if (chosen == null || !context.mounted) return;
       final stop = vehicle.stops.isEmpty ? null : await _pickStop(context,vehicle);
       if (!context.mounted || (vehicle.stops.isNotEmpty && stop == null)) return;
+      final transfer = transfers[chosen.id];
       final ok = await confirmDialog(context,
-        'Substituir ${passenger.name} por ${chosen.name}? Os pagamentos não serão transferidos.');
+        'Substituir ${passenger.name} por ${chosen.name}? '
+        '${transfer == null ? '' : 'Transferir também o grupo: ${snapshot.names(transfer)}. '}'
+        'Os pagamentos não serão transferidos.');
       if (!ok || !context.mounted || !_authorized(ref,eventId)) return;
-      final result = await repo.markDesisted(allocationId:current.id,
-        substitute:PassengerDraft(id:chosen.id,name:chosen.name,category:chosen.category,dayIds:[current.dayId]),
-        substituteStopId:stop?.id);
+      final result = transfer != null && transferRepo != null
+        ? await transferRepo.substituteWithRelocation(
+            allocationId: current.id, substitutePassengerId: chosen.id,
+            substituteAllocationIds: transfer.map((a)=>a.id).toList(),
+            stopId: stop?.id, confirmed: true)
+        : await repo.markDesisted(allocationId:current.id,
+            substitute:PassengerDraft(id:chosen.id,name:chosen.name,category:chosen.category,dayIds:[current.dayId]),
+            substituteStopId:stop?.id);
       await _refreshResult(context,ref,eventId,result);
       return;
     }

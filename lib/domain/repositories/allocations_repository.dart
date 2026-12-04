@@ -49,3 +49,15 @@ abstract class AllocationsRepository {
 
   Stream<List<Allocation>> watchForEvent(String eventId);
 }
+
+/// Explicit transfer of a registered substitute. Separate from the local
+/// repository contract so the remote caller must confirm the exact group.
+abstract interface class RemoteAllocationSubstitution {
+  Future<StoreResult> substituteWithRelocation({
+    required String allocationId,
+    required String substitutePassengerId,
+    required List<String> substituteAllocationIds,
+    String? stopId,
+    bool confirmed = false,
+  });
+}

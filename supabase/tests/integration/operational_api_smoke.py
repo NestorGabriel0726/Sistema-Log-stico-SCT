@@ -65,6 +65,21 @@ def main():
     assert history[a2]["status"]=="DESISTED" and history[a2]["replacement_passenger_id"]==sub
     assert history[replacement["allocation_id"]]["replaced_passenger_id"]==guardian
     assert history[replacement["allocation_id"]]["status"]=="ACTIVE"
+    # A substitute already on a different bus must transfer with all COLOs.
+    a3=put(guardian,TARGET,STOP)["allocation_id"]
+    b3=put(child,TARGET,STOP)["allocation_id"]
+    outgoing=replacement["allocation_id"]
+    transfer={"p_allocation_id":outgoing,"p_substitute_passenger_id":guardian,
+              "p_substitute_allocation_ids":[a3],"p_stop_id":None}
+    rpc("substitute_with_relocation",transfer,rejected="TRAVEL_GROUP_CONFIRMATION_REQUIRED")
+    assert rows()[outgoing]["status"]=="ACTIVE"
+    transfer["p_substitute_allocation_ids"]=[a3,b3]
+    result=rpc("substitute_with_relocation",transfer)
+    history=rows()
+    assert result["count"]==2 and history[outgoing]["status"]=="DESISTED"
+    assert history[result["allocation_id"]]["replaced_passenger_id"]==sub
+    assert history[a3]["status"]=="RELOCATED" and history[b3]["status"]=="RELOCATED"
+    assert {r["event_passenger_id"] for r in history.values() if r["status"]=="ACTIVE" and r["vehicle_id"]==BUS}=={guardian,child}
     assert len(rows(helper_token))==len(history)
     outsider,outsider_token=signup(key,"outsider205@example.test")
     assert not rows(outsider_token), "operational history leaked to nonmember"

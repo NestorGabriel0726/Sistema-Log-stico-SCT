@@ -84,5 +84,24 @@ SELECT ok(NOT has_table_privilege('anon','public.operational_allocation_history'
  AND has_table_privilege('authenticated','public.operational_allocation_history','SELECT')
  AND NOT has_table_privilege('authenticated','public.operational_allocation_history','UPDATE'),'history projection read-only and private');
 SELECT is((SELECT count(*) FROM public.operational_allocation_history WHERE replacement_from_allocation_id IS NOT NULL AND replaced_passenger_id IS NOT NULL AND event_id=pg_temp.key(4)),1::bigint,'replacement history projected with actual passenger ID');
+-- Use two independent vehicles to exercise atomic replacement of an
+-- occupied seat by a registered family from another vehicle.
+INSERT INTO public.vehicles(id,event_id,name,type,physical_capacity,local_capacity,status)
+ VALUES (pg_temp.key(11),pg_temp.key(4),'Transfer source','BUS',40,1,'ACTIVE'),
+        (pg_temp.key(12),pg_temp.key(4),'Transfer destination','BUS',40,1,'ACTIVE');
+-- Paid sub currently occupies the first vehicle. Move to the new destination.
+SELECT public.relocate_travel_group(ARRAY[(SELECT id FROM active_alloc WHERE name='Paid sub')],pg_temp.key(12),NULL);
+SELECT pg_temp.put('Guardian',pg_temp.key(11));
+SELECT pg_temp.put('Child one',pg_temp.key(11));
+CREATE TEMP TABLE transfer_ids AS SELECT id FROM active_alloc WHERE name IN ('Guardian','Child one');
+GRANT SELECT ON transfer_ids TO authenticated;
+SET LOCAL ROLE authenticated;
+SELECT throws_ok($q$SELECT public.substitute_with_relocation((SELECT id FROM active_alloc WHERE name='Paid sub'),(SELECT id FROM pax WHERE name='Guardian'),ARRAY[(SELECT id FROM active_alloc WHERE name='Guardian')],NULL)$q$,'P0001','TRAVEL_GROUP_CONFIRMATION_REQUIRED','incomplete substitute group is rejected');
+SELECT is((SELECT count(*) FROM active_alloc WHERE name='Paid sub'),1::bigint,'failed transfer retains outgoing seat');
+SELECT lives_ok($q$SELECT public.substitute_with_relocation((SELECT id FROM active_alloc WHERE name='Paid sub'),(SELECT id FROM pax WHERE name='Guardian'),ARRAY(SELECT id FROM transfer_ids),NULL)$q$,'substitute and child transfer atomically to occupied destination');
+SELECT is((SELECT count(*) FROM active_alloc WHERE vehicle_id=pg_temp.key(12)),2::bigint,'substitute family occupies one seat and two passenger records');
+SELECT is((SELECT count(*) FROM active_alloc WHERE vehicle_id=pg_temp.key(11)),0::bigint,'source family moved');
+RESET ROLE;
+SELECT is((SELECT count(*) FROM public.operational_allocation_history WHERE replacement_from_allocation_id IS NOT NULL AND replaced_passenger_id=(SELECT id FROM pax WHERE name='Paid sub')),1::bigint,'transfer replacement linked to outgoing passenger');
 SELECT * FROM finish();
 ROLLBACK;

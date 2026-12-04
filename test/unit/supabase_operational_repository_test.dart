@@ -109,6 +109,17 @@ void main() {
     expect(client.calls.single.fn,'substitute_allocated_passenger');
     expect(client.calls.single.params?['p_substitute_passenger_id'],'pax');
   });
+  test('transfer substitution requires the complete confirmed group',() async {
+    final client=_FakeSupabaseClient(onRpc:(_,_) async=>{'success':true,'replaced_allocation_id':'old','allocation_id':'new','count':2});
+    final repo=SupabaseAllocationsRepository(client);
+    final pending=await repo.substituteWithRelocation(allocationId:'old',substitutePassengerId:'pax',substituteAllocationIds:['a','b']);
+    expect(pending.needsConfirm,isTrue);
+    expect(client.calls,isEmpty);
+    final result=await repo.substituteWithRelocation(allocationId:'old',substitutePassengerId:'pax',substituteAllocationIds:['a','b'],confirmed:true);
+    expect(result.ok,isTrue);
+    expect(client.calls.single.fn,'substitute_with_relocation');
+    expect(client.calls.single.params?['p_substitute_allocation_ids'],['a','b']);
+  });
   test('stop and desist reject malformed confirmation',() async {
     final client = _FakeSupabaseClient(onRpc:(_,_) async=>null);
     final repo = SupabaseAllocationsRepository(client);
