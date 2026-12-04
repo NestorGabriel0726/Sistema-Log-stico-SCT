@@ -8,6 +8,11 @@ import 'dart:math';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:transport_logistics/core/config/backend_mode.dart';
+import 'package:transport_logistics/core/config/auth_mode.dart';
+import 'package:transport_logistics/data/authorization_providers.dart';
+import 'package:transport_logistics/data/identity_providers.dart';
+import 'package:transport_logistics/domain/authorization/sct_permission.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:transport_logistics/core/config/supabase_client.dart';
 import 'package:transport_logistics/data/operational_read_context.dart';
 import 'package:transport_logistics/domain/repositories/repositories_provider.dart';
@@ -648,6 +653,106 @@ Future<void> _verifyOperationalDependencies(SupabaseClient reader, String key) a
         .download(attachment), throwsStateError);
     stdout.writeln('PASS: R2.5 two authenticated users, financial totals, private attachments, reversal and denied reads');
 
+    // R2.6 uses production identity/hydration/scope providers rather than the
+    // controlled environment lease used for earlier projection tests.
+    c.dispose();
+    container = null;
+    await reader.removeAllChannels();
+    final active = container = ProviderContainer(overrides: [
+      authModeProvider.overrideWithValue(AuthMode.supabase),
+      backendModeProvider.overrideWithValue(BackendMode.supabase),
+      supabaseClientProvider.overrideWithValue(reader),
+    ]);
+    final identity = active.read(identitySessionControllerProvider);
+    await _until(() => identity.account?.id == readerId && !identity.session.restoring);
+    expect((await identity.selectEnvironment(_congregation)).ok, isTrue);
+    active.listen(operationalReadScopeProvider, (_, __) {});
+    active.listen(eventEffectiveAccessProvider(_event), (_, __) {});
+    final notifier = active.read(authorizationHydrationProvider.notifier);
+    EventEffectiveAccess access() => active.read(eventEffectiveAccessProvider(_event));
+    OperationalReadScope? liveScope() => active.read(operationalReadScopeProvider);
+    await _until(() => access().isReady && liveScope() != null);
+    expect(access().canViewFinancialData, isFalse);
+    expect(access().canRegisterPassages, isFalse);
+    final memberScope = liveScope()!;
+    final originalStamp = SupabaseRealtimeHub.sessionStamp(reader.auth.currentSession);
+    final helper = await rpc('assign_event_access', {
+      'p_congregation_id': _congregation, 'p_user_id': readerId,
+      'p_role': 'COORDINATOR_HELPER', 'p_scope_kind': 'SPECIFIC_EVENT',
+      'p_event_ids': [_event], 'p_permissions': {'register_passages': true},
+    });
+    final helperId = helper['assignment_id'] as String;
+    await notifier.reconcile();
+    await _until(() => access().canRegisterPassages && access().canViewFinancialData &&
+      liveScope() != null && liveScope() != memberScope);
+    expect(memberScope.isCurrent(), isFalse);
+    expect(access().canManagePayments, isFalse);
+    final grantedScope = liveScope()!;
+    active.listen(financial, (_, __) {});
+    active.listen(attachments, (_, __) {});
+    expect(await active.read(financial.future).timeout(const Duration(seconds: 30)), isNotEmpty);
+    expect(await active.read(attachments.future).timeout(const Duration(seconds: 30)), isNotEmpty);
+    await notifier.reconcile();
+    expect(liveScope(), grantedScope);
+    expect(grantedScope.isCurrent(), isTrue);
+    await rpc('set_access_assignment_permission', {
+      'p_assignment_id': helperId, 'p_permission': 'register_passages', 'p_is_granted': false,
+    });
+    // No forced provider invalidation or refresh: wait for production ACL poll.
+    await _until(() => access().isReady && !access().canRegisterPassages &&
+      access().canViewFinancialData && liveScope() != grantedScope, seconds: 45);
+    expect(grantedScope.isCurrent(), isFalse);
+    final readOnlyScope = liveScope()!;
+    await rpc('revoke_event_access', {'p_assignment_id': helperId});
+    await notifier.reconcile();
+    await _until(() => access().isReady && !access().canViewFinancialData &&
+      active.read(financial).hasError && active.read(attachments).hasError);
+    expect(readOnlyScope.isCurrent(), isFalse);
+    expect(withoutObsoleteOperationalData(active.read(financial)).hasValue, isFalse);
+    expect(withoutObsoleteOperationalData(active.read(attachments)).hasValue, isFalse);
+    await expectLater(reader.rpc('record_payment', params: {
+      'p_passage_id': groupId, 'p_amount_cents': 1, 'p_payment_method': 'PIX',
+    }), throwsA(isA<PostgrestException>()));
+    stdout.writeln('R26_AUTH live permission poll, revocation and financial denial verified');
+
+    final captain = await rpc('assign_event_access', {
+      'p_congregation_id': _congregation, 'p_user_id': readerId,
+      'p_role': 'CAPTAIN_HELPER', 'p_scope_kind': 'SPECIFIC_EVENT',
+      'p_event_ids': [_event], 'p_vehicle_ids': [bus],
+      'p_check_in_authorized': true, 'p_check_out_authorized': false,
+    });
+    final captainId = captain['assignment_id'] as String;
+    await notifier.reconcile();
+    await _until(() => access().can(SctPermission.performCheckIn, vehicleId: bus));
+    expect(access().can(SctPermission.performCheckIn, vehicleId: targetBus), isFalse);
+    expect(access().can(SctPermission.performCheckOut, vehicleId: bus), isFalse);
+    final oldVehicleScope = liveScope()!;
+    await rpc('set_access_assignment_vehicles', {
+      'p_assignment_id': captainId, 'p_vehicle_ids': [targetBus],
+    });
+    await rpc('set_captain_helper_check_flags', {
+      'p_assignment_id': captainId, 'p_check_in_authorized': false,
+      'p_check_out_authorized': true,
+    });
+    await notifier.reconcile();
+    await _until(() => access().can(SctPermission.performCheckOut, vehicleId: targetBus));
+    expect(oldVehicleScope.isCurrent(), isFalse);
+    expect(access().can(SctPermission.performCheckIn, vehicleId: bus), isFalse);
+    expect(access().can(SctPermission.performCheckIn, vehicleId: targetBus), isFalse);
+    expect(access().can(SctPermission.performCheckOut, vehicleId: bus), isFalse);
+    await rpc('revoke_event_access', {'p_assignment_id': captainId});
+    await notifier.reconcile();
+    await _until(() => access().isReady && !access().hasEventAccess);
+    final beforeRemoval = liveScope()!;
+    await _sql("UPDATE public.congregation_members SET status='INACTIVE' WHERE congregation_id='$_congregation' AND user_id='$readerId'");
+    await notifier.reconcile();
+    await _until(() => liveScope() == null && !access().isReady);
+    expect(beforeRemoval.isCurrent(), isFalse);
+    expect(await reader.from('events').select('id').eq('id', _event), isEmpty);
+    expect(SupabaseRealtimeHub.sessionStamp(reader.auth.currentSession), originalStamp);
+    stdout.writeln('PASS: R2.6 real hydrated grant, periodic revocation, vehicle reassignment, check flags and membership denial with original session');
+
+
   } finally {
     container?.dispose();
     await reader.removeAllChannels();
@@ -657,6 +762,8 @@ Future<void> _verifyOperationalDependencies(SupabaseClient reader, String key) a
 }
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  SharedPreferences.setMockInitialValues({});
   test('R2.1-F7 actual Flutter hub receives authenticated private CDC', () async {
     SupabaseClient? cleanupClient;
     SupabaseRealtimeHub? cleanupHub;
