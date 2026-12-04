@@ -1,0 +1,75 @@
+"""Authenticated PostgREST contract smoke for the remote operational UI."""
+import subprocess
+import urllib.parse
+from financial_api_smoke import ROOT, DSN, local_key, signup, request
+
+PREFIX="e2050000-0000-4000-8000-"
+EVENT,DAY,BUS,TARGET,STOP = [PREFIX+f"{n:012}" for n in (4,5,7,9,10)]
+
+
+def main():
+    key=local_key()
+    admin,token=signup(key,"admin205@example.test")
+    helper,helper_token=signup(key,"helper205@example.test")
+    fixture=(ROOT/"supabase/tests/concurrency/e203_fixture.inc").read_text()
+    fixture=fixture[fixture.index("INSERT INTO public.profiles"):]
+    fixture=fixture.replace("e2030000","e2050000").replace("admin203@","admin205@").replace("helper203@","helper205@").replace("'E203'","'E205'")
+    fixture=fixture.replace(PREFIX+"000000000001",admin).replace(PREFIX+"000000000002",helper)
+    fixture+=f"""\nINSERT INTO public.vehicles(id,event_id,name,type,physical_capacity,local_capacity,status)
+      VALUES ('{TARGET}','{EVENT}','Target','BUS',40,1,'ACTIVE');
+      INSERT INTO public.vehicle_stops(id,vehicle_id,name,sequence) VALUES ('{STOP}','{TARGET}','Pickup',1);
+      UPDATE public.vehicles SET local_capacity=1 WHERE id='{BUS}';"""
+    subprocess.run(["psql",DSN,"-v","ON_ERROR_STOP=1","-q"],input=fixture,text=True,check=True,capture_output=True)
+    def rpc(name,payload,who=token,rejected=None):
+        return request(key,"/rest/v1/rpc/"+name,token=who,payload=payload,rejected=rejected)
+    people=[
+      {"id":"guardian","name":"Guardian API","category":"ADULT","day_ids":[DAY],
+       "allocations":[{"event_day_id":DAY,"amount_cents":10000}]},
+      {"name":"Child API","category":"COLO","birth_date":"2026-01-01","document_type":"CPF",
+       "document_number":"20501","responsible_passenger_id":"guardian","day_ids":[DAY]},
+      {"name":"Sub API","category":"ADULT","day_ids":[DAY],
+       "allocations":[{"event_day_id":DAY,"amount_cents":10000}]},
+    ]
+    group=rpc("create_passage_group",{"p_event_id":EVENT,"p_buyer_name":"Operations API",
+      "p_paid_cents":20000,"p_payment_method":"PIX","p_passengers":people})
+    assert group["success"]
+    people_query="/rest/v1/event_passengers?"+urllib.parse.urlencode({"select":"id,full_name_snapshot,responsible_passenger_id","event_id":"eq."+EVENT})
+    pax={p["full_name_snapshot"]:p for p in request(key,people_query,token=token)}
+    guardian,child,sub=[pax[name]["id"] for name in ("Guardian API","Child API","Sub API")]
+    assert pax["Child API"]["responsible_passenger_id"]==guardian
+    def put(p,b,stop=None,who=token,rejected=None):
+        return rpc("allocate_passenger_for_day",{"p_passenger_id":p,"p_event_day_id":DAY,"p_vehicle_id":b,"p_stop_id":stop},who,rejected)
+    put(guardian,BUS,who=helper_token,rejected="PERMISSION_DENIED")
+    put(child,BUS,rejected="COLO_REQUIRES_RESPONSIBLE_ALLOCATION")
+    a=put(guardian,BUS)["allocation_id"]
+    b=put(child,BUS)["allocation_id"]
+    rpc("relocate_travel_group",{"p_allocation_ids":[a],"p_target_vehicle_id":TARGET,"p_stop_id":STOP},
+      rejected="TRAVEL_GROUP_CONFIRMATION_REQUIRED")
+    moved=rpc("relocate_travel_group",{"p_allocation_ids":[a,b],"p_target_vehicle_id":TARGET,"p_stop_id":STOP})
+    assert moved["count"]==2 and len(moved["allocation_ids"])==2
+    select= ("*, passenger_days!inner(event_day_id, event_passenger_id, event_passengers!inner(event_id))"
+             ", relocation_target:passenger_allocations!passenger_allocations_relocated_to_allocation_id_fkey(vehicle_id)"
+             ", replacement_source:passenger_allocations!passenger_allocations_replacement_from_allocation_id_fkey(passenger_days(event_passenger_id))")
+    query="/rest/v1/passenger_allocations?"+urllib.parse.urlencode({"select":select,"passenger_days.event_passengers.event_id":"eq."+EVENT})
+    def rows():
+        return {r["id"]:r for r in request(key,query,token=token)}
+    history=rows()
+    assert history[a]["status"]=="RELOCATED" and history[a]["relocation_target"]=={"vehicle_id":TARGET}
+    active={r["passenger_days"]["event_passenger_id"]:r for r in history.values() if r["status"]=="ACTIVE"}
+    assert set(active)=={guardian,child}
+    assert all(r["stop_id"]==STOP and r["vehicle_id"]==TARGET for r in active.values())
+    rpc("mark_passenger_desisted",{"p_allocation_id":active[guardian]["id"],"p_reason":"No orphan"},
+      rejected="TRAVEL_GROUP_CONFIRMATION_REQUIRED")
+    rpc("mark_travel_group_desisted",{"p_allocation_ids":[r["id"] for r in active.values()],"p_reason":"Group"})
+    assert not any(r["status"]=="ACTIVE" for r in rows().values())
+    a2=put(guardian,BUS)["allocation_id"]
+    replacement=rpc("substitute_allocated_passenger",{"p_allocation_id":a2,"p_substitute_passenger_id":sub,"p_stop_id":None})
+    history=rows()
+    assert history[a2]["status"]=="DESISTED" and history[a2]["replacement_passenger_id"]==sub
+    assert history[replacement["allocation_id"]]["replacement_source"]["passenger_days"]["event_passenger_id"]==guardian
+    assert history[replacement["allocation_id"]]["status"]=="ACTIVE"
+    print("PASS: authenticated operational API, group lifecycle, RLS denial and history relationships")
+
+
+if __name__=="__main__":
+    main()

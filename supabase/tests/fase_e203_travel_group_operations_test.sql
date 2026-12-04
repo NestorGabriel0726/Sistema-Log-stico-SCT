@@ -60,5 +60,6 @@ SELECT is((SELECT count(*) FROM active_alloc WHERE name='Guardian'),0::bigint,'o
 RESET ROLE;
 SELECT is((SELECT sum(total_paid_cents)::int FROM public.passage_financial_summary WHERE passage_id IN ((SELECT id FROM family),(SELECT id FROM substitutes))),20000,'substitution/desist/relocation do not modify revenue');
 SELECT is((SELECT count(*) FROM public.passenger_allocations WHERE replacement_passenger_id=(SELECT id FROM pax WHERE name='Paid sub')),1::bigint,'substitution linkage preserved');
+SELECT is((SELECT count(*) FROM public.passenger_allocations a JOIN public.passenger_allocations old ON old.id=a.replacement_from_allocation_id WHERE old.replacement_passenger_id=(SELECT id FROM pax WHERE name='Paid sub')),1::bigint,'replacement source relation is explicit');
 SELECT * FROM finish();
 ROLLBACK;

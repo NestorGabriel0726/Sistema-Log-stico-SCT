@@ -371,13 +371,15 @@ jobs:
           supabase test db supabase/tests/fase_e201_operational_integrity_test.sql
           python3 supabase/tests/concurrency/fase_e201_operational_concurrency_test.py
           supabase test db supabase/tests/fase_e203_travel_group_operations_test.sql
+          python3 supabase/tests/concurrency/fase_e204_group_concurrency_test.py
+          python3 supabase/tests/integration/operational_api_smoke.py
 
       - name: Run full pgTAP database test suite
-        if: github.ref != 'refs/heads/cursor/etapa-1-7-pgtap-5923'
+        if: always() && !cancelled() && steps.database.outcome == 'success'
         run: supabase test db
 
       - name: Run hardened SECURITY DEFINER, RLS, policies & ACL audit
-        if: github.ref != 'refs/heads/cursor/etapa-1-7-pgtap-5923'
+        if: always() && !cancelled() && steps.database.outcome == 'success'
         env:
           PGHOST: "127.0.0.1"
           PGPORT: "54322"

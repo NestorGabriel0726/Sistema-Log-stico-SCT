@@ -71,6 +71,37 @@ class _FakeAllocationsRepo implements AllocationsRepository {
 
   final List<Allocation> allocations;
   int watchCalls = 0;
+  final calls = <String>[];
+  List<String>? groupIds;
+  String? chosenPassenger, chosenVehicle, chosenDay, chosenStop;
+
+  @override
+  Future<StoreResult> allocate({required String passengerId,required String vehicleId,required String dayId,String? stopId}) async {
+    calls.add('allocate');
+    chosenPassenger=passengerId; chosenVehicle=vehicleId; chosenDay=dayId; chosenStop=stopId;
+    return const StoreResult.ok();
+  }
+
+  @override
+  Future<StoreResult> relocateGroup({required List<String> allocationIds,required String targetVehicleId,String? targetStopId,bool confirmed=false}) async {
+    expect(confirmed,isTrue);
+    calls.add('relocateGroup'); groupIds=allocationIds; chosenVehicle=targetVehicleId; chosenStop=targetStopId;
+    return const StoreResult.ok();
+  }
+
+  @override
+  Future<StoreResult> markDesistedGroup({required List<String> allocationIds,bool confirmed=false}) async {
+    expect(confirmed,isTrue);
+    calls.add('desistGroup'); groupIds=allocationIds;
+    return const StoreResult.ok();
+  }
+
+  @override
+  Future<StoreResult> updateAllocationStop({required String allocationId,required String? stopId}) async {
+    calls.add('stop'); chosenStop=stopId;
+    expect(allocationId,'alloc-rem-1');
+    return const StoreResult.ok();
+  }
 
   @override
   Stream<List<Allocation>> watchForEvent(String eventId) {
@@ -638,6 +669,72 @@ void main() {
         expect(find.text('Ônibus Somente Local'), findsNothing);
       },
     );
+
+    testWidgets('remote allocate, group move, stop and group desist never read local store',(tester) async {
+      await tester.binding.setSurfaceSize(const Size(1280,1800));
+      addTearDown(()=>tester.binding.setSurfaceSize(null));
+      final fx=_remoteFixture();
+      final repo=_FakeAllocationsRepo(allocations:fx.allocations);
+      await tester.pumpWidget(ProviderScope(overrides:[
+        localStoreProvider.overrideWith((ref)=>throw StateError('local store must not be read')),
+        authModeProvider.overrideWith((ref)=>AuthMode.supabase),
+        backendModeProvider.overrideWith((ref)=>BackendMode.supabase),
+        eventsRepositoryProvider.overrideWithValue(_FakeEventsRepo(days:fx.days)),
+        vehiclesRepositoryProvider.overrideWithValue(_FakeVehiclesRepo(vehicles:fx.vehicles)),
+        allocationsRepositoryProvider.overrideWithValue(repo),
+        passengersRepositoryProvider.overrideWithValue(_FakePassengersRepo(passengers:fx.passengers)),
+        authorizationHydrationProvider.overrideWith(()=>_FixedHydrationNotifier(_coordinatorSnapshot(fx.eventId))),
+      ],child:MaterialApp(home:Scaffold(body:VehiclesTab(eventId:fx.eventId)))));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Dom 13/12'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Alocar passageiro').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Ana Remota'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Praça Central'));
+      await tester.pumpAndSettle();
+      expect(repo.calls,['allocate']);
+      expect(repo.chosenPassenger,'pax-rem-1');
+      expect(repo.chosenDay,'day-rem-2');
+      expect(repo.chosenStop,'stop-rem-1');
+      await tester.tap(find.text('Sáb 12/12'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Ações').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Realocar para outro veículo'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Van Remota 02').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Salão Norte'));
+      await tester.pumpAndSettle();
+      expect(repo.calls,['allocate']);
+      expect(find.textContaining('Ana Remota, Bebê Remoto'),findsOneWidget);
+      await tester.tap(find.widgetWithText(FilledButton,'Confirmar'));
+      await tester.pumpAndSettle();
+      expect(repo.calls,['allocate','relocateGroup']);
+      expect(repo.groupIds,containsAll(['alloc-rem-1','alloc-rem-2']));
+      expect(repo.chosenVehicle,'veh-rem-2');
+      await tester.tap(find.byTooltip('Ações').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Editar ponto de parada'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Terminal Sul'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton,'Confirmar'));
+      await tester.pumpAndSettle();
+      expect(repo.calls.last,'stop');
+      expect(repo.chosenStop,'stop-rem-2');
+      await tester.tap(find.byTooltip('Ações').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Registrar desistência'));
+      await tester.pumpAndSettle();
+      expect(find.text('Com substituto'),findsNothing);
+      await tester.tap(find.text('Confirmar desistência'));
+      await tester.pumpAndSettle();
+      expect(repo.calls,['allocate','relocateGroup','stop','desistGroup']);
+      expect(repo.groupIds,containsAll(['alloc-rem-1','alloc-rem-2']));
+    });
 
     testWidgets(
       '7. Preserva integralmente o comportamento do modo local incluindo paradas',

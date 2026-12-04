@@ -84,8 +84,9 @@ Future<void> _withGuard(BuildContext context, WidgetRef ref, String eventId,
     await action();
   } catch (_) {
     if (context.mounted) {
+      ref.invalidate(eventAllocationsProvider(eventId));
       await showStoreMessage(context, const StoreResult.error(
-        'Operação não confirmada. Atualize a lista antes de tentar novamente.'));
+        'Operação não confirmada. Confira a lista atualizada antes de tentar novamente.'));
     }
   } finally {
     busy.remove(eventId);
@@ -232,6 +233,11 @@ Future<void> remoteEditStop(BuildContext context, WidgetRef ref, String eventId,
       actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Cancelar'))],
     ));
     if (!context.mounted || selection == null || !_authorized(ref,eventId)) return;
+    final selectedName = selection.isEmpty ? 'Nenhum ponto específico' :
+        vehicle.stops.where((s) => s.id == selection).firstOrNull?.name;
+    if (selectedName == null) return;
+    final confirmed = await confirmDialog(context, 'Alterar ponto de embarque para $selectedName?');
+    if (!context.mounted || !confirmed || !_authorized(ref,eventId)) return;
     final result = await ref.read(allocationsRepositoryProvider).updateAllocationStop(
       allocationId:current.id,stopId:selection.isEmpty?null:selection);
     await _refreshResult(context,ref,eventId,result);
