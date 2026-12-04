@@ -8,6 +8,7 @@ import '../../domain/identity_models.dart';
 import '../../domain/models.dart';
 import '../../domain/repositories/auth_repository.dart';
 import 'supabase_error_mapper.dart';
+import 'supabase_realtime.dart';
 
 class SupabaseAuthRepository implements AuthRepository {
   SupabaseAuthRepository(this._client);
@@ -22,6 +23,7 @@ class SupabaseAuthRepository implements AuthRepository {
   bool _listening = false;
   bool _signingOut = false;
   int _identityGeneration = 0;
+  Object? _identityStamp;
 
   bool _isCurrent(Session session, int generation) =>
       !_signingOut && generation == _identityGeneration &&
@@ -30,6 +32,7 @@ class SupabaseAuthRepository implements AuthRepository {
   void _clearIdentity() {
     _identityGeneration++;
     _account = null;
+    _identityStamp = null;
     _memberships = const [];
     _selected = null;
     _emit();
@@ -84,6 +87,7 @@ class SupabaseAuthRepository implements AuthRepository {
 
   IdentitySession _snapshot() => IdentitySession(
     account: _account,
+    authSessionStamp: _account == null ? null : _identityStamp,
     memberships: List.unmodifiable(_memberships),
     selectedEnvironment: _selected,
   );
@@ -376,7 +380,11 @@ class SupabaseAuthRepository implements AuthRepository {
   Future<void> _hydrateFromSession(Session session) async {
     if (_signingOut || _client.auth.currentSession?.accessToken != session.accessToken) return;
     final user = session.user;
-    if (_account != null && _account!.id != user.id) _clearIdentity();
+    final stamp = SupabaseRealtimeHub.sessionStamp(session);
+    if (_identityStamp != stamp) {
+      _clearIdentity();
+      _identityStamp = stamp;
+    }
     final generation = ++_identityGeneration;
     try {
       await _client.rpc('ensure_profile_exists');

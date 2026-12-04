@@ -245,12 +245,16 @@ class IdentitySession {
   final bool restoring;
   final PendingInviteContext? pendingInvite;
 
+  /// In-memory SDK session correlation only; never an authorization claim.
+  final Object? authSessionStamp;
+
   const IdentitySession({
     this.account,
     this.memberships = const [],
     this.selectedEnvironment,
     this.restoring = false,
     this.pendingInvite,
+    this.authSessionStamp,
   });
 
   static const empty = IdentitySession();
@@ -272,6 +276,7 @@ class IdentitySession {
   }) {
     return IdentitySession(
       account: clearAccount ? null : (account ?? this.account),
+      authSessionStamp: clearAccount ? null : authSessionStamp,
       memberships: memberships ?? this.memberships,
       selectedEnvironment: clearSelectedEnvironment
           ? null

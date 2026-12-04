@@ -6,6 +6,7 @@ import '../models.dart';
 import '../../core/config/backend_mode.dart';
 import '../../core/config/supabase_client.dart';
 import '../../data/providers.dart';
+import '../../data/operational_read_context.dart';
 import '../../data/repositories/local_allocations_repository.dart';
 import '../../data/repositories/local_check_in_repository.dart';
 import '../../data/repositories/local_events_repository.dart';
@@ -65,7 +66,9 @@ final eventsRepositoryProvider = Provider<EventsRepository>((ref) {
   if (ref.watch(backendModeProvider) == BackendMode.supabase) {
     final client = ref.watch(supabaseClientProvider);
     if (client == null) return const UnavailableEventsRepository();
-    return SupabaseEventsRepository(client);
+    return SupabaseEventsRepository(client,
+      readScope: () => ref.read(operationalReadScopeProvider),
+    );
   }
   return LocalEventsRepository(ref.watch(localStoreProvider));
 });

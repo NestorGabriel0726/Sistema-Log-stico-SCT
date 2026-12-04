@@ -2,24 +2,38 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../domain/models.dart';
 import '../../domain/repositories/events_repository.dart';
+import '../operational_read_context.dart';
 import 'supabase_error_mapper.dart';
 import 'supabase_mappers.dart';
 import 'supabase_realtime.dart';
 
 class SupabaseEventsRepository implements EventsRepository, RemoteEventCheckinSettings {
-  SupabaseEventsRepository(this._client);
+  SupabaseEventsRepository(this._client, {this.readScope});
 
   final SupabaseClient _client;
+  final OperationalReadScope? Function()? readScope;
+
+  OperationalReadScope? _captureReadScope() {
+    if (readScope == null) return null; // standalone SDK / transport harness
+    final scope = readScope!();
+    if (scope == null) throw StateError('Ambiente operacional indisponível.');
+    scope.check();
+    return scope;
+  }
 
   @override
   Future<List<TransportEvent>> listEvents({bool includeDeleted = false}) async {
+    final scope = _captureReadScope();
     var query = _client.from('events').select();
+    if (scope != null) query = query.eq('congregation_id', scope.environmentId);
     if (!includeDeleted) {
       query = query.neq('status', 'ARCHIVED');
     }
     final rows = await query.order('start_date');
+    scope?.check();
     return (rows as List)
         .whereType<Map<String, dynamic>>()
+        .where((row) => scope == null || row['congregation_id'] == scope.environmentId)
         .map(eventFromRow)
         .toList();
   }
@@ -29,12 +43,12 @@ class SupabaseEventsRepository implements EventsRepository, RemoteEventCheckinSe
     String id, {
     bool includeDeleted = false,
   }) async {
-    final row = await _client
-        .from('events')
-        .select()
-        .eq('id', id)
-        .maybeSingle();
-    if (row == null) return null;
+    final scope = _captureReadScope();
+    var query = _client.from('events').select().eq('id', id);
+    if (scope != null) query = query.eq('congregation_id', scope.environmentId);
+    final row = await query.maybeSingle();
+    scope?.check();
+    if (row == null || (scope != null && row['congregation_id'] != scope.environmentId)) return null;
     final event = eventFromRow(row);
     if (!includeDeleted && event.isDeleted) return null;
     return event;
@@ -42,11 +56,14 @@ class SupabaseEventsRepository implements EventsRepository, RemoteEventCheckinSe
 
   @override
   Future<List<EventDay>> daysForEvent(String eventId) async {
+    final scope = _captureReadScope();
+    if (scope != null) await scope.requireEvent(eventId);
     final rows = await _client
         .from('event_days')
         .select()
         .eq('event_id', eventId)
         .order('sequence_order');
+    if (scope != null) await scope.requireEvent(eventId);
     return (rows as List)
         .whereType<Map<String, dynamic>>()
         .map(eventDayFromRow)

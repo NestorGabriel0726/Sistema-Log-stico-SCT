@@ -35,6 +35,11 @@ class IdentitySessionController extends ChangeNotifier {
   int _sessionGeneration = 0;
   bool _signingOut = false;
   bool _disposed = false;
+  int _environmentGeneration = 0;
+  bool _selectingEnvironment = false;
+
+  int get environmentGeneration => _environmentGeneration;
+  bool get selectingEnvironment => _selectingEnvironment;
 
   IdentitySession get session => _session;
   String? get lastError => _lastError;
@@ -172,9 +177,21 @@ class IdentitySessionController extends ChangeNotifier {
   }
 
   Future<StoreResult> selectEnvironment(String environmentId) async {
-    final result = await _auth.selectEnvironment(environmentId);
-    await _syncFromAuth();
-    return result;
+    final generation = ++_environmentGeneration;
+    _selectingEnvironment = true;
+    notifyListeners();
+    try {
+      final result = await _auth.selectEnvironment(environmentId);
+      if (!_disposed && generation == _environmentGeneration) {
+        await _syncFromAuth();
+      }
+      return result;
+    } finally {
+      if (!_disposed && generation == _environmentGeneration) {
+        _selectingEnvironment = false;
+        notifyListeners();
+      }
+    }
   }
 
   Future<StoreResult> createInvitation({
@@ -313,6 +330,8 @@ class IdentitySessionController extends ChangeNotifier {
 
   Future<void> signOut() async {
     _sessionGeneration++;
+    _environmentGeneration++;
+    _selectingEnvironment = false;
     _signingOut = true;
     final pending = _session.pendingInvite;
     _session = IdentitySession(pendingInvite: pending);
