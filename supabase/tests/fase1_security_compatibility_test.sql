@@ -759,17 +759,48 @@ SELECT throws_like(
 
 SELECT pg_temp._set_jwt('10000000-0000-4000-8000-000000000002'::UUID, 'f1.coord.a1@sct.test');
 
+-- Capturar a alocação original e executar a RPC separadamente da leitura
+-- final, sob o mesmo papel authenticated e JWT do coordenador.
+SELECT COALESCE((
+    SELECT pg_catalog.to_jsonb(pa) - 'stop_id'
+    FROM public.passenger_allocations pa
+    WHERE pa.id = '70000000-0000-4000-8000-000000000001'::UUID
+      AND pa.stop_id = '41000000-0000-4000-8000-000000000001'::UUID
+      AND pa.vehicle_id = '40000000-0000-4000-8000-000000000001'::UUID
+      AND pa.passenger_day_id = '52000000-0000-4000-8000-000000000001'::UUID
+      AND pa.status = 'ACTIVE'::public.allocation_status
+), 'null'::JSONB) AS f1_t38_allocation_before
+\gset
+
+SELECT public.update_allocation_stop(
+    '70000000-0000-4000-8000-000000000001'::UUID,
+    '41000000-0000-4000-8000-000000000002'::UUID
+) AS f1_t38_stop_result
+\gset
+
 SELECT ok(
-    (public.update_allocation_stop(
-        '70000000-0000-4000-8000-000000000001'::UUID,
-        '41000000-0000-4000-8000-000000000002'::UUID
-    )->>'success')::BOOLEAN = true
+    :'f1_t38_allocation_before'::JSONB <> 'null'::JSONB
+    AND (:'f1_t38_stop_result'::JSONB->>'success')::BOOLEAN = true
+    AND (:'f1_t38_stop_result'::JSONB->>'allocation_id')::UUID
+        = '70000000-0000-4000-8000-000000000001'::UUID
+    AND (:'f1_t38_stop_result'::JSONB->>'stop_id')::UUID
+        = '41000000-0000-4000-8000-000000000002'::UUID
     AND EXISTS (
         SELECT 1
-        FROM public.passenger_allocations
-        WHERE id = '70000000-0000-4000-8000-000000000001'::UUID
-          AND stop_id = '41000000-0000-4000-8000-000000000002'::UUID
-    ),
+        FROM public.passenger_allocations pa
+        JOIN public.vehicle_stops vs
+          ON vs.id = pa.stop_id AND vs.vehicle_id = pa.vehicle_id
+        JOIN public.passenger_days pd ON pd.id = pa.passenger_day_id
+        WHERE pa.id = '70000000-0000-4000-8000-000000000001'::UUID
+          AND pa.stop_id = '41000000-0000-4000-8000-000000000002'::UUID
+          AND pd.event_day_id = '31000000-0000-4000-8000-000000000001'::UUID
+          AND (pg_catalog.to_jsonb(pa) - 'stop_id') = :'f1_t38_allocation_before'::JSONB
+    )
+    AND (
+        SELECT count(*) FROM public.passenger_allocations
+        WHERE passenger_day_id = '52000000-0000-4000-8000-000000000001'::UUID
+          AND status = 'ACTIVE'::public.allocation_status
+    ) = 1,
     '38. update_allocation_stop atualiza stop_id de forma atômica para parada do mesmo veículo'
 );
 
