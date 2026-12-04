@@ -44,13 +44,13 @@ def payment_id(label):
     return sql(f"SELECT id FROM public.payments WHERE passage_id='{PASSAGE}' AND notes='{label}'")
 
 
-def race(label, first, second, expected_error=None):
+def race(label, first, second, expected_error=None, *, auth=AUTH):
     session = PsqlSession(DSN, "rpc_first")
     result = {}
     worker = threading.Thread(target=run_async_command, args=(
-        DSN, "rpc_second", f"{AUTH} SELECT ({second})->>'success';", result))
+        DSN, "rpc_second", f"{auth} SELECT ({second})->>'success';", result))
     try:
-        assert_s1_step_ok(session.exec_sync(f"BEGIN; {AUTH}"), "BEGIN", label)
+        assert_s1_step_ok(session.exec_sync(f"BEGIN; {auth}"), "BEGIN", label)
         assert session.exec_sync(f"SELECT ({first})->>'success';") == "true", label
         worker.start()
         assert wait_app_locked(DSN, "rpc_second"), f"{label}: no concurrent lock wait"

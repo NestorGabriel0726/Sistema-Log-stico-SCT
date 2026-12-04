@@ -325,6 +325,13 @@ jobs:
             exit 1
           fi
 
+      - name: Affected RPC regressions
+        if: github.ref == 'refs/heads/cursor/etapa-1-7-pgtap-5923'
+        run: |
+          for suite in backend_security_integrity fase1_security_compatibility fase_b24_colo_and_passenger_delete_guards fase_b25_passenger_days_and_desist fase_b263_update_passage_financial_guard fase_b272a_add_colo_passenger fase_b282a_remove_passenger_from_passage fase_b283a_delete_passage_and_financial_hardening fase_d43_passengers_and_people_security; do
+            supabase test db "supabase/tests/${suite}_test.sql"
+          done
+
       - name: Validate financial RPCs on the development branch
         if: github.ref == 'refs/heads/cursor/etapa-1-7-pgtap-5923'
         run: |
@@ -334,6 +341,12 @@ jobs:
           supabase test db supabase/tests/fase_e1b31_financial_allocations_rpcs_test.sql
           python3 supabase/tests/concurrency/fase_e1b2_multisession_concurrency_test.py
           python3 supabase/tests/concurrency/fase_e1b31_financial_rpcs_concurrency_test.py
+
+      - name: Compound passage and event RPC validation
+        if: github.ref == 'refs/heads/cursor/etapa-1-7-pgtap-5923'
+        run: |
+          supabase test db supabase/tests/fase_e1b32_compound_operations_test.sql
+          python3 supabase/tests/concurrency/fase_e1b32_compound_concurrency_test.py
 
       - name: Run full pgTAP database test suite
         if: github.ref != 'refs/heads/cursor/etapa-1-7-pgtap-5923'
