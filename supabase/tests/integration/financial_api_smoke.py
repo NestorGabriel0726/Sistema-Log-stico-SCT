@@ -4,6 +4,7 @@ Runs only in the disposable Actions stack. No remote URL or production key
 is accepted. Tokens/passwords are never printed.
 """
 import json
+import base64
 import os
 from pathlib import Path
 import re
@@ -125,6 +126,35 @@ def main():
     assert first["status"] == "ACTIVE" and first["amount_cents"] == 3000
     assert first["payment_date"] == "2026-12-04" and first["payer_name_snapshot"] == "Initial payer"
     assert first["allocations_known"] is True
+    # Real private Storage round trip using the same authenticated identity.
+    image=base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=")
+    path=f"{EVENT}/{first['id']}/receipt.png"
+    endpoint="/storage/v1/object/payment-receipts/"+path
+    def storage_call(route,token,method="GET",body=None,deny=False):
+        req=urllib.request.Request(BASE+route,data=body,method=method,headers={
+          "apikey":key,"Authorization":"Bearer "+token,"Content-Type":"image/png","x-upsert":"false"})
+        try:
+            with OPENER.open(req,timeout=30) as response: value=response.read()
+        except urllib.error.HTTPError as exc:
+            assert deny and exc.code in (400,401,403,404),f"unexpected storage HTTP {exc.code}"
+            return None
+        assert not deny,"unauthorized Storage operation succeeded"
+        return value
+    storage_call(endpoint,helper_token,"POST",image,deny=True)
+    storage_call(endpoint,admin_token,"POST",image)
+    metadata_req=urllib.request.Request(BASE+"/rest/v1/payment_receipts",headers={
+      "apikey":key,"Authorization":"Bearer "+admin_token,"Content-Type":"application/json","Prefer":"return=representation"},
+      data=json.dumps({"payment_id":first["id"],"storage_path":path,"file_name":"receipt.png","mime_type":"image/png","uploaded_by":admin}).encode())
+    with OPENER.open(metadata_req,timeout=30) as response:
+        assert json.loads(response.read())[0]["storage_path"]==path
+    download="/storage/v1/object/authenticated/payment-receipts/"+path
+    assert storage_call(download,helper_token)==image
+    outsider,outsider_token=signup(key,"receipt-outsider35@example.test")
+    storage_call(download,outsider_token,deny=True)
+    metadata="/rest/v1/payment_receipts?"+urllib.parse.urlencode({"payment_id":"eq."+first["id"]})
+    assert len(request(key,metadata,token=helper_token))==1
+    assert not request(key,metadata,token=outsider_token)
+    print("PASS: private receipt upload and financial-role download")
     allocation = first["payment_allocations"][0]
     assert allocation["amount_cents"] == 3000
     assert allocation["passenger_name_snapshot"] == "API Passenger"

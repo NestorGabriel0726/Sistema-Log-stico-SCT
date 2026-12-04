@@ -161,3 +161,9 @@ final receiptsRepositoryProvider = Provider<ReceiptsRepository>((ref) {
   }
   return LocalReceiptsRepository();
 });
+
+final paymentAttachmentsProvider=FutureProvider.autoDispose.family<List<RemoteReceiptAttachment>,String>((ref,paymentId) {
+  final repo=ref.watch(receiptsRepositoryProvider);
+  if(repo is! RemoteReceiptAccess) throw StateError('Comprovantes remotos indisponíveis.');
+  return (repo as RemoteReceiptAccess).listForPayment(paymentId);
+});

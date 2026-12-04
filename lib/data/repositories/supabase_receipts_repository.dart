@@ -1,12 +1,13 @@
 import 'dart:typed_data';
 
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:uuid/uuid.dart';
 
 import '../../domain/models.dart';
 import '../../domain/repositories/receipts_repository.dart';
 import 'supabase_error_mapper.dart';
 
-class SupabaseReceiptsRepository implements ReceiptsRepository {
+class SupabaseReceiptsRepository implements ReceiptsRepository, RemoteReceiptAccess {
   SupabaseReceiptsRepository(this._client);
 
   final SupabaseClient _client;
@@ -71,7 +72,11 @@ class SupabaseReceiptsRepository implements ReceiptsRepository {
     }
 
     final cleanMime = mimeType.trim().toLowerCase();
-    final path = '${eventId.trim()}/${paymentId.trim()}/${fileName.trim()}';
+    final extension=switch(cleanMime) {
+      'image/jpeg'=>'jpg', 'image/png'=>'png','image/webp'=>'webp','application/pdf'=>'pdf',
+      _=>throw const FormatException('Formato inválido'),
+    };
+    final path = '${eventId.trim()}/${paymentId.trim()}/${const Uuid().v4()}.$extension';
     var uploadedToStorage = false;
     try {
       await _client.storage
@@ -82,25 +87,63 @@ class SupabaseReceiptsRepository implements ReceiptsRepository {
             fileOptions: FileOptions(contentType: cleanMime, upsert: false),
           );
       uploadedToStorage = true;
-      await _client.from('payment_receipts').insert({
+      final metadata=await _client.from('payment_receipts').insert({
         'payment_id': paymentId.trim(),
         'storage_path': path,
         'file_name': fileName.trim(),
         'mime_type': cleanMime,
         'uploaded_by': _client.auth.currentUser?.id,
-      });
+      }).select('id,payment_id,storage_path').single();
+      if (metadata['id'] is! String || metadata['payment_id']!=paymentId.trim() ||
+          metadata['storage_path']!=path) {
+        return const StoreResult.error('Envio não confirmado. Consulte os comprovantes antes de repetir.',
+          errorCode:'INVALID_RPC_RESPONSE');
+      }
       return StoreResult.ok(path);
     } catch (e) {
-      // Limpeza controlada de arquivo órfão quando o registro de metadados falhar.
+      // A failed HTTP response can hide a successful metadata commit.
+      // Check the exact path before any cleanup; never delete a referenced file.
       if (uploadedToStorage) {
         try {
-          await _client.storage.from(bucket).remove([path]);
+          final existing=await _client.from('payment_receipts').select('id,payment_id')
+            .eq('storage_path',path).maybeSingle();
+          if (existing!=null && existing['payment_id']==paymentId.trim()) {
+            return StoreResult.ok(path);
+          }
+          if (existing==null && e is PostgrestException) {
+            await _client.storage.from(bucket).remove([path]);
+          } else {
+            return const StoreResult.error('Envio não confirmado. Consulte o histórico antes de repetir.');
+          }
         } catch (_) {
-          // Mantém o erro original caso a limpeza também falhe (ex.: sem delete).
+          return const StoreResult.error('Envio não confirmado; o comprovante pode precisar de revisão.');
         }
       }
       return mapSupabaseError(e);
     }
+  }
+
+  @override
+  Future<List<RemoteReceiptAttachment>> listForPayment(String paymentId) async {
+    final rows=await _client.from('payment_receipts').select('id,payment_id,storage_path,file_name,mime_type')
+      .eq('payment_id',paymentId).order('created_at');
+    return rows.map((row) {
+      final path=row['storage_path'];
+      if(row['payment_id']!=paymentId || row['id'] is! String || path is! String ||
+        path.split('/').length!=3 || path.split('/')[1]!=paymentId ||
+        row['file_name'] is! String || !allowedMimeTypes.contains(row['mime_type'])) {
+        throw const FormatException('Comprovante remoto inválido.');
+      }
+      return RemoteReceiptAttachment(id:row['id'] as String,paymentId:paymentId,storagePath:path,
+        fileName:row['file_name'] as String,mimeType:row['mime_type'] as String);
+    }).toList(growable:false);
+  }
+
+  @override
+  Future<List<int>> download(RemoteReceiptAttachment attachment) async {
+    final bytes=await _client.storage.from(bucket).download(attachment.storagePath);
+    if(bytes.isEmpty || bytes.length>maxFileSizeBytes) throw const FormatException('Comprovante inválido.');
+    return bytes;
   }
 
   @override

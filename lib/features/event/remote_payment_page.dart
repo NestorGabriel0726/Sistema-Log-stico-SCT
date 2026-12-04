@@ -16,6 +16,7 @@ import 'widgets/civil_date_field.dart';
 import 'widgets/passage_financial_summary.dart';
 import 'widgets/payment_beneficiaries_editor.dart';
 import 'widgets/payment_destination_banner.dart';
+import 'widgets/remote_payment_attachments.dart';
 
 /// Financial consultation and writes using only remote repositories.
 class RemotePaymentPage extends ConsumerStatefulWidget {
@@ -212,6 +213,7 @@ class _RemotePaymentPageState extends ConsumerState<RemotePaymentPage> {
               Text('${a.passengerNameSnapshot} · ${AppFormatters.date(a.eventDate.asLocalDateTime)} · ${AppFormatters.cents(a.amountCents)}'),
             if (r.unallocatedCents > 0) Text('Sem destinação: ${AppFormatters.cents(r.unallocatedCents)}'),
           ],
+          if (r.id != null) RemotePaymentAttachments(eventId:widget.eventId,paymentId:r.id!,canWrite:!voided && reconcile != null),
           if (reconcile != null || voidPayment != null) Wrap(spacing: 8, children: [
             if (reconcile != null) TextButton(onPressed: _busy ? null : reconcile, child: const Text('Reconciliar destinações')),
             if (voidPayment != null) TextButton(onPressed: _busy ? null : voidPayment, child: const Text('Estornar')),
@@ -318,7 +320,7 @@ class _RemotePaymentPageState extends ConsumerState<RemotePaymentPage> {
             FilledButton(key: const ValueKey('remote-payment-submit'),
               onPressed: _busy || _amount <= 0 || (plan.showsBeneficiaryEditor && !_valid)
                 ? null : () => _register(passage, plan, pending), child: const Text('Registrar recebimento')),
-            const Text('Anexos e inclusão simultânea de passageiro com pagamento ainda não estão disponíveis no modo remoto.'),
+            const Text('Após registrar o recebimento, use Comprovantes no histórico do pagamento para anexar um arquivo ou foto. A inclusão simultânea de passageiro com pagamento ainda está indisponível.'),
           ] else const Text('Consulta financeira — alterações indisponíveis para este perfil ou evento.'),
           if (_mutating) const LinearProgressIndicator(),
           const SizedBox(height: AppSpacing.lg),
