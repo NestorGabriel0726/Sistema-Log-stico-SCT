@@ -224,11 +224,23 @@ void main() {
             {'event_passenger_id': 'pax-2'},
           ],
           'payments': [
-            {'amount_cents': 3500, 'payment_method': 'PIX', 'notes': 'Entrada'},
             {
+              'id': 'pay-1',
+              'amount_cents': 3500,
+              'payment_method': 'PIX',
+              'notes': 'Entrada',
+              'status': 'ACTIVE',
+              'allocations_known': false,
+              'payment_allocations': [],
+            },
+            {
+              'id': 'pay-2',
               'amount_cents': 3500,
               'payment_method': 'CASH',
               'notes': 'Restante',
+              'status': 'ACTIVE',
+              'allocations_known': true,
+              'payment_allocations': [],
             },
           ],
         };

@@ -7,18 +7,24 @@ import 'supabase_error_mapper.dart';
 import 'supabase_mappers.dart';
 import 'supabase_realtime.dart';
 
-class SupabasePassagesRepository implements PassagesRepository {
+class SupabasePassagesRepository implements PassagesRepository, RemotePaymentMaintenance {
   SupabasePassagesRepository(this._client);
 
   final SupabaseClient _client;
+
+  static const _passageSelect =
+      '*, passage_passengers(event_passenger_id), '
+      'payments(id, amount_cents, payment_method, notes, payment_date, '
+      'payer_person_id, payer_name_snapshot, allocations_known, status, '
+      'voided_at, void_reason, payment_allocations(amount_cents, '
+      'passenger_name_snapshot, event_date_snapshot, '
+      'passenger_days(event_passenger_id,event_day_id)))';
 
   @override
   Future<List<PassageGroup>> listPassages(String eventId) async {
     final rows = await _client
         .from('passages')
-        .select(
-          '*, passage_passengers(event_passenger_id), payments(amount_cents, payment_method, notes)',
-        )
+        .select(_passageSelect)
         .eq('event_id', eventId)
         .neq('status', 'CANCELLED');
     return (rows as List)
@@ -31,9 +37,7 @@ class SupabasePassagesRepository implements PassagesRepository {
   Future<PassageGroup?> getPassage(String id) async {
     final row = await _client
         .from('passages')
-        .select(
-          '*, passage_passengers(event_passenger_id), payments(amount_cents, payment_method, notes)',
-        )
+        .select(_passageSelect)
         .eq('id', id)
         .maybeSingle();
     if (row == null) return null;
@@ -58,32 +62,53 @@ class SupabasePassagesRepository implements PassagesRepository {
     String? payerNameSnapshot,
     List<PaymentAllocationSpec>? paymentAllocations,
   }) async {
-    // Detalhamento financeiro (data civil, pagador, alocações) ainda não existe
-    // no RPC remoto — recusar para não apresentar sucesso parcial falso.
-    if (registrationDate != null ||
-        paymentDate != null ||
-        payerId != null ||
-        (payerNameSnapshot != null && payerNameSnapshot.trim().isNotEmpty) ||
-        (paymentAllocations != null && paymentAllocations.isNotEmpty)) {
+    if (receiptPaths.isNotEmpty || receiptPath != null || receiptFileName != null) {
       return const StoreResult.error(
-        'O cadastro financeiro detalhado (data, pagador e alocações por '
-        'passageiro/dia) ainda não está disponível no modo remoto.',
+        'Anexos de comprovantes ainda não estão disponíveis no cadastro remoto.',
       );
     }
     try {
-      await _client.rpc(
-        'create_passage_group',
+      final drafts = passengers.map(passengerDraftToRpc).toList();
+      if (paymentAllocations != null && paidCents > 0) {
+        final destinations = List.generate(drafts.length, (_) => <Map<String, dynamic>>[]);
+        final seen = <String>{};
+        var total = 0;
+        for (final spec in paymentAllocations) {
+          final i = spec.passengerDraftIndex;
+          if (i == null || i < 0 || i >= drafts.length ||
+              spec.passengerId != null || !passengers[i].dayIds.contains(spec.dayId) ||
+              spec.amountCents <= 0 || !seen.add('$i|${spec.dayId}')) {
+            throw const FormatException('Destinação inicial inválida.');
+          }
+          total += spec.amountCents;
+          destinations[i].add({'event_day_id': spec.dayId, 'amount_cents': spec.amountCents});
+        }
+        if (total > paidCents) throw const FormatException('Destinações acima do valor recebido.');
+        for (var i = 0; i < drafts.length; i++) {
+          drafts[i]['allocations'] = destinations[i];
+        }
+      } else if (paymentAllocations?.isNotEmpty ?? false) {
+        throw const FormatException('Destinações sem pagamento.');
+      }
+      final response = await _client.rpc(
+        'create_passage_group_detailed',
         params: {
           'p_event_id': eventId,
           'p_buyer_name': buyerName.trim(),
           'p_paid_cents': paidCents,
           'p_payment_method': pgPaymentMethod(method),
-          'p_passengers': passengers.map(passengerDraftToRpc).toList(),
+          'p_passengers': drafts,
           'p_notes': receiptNotes.isEmpty ? null : receiptNotes.join('\n'),
           'p_confirm_bypass': confirmBypass,
+          'p_registration_date': registrationDate?.value,
+          'p_payment_date': paymentDate?.value,
+          'p_payer_person_id': payerId,
+          'p_payer_name_snapshot': payerNameSnapshot?.trim(),
         },
       );
-      return const StoreResult.ok();
+      return _confirmedMutation(response, 'passage_id');
+    } on FormatException catch (e) {
+      return StoreResult.error(e.message);
     } catch (e) {
       final mapped = mapSupabaseError(e);
       if (e.toString().contains('DEADLINE_PASSED') && !confirmBypass) {
@@ -136,26 +161,124 @@ class SupabasePassagesRepository implements PassagesRepository {
     String? payerNameSnapshot,
     List<PaymentAllocationSpec>? paymentAllocations,
   }) async {
-    if (paymentDate != null ||
-        payerId != null ||
-        (payerNameSnapshot != null && payerNameSnapshot.trim().isNotEmpty) ||
-        (paymentAllocations != null && paymentAllocations.isNotEmpty)) {
+    if (receiptPath != null || receiptFileName != null) {
       return const StoreResult.error(
-        'O registro financeiro detalhado (data, pagador e alocações por '
-        'passageiro/dia) ainda não está disponível no modo remoto.',
+        'O envio remoto de comprovantes ainda não está disponível.',
       );
     }
     try {
-      await _client.rpc(
+      if (extraCents <= 0) throw const FormatException('Informe um valor válido.');
+      final payload = paymentAllocations == null
+          ? null
+          : _destinationPayload(paymentAllocations, maximum: extraCents);
+      final response = await _client.rpc(
         'record_payment',
         params: {
           'p_passage_id': passageId,
           'p_amount_cents': extraCents,
           'p_payment_method': pgPaymentMethod(method),
           'p_notes': receiptNote,
+          'p_payment_date': paymentDate?.value,
+          'p_payer_person_id': payerId,
+          'p_payer_name_snapshot': payerNameSnapshot?.trim(),
+          'p_allocations_known': paymentAllocations != null,
+          'p_allocations': payload,
         },
       );
+      return _confirmedPayment(response, known: payload != null, count: payload?.length ?? 0);
+    } on FormatException catch (e) {
+      return StoreResult.error(e.message);
+    } catch (e) {
+      return mapSupabaseError(e);
+    }
+  }
+
+  static List<Map<String, dynamic>> _destinationPayload(
+    List<PaymentAllocationSpec> specs, {int? maximum}
+  ) {
+    final seen = <String>{};
+    var total = 0;
+    final result = <Map<String, dynamic>>[];
+    for (final spec in specs) {
+      final passenger = spec.passengerId?.trim();
+      final day = spec.dayId.trim();
+      if (passenger == null || passenger.isEmpty || day.isEmpty ||
+          spec.passengerDraftIndex != null || spec.amountCents <= 0 ||
+          !seen.add('$passenger|$day')) {
+        throw const FormatException('Destinação de pagamento inválida.');
+      }
+      total += spec.amountCents;
+      result.add({'passenger_id': passenger, 'event_day_id': day, 'amount_cents': spec.amountCents});
+    }
+    if (maximum != null && total > maximum) {
+      throw const FormatException('Destinações acima do valor recebido.');
+    }
+    return result;
+  }
+
+  static StoreResult _confirmedMutation(dynamic response, String idKey, {String? expectedId}) {
+    if (response is Map && response['success'] == true &&
+        response[idKey] is String && (response[idKey] as String).isNotEmpty &&
+        (expectedId == null || response[idKey] == expectedId)) {
       return const StoreResult.ok();
+    }
+    return const StoreResult.error(
+      'Resposta não confirmada pelo servidor. Consulte o registro antes de tentar novamente.',
+    );
+  }
+
+  static StoreResult _confirmedPayment(dynamic response, {
+    required bool known, required int count, String? expectedId,
+  }) {
+    final confirmation = _confirmedMutation(response, 'payment_id', expectedId: expectedId);
+    if (!confirmation.ok) return confirmation;
+    if (response is! Map || response['allocations_known'] != known ||
+        response['allocations_count'] != count) {
+      return const StoreResult.error(
+        'Resposta financeira não confirmada. Consulte o registro antes de tentar novamente.',
+      );
+    }
+    return confirmation;
+  }
+
+  @override
+  Future<StoreResult> reconcilePaymentAllocations({
+    required String paymentId,
+    required List<PaymentAllocationSpec> paymentAllocations,
+  }) async {
+    try {
+      final payload = _destinationPayload(paymentAllocations);
+      final response = await _client.rpc('reconcile_payment_allocations', params: {
+        'p_payment_id': paymentId,
+        'p_allocations': payload,
+      });
+      return _confirmedPayment(response, known: true, count: payload.length, expectedId: paymentId);
+    } on FormatException catch (e) {
+      return StoreResult.error(e.message);
+    } catch (e) {
+      return mapSupabaseError(e);
+    }
+  }
+
+  @override
+  Future<StoreResult> voidPayment({
+    required String paymentId,
+    required String reason,
+  }) async {
+    if (paymentId.trim().isEmpty || reason.trim().isEmpty) {
+      return const StoreResult.error('Informe o motivo do estorno.');
+    }
+    try {
+      final response = await _client.rpc('void_payment', params: {
+        'p_payment_id': paymentId,
+        'p_reason': reason.trim(),
+      });
+      final confirmation = _confirmedMutation(response, 'payment_id', expectedId: paymentId);
+      if (!confirmation.ok) return confirmation;
+      if (response is! Map || response['status'] != 'VOIDED') {
+        return const StoreResult.error('Estorno não confirmado. Consulte o histórico.');
+      }
+      return confirmation;
     } catch (e) {
       return mapSupabaseError(e);
     }
@@ -367,6 +490,7 @@ class SupabasePassagesRepository implements PassagesRepository {
     await for (final _ in hub.watchTables([
       'passages',
       'payments',
+      'payment_allocations',
       'passage_passengers',
     ])) {
       yield await listPassages(eventId);

@@ -281,6 +281,70 @@ Passenger passengerFromRow(Map<String, dynamic> row) {
   );
 }
 
+/// Parse only explicit server-side destinations. A missing relationship is an
+/// incompatible response, never an excuse to invent coverage.
+PaymentRecord paymentRecordFromRow(Map<String, dynamic> row) {
+  final amount = row['amount_cents'];
+  final known = row['allocations_known'];
+  final raw = row['payment_allocations'];
+  if (amount is! int || amount <= 0 || known is! bool || raw is! List) {
+    throw const FormatException('Resposta financeira remota incompleta.');
+  }
+  if (!known && raw.isNotEmpty) {
+    throw const FormatException('Pagamento legado com destinações incompatíveis.');
+  }
+  final allocations = <PaymentAllocation>[];
+  for (final item in raw) {
+    if (item is! Map || item['passenger_days'] is! Map) {
+      throw const FormatException('Destinação sem vínculo passageiro/dia.');
+    }
+    final day = item['passenger_days'] as Map;
+    final passengerId = day['event_passenger_id'];
+    final dayId = day['event_day_id'];
+    final name = item['passenger_name_snapshot'];
+    final cents = item['amount_cents'];
+    final date = CivilDate.tryParse(item['event_date_snapshot'] as String?);
+    if (passengerId is! String || passengerId.isEmpty ||
+        dayId is! String || dayId.isEmpty || name is! String || name.isEmpty ||
+        cents is! int || cents <= 0 || date == null) {
+      throw const FormatException('Destinação financeira remota inválida.');
+    }
+    allocations.add(PaymentAllocation(
+      passengerId: passengerId,
+      passengerNameSnapshot: name,
+      dayId: dayId,
+      eventDate: date,
+      amountCents: cents,
+    ));
+  }
+  final paymentDate = row['payment_date'];
+  final civilDate = CivilDate.tryParse(paymentDate as String?);
+  if (paymentDate != null && civilDate == null) {
+    throw const FormatException('Data de pagamento remota inválida.');
+  }
+  final id = row['id'];
+  final method = row['payment_method'];
+  if (id is! String || id.isEmpty || (method != 'PIX' && method != 'CASH')) {
+    throw const FormatException('Identificação de pagamento remota inválida.');
+  }
+  final voidedAt = DateTime.tryParse(row['voided_at'] as String? ?? '');
+  if (row['status'] == 'VOIDED' && voidedAt == null) {
+    throw const FormatException('Histórico de estorno remoto inválido.');
+  }
+  return PaymentRecord(
+    id: id,
+    amountCents: amount,
+    method: paymentMethodFromPg(method),
+    notes: row['notes'] as String?,
+    paymentDate: civilDate,
+    payerId: row['payer_person_id'] as String?,
+    payerNameSnapshot: row['payer_name_snapshot'] as String?,
+    voidedAt: voidedAt,
+    voidReason: row['void_reason'] as String?,
+    allocations: known ? List.unmodifiable(allocations) : null,
+  );
+}
+
 PassageGroup passageFromRow(Map<String, dynamic> row) {
   final passengerIds = <String>[];
   final links = row['passage_passengers'];
@@ -292,30 +356,32 @@ PassageGroup passageFromRow(Map<String, dynamic> row) {
     }
   }
   final records = <PaymentRecord>[];
+  final voided = <PaymentRecord>[];
   final payments = row['payments'];
-  if (payments is List) {
-    for (final item in payments) {
-      if (item is Map<String, dynamic>) {
-        records.add(
-          PaymentRecord(
-            amountCents: (item['amount_cents'] as num?)?.toInt() ?? 0,
-            method: paymentMethodFromPg(item['payment_method']),
-          ),
-        );
-      }
+  if (payments is! List) {
+    throw const FormatException('Relação de pagamentos remotos ausente.');
+  }
+  for (final item in payments) {
+    if (item is! Map<String, dynamic>) {
+      throw const FormatException('Pagamento remoto inválido.');
+    }
+    final record = paymentRecordFromRow(item);
+    switch (item['status']) {
+      case 'ACTIVE':
+        records.add(record);
+        break;
+      case 'VOIDED':
+        voided.add(record);
+        break;
+      default:
+        throw const FormatException('Status financeiro remoto desconhecido.');
     }
   }
   final paid = records.fold<int>(0, (sum, r) => sum + r.amountCents);
-  final notes = <String>[];
-  if (payments is List) {
-    for (final item in payments) {
-      if (item is Map &&
-          item['notes'] is String &&
-          '${item['notes']}'.isNotEmpty) {
-        notes.add('${item['notes']}');
-      }
-    }
-  }
+  final notes = <String>[
+    for (final r in records)
+      if (r.notes != null && r.notes!.isNotEmpty) r.notes!,
+  ];
   return PassageGroup(
     id: '${row['id']}',
     eventId: '${row['event_id']}',
@@ -325,8 +391,10 @@ PassageGroup passageFromRow(Map<String, dynamic> row) {
     paymentMethod: records.isNotEmpty ? records.last.method : PaymentMethod.pix,
     receiptNotes: notes,
     createdAt: parseDate(row['created_at']) ?? DateTime.now(),
+    registrationDate: CivilDate.tryParse(row['registration_date'] as String?),
     deadlineBypass: row['deadline_bypass'] as bool? ?? false,
-    paymentRecords: records,
+    paymentRecords: List.unmodifiable(records),
+    voidedPaymentRecords: List.unmodifiable(voided),
   );
 }
 

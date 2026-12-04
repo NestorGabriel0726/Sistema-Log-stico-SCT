@@ -84,3 +84,17 @@ abstract class PassagesRepository {
 
   Stream<List<PassageGroup>> watchPassages(String eventId);
 }
+
+/// Remote financial maintenance. Kept separate from the local repository
+/// contract until local history and the remote maintenance UI are integrated.
+abstract interface class RemotePaymentMaintenance {
+  Future<StoreResult> reconcilePaymentAllocations({
+    required String paymentId,
+    required List<PaymentAllocationSpec> paymentAllocations,
+  });
+
+  Future<StoreResult> voidPayment({
+    required String paymentId,
+    required String reason,
+  });
+}

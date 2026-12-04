@@ -2,7 +2,12 @@ name: Flutter CI
 
 on:
   push:
-    branches: [main, master]
+    branches: [main, master, cursor/etapa-1-7-pgtap-5923]
+    paths:
+      - 'lib/**'
+      - 'test/**'
+      - 'pubspec.*'
+      - '.github/workflows/flutter.yml'
   pull_request:
     branches: [main, master]
 

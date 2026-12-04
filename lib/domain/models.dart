@@ -361,6 +361,8 @@ class PaymentRecord {
   final String? receiptPath;
   final String? receiptFileName;
   final String? notes;
+  final DateTime? voidedAt;
+  final String? voidReason;
 
   /// Data civil do recebimento; nula quando legada / ainda não informada.
   final CivilDate? paymentDate;
@@ -381,6 +383,8 @@ class PaymentRecord {
     this.receiptPath,
     this.receiptFileName,
     this.notes,
+    this.voidedAt,
+    this.voidReason,
     this.paymentDate,
     this.payerId,
     this.payerNameSnapshot,
@@ -473,6 +477,8 @@ class PaymentRecord {
           ? null
           : (receiptFileName ?? this.receiptFileName),
       notes: notes ?? this.notes,
+      voidedAt: voidedAt,
+      voidReason: voidReason,
       paymentDate: clearPaymentDate ? null : (paymentDate ?? this.paymentDate),
       payerId: clearPayerId ? null : (payerId ?? this.payerId),
       payerNameSnapshot: clearPayerNameSnapshot
@@ -491,6 +497,8 @@ class PaymentRecord {
     if (receiptPath != null) 'receiptPath': receiptPath,
     if (receiptFileName != null) 'receiptFileName': receiptFileName,
     if (notes != null) 'notes': notes,
+    if (voidedAt != null) 'voidedAt': voidedAt!.toIso8601String(),
+    if (voidReason != null) 'voidReason': voidReason,
     if (paymentDate != null) 'paymentDate': paymentDate!.value,
     if (payerId != null) 'payerId': payerId,
     if (payerNameSnapshot != null) 'payerNameSnapshot': payerNameSnapshot,
@@ -530,6 +538,8 @@ class PaymentRecord {
       receiptPath: json['receiptPath'] as String?,
       receiptFileName: json['receiptFileName'] as String?,
       notes: json['notes'] as String?,
+      voidedAt: DateTime.tryParse(json['voidedAt'] as String? ?? ''),
+      voidReason: json['voidReason'] as String?,
       paymentDate: CivilDate.tryParse(json['paymentDate'] as String?),
       payerId: json['payerId'] as String?,
       payerNameSnapshot: json['payerNameSnapshot'] as String?,
@@ -1418,6 +1428,9 @@ class PassageGroup {
   /// Quando vazio, o recebimento foi registrado antes da funcionalidade de rastreamento
   /// por método e `paidCents` é a fonte de verdade sem método conhecido.
   final List<PaymentRecord> paymentRecords;
+
+  /// Histórico estornado, separado da receita e de todos os cálculos ativos.
+  final List<PaymentRecord> voidedPaymentRecords;
   final List<String> receiptPaths;
 
   const PassageGroup({
@@ -1432,6 +1445,7 @@ class PassageGroup {
     this.registrationDate,
     this.deadlineBypass = false,
     this.paymentRecords = const [],
+    this.voidedPaymentRecords = const [],
     this.receiptPaths = const [],
   });
 
@@ -1444,6 +1458,7 @@ class PassageGroup {
     CivilDate? registrationDate,
     bool? deadlineBypass,
     List<PaymentRecord>? paymentRecords,
+    List<PaymentRecord>? voidedPaymentRecords,
     List<String>? receiptPaths,
     bool clearRegistrationDate = false,
   }) {
@@ -1461,6 +1476,7 @@ class PassageGroup {
           : (registrationDate ?? this.registrationDate),
       deadlineBypass: deadlineBypass ?? this.deadlineBypass,
       paymentRecords: paymentRecords ?? this.paymentRecords,
+      voidedPaymentRecords: voidedPaymentRecords ?? this.voidedPaymentRecords,
       receiptPaths: receiptPaths ?? this.receiptPaths,
     );
   }
@@ -1477,6 +1493,8 @@ class PassageGroup {
     if (registrationDate != null) 'registrationDate': registrationDate!.value,
     'deadlineBypass': deadlineBypass,
     'paymentRecords': paymentRecords.map((r) => r.toJson()).toList(),
+    if (voidedPaymentRecords.isNotEmpty)
+      'voidedPaymentRecords': voidedPaymentRecords.map((r) => r.toJson()).toList(),
     if (receiptPaths.isNotEmpty) 'receiptPaths': receiptPaths,
   };
 
@@ -1501,6 +1519,12 @@ class PassageGroup {
     deadlineBypass: json['deadlineBypass'] as bool? ?? false,
     paymentRecords:
         (json['paymentRecords'] as List?)
+            ?.whereType<Map>()
+            .map((e) => PaymentRecord.fromJson(Map<String, dynamic>.from(e)))
+            .toList() ??
+        const [],
+    voidedPaymentRecords:
+        (json['voidedPaymentRecords'] as List?)
             ?.whereType<Map>()
             .map((e) => PaymentRecord.fromJson(Map<String, dynamic>.from(e)))
             .toList() ??
