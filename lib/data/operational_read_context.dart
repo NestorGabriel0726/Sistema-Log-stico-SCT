@@ -134,7 +134,9 @@ final operationalReadScopeProvider = Provider<OperationalReadScope?>((ref) {
   final authority = ref.watch(operationalAuthorityEpochProvider);
   final context = ref.read(authorizationContextProvider);
   if (authority == null || !authority.isCurrent || context.userId != user ||
-      context.congregationId != environment) return null;
+      context.congregationId != environment) {
+    return null;
+  }
   return OperationalReadScope(client: client, environmentId: environment,
       userId: user, stamp: stamp, generation: generation, owner: identity, authority: authority,
       isCurrent: () {

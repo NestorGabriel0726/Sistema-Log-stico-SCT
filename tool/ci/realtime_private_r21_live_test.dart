@@ -12,7 +12,7 @@ import 'package:transport_logistics/core/config/auth_mode.dart';
 import 'package:transport_logistics/data/authorization_providers.dart';
 import 'package:transport_logistics/data/identity_providers.dart';
 import 'package:transport_logistics/domain/authorization/sct_permission.dart';
-import 'package:shared_preferences/shared_preferences.dart';
+import '../../test/support/real_network_test_binding.dart';
 import 'package:transport_logistics/core/config/supabase_client.dart';
 import 'package:transport_logistics/data/operational_read_context.dart';
 import 'package:transport_logistics/domain/repositories/repositories_provider.dart';
@@ -762,8 +762,7 @@ Future<void> _verifyOperationalDependencies(SupabaseClient reader, String key) a
 }
 
 void main() {
-  TestWidgetsFlutterBinding.ensureInitialized();
-  SharedPreferences.setMockInitialValues({});
+  initializeRealNetworkTestBinding();
   test('R2.1-F7 actual Flutter hub receives authenticated private CDC', () async {
     SupabaseClient? cleanupClient;
     SupabaseRealtimeHub? cleanupHub;

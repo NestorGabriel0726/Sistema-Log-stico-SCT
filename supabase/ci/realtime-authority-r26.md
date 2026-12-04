@@ -30,3 +30,9 @@ integration exercises the real hydration and scope providers, observes
 periodic permission change, verifies financial and receipt denial,
 vehicle/flag changes, and membership revocation with unchanged JWT
 session. No later stage or R3 work.
+
+CI correction: the default widget-test binding intercepted actual HTTP
+with status 400 at auth_signup. The isolated integration harness uses
+Flutter's documented overrideHttpClient=false binding, with only local
+preferences mocked by a test-only helper. No authentication or network
+response is mocked. Two newly introduced brace diagnostics corrected.

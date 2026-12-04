@@ -101,7 +101,9 @@ final routerProvider = Provider<GoRouter>((ref) {
       if (onInvitesAdmin) {
         if (epoch.enforced
             ? ref.read(authorizationContextProvider).isEnvironmentAdmin
-            : identity.environment?.isAdmin == true) return null;
+            : identity.environment?.isAdmin == true) {
+          return null;
+        }
         return '/auth/environment';
       }
       if (onAccessPanel) {
