@@ -1222,7 +1222,11 @@ BEGIN
         ) ON CONFLICT (event_passenger_id, event_day_id) DO NOTHING;
     END LOOP;
 
-    PERFORM public._check_passage_finance(v_passage_id);
+    -- Retained days keep their seats and allocations; new days have neither.
+    IF EXISTS (SELECT 1 FROM public.passage_financial_summary
+               WHERE passage_id = v_passage_id AND total_paid_cents > total_expected_cents) THEN
+        RAISE EXCEPTION 'EXPECTED_AMOUNT_BELOW_RECEIVED';
+    END IF;
 
     SELECT r.role::TEXT
     INTO v_caller_role

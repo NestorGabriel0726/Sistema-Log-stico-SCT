@@ -290,6 +290,7 @@ jobs:
         run: supabase db reset --no-seed
 
       - name: Inspect PostgreSQL version, pgcrypto schema and ensure pgTAP
+        id: database
         env:
           PGHOST: "127.0.0.1"
           PGPORT: "54322"
@@ -326,14 +327,16 @@ jobs:
           fi
 
       - name: Affected RPC regressions
-        if: github.ref == 'refs/heads/cursor/etapa-1-7-pgtap-5923'
+        if: always() && !cancelled() && steps.database.outcome == 'success' && github.ref == 'refs/heads/cursor/etapa-1-7-pgtap-5923'
         run: |
+          failed=0
           for suite in backend_security_integrity fase1_security_compatibility fase_b24_colo_and_passenger_delete_guards fase_b25_passenger_days_and_desist fase_b263_update_passage_financial_guard fase_b272a_add_colo_passenger fase_b282a_remove_passenger_from_passage fase_b283a_delete_passage_and_financial_hardening fase_d43_passengers_and_people_security; do
-            supabase test db "supabase/tests/${suite}_test.sql"
+            supabase test db "supabase/tests/${suite}_test.sql" || failed=1
           done
+          exit "$failed"
 
       - name: Validate financial RPCs on the development branch
-        if: github.ref == 'refs/heads/cursor/etapa-1-7-pgtap-5923'
+        if: always() && !cancelled() && steps.database.outcome == 'success' && github.ref == 'refs/heads/cursor/etapa-1-7-pgtap-5923'
         run: |
           python3 --version
           psql --version
@@ -343,7 +346,7 @@ jobs:
           python3 supabase/tests/concurrency/fase_e1b31_financial_rpcs_concurrency_test.py
 
       - name: Compound passage and event RPC validation
-        if: github.ref == 'refs/heads/cursor/etapa-1-7-pgtap-5923'
+        if: always() && !cancelled() && steps.database.outcome == 'success' && github.ref == 'refs/heads/cursor/etapa-1-7-pgtap-5923'
         run: |
           supabase test db supabase/tests/fase_e1b32_compound_operations_test.sql
           python3 supabase/tests/concurrency/fase_e1b32_compound_concurrency_test.py
