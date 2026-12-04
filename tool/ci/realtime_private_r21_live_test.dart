@@ -25,6 +25,8 @@ import 'package:transport_logistics/data/repositories/supabase_realtime.dart';
 import 'package:transport_logistics/data/notification_providers.dart';
 import 'package:transport_logistics/data/repositories/supabase_notifications_repository.dart';
 import 'package:transport_logistics/domain/repositories/notifications_repository.dart';
+import 'package:transport_logistics/features/notifications/notification_navigation.dart';
+import 'package:transport_logistics/data/repositories/supabase_events_repository.dart';
 
 const _url = 'http://127.0.0.1:54321';
 const _congregation = 'e2210000-0000-4000-8000-000000000003';
@@ -1064,7 +1066,19 @@ Future<void> _verifyNotificationSync(String key, String email, String password) 
       final snapshot = observed.last;
       final first = snapshot.page(limit: 1).single;
       expect(first.environmentId, _congregation);
+      final eventRepo = SupabaseEventsRepository(b, readScope: () => scope(b, _congregation));
+      Future<bool> readEvent(String id) async => (await eventRepo.getEvent(id)) != null;
+      expect(await authorizedNotificationDestination(
+        repository: writer, notificationId: first.id,
+        isCurrent: () => writer.isCurrent, canReadEvent: readEvent), _event);
       await emit(_otherEvent, 'R33 other environment');
+      final foreignRows = await b.from('notifications').select('id')
+        .eq('recipient_user_id', user).eq('congregation_id', _otherCongregation)
+        .eq('event_id', _otherEvent).order('created_at', ascending: false).limit(1);
+      expect(foreignRows, hasLength(1));
+      expect(await authorizedNotificationDestination(
+        repository: writer, notificationId: foreignRows.single['id'] as String,
+        isCurrent: () => writer.isCurrent, canReadEvent: readEvent), isNull);
       await emit(_event, 'R33 newer event');
       await _until(() => c.read(unreadNotificationsProvider).valueOrNull == firstCount + 2 &&
           observed.last.total == initial + 2);
@@ -1148,6 +1162,13 @@ Future<void> _verifyNotificationSync(String key, String email, String password) 
       final isolated = c.read(notificationsRepositoryProvider)!;
       expect(await isolated.markRead(first.id), isFalse);
       expect((await isolated.load()).total, 0);
+      expect(await authorizedNotificationDestination(
+        repository: isolated, notificationId: first.id,
+        isCurrent: () => isolated.isCurrent, canReadEvent: (_) async => true), isNull);
+      expect(await authorizedNotificationDestination(
+        repository: reader, notificationId: first.id,
+        isCurrent: () => reader.isCurrent, canReadEvent: (_) async => true), isNull);
+      stdout.writeln('PASS: R3.4 live navigation accepts visible event and rejects foreign environment, account and retired lease');
       expect(writer.isCurrent, isTrue);
       expect((await writer.load()).unreadCount, 1);
       stdout.writeln('PASS: R3.3 same-account relogin, persistent history and different-account isolation');

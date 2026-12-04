@@ -17,3 +17,5 @@ role inference, new RLS, RPC, publication, hosted changes, device or Push work.
 Acceptance requires Flutter widget/unit tests, live SDK navigation checks,
 full R1/R2/R3 regression workflows and exact commit verification. Not yet
 homologated.
+
+Tests: three navigation/pagination unit scenarios, three widget scenarios (mobile read actions, wide dark history/error, local/retired lease), and live R3.4 navigation marker required in the existing R3.3 integration. Full execution pending.

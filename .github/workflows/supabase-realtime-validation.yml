@@ -9,6 +9,9 @@ on:
       - 'lib/data/repositories/supabase_realtime.dart'
       - 'lib/data/repositories/supabase_notifications_repository.dart'
       - 'lib/data/notification_providers.dart'
+      - 'lib/features/notifications/**'
+      - 'test/unit/notification_navigation_r34_test.dart'
+      - 'test/widget/notification_center_r34_test.dart'
       - 'lib/domain/repositories/notifications_repository.dart'
       - 'test/unit/notification_sync_r33_test.dart'
       - 'test/unit/realtime_transport_r21_test.dart'
@@ -200,6 +203,8 @@ jobs:
             grep -Fq "$marker" "$RUNNER_TEMP/r33-sdk-validation.log" || { echo "::error::Required R3.3 live scenario was not verified"; exit 1; }
           done
           echo "PASS: R3.3 mandatory SDK acceptance markers verified"
+          grep -Fq 'PASS: R3.4 live navigation accepts visible event and rejects foreign environment, account and retired lease' "$RUNNER_TEMP/r33-sdk-validation.log"
+          echo "PASS: R3.4 mandatory SDK navigation marker verified"
       - name: Safe Realtime diagnostics on failure
         if: failure()
         run: |
