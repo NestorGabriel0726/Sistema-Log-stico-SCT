@@ -33,3 +33,8 @@ outbound/return/revert, substitution and withdrawal. A selected-environment
 switch rejects the old event and its operational projections. Payment
 setup only supplies legitimate synthetic passengers; financial projection
 validation is R2.5. No migrations or hosted operations. R2.5/R3 not started.
+
+CI correction: repaired the generated live-test source and two malformed
+manual refresh calls identified by static analysis. Negative assertions
+require an actual error after scope switch, and check-in reversion requires
+a successful snapshot without the deleted record (not an error or loading).
