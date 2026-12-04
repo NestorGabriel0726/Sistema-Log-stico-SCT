@@ -118,7 +118,7 @@ class SupabaseRealtimeHub {
 
     controller = StreamController<void>.broadcast(
       onListen: () {
-        if (!_matches(stamp)) {
+        if (stopped || !_matches(stamp)) {
           unawaited(stop());
           return;
         }
@@ -164,7 +164,8 @@ class SupabaseRealtimeHub {
       },
       onCancel: () => unawaited(stop()),
     );
-    return controller.stream;
+    // Recheck at delivery, including a previously paused subscription.
+    return controller.stream.where((_) => !stopped && _matches(stamp));
   }
 
   Stream<T> watchSnapshots<T>(List<String> tables, Future<T> Function() load,
@@ -286,5 +287,6 @@ Stream<T> watchRemoteSnapshots<T>({
       await cancelSources();
     },
   );
-  return controller.stream;
+  return controller.stream.where((_) =>
+      !stopped && (isCurrent == null || isCurrent()));
 }
