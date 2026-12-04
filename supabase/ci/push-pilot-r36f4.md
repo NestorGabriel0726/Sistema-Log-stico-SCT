@@ -39,3 +39,11 @@ tests 5df9fbd1c66abd57c94dc5761518692e2887f7d2).
 The first dedicated CI run on f93f399 passed; final cumulative gates are required
 again on the same current commit. Existing workflow branch predicates now include
 sct/r36f4-preflight without removing or weakening previously accepted conditions.
+
+## Increment 2 — bounded request boundary (preflight only)
+Fixed open/begin/complete/revoke allowlist, 2048-byte actual stream cap, strict JSON
+shape and value validation, verified session before any proof adapter, transport-only IP
+digest, opaque result allowlist and uniform redacted denial. No dispatch or rotate route,
+no network listener or deployed endpoint. Tests use actual ES256 signatures and injected
+fixture adapters, not live Supabase Auth or PostgreSQL. Transport provenance, atomic
+DB binding, rate/timeout at ingress and independent pre-dispatch checks remain blockers.

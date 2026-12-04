@@ -17,4 +17,4 @@ jobs:
       - name: Verify isolated session gate
         run: |
           node --version
-          node --test supabase/tests/integration/r36f4_session_gate_test.mjs
+          node --test supabase/tests/integration/r36f4_session_gate_test.mjs supabase/tests/integration/r36f4_gateway_test.mjs
