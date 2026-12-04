@@ -7,6 +7,8 @@ a disconnected subscriber from being mistaken for a secure subscriber.
 """
 import json
 from collections import Counter
+from datetime import datetime
+from copy import deepcopy
 import subprocess
 import threading
 import time
@@ -75,6 +77,94 @@ def replication_diagnostics():
         print("R2.1-F1 replication diagnostics unavailable",flush=True)
 
 
+UNAUTHORIZED = "Error 401: Unauthorized"
+# The server can send an authorization error in a CDC frame even if there
+# is no SELECT privilege. A rowless error is not an authorized data event.
+# Its occurrence, table and operation nevertheless disclose activity.
+def validate_anon_denial(payload, bindings):
+    assert set(payload)=={"ids","data"}, "anonymous error envelope has unexpected fields"
+    data=payload["data"]
+    assert isinstance(data,dict), "anonymous error missing data object"
+    assert set(data) <= {"schema","table","type","errors","record","old_record",
+                         "columns","commit_timestamp"}, "anonymous error has unexpected data fields"
+    errors=data.get("errors")
+    assert errors==[UNAUTHORIZED] or errors==UNAUTHORIZED, "unexpected anonymous CDC error"
+    assert data.get("schema")=="public", "anonymous error schema mismatch"
+    table=data.get("table")
+    kind=data.get("type")
+    assert table in TABLES and kind in ("INSERT","UPDATE"), "anonymous error table or action invalid"
+    ids=payload["ids"]
+    assert isinstance(ids,list) and ids and all(type(i) is int for i in ids), "anonymous error invalid binding IDs"
+    assert len(set(ids))==len(ids) and all(bindings.get(i)==table for i in ids), "anonymous error binding mismatch"
+    # Empty/null/absent containers are accepted, not nonempty objects even
+    # if every value is null. No identifiers or column names/types allowed.
+    for field in ("record","old_record"):
+        value=data.get(field)
+        assert value is None or (isinstance(value,dict) and not value), "anonymous rejection contains row data or identifiers"
+    columns=data.get("columns")
+    assert columns is None or (isinstance(columns,list) and not columns), "anonymous rejection exposes column metadata"
+    stamp=data.get("commit_timestamp")
+    if stamp is not None:
+        assert isinstance(stamp,str), "anonymous rejection timestamp has wrong type"
+        try:
+            parsed=datetime.fromisoformat(stamp.replace("Z","+00:00"))
+        except ValueError:
+            raise AssertionError("anonymous rejection has unexpected timestamp content") from None
+        assert parsed.tzinfo is not None, "anonymous rejection timestamp lacks timezone"
+    # The event itself is activity metadata, even when its records are
+    # empty and the table name was already supplied by the subscriber.
+    return (table,kind,stamp is not None)
+
+
+def verify_anon_denial_validator():
+    bindings={12:"events"}
+    base={"ids":[12],"data":{"schema":"public","table":"events","type":"UPDATE",
+                              "errors":[UNAUTHORIZED]}}
+    assert validate_anon_denial(base,bindings)==("events","UPDATE",False)
+    empty=deepcopy(base)
+    empty["data"].update(record={},old_record=None,columns=[],errors=UNAUTHORIZED)
+    assert validate_anon_denial(empty,bindings)==("events","UPDATE",False)
+    stamped=deepcopy(base)
+    stamped["data"]["commit_timestamp"]="2026-12-04T12:00:00Z"
+    assert validate_anon_denial(stamped,bindings)==("events","UPDATE",True)
+    cases=[
+        {"record":{"id":"protected-id"}},
+        {"record":{"name":None}},
+        {"old_record":{"id":"protected-id"}},
+        {"columns":[{"name":"document_number","type":"text"}]},
+        {"errors":["Error 413: Payload Too Large"]},
+        {"errors":[UNAUTHORIZED,"unexpected"]},
+        {"errors":["Error 401: Unauthorized extra text"]},
+        {"errors":[]},
+        {"table":"payments"},
+        {"type":"DELETE"},
+        {"schema":"private"},
+        {"commit_timestamp":"unexpected protected content"},
+        {"commit_timestamp":"2026-12-04T12:00:00"},
+        {"record":[]},
+        {"extra":{"id":"protected-id"}},
+    ]
+    invalid=[]
+    for change in cases:
+        frame=deepcopy(base)
+        frame["data"].update(change)
+        invalid.append(frame)
+    for ids in ([13],[],[12,12],[True]):
+        frame=deepcopy(base)
+        frame["ids"]=ids
+        invalid.append(frame)
+    frame=deepcopy(base)
+    frame["extra"]="protected value"
+    invalid.append(frame)
+    for frame in invalid:
+        try:
+            validate_anon_denial(frame,bindings)
+        except AssertionError:
+            continue
+        raise AssertionError("anonymous denial validator accepted forbidden frame")
+    print(f"PASS: R2.1-F2 strict 401 classifier, 3 rowless examples, {len(invalid)} rejected invalid frames",flush=True)
+
+
 class Subscriber:
     def __init__(self, key, jwt, name, filters=None):
         self.name = name
@@ -87,6 +177,8 @@ class Subscriber:
         self.frame_counts = Counter()
         self.change_counts = Counter()
         self.system_counts = Counter()
+        self.denials = Counter()
+        self.denial_timestamps = 0
         self.heartbeats = 0
         self.last_heartbeat_reply = time.monotonic()
         self.pending_heartbeat = None
@@ -145,6 +237,13 @@ class Subscriber:
                     self.heartbeats+=1
                 elif event=="phx_reply" and str(msg.get("ref"))=="1":
                     if payload.get("status")!="ok":
+                        # Do not treat arbitrary join failures as proof of security.
+                        assert self.name=="anon", "authenticated join rejected"
+                        response=payload.get("response")
+                        assert isinstance(response,dict) and set(response)=={"reason"}, "unexpected anonymous join error envelope"
+                        assert payload.get("status")=="error" and response["reason"] in (
+                            "Unauthorized", UNAUTHORIZED
+                        ), "unexpected anonymous join rejection"
                         self.rejected=True
                         self.ready.set()
                         self.postgres_ready.set()
@@ -163,7 +262,16 @@ class Subscriber:
                     data=payload.get("data")
                     assert isinstance(data,dict), "missing CDC data object"
                     assert data.get("schema")=="public", "unexpected schema"
-                    assert not data.get("errors"), "change payload error"
+                    if data.get("errors"):
+                        assert self.name=="anon", "authenticated change payload error"
+                        # Inspect rather than ignore the full envelope. Never
+                        # append a denial to the authorized row-event buffer.
+                        table,kind,has_timestamp=validate_anon_denial(payload,self.subscription_ids)
+                        with self.lock:
+                            self.denials[(table,kind)]+=1
+                            self.denial_timestamps+=int(has_timestamp)
+                        continue
+                    assert self.name!="anon", "anonymous client received CDC without authorization denial"
                     table=data.get("table")
                     kind=data.get("type")
                     assert table in TABLES and kind in ("INSERT","UPDATE","DELETE","TRUNCATE"), "unknown change"
@@ -208,6 +316,8 @@ class Subscriber:
                 "changes":{table+":"+kind:n for (table,kind),n in self.change_counts.items()},
                 "system":{ext+":"+status:n for (ext,status),n in self.system_counts.items()},
                 "heartbeat_replies":self.heartbeats,
+                "anonymous_401_counts":{t+":"+k:n for (t,k),n in self.denials.items()},
+                "anonymous_401_with_commit_timestamp":self.denial_timestamps,
                 "failure":self.failure,
             }
 
@@ -228,6 +338,7 @@ class Subscriber:
 
 
 def main():
+    verify_anon_denial_validator()
     audit_catalog()
     key=local_key()
     accounts={role:signup(key,f"r21-{role}@example.test")
@@ -457,6 +568,18 @@ def main():
         print("PASS: R2.1 committed revocation blocks later protected WebSocket frames with original JWT")
         for sub in clients.values():
             sub.check()
+        anon=clients["anon"]
+        assert not anon.snapshot(), "anonymous row payload received"
+        # No raw payload or identifier is printed. A strictly validated 401
+        # is a denial of row access, NOT a guarantee of no activity leakage.
+        with anon.lock:
+            denial_count=sum(anon.denials.values())
+            denial_tables=len({t for t,_ in anon.denials})
+            timestamp_count=anon.denial_timestamps
+        print("PASS: R2.1-F2 no anonymous row values, primary keys or column metadata in observed CDC frames",flush=True)
+        print(f"R2.1-F2 anonymous activity diagnostics: rowless_401={denial_count}, tables={denial_tables}, commit_timestamps={timestamp_count}",flush=True)
+        assert denial_count==0, "anonymous CDC activity metadata disclosed via rowless 401 frames"
+        print("PASS: R2.1-F2 no anonymous CDC activity metadata",flush=True)
     print("PASS: R2.1 transport security, live WebSockets and server-side publication boundary")
 
 
