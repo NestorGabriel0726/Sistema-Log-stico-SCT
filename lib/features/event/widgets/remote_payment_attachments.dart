@@ -28,21 +28,29 @@ class _RemotePaymentAttachmentsState extends ConsumerState<RemotePaymentAttachme
     if(_busy||!_mayWrite)return;
     setState(()=>_busy=true);
     try{
-      final file=camera
-        ? await ImagePicker().pickImage(source:ImageSource.camera,maxWidth:1920,maxHeight:1920,imageQuality:85)
-        : await FilePicker.pickFile(type:FileType.custom,allowedExtensions:ReceiptStorageService.allowedExtensions);
-      if(file==null||!mounted||!_mayWrite)return;
-      final bytes=await file.readAsBytes();
+      final String fileName;
+      final Uint8List bytes;
+      if(camera){
+        final file=await ImagePicker().pickImage(source:ImageSource.camera,maxWidth:1920,maxHeight:1920,imageQuality:85);
+        if(file==null||!mounted||!_mayWrite)return;
+        fileName=file.name;
+        bytes=await file.readAsBytes();
+      }else{
+        final file=await FilePicker.pickFile(type:FileType.custom,allowedExtensions:ReceiptStorageService.allowedExtensions);
+        if(file==null||!mounted||!_mayWrite)return;
+        fileName=file.name;
+        bytes=await file.readAsBytes();
+      }
       if(!mounted||!_mayWrite)return;
-      final error=ReceiptStorageService.validateFile(fileName:file.name,byteLength:bytes.length);
+      final error=ReceiptStorageService.validateFile(fileName:fileName,byteLength:bytes.length);
       if(error!=null){await showStoreMessage(context,StoreResult.error(error));return;}
-      final mime=switch(file.name.split('.').last.toLowerCase()){
+      final mime=switch(fileName.split('.').last.toLowerCase()){
         'jpg'||'jpeg'=>'image/jpeg','png'=>'image/png','pdf'=>'application/pdf',_=>'',
       };
-      final confirmed=await confirmDialog(context,'Anexar ${file.name} a este pagamento já registrado?');
+      final confirmed=await confirmDialog(context,'Anexar ${fileName} a este pagamento já registrado?');
       if(!mounted||!confirmed||!_mayWrite)return;
       final result=await ref.read(receiptsRepositoryProvider).uploadReceipt(
-        eventId:widget.eventId,paymentId:widget.paymentId,fileName:file.name,bytes:bytes,mimeType:mime);
+        eventId:widget.eventId,paymentId:widget.paymentId,fileName:fileName,bytes:bytes,mimeType:mime);
       if(!mounted)return;
       ref.invalidate(paymentAttachmentsProvider(widget.paymentId));
       await showStoreMessage(context,result.ok?const StoreResult.ok('Comprovante anexado.'):result);
