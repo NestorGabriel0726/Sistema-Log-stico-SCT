@@ -202,6 +202,9 @@ def main():
         for name in ("admin","helper","captain","member"):
             wait_for(name,"events",EVENT,"UPDATE")
         wait_for("external","events",EXT_EVENT,"UPDATE")
+        for name in ("admin","helper","captain"):
+            wait_for(name,"vehicles",BUS,"UPDATE")
+        wait_for("external","vehicles",EXT_BUS,"UPDATE")
         wait_for("filtered","vehicles",BUS,"UPDATE")
         print("PASS: R2.1 authenticated WebSocket joins and positive delivery controls")
         before={n:len(c.snapshot()) for n,c in clients.items()}
