@@ -29,3 +29,10 @@ are prerequisites. No public fallback or write replay.
 Acceptance requires successful Database, Flutter and Realtime workflows
 on the exact branch revision, including the final R2.7 marker. Until
 then R2.7 and the consolidated R2 are pending. R3 is not initiated.
+
+Correction after Realtime #48: the competing writes reached 9000 cents,
+which intentionally leaves 1000 cents unpaid. The allocation RPC must
+reject that state under _assert_allocation_financial_gate. The test now
+requires the exact FINANCIAL_COVERAGE_PENDING denial before paying the
+remaining 1000, then allocates and checks in while the observer remains
+offline and revoked. No financial gate or authorization is relaxed.

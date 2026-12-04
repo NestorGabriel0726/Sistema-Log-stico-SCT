@@ -862,6 +862,36 @@ Future<void> _verifyOperationalDependencies(SupabaseClient reader, String key) a
       ]).timeout(const Duration(seconds: 30));
       final winner = race.whereType<String>().toList();
       expect(winner, hasLength(1));
+      await _until(() => observedGroup(active)?.paidCents == 9000 &&
+          observedTotals(active, 9000));
+      expect(observedGroup(active)!.paymentRecords.where((r) => r.id == winner.single),
+          hasLength(1));
+      // Positive reproduction of the financial gate: 9000 < 10000.
+      final allocationParams = <String,dynamic>{
+        'p_passenger_id': dayTraveler, 'p_event_day_id': day2,
+        'p_vehicle_id': targetBus, 'p_stop_id': null,
+      };
+      await expectLater(writer.rpc('allocate_passenger_for_day', params: allocationParams),
+          throwsA(isA<PostgrestException>().having(
+            (e) => e.message, 'financial gate', contains('FINANCIAL_COVERAGE_PENDING'))));
+      expect(currentList(active.read(allocations)).any((a) =>
+          a.passengerId == dayTraveler && a.isActive), isFalse);
+      expect(withoutObsoleteOperationalData(o.read(financial)).hasValue, isFalse);
+      stdout.writeln('R27_INTEGRATED competing financial writes and unpaid allocation gate verified');
+
+      // Revoke while disconnected. A restored connection with the original
+      // JWT must not deliver a newly committed financial projection.
+      await rpc('revoke_event_access', {'p_assignment_id': observerGrant});
+      final finalPayment = await rpc('record_payment', {
+        'p_passage_id': groupId, 'p_amount_cents': 1000,
+        'p_payment_method': 'PIX', 'p_payment_date': '2026-12-04',
+        'p_allocations_known': true,
+        'p_allocations': [{'passenger_id': dayTraveler, 'event_day_id': day2, 'amount_cents': 1000}],
+      });
+      final finalId = finalPayment['payment_id'] as String;
+      await _until(() => observedGroup(active)?.paidCents == 10000 &&
+          observedTotals(active, 10000));
+      stdout.writeln('R27_INTEGRATED final payment committed while observer revoked');
       final allocatedNow = await rpc('allocate_passenger_for_day', {
         'p_passenger_id': dayTraveler, 'p_event_day_id': day2,
         'p_vehicle_id': targetBus, 'p_stop_id': null,
@@ -876,25 +906,8 @@ Future<void> _verifyOperationalDependencies(SupabaseClient reader, String key) a
           a.isActive && a.vehicleId == targetBus) &&
         currentList(target.read(checkIns)).any((r) => r.allocationId == newAllocation &&
           r.direction == 'OUTBOUND' && r.isAttended);
-      await _until(() => observedGroup(active)?.paidCents == 9000 &&
-          observedTotals(active, 9000) && operationallyCurrent(active));
-      expect(observedGroup(active)!.paymentRecords.where((r) => r.id == winner.single),
-          hasLength(1));
-      expect(withoutObsoleteOperationalData(o.read(financial)).hasValue, isFalse);
-      stdout.writeln('R27_INTEGRATED competing financial writes and live operational updates verified');
-
-      // Revoke while disconnected. A restored connection with the original
-      // JWT must not deliver a newly committed financial projection.
-      await rpc('revoke_event_access', {'p_assignment_id': observerGrant});
-      final finalPayment = await rpc('record_payment', {
-        'p_passage_id': groupId, 'p_amount_cents': 1000,
-        'p_payment_method': 'PIX', 'p_payment_date': '2026-12-04',
-        'p_allocations_known': true,
-        'p_allocations': [{'passenger_id': dayTraveler, 'event_day_id': day2, 'amount_cents': 1000}],
-      });
-      final finalId = finalPayment['payment_id'] as String;
-      await _until(() => observedGroup(active)?.paidCents == 10000 &&
-          observedTotals(active, 10000));
+      await _until(() => operationallyCurrent(active));
+      stdout.writeln('R27_INTEGRATED fully paid allocation and live check-in verified');
       var forbiddenFinancialDelivery = false;
       var monitorDenial = true;
       o.listen(financial, (_, next) {
