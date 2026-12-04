@@ -41,4 +41,6 @@ scope/lease/recovery/expiry/cleanup tests, real multiconnection contention,
 actual SDK-driven notification generation and simulated queue checks.
 Not homologated until actual results pass.
 
-Initial tests: 64 pgTAP assertions, three multiconnection scenarios (atomic rollback, serialized expansion, SKIP LOCKED claim rollback), live SDK mutation followed by simulated expansion/claim and revocation; mandatory marker. No results claimed until CI completes.
+Acceptance tests: 83 pgTAP assertions, four multiconnection scenarios (atomic rollback, real event mutation rollback, serialized expansion, SKIP LOCKED claim rollback), live SDK mutation followed by simulated expansion/claim and revocation; mandatory marker. No results claimed until CI completes.
+
+Additional negative controls: pending proof cannot expand, invalid batch limits, five-attempt cap, retry past TTL, loss of read authority after simulated start. Live SDK asserts notification did not exist before mutation and exact recipient count increased by one. No real transport or production client change.

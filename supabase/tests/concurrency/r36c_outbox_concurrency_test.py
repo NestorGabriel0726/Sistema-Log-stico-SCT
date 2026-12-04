@@ -46,6 +46,25 @@ def main():
     assert count("r364:rollback")=="0"
     assert sql("SELECT count(*) FROM public.notifications WHERE occurrence_key='r364:rollback'")=="0"
     print("PASS: R3.6-C committed visibility and atomic outbox rollback")
+    # Exercise the R3.2 event-update trigger, not just its internal emit helper.
+    event=P+f"{9:012}"
+    notice_count=f"SELECT count(*) FROM public.notifications WHERE event_id='{event}' AND type='EVENT_UPDATED'"
+    root_count=f"SELECT count(*) FROM sct_push_private.outbox r JOIN public.notifications n ON n.id=r.notification_id WHERE n.event_id='{event}' AND n.type='EVENT_UPDATED'"
+    before_notice,before_root=sql(notice_count),sql(root_count)
+    first=PsqlSession(DSN,"r36c_business_rollback")
+    try:
+        assert first.exec_sync("BEGIN;").strip()=="BEGIN"
+        assert "ERROR" not in first.exec_sync(AUTH+f" UPDATE public.events SET theme='R36C business rollback' WHERE id='{event}';")
+        assert first.exec_sync(notice_count+";").strip()==str(int(before_notice)+1)
+        first.exec_sync("RESET ROLE;")
+        assert first.exec_sync(root_count+";").strip()==str(int(before_root)+1)
+        assert sql(root_count)==before_root
+        assert first.exec_sync("ROLLBACK;").strip()=="ROLLBACK"
+    finally:
+        first.close()
+    assert sql(notice_count)==before_notice and sql(root_count)==before_root
+    assert sql(f"SELECT theme FROM public.events WHERE id='{event}'")=="R36C fixture"
+    print("PASS: R3.6-C real business mutation rollback removes notification and outbox")
     sql(emit("r364:expand"))
     assert count("r364:expand")=="1"
     nid=sql("SELECT id FROM public.notifications WHERE occurrence_key='r364:expand'")

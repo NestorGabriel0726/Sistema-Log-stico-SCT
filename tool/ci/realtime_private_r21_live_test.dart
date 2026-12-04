@@ -1236,13 +1236,21 @@ Future<void> _verifyNotificationSync(String key, String email, String password) 
       await expectLater(deviceB.open(),throwsA(isA<PostgrestException>()));
       // A real authorized SDK mutation generates a new canonical notification
       // and the outbox root in the same committed PostgreSQL transaction.
+      final beforeOutbox=await b.from('notifications').select('id')
+        .eq('recipient_user_id',user).eq('congregation_id',_congregation)
+        .eq('event_id',_event);
       await b.from('events').update({'theme':'R36C SDK outbox event'}).eq('id',_event);
+      final afterOutbox=await b.from('notifications').select('id')
+        .eq('recipient_user_id',user).eq('congregation_id',_congregation)
+        .eq('event_id',_event);
+      expect(afterOutbox.length,beforeOutbox.length+1);
       final r36cRows=await b.from('notifications').select('id')
         .eq('recipient_user_id',user).eq('congregation_id',_congregation)
         .eq('event_id',_event).order('created_at',ascending:false).limit(1);
       expect(r36cRows,hasLength(1));
       final outboxNotice=r36cRows.single['id'] as String;
       expect(RegExp(r'^[0-9a-f-]{36}$').hasMatch(outboxNotice),isTrue);
+      expect(beforeOutbox.any((row)=>row['id']==outboxNotice),isFalse);
       expect(await _sql("SELECT count(*) FROM sct_push_private.outbox WHERE notification_id='$outboxNotice' AND state='pending'"),'1');
       expect(await _sql("SELECT sct_push_private.expand_one('$outboxNotice')"),'1');
       expect(await _sql("SELECT sct_push_private.expand_one('$outboxNotice')"),'0');
