@@ -5,6 +5,7 @@ on:
     branches:
       - sct/supabase-integracao-final
       - sct/r36f3-preflight
+      - sct/r36f4-preflight
     paths:
       - 'supabase/**'
       - 'lib/data/repositories/supabase_realtime.dart'

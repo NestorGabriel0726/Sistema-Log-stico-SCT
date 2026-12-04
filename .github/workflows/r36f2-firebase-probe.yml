@@ -5,6 +5,7 @@ on:
       - sct/r36f2-preflight
       - sct/supabase-integracao-final
       - sct/r36f3-preflight
+      - sct/r36f4-preflight
     paths:
       - 'supabase/**'
       - 'tool/ci/r36f2/**'
