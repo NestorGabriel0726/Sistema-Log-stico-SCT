@@ -473,16 +473,14 @@ SELECT throws_ok(
     '17. Membro básico não pode inserir em public.events'
 );
 
+WITH upd AS (
+    UPDATE public.events
+    SET theme = 'Alterado por membro'
+    WHERE id = '30000000-0000-4000-8000-000000000001'::UUID
+    RETURNING id
+)
 SELECT is(
-    (
-        WITH upd AS (
-            UPDATE public.events
-            SET theme = 'Alterado por membro'
-            WHERE id = '30000000-0000-4000-8000-000000000001'::UUID
-            RETURNING id
-        )
-        SELECT count(*)::INTEGER FROM upd
-    ),
+    (SELECT count(*)::INTEGER FROM upd),
     0,
     '18. Membro básico não consegue atualizar public.events (0 linhas afetadas)'
 );
@@ -517,24 +515,25 @@ SELECT is(
 
 SELECT pg_temp._set_jwt('10000000-0000-4000-8000-000000000002'::UUID, 'f1.coord.a1@sct.test');
 
+-- UPDATE and DELETE must execute separately, in that order, under the
+-- same authenticated role. A single multi-DML CTE could target the same row.
+WITH upd AS (
+    UPDATE public.events
+    SET theme = 'Assembleia A1 Revisada'
+    WHERE id = '30000000-0000-4000-8000-000000000001'::UUID
+    RETURNING id
+)
+SELECT count(*) AS f1_t22_updated FROM upd
+\gset
+
+WITH del AS (
+    DELETE FROM public.events
+    WHERE id = '30000000-0000-4000-8000-000000000001'::UUID
+    RETURNING id
+)
 SELECT ok(
-    (
-        WITH upd AS (
-            UPDATE public.events
-            SET theme = 'Assembleia A1 Revisada'
-            WHERE id = '30000000-0000-4000-8000-000000000001'::UUID
-            RETURNING id
-        )
-        SELECT count(*) = 1 FROM upd
-    )
-    AND (
-        WITH del AS (
-            DELETE FROM public.events
-            WHERE id = '30000000-0000-4000-8000-000000000001'::UUID
-            RETURNING id
-        )
-        SELECT count(*) = 0 FROM del
-    ),
+    :f1_t22_updated = 1
+    AND (SELECT count(*) = 0 FROM del),
     '22. Coordenador atualiza seu evento mas não pode excluí-lo (DELETE exclusivo ADMIN)'
 );
 
@@ -635,21 +634,19 @@ SELECT throws_ok(
     '31. Ajudante do Coordenador (0/10 flags) NÃO pode inserir em public.payments (escrita financeira bloqueada)'
 );
 
+WITH upd AS (
+    UPDATE public.passages
+    SET buyer_name_snapshot = 'Tentativa de alteração'
+    WHERE id = '60000000-0000-4000-8000-000000000001'::UUID
+    RETURNING id
+)
 SELECT ok(
     public.has_event_permission('30000000-0000-4000-8000-000000000001'::UUID, 'manage_payments') = false
     AND public.can_access_receipt_storage_path(
         '30000000-0000-4000-8000-000000000001/61000000-0000-4000-8000-000000000001/comprovante.pdf',
         'INSERT'
     ) = false
-    AND (
-        WITH upd AS (
-            UPDATE public.passages
-            SET buyer_name_snapshot = 'Tentativa de alteração'
-            WHERE id = '60000000-0000-4000-8000-000000000001'::UUID
-            RETURNING id
-        )
-        SELECT count(*) = 0 FROM upd
-    ),
+    AND (SELECT count(*) = 0 FROM upd),
     '32. Ajudante do Coordenador (0/10 flags) sem manage_payments, sem upload Storage e sem UPDATE em passages'
 );
 
