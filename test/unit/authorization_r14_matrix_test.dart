@@ -86,6 +86,14 @@ void main() {
         expect(access.can(p, vehicleId: 'wrong-bus'), isFalse);
         expect(access.can(p, vehicleId: 'external-bus'), isFalse);
       }
+      expect(access.canReadPassageRecords, finance);
+      for (final vehicle in [bus, otherBus]) {
+        expect(access.canViewVehicleList(vehicle), entry.key != 'member');
+        expect(access.canExportVehicleList(vehicle),
+            allowed.contains(SctPermission.exportLists));
+      }
+      expect(access.canViewVehicleList('wrong-bus'), isFalse);
+      expect(access.canExportVehicleList('external-bus'), isFalse);
       expect(access.canViewFinancialData, finance);
       expect(access.canViewReceipts, finance);
       expect(access.canManagePayments, payments);
