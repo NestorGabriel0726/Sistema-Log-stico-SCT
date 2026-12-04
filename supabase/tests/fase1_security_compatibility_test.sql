@@ -804,18 +804,75 @@ SELECT ok(
     '38. update_allocation_stop atualiza stop_id de forma atômica para parada do mesmo veículo'
 );
 
+-- Confirmar lotação inicial e ausência de alocação ativa do COLO.
+-- Capturar a alocação do adulto para verificar que permanece intacta.
+SELECT EXISTS (
+    SELECT 1 FROM public.vehicle_daily_capacity_summary
+    WHERE vehicle_id = '40000000-0000-4000-8000-000000000001'::UUID
+      AND event_day_id = '31000000-0000-4000-8000-000000000001'::UUID
+      AND local_capacity = 1
+      AND active_allocations_count = 1
+      AND available_seats = 0
+      AND is_full = true
+      AND colo_allocations_count = 0
+      AND total_people_count = 1
+) AND NOT EXISTS (
+    SELECT 1 FROM public.passenger_allocations
+    WHERE passenger_day_id = '52000000-0000-4000-8000-000000000002'::UUID
+      AND status = 'ACTIVE'::public.allocation_status
+) AS f1_t39_full_before,
+COALESCE((
+    SELECT pg_catalog.to_jsonb(pa)
+    FROM public.passenger_allocations pa
+    WHERE pa.id = '70000000-0000-4000-8000-000000000001'::UUID
+      AND pa.status = 'ACTIVE'::public.allocation_status
+), 'null'::JSONB) AS f1_t39_adult_before
+\gset
+
+-- Executar a RPC uma única vez, sob o mesmo JWT do coordenador.
+-- Consultar a alocação e a view em uma nova instrução SQL.
+SELECT public.allocate_passenger(
+    '52000000-0000-4000-8000-000000000002'::UUID,
+    '40000000-0000-4000-8000-000000000001'::UUID,
+    '41000000-0000-4000-8000-000000000002'::UUID
+) AS f1_t39_colo_result
+\gset
+
 SELECT ok(
-    (public.allocate_passenger(
-        '52000000-0000-4000-8000-000000000002'::UUID, -- pd_colo_a1
-        '40000000-0000-4000-8000-000000000001'::UUID, -- veh_1 (capacidade local = 1, já com 1 adulto)
-        '41000000-0000-4000-8000-000000000002'::UUID
-    )->>'success')::BOOLEAN = true
+    :'f1_t39_full_before'::BOOLEAN
+    AND :'f1_t39_adult_before'::JSONB <> 'null'::JSONB
+    AND (:'f1_t39_colo_result'::JSONB->>'success')::BOOLEAN = true
+    AND EXISTS (
+        SELECT 1 FROM public.passenger_allocations pa
+        JOIN public.passenger_days pd ON pd.id = pa.passenger_day_id
+        JOIN public.event_passengers ep ON ep.id = pd.event_passenger_id
+        WHERE pa.id = (:'f1_t39_colo_result'::JSONB->>'allocation_id')::UUID
+          AND pa.passenger_day_id = '52000000-0000-4000-8000-000000000002'::UUID
+          AND pd.event_day_id = '31000000-0000-4000-8000-000000000001'::UUID
+          AND ep.category = 'COLO'::public.passenger_category
+          AND pa.vehicle_id = '40000000-0000-4000-8000-000000000001'::UUID
+          AND pa.stop_id = '41000000-0000-4000-8000-000000000002'::UUID
+          AND pa.status = 'ACTIVE'::public.allocation_status
+    )
+    AND (
+        SELECT count(*) FROM public.passenger_allocations
+        WHERE passenger_day_id = '52000000-0000-4000-8000-000000000002'::UUID
+          AND status = 'ACTIVE'::public.allocation_status
+    ) = 1
+    AND EXISTS (
+        SELECT 1 FROM public.passenger_allocations pa
+        WHERE pa.id = '70000000-0000-4000-8000-000000000001'::UUID
+          AND pg_catalog.to_jsonb(pa) = :'f1_t39_adult_before'::JSONB
+    )
     AND EXISTS (
         SELECT 1
         FROM public.vehicle_daily_capacity_summary
         WHERE vehicle_id = '40000000-0000-4000-8000-000000000001'::UUID
           AND event_day_id = '31000000-0000-4000-8000-000000000001'::UUID
+          AND local_capacity = 1
           AND active_allocations_count = 1
+          AND available_seats = 0
+          AND is_full = true
           AND colo_allocations_count = 1
           AND total_people_count = 2
     ),
