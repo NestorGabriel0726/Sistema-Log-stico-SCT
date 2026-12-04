@@ -109,13 +109,19 @@ BEGIN
 END;
 $$;
 
+-- Executar a RPC uma única vez e consultar o vínculo em uma nova
+-- instrução, para que a leitura RLS observe os efeitos já persistidos.
+SELECT public.accept_environment_invitation(
+    (SELECT v::UUID FROM _dbsec_vars WHERE k = 'inv_valid_id'),
+    (SELECT v FROM _dbsec_vars WHERE k = 'inv_valid_token')
+) AS dbsec_t3_accept_result
+\gset
+
 SELECT ok(
-    (
-        public.accept_environment_invitation(
-            (SELECT v::UUID FROM _dbsec_vars WHERE k = 'inv_valid_id'),
-            (SELECT v FROM _dbsec_vars WHERE k = 'inv_valid_token')
-        )->>'success'
-    )::BOOLEAN = true
+    (:'dbsec_t3_accept_result'::JSONB->>'success')::BOOLEAN = true
+    AND (:'dbsec_t3_accept_result'::JSONB->>'member_role') = 'MEMBER'
+    AND (:'dbsec_t3_accept_result'::JSONB->>'congregation_id')::UUID
+        = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'::UUID
     AND EXISTS (
         SELECT 1
         FROM public.congregation_members
@@ -128,14 +134,15 @@ SELECT ok(
 );
 
 -- 4. Reutilização de convite já aceito é bloqueada
-SELECT throws_like(
-    $$
+SELECT throws_ok(
+    $
     SELECT public.accept_environment_invitation(
         (SELECT v::UUID FROM _dbsec_vars WHERE k = 'inv_valid_id'),
         (SELECT v FROM _dbsec_vars WHERE k = 'inv_valid_token')
     )
-    $$,
-    '%INVITATION_NOT_PENDING%',
+    $,
+    'P0001',
+    'INVITATION_ALREADY_ACCEPTED',
     '4. Convite já aceito não pode ser reutilizado'
 );
 
