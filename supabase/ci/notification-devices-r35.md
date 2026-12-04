@@ -32,3 +32,5 @@ acquisition/refresh and sending are R3.6; opaque input alone is not evidence
 of FCM/APNs ownership. Event permission revocation is enforced by R3.2
 recipient eligibility at delivery, not by treating a device as an event grant.
 R3.5 is not homologated until full isolated CI succeeds.
+
+Acceptance candidates: 24 pgTAP assertions, actual two-session compare-and-swap contention, three unit tests and mandatory live SDK registry marker. No results asserted before CI.

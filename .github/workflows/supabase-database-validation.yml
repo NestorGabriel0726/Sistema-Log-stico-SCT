@@ -389,6 +389,12 @@ jobs:
           supabase test db supabase/tests/r32_notification_persistence_test.sql
           python3 supabase/tests/concurrency/r32_notification_concurrency_test.py
 
+      - name: R3.5 device registry and concurrency
+        if: always() && !cancelled() && steps.database.outcome == 'success' && github.ref == 'refs/heads/sct/supabase-integracao-final'
+        run: |
+          supabase test db supabase/tests/r35_device_registry_test.sql
+          python3 supabase/tests/concurrency/r35_device_concurrency_test.py
+
       - name: Run hardened SECURITY DEFINER, RLS, policies & ACL audit
         if: always() && !cancelled() && steps.database.outcome == 'success'
         env:

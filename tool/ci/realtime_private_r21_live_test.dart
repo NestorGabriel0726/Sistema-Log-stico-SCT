@@ -25,6 +25,8 @@ import 'package:transport_logistics/data/repositories/supabase_realtime.dart';
 import 'package:transport_logistics/data/notification_providers.dart';
 import 'package:transport_logistics/data/repositories/supabase_notifications_repository.dart';
 import 'package:transport_logistics/domain/repositories/notifications_repository.dart';
+import 'package:transport_logistics/domain/repositories/notification_devices_repository.dart';
+import 'package:transport_logistics/data/repositories/supabase_auth_repository.dart';
 import 'package:transport_logistics/features/notifications/notification_navigation.dart';
 import 'package:transport_logistics/data/repositories/supabase_events_repository.dart';
 
@@ -1172,6 +1174,45 @@ Future<void> _verifyNotificationSync(String key, String email, String password) 
       expect(writer.isCurrent, isTrue);
       expect((await writer.load()).unreadCount, 1);
       stdout.writeln('PASS: R3.3 same-account relogin, persistent history and different-account isolation');
+      NotificationDevicesRepository devices(SupabaseClient client, String env) {
+        final stamp = SupabaseRealtimeHub.sessionStamp(client.auth.currentSession);
+        return NotificationDevicesRepository(environmentId: env,
+          checkScope: () {
+            if (stamp == null || stamp != SupabaseRealtimeHub.sessionStamp(client.auth.currentSession)) {
+              throw StateError('Retired device session');
+            }
+          },
+          rpc: (name, params) async => await client.rpc(name, params: params));
+      }
+      final deviceB = devices(b, _congregation);
+      final deviceA = devices(a, _congregation);
+      final token = 'r35-synthetic-live-token-not-for-delivery';
+      final b0 = await deviceB.open();
+      final b1 = await deviceB.register(context: b0,
+        platform: NotificationDevicePlatform.android, token: token);
+      final a0 = await deviceA.open();
+      expect(a0.deviceId, isNot(b1.deviceId));
+      await expectLater(deviceA.register(context: a0,
+        platform: NotificationDevicePlatform.web, token: token), throwsA(isA<PostgrestException>()));
+      final bOther = devices(b, _otherCongregation);
+      final otherContext = await bOther.open();
+      expect(otherContext.generation, greaterThan(b1.generation));
+      await expectLater(deviceB.register(context: b1,
+        platform: NotificationDevicePlatform.android, token: token), throwsA(isA<PostgrestException>()));
+      final bound = await bOther.register(context: otherContext,
+        platform: NotificationDevicePlatform.android, token: token);
+      expect(bound.active, isTrue);
+      final a1 = await deviceA.register(context: a0,
+        platform: NotificationDevicePlatform.web, token: 'r35-synthetic-other-live-token');
+      expect(a1.active, isTrue);
+      final authA = SupabaseAuthRepository(a);
+      await authA.signOut();
+      expect(a.auth.currentSession, isNull);
+      await expectLater(deviceA.open(), throwsStateError);
+      expect((await bOther.open()).active, isTrue);
+      await _sql("DELETE FROM public.congregation_members WHERE user_id='$user' AND congregation_id='$_otherCongregation'");
+      await expectLater(bOther.open(), throwsA(isA<PostgrestException>()));
+      stdout.writeln('PASS: R3.5 real session registry, token isolation, environment retirement, logout and membership revocation');
     } finally {
       await sub.cancel();
     }
