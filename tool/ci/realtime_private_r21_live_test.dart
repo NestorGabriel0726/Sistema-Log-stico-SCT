@@ -27,6 +27,8 @@ import 'package:transport_logistics/data/repositories/supabase_notifications_rep
 import 'package:transport_logistics/domain/repositories/notifications_repository.dart';
 import 'package:transport_logistics/domain/repositories/notification_devices_repository.dart';
 import 'package:transport_logistics/domain/repositories/device_proof_repository.dart';
+import 'package:transport_logistics/features/notifications/push_client_controller.dart';
+import '../../test/support/simulated_push_adapter.dart';
 import 'package:transport_logistics/data/repositories/supabase_auth_repository.dart';
 import 'package:transport_logistics/features/notifications/notification_navigation.dart';
 import 'package:transport_logistics/data/repositories/supabase_events_repository.dart';
@@ -1271,6 +1273,58 @@ Future<void> _verifyNotificationSync(String key, String email, String password) 
       expect(await _sql("SELECT state FROM sct_push_private.jobs WHERE id='$job'"),'suppressed');
       expect(await _sql("SELECT count(*) FROM sct_push_private.claim(50,'$outboxNotice')"),'0');
       stdout.writeln('PASS: R3.6-C live SDK atomic enqueue, simulated fanout, fenced claim and revocation, zero real destinations');
+      final eStamp=SupabaseRealtimeHub.sessionStamp(b.auth.currentSession);
+      var eCurrent=true;
+      void checkE() {
+        if (!eCurrent || eStamp==null || SupabaseRealtimeHub.sessionStamp(b.auth.currentSession)!=eStamp) {
+          throw StateError('Retired simulated client');
+        }
+      }
+      final eRepo=DeviceProofRepository(environmentId:_congregation,checkScope:checkE,
+        rpc:(name,params) async=>await b.rpc(name,params:params));
+      final eAdapter=TestPushAdapter(proof:(id,endpoint) async {
+        expect(RegExp(r'^[0-9a-f-]{36}$').hasMatch(id),isTrue);
+        expect(endpoint, startsWith('r36e-synthetic-'));
+        return await _sql("SELECT sct_device_private.simulate_proof_delivery('$id','$endpoint')");
+      });
+      var reconciliations=0;
+      final eController=PushClientController(repository:eRepo,adapter:eAdapter,
+        checkScope:checkE,retireOffline:() async { throw StateError('Unexpected offline retirement'); },
+        reconcile:(){reconciliations++;});
+      try {
+        eAdapter.decision=PushPermission.denied;
+        await eController.enable();
+        expect(eController.state,PushClientState.denied);
+        expect(eAdapter.endpoints,0);
+        eAdapter.decision=PushPermission.granted;
+        await eController.enable();
+        expect(eController.state,PushClientState.simulated);
+        final initial=await eRepo.status();
+        expect(await _sql("SELECT count(*) FROM sct_device_private.simulated_verified_bindings WHERE user_id='$user' AND congregation_id='$_congregation'"),'1');
+        await eController.lifecycle(foreground:false);
+        eAdapter.token='r36e-synthetic-sdk-rotated';
+        eAdapter.rotationSignals.add(null);
+        eAdapter.wakeSignals.add(null);
+        expect(eAdapter.proofs,1);
+        await eController.lifecycle(foreground:true);
+        expect(eAdapter.proofs,2);
+        final rotated=await eRepo.status();
+        expect(rotated['revision'],(initial['revision'] as int)+1);
+        expect(reconciliations,1);
+        expect(await _sql("SELECT count(*) FROM sct_device_private.active_bindings"),'0');
+        await eController.disable();
+        expect(eController.state,PushClientState.disabled);
+        expect(await _sql("SELECT count(*) FROM sct_device_private.simulated_verified_bindings WHERE user_id='$user' AND congregation_id='$_congregation'"),'0');
+        eCurrent=false;
+        await eController.enable();
+        expect(eController.state,PushClientState.unavailable);
+        expect(eAdapter.proofs,2);
+        stdout.writeln('PASS: R3.6-E live SDK explicit consent, simulated proof rotation, lifecycle, revocation and retired scope, zero real destinations');
+      } finally {
+        eController.dispose();
+        eRepo.retire();
+        await eAdapter.close();
+      }
     } finally {
       await sub.cancel();
     }

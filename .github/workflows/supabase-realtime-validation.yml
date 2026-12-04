@@ -219,6 +219,8 @@ jobs:
           echo "PASS: R3.6-B mandatory SDK proof marker verified"
           grep -Fq 'PASS: R3.6-C live SDK atomic enqueue, simulated fanout, fenced claim and revocation, zero real destinations' "$RUNNER_TEMP/r33-sdk-validation.log"
           echo "PASS: R3.6-C mandatory SDK outbox marker verified"
+          grep -Fq 'PASS: R3.6-E live SDK explicit consent, simulated proof rotation, lifecycle, revocation and retired scope, zero real destinations' "$RUNNER_TEMP/r33-sdk-validation.log"
+          echo "PASS: R3.6-E mandatory SDK client marker verified"
       - name: Safe Realtime diagnostics on failure
         if: failure()
         run: |
