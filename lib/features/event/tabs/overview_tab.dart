@@ -91,8 +91,8 @@ class _OverviewTabState extends ConsumerState<OverviewTab> {
       Widget unavailable() => EmptyState(icon: Icons.cloud_off_outlined,
         title: 'Visão geral indisponível', subtitle: 'Não foi possível confirmar os dados remotos.',
         action: OutlinedButton(onPressed: () {
-          ref.invalidate(eventDetailProvider(widget.eventId));
-          ref.invalidate(eventDaysProvider(widget.eventId));
+          ref.invalidateOperationalEventDetail(widget.eventId);
+          ref.invalidateOperationalEventDays(widget.eventId);
           ref.invalidate(eventPassengersProvider(widget.eventId));
           ref.invalidate(eventVehiclesProvider(widget.eventId));
           ref.invalidate(eventAllocationsProvider(widget.eventId));

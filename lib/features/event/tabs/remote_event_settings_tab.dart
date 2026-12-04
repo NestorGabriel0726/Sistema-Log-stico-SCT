@@ -27,7 +27,7 @@ class _RemoteEventSettingsTabState extends ConsumerState<RemoteEventSettingsTab>
       final result=await (repo as RemoteEventCheckinSettings).patchCheckinSettings(
         eventId:widget.eventId,captain:captain,helper:helper);
       if((!mounted || !OperationalUiBoundary.isCurrent(context)))return;
-      ref.invalidate(eventDetailProvider(widget.eventId));
+      ref.invalidateOperationalEventDetail(widget.eventId);
       await showStoreMessage(context,result);
     }finally{if((mounted && OperationalUiBoundary.isCurrent(context)))setState(()=>_busy=false);}
   }
@@ -41,7 +41,7 @@ class _RemoteEventSettingsTabState extends ConsumerState<RemoteEventSettingsTab>
       loading:()=>const Center(child:CircularProgressIndicator()),
       error:(_,__)=>EmptyState(icon:Icons.cloud_off_outlined,title:'Configurações indisponíveis',
         subtitle:'Não foi possível confirmar o evento remoto.',
-        action:TextButton(onPressed:()=>ref.invalidate(eventDetailProvider(widget.eventId)),child:const Text('Atualizar'))),
+        action:TextButton(onPressed:()=>ref.invalidateOperationalEventDetail(widget.eventId),child:const Text('Atualizar'))),
       data:(event){
         if(event==null)return const EmptyState(icon:Icons.error_outline,title:'Evento não encontrado',subtitle:'Atualize a lista de eventos.');
         return ListView(padding:const EdgeInsets.all(AppSpacing.lg),children:[

@@ -217,13 +217,13 @@ class _EventFormPageState extends ConsumerState<EventFormPage> {
       // Atualiza providers remotos somente após confirmação da operação.
       ref.invalidate(eventsCatalogProvider);
       if (existing != null) {
-        ref.invalidate(eventDetailProvider(existing.id));
-        ref.invalidate(eventDaysProvider(existing.id));
+        ref.invalidateOperationalEventDetail(existing.id);
+        ref.invalidateOperationalEventDays(existing.id);
       } else {
         final createdId = result.message.trim();
         if (createdId.isNotEmpty) {
-          ref.invalidate(eventDetailProvider(createdId));
-          ref.invalidate(eventDaysProvider(createdId));
+          ref.invalidateOperationalEventDetail(createdId);
+          ref.invalidateOperationalEventDays(createdId);
         }
         if (ref.read(authModeProvider) == AuthMode.supabase) {
           try {

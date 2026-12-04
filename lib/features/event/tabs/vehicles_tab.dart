@@ -637,7 +637,7 @@ class _VehiclesTabState extends ConsumerState<VehiclesTab> {
         action: OutlinedButton.icon(
           onPressed: () {
             ref.invalidate(eventVehiclesProvider(widget.eventId));
-            ref.invalidate(eventDaysProvider(widget.eventId));
+            ref.invalidateOperationalEventDays(widget.eventId);
             ref.invalidate(eventAllocationsProvider(widget.eventId));
             ref.invalidate(eventPassengersProvider(widget.eventId));
           },

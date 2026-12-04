@@ -543,8 +543,8 @@ class _RemoteArchiveEventDialogState
     }
 
     ref.invalidate(eventsCatalogProvider);
-    ref.invalidate(eventDetailProvider(widget.event.id));
-    ref.invalidate(eventDaysProvider(widget.event.id));
+    ref.invalidateOperationalEventDetail(widget.event.id);
+    ref.invalidateOperationalEventDays(widget.event.id);
     if (ref.read(authModeProvider) == AuthMode.supabase) {
       try {
         await ref.read(authorizationHydrationProvider.notifier).refresh();

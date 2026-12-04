@@ -104,6 +104,16 @@ Future<T> _readOperational<T>(Ref ref, Future<T> Function() load,
 
 /// The UI must not expose previous remote data during reload or error.
 extension OperationalWidgetReads on WidgetRef {
+  void invalidateOperationalEventDetail(String id) {
+    invalidate(remoteEventDetailSnapshotsProvider(id));
+    invalidate(eventDetailProvider(id));
+  }
+
+  void invalidateOperationalEventDays(String id) {
+    invalidate(remoteEventDaysSnapshotsProvider(id));
+    invalidate(eventDaysProvider(id));
+  }
+
   AsyncValue<T> watchOperational<T>(ProviderListenable<AsyncValue<T>> provider) {
     final remote = watch(backendModeProvider) == BackendMode.supabase;
     final value = watch(provider);

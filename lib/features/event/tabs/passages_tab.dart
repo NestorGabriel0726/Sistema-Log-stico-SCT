@@ -334,7 +334,7 @@ class _PassagesTabState extends ConsumerState<PassagesTab> {
     ref.invalidate(eventPassagesProvider(widget.eventId));
     ref.invalidate(eventPassengersProvider(widget.eventId));
     if (canViewFinancialData) {
-      ref.invalidate(eventDetailProvider(widget.eventId));
+      ref.invalidateOperationalEventDetail(widget.eventId);
     }
   }
 
@@ -413,7 +413,7 @@ class _PassagesTabState extends ConsumerState<PassagesTab> {
     ref.invalidate(eventPassagesProvider(widget.eventId));
     ref.invalidate(eventPassengersProvider(widget.eventId));
     if (latestAccess.canViewFinancialData) {
-      ref.invalidate(eventDetailProvider(widget.eventId));
+      ref.invalidateOperationalEventDetail(widget.eventId);
     }
 
     await showStoreMessage(
