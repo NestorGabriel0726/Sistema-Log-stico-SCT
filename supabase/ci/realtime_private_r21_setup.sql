@@ -36,7 +36,7 @@ END;
 $$;
 -- No new grants, writes or changes to the original business-table RLS.
 -- Private channel admission is not row authorization: CDC still uses RLS.
-DO $
+DO $$
 BEGIN
     RAISE NOTICE 'R21_STAGE policy_create';
     IF NOT EXISTS (
@@ -48,7 +48,7 @@ BEGIN
         RAISE EXCEPTION 'R21_ADMIN_MESSAGES_OWNER_REQUIRED';
     END IF;
 END;
-$;
+$$;
 CREATE POLICY sct_r21_private_channel_read
 ON realtime.messages FOR SELECT TO authenticated
 USING (
@@ -56,7 +56,7 @@ USING (
     AND extension = 'broadcast'
     AND (SELECT realtime.topic()) LIKE 'sct-r21-%'
 );
-DO $
+DO $$
 BEGIN
     IF NOT EXISTS (
         SELECT 1 FROM pg_policies WHERE schemaname='realtime' AND tablename='messages'
@@ -67,5 +67,5 @@ BEGIN
     END IF;
     RAISE NOTICE 'R21_STAGE policy_created';
 END;
-$;
+$$;
 COMMIT;
