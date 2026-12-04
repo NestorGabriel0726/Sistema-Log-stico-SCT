@@ -320,22 +320,53 @@ SELECT throws_like(
 );
 
 -- 8. Realocação atômica preserva índice único (origem RELOCATED, destino ACTIVE)
+-- Executar a RPC uma única vez; consultar o estado em instrução posterior,
+-- ainda com o mesmo papel authenticated e JWT do administrador.
+SELECT public.relocate_passenger(
+    (SELECT v FROM _bsi_ids WHERE k = 'alloc_1'),
+    (SELECT v FROM _bsi_ids WHERE k = 'veh_2'),
+    NULL
+) AS bsi_t8_relocate_result
+\gset
+
 SELECT ok(
-    (
-        public.relocate_passenger(
-            (SELECT v FROM _bsi_ids WHERE k = 'alloc_1'),
-            (SELECT v FROM _bsi_ids WHERE k = 'veh_2'),
-            NULL
-        )->>'success'
-    )::BOOLEAN = true
-    AND (
-        SELECT status FROM public.passenger_allocations WHERE id = (SELECT v FROM _bsi_ids WHERE k = 'alloc_1')
-    ) = 'RELOCATED'::public.allocation_status
+    (:'bsi_t8_relocate_result'::JSONB->>'success')::BOOLEAN = true
+    AND EXISTS (
+        SELECT 1 FROM public.passenger_allocations
+        WHERE id = (SELECT v FROM _bsi_ids WHERE k = 'alloc_1')
+          AND vehicle_id = (SELECT v FROM _bsi_ids WHERE k = 'veh_1')
+          AND passenger_day_id = (SELECT v FROM _bsi_ids WHERE k = 'pax_day_1')
+          AND status = 'RELOCATED'::public.allocation_status
+          AND relocated_to_allocation_id = (:'bsi_t8_relocate_result'::JSONB->>'new_allocation_id')::UUID
+    )
+    AND EXISTS (
+        SELECT 1 FROM public.passenger_allocations
+        WHERE id = (:'bsi_t8_relocate_result'::JSONB->>'new_allocation_id')::UUID
+          AND id <> (SELECT v FROM _bsi_ids WHERE k = 'alloc_1')
+          AND vehicle_id = (SELECT v FROM _bsi_ids WHERE k = 'veh_2')
+          AND passenger_day_id = (SELECT v FROM _bsi_ids WHERE k = 'pax_day_1')
+          AND status = 'ACTIVE'::public.allocation_status
+          AND relocated_from_allocation_id = (SELECT v FROM _bsi_ids WHERE k = 'alloc_1')
+    )
     AND (
         SELECT count(*) FROM public.passenger_allocations
         WHERE passenger_day_id = (SELECT v FROM _bsi_ids WHERE k = 'pax_day_1')
           AND status = 'ACTIVE'::public.allocation_status
-    ) = 1,
+    ) = 1
+    AND EXISTS (
+        SELECT 1 FROM public.vehicle_daily_capacity_summary
+        WHERE vehicle_id = (SELECT v FROM _bsi_ids WHERE k = 'veh_1')
+          AND event_day_id = (SELECT v FROM _bsi_ids WHERE k = 'day_1')
+          AND active_allocations_count = 0
+          AND available_seats = 46
+    )
+    AND EXISTS (
+        SELECT 1 FROM public.vehicle_daily_capacity_summary
+        WHERE vehicle_id = (SELECT v FROM _bsi_ids WHERE k = 'veh_2')
+          AND event_day_id = (SELECT v FROM _bsi_ids WHERE k = 'day_1')
+          AND active_allocations_count = 2
+          AND available_seats = 36
+    ),
     '8. Realocação atômica marca origem RELOCATED e cria destino ACTIVE sem violar índice único'
 );
 
