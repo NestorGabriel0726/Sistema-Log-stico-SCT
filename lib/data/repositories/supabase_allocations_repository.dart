@@ -19,6 +19,7 @@ class SupabaseAllocationsRepository implements AllocationsRepository {
     if (rows is! List) throw const FormatException('Lista remota inválida.');
     return rows.map((row) {
       if (row is! Map<String, dynamic> ||
+          row['id'] is! String || row['vehicle_id'] is! String ||
           !const ['ACTIVE', 'RELOCATED', 'DESISTED', 'CANCELLED'].contains(row['status'])) {
         throw const FormatException('Alocação remota inválida.');
       }
@@ -45,6 +46,15 @@ class SupabaseAllocationsRepository implements AllocationsRepository {
           'Operação não confirmada. Atualize a lista antes de repetir.',
           errorCode: 'INVALID_RPC_RESPONSE',
         );
+      }
+      if (rpc == 'substitute_allocated_passenger' &&
+          (data['allocation_id'] is! String || (data['allocation_id'] as String).isEmpty)) {
+        return const StoreResult.error('Substituição não confirmada. Atualize a lista.',
+          errorCode: 'INVALID_RPC_RESPONSE');
+      }
+      if (rpc == 'update_allocation_stop' && data['stop_id'] != params['p_stop_id']) {
+        return const StoreResult.error('Alteração do embarque não confirmada. Atualize a lista.',
+          errorCode: 'INVALID_RPC_RESPONSE');
       }
       if (rpc == 'relocate_travel_group') {
         final ids = data['allocation_ids'];

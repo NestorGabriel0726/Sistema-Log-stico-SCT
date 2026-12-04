@@ -326,6 +326,12 @@ jobs:
             exit 1
           fi
 
+      # The full pgTAP suite is transaction-scoped. Run it before multi-session
+      # and HTTP fixtures commit rows to this disposable database.
+      - name: Run full pgTAP database test suite
+        if: always() && !cancelled() && steps.database.outcome == 'success'
+        run: supabase test db
+
       - name: Affected RPC regressions
         if: always() && !cancelled() && steps.database.outcome == 'success' && github.ref == 'refs/heads/cursor/etapa-1-7-pgtap-5923'
         run: |
@@ -373,10 +379,6 @@ jobs:
           supabase test db supabase/tests/fase_e203_travel_group_operations_test.sql
           python3 supabase/tests/concurrency/fase_e204_group_concurrency_test.py
           python3 supabase/tests/integration/operational_api_smoke.py
-
-      - name: Run full pgTAP database test suite
-        if: always() && !cancelled() && steps.database.outcome == 'success'
-        run: supabase test db
 
       - name: Run hardened SECURITY DEFINER, RLS, policies & ACL audit
         if: always() && !cancelled() && steps.database.outcome == 'success'

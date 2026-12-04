@@ -61,5 +61,24 @@ RESET ROLE;
 SELECT is((SELECT sum(total_paid_cents)::int FROM public.passage_financial_summary WHERE passage_id IN ((SELECT id FROM family),(SELECT id FROM substitutes))),20000,'substitution/desist/relocation do not modify revenue');
 SELECT is((SELECT count(*) FROM public.passenger_allocations WHERE replacement_passenger_id=(SELECT id FROM pax WHERE name='Paid sub')),1::bigint,'substitution linkage preserved');
 SELECT is((SELECT count(*) FROM public.passenger_allocations a JOIN public.passenger_allocations old ON old.id=a.replacement_from_allocation_id WHERE old.replacement_passenger_id=(SELECT id FROM pax WHERE name='Paid sub')),1::bigint,'replacement source relation is explicit');
+-- A pre-existing active paying COLO without explicit funding is a legitimate
+-- historical repair case. A group move must roll back even when the guardian
+-- was successfully moved earlier in the same RPC.
+UPDATE public.vehicles SET local_capacity=2 WHERE id=pg_temp.key(7);
+CREATE TEMP TABLE legacy_family AS SELECT (public.create_passage_group(pg_temp.key(4),'Legacy family',10000,'PIX',
+ jsonb_build_array(jsonb_build_object('id','guardian2','name','Legacy guardian','category','ADULT','day_ids',jsonb_build_array(pg_temp.key(5)),
+ 'allocations',jsonb_build_array(jsonb_build_object('event_day_id',pg_temp.key(5),'amount_cents',10000))),
+ jsonb_build_object('name','Legacy paying child','category','COLO','birth_date','2018-01-01','document_type','CPF','document_number','1003','responsible_passenger_id','guardian2','day_ids',jsonb_build_array(pg_temp.key(5)))
+ ))->>'passage_id')::uuid AS id;
+SELECT pg_temp.put('Legacy guardian',pg_temp.key(9),pg_temp.key(10));
+INSERT INTO public.passenger_allocations(passenger_day_id,vehicle_id,position,status,stop_id,assigned_by)
+VALUES ((SELECT day FROM pax WHERE name='Legacy paying child'),pg_temp.key(9),99,'ACTIVE',pg_temp.key(10),pg_temp.key(1));
+CREATE TEMP TABLE legacy_ids AS SELECT id FROM active_alloc WHERE name IN ('Legacy guardian','Legacy paying child');
+GRANT SELECT ON legacy_ids TO authenticated;
+SET LOCAL ROLE authenticated;
+SELECT throws_ok($q$SELECT public.relocate_travel_group(ARRAY(SELECT id FROM legacy_ids),pg_temp.key(7),NULL)$q$,'P0001','FINANCIAL_COVERAGE_PENDING','second member gate rejects whole family move');
+RESET ROLE;
+SELECT is((SELECT count(*) FROM public.passenger_allocations WHERE id IN(SELECT id FROM legacy_ids) AND status='ACTIVE' AND vehicle_id=pg_temp.key(9)),2::bigint,'rollback keeps both original records active');
+SELECT is((SELECT count(*) FROM public.passenger_allocations WHERE passenger_day_id IN(SELECT day FROM pax WHERE name IN ('Legacy guardian','Legacy paying child')) AND status='RELOCATED'),0::bigint,'no partial relocation history');
 SELECT * FROM finish();
 ROLLBACK;

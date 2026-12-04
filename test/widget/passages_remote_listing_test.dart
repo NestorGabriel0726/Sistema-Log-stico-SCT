@@ -628,13 +628,15 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Aba Passagens presente, nenhum FAB de criação nem outras abas operacionais.
+      // Remote navigation exposes authorized operational tabs without the local FAB.
       expect(
         find.byKey(const ValueKey('remote-event-detail-tab-bar')),
         findsOneWidget,
       );
       expect(find.text('Detalhes'), findsOneWidget);
       expect(find.text('Passagens'), findsOneWidget);
+      expect(find.text('Veículos'), findsOneWidget);
+      expect(find.text('Passageiros'), findsOneWidget);
       expect(find.text('Ônibus'), findsNothing);
       expect(find.text('Check-in'), findsNothing);
       expect(find.byType(FloatingActionButton), findsNothing);
