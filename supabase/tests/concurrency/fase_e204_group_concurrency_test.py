@@ -124,6 +124,9 @@ def main():
     state(p4,BUS,1,1,0)
     assert sql(f"SELECT count(*) FROM public.passenger_allocations WHERE replacement_from_allocation_id='{old}' AND status='ACTIVE'")=="1"
     print("8 authenticated operational group concurrency scenarios passed")
+    # Run the independent R1.3 suite in the same disposable CI stack.
+    from r1_3_revocation_concurrency_test import main as revocation_concurrency
+    revocation_concurrency()
 
 
 if __name__ == "__main__":
