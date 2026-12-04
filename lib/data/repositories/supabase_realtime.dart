@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -7,7 +8,39 @@ class SupabaseRealtimeHub {
   SupabaseRealtimeHub(this._client);
 
   final SupabaseClient _client;
-  final _channels = <RealtimeChannel>[];
+  final _stops = <Future<void> Function()>{};
+  var _disposed = false;
+  var _sequence = 0;
+
+  // session_id is a correlation identifier, NOT an authorization claim.
+  // The server alone validates JWTs and enforces RLS. Keep refreshes in
+  // the same session, but reject another login of the same user.
+  static Object? sessionStamp(Session? session) {
+    if (session == null) return null;
+    try {
+      final parts = session.accessToken.split('.');
+      final claims = jsonDecode(utf8.decode(base64Url.decode(
+        base64Url.normalize(parts[1]),
+      )));
+      if (claims is Map && claims['session_id'] is String &&
+          (claims['session_id'] as String).isNotEmpty) {
+        return (session.user.id, claims['session_id'] as String);
+      }
+    } catch (_) {
+      // Unknown token shape: fail conservatively on token replacement.
+    }
+    return (session.user.id, session.accessToken);
+  }
+
+  bool _matches(Object? stamp) =>
+      !_disposed && stamp != null &&
+      sessionStamp(_client.auth.currentSession) == stamp;
+
+  Stream<void> _invalidations(Object stamp) =>
+      _client.auth.onAuthStateChange.where((state) =>
+          state.event == AuthChangeEvent.signedOut ||
+          sessionStamp(state.session) != stamp).map((_) {});
+
 
   // Match the server publication. Unpublished dependencies are reconciled
   // by authenticated reads, never by broadening the publication.
@@ -39,88 +72,116 @@ class SupabaseRealtimeHub {
   }
 
   Stream<void> watchTables(List<String> tables, {String? filter, String? eventId}) {
-    // No anonymous SDK subscriptions, even if the server is misconfigured.
-    // The server-side private-only requirement still protects direct clients.
-    if (_client.auth.currentSession == null) {
-      return const Stream<void>.empty();
-    }
-    late StreamController<void> controller;
-    controller = StreamController<void>.broadcast(
-      onCancel: () async {
-        await _removeOwnedChannels();
-      },
-    );
+    final stamp = sessionStamp(_client.auth.currentSession);
+    if (!_matches(stamp)) return const Stream<void>.empty();
 
-    for (final table in tables.toSet().where(publishedTables.contains)) {
-      final tableFilter = filter == null
-          ? eventFilter(table, eventId)
-          : PostgresChangeFilter(
-              type: PostgresChangeFilterType.eq,
-              column: filter.split('=')[0],
-              value: filter.substring(filter.indexOf('=') + 1),
-            );
-      var channel = _client.channel(
-        '$channelPrefix$table-${identityHashCode(this)}-${DateTime.now().microsecondsSinceEpoch}',
-        opts: channelOptions,
-      );
-      channel = channel.onPostgresChanges(
-        event: PostgresChangeEvent.insert,
-        schema: 'public',
-        table: table,
-        filter: tableFilter,
-        callback: (_) {
-          if (!controller.isClosed) controller.add(null);
-        },
-      );
-      // DELETE changes cannot be authorized against a row that no longer
-      // exists. Reconcile deletions by RLS-protected reads instead.
-      channel = channel.onPostgresChanges(
-        event: PostgresChangeEvent.update,
-        schema: 'public',
-        table: table,
-        filter: tableFilter,
-        callback: (_) {
-          if (!controller.isClosed) controller.add(null);
-        },
-      );
-      channel.subscribe((status, error) {
-        if (status == RealtimeSubscribeStatus.subscribed && !controller.isClosed) {
-          controller.add(null);
+    final channels = <RealtimeChannel>[];
+    StreamSubscription<void>? authSub;
+    late final StreamController<void> controller;
+    var stopped = false;
+    Future<void>? cleanup;
+
+    Future<void> stop() {
+      if (cleanup != null) return cleanup!;
+      stopped = true;
+      final owned = List<RealtimeChannel>.of(channels);
+      channels.clear();
+      cleanup = Future<void>(() async {
+        try {
+          await authSub?.cancel();
+        } finally {
+          // Only this stream's channels; never remove another watch's channels.
+          for (final channel in owned) {
+            try {
+              await _client.removeChannel(channel);
+            } catch (_) {
+              // The local callbacks remain disabled even if transport cleanup
+              // fails. Reconnect/error handling is covered separately in R2.3.
+            }
+          }
+          _stops.remove(stop);
+          unawaited(controller.close());
         }
       });
-      _channels.add(channel);
+      return cleanup!;
     }
 
+    void signal() {
+      if (!stopped && _matches(stamp) && !controller.isClosed) {
+        controller.add(null);
+      }
+    }
+
+    controller = StreamController<void>.broadcast(
+      onListen: () {
+        if (!_matches(stamp)) {
+          unawaited(stop());
+          return;
+        }
+        _stops.add(stop);
+        authSub = _invalidations(stamp!).listen((_) => unawaited(stop()),
+            onError: (Object _, StackTrace __) => unawaited(stop()));
+        try {
+          for (final table in tables.toSet().where(publishedTables.contains)) {
+            final tableFilter = filter == null
+                ? eventFilter(table, eventId)
+                : PostgresChangeFilter(
+                    type: PostgresChangeFilterType.eq,
+                    column: filter.split('=')[0],
+                    value: filter.substring(filter.indexOf('=') + 1),
+                  );
+            var channel = _client.channel(
+              '$channelPrefix$table-${identityHashCode(this)}-${_sequence++}-${DateTime.now().microsecondsSinceEpoch}',
+              opts: channelOptions,
+            );
+            channels.add(channel);
+            channel = channel.onPostgresChanges(
+              event: PostgresChangeEvent.insert,
+              schema: 'public',
+              table: table,
+              filter: tableFilter,
+              callback: (_) => signal(),
+            );
+            channel = channel.onPostgresChanges(
+              event: PostgresChangeEvent.update,
+              schema: 'public',
+              table: table,
+              filter: tableFilter,
+              callback: (_) => signal(),
+            );
+            channel.subscribe((status, error) {
+              if (status == RealtimeSubscribeStatus.subscribed) signal();
+            });
+          }
+        } catch (_) {
+          controller.addError(StateError('Inscrição remota indisponível.'));
+          unawaited(stop());
+        }
+      },
+      onCancel: () => unawaited(stop()),
+    );
     return controller.stream;
   }
 
   Stream<T> watchSnapshots<T>(List<String> tables, Future<T> Function() load,
       {String? eventId}) {
-    final userId = _client.auth.currentUser?.id;
+    final stamp = sessionStamp(_client.auth.currentSession);
+    if (!_matches(stamp)) {
+      return Stream<T>.error(StateError('Sessão remota indisponível.'));
+    }
     return watchRemoteSnapshots(
-      load: () async {
-        if (userId == null || _client.auth.currentUser?.id != userId) {
-          throw StateError('Sessão remota indisponível.');
-        }
-        final result = await load();
-        if (_client.auth.currentUser?.id != userId) {
-          throw StateError('Sessão remota alterada.');
-        }
-        return result;
-      },
+      load: load,
+      isCurrent: () => _matches(stamp),
+      invalidations: _invalidations(stamp!),
       signals: () => watchTables(tables, eventId: eventId),
       interval: const Duration(seconds: 10),
     );
   }
 
-  Future<void> _removeOwnedChannels() async {
-    for (final channel in List<RealtimeChannel>.from(_channels)) {
-      await _client.removeChannel(channel);
-    }
-    _channels.clear();
+  Future<void> dispose() async {
+    _disposed = true;
+    await Future.wait(List.of(_stops).map((stop) => stop()));
   }
-
-  Future<void> dispose() => _removeOwnedChannels();
 }
 
 /// Read-only synchronization: subscribe before first read, coalesce refreshes,
@@ -130,15 +191,38 @@ Stream<T> watchRemoteSnapshots<T>({
   required Future<T> Function() load,
   Stream<void> Function()? signals,
   Duration interval = const Duration(seconds: 10),
+  bool Function()? isCurrent,
+  Stream<void>? invalidations,
 }) {
   late final StreamController<T> controller;
   StreamSubscription<void>? subscription;
+  StreamSubscription<void>? invalidationSub;
   Timer? timer;
   var stopped = false;
   var running = false;
   var dirty = false;
-  Future<void> refresh() async {
+  Future<void> cancelSources() async {
+    timer?.cancel();
+    await subscription?.cancel();
+    await invalidationSub?.cancel();
+  }
+  void invalidate() {
     if (stopped) return;
+    stopped = true;
+    controller.addError(StateError('Contexto remoto alterado.'));
+    unawaited(cancelSources());
+    unawaited(controller.close());
+  }
+  bool current() {
+    if (stopped) return false;
+    if (isCurrent != null && !isCurrent()) {
+      invalidate();
+      return false;
+    }
+    return true;
+  }
+  Future<void> refresh() async {
+    if (!current()) return;
     if (running) {
       dirty = true;
       return;
@@ -148,10 +232,11 @@ Stream<T> watchRemoteSnapshots<T>({
       do {
         dirty = false;
         try {
+          if (!current()) return;
           final snapshot = await load();
-          if (!stopped) controller.add(snapshot);
+          if (current()) controller.add(snapshot);
         } catch (error, stack) {
-          if (!stopped) controller.addError(error, stack);
+          if (current()) controller.addError(error, stack);
         }
       } while (dirty && !stopped);
     } finally {
@@ -160,6 +245,9 @@ Stream<T> watchRemoteSnapshots<T>({
   }
   controller = StreamController<T>(
     onListen: () {
+      if (!current()) return;
+      invalidationSub = invalidations?.listen((_) => invalidate(),
+          onError: (Object _, StackTrace __) => invalidate());
       if (signals != null) {
         try {
           subscription = signals().listen((_) => unawaited(refresh()),
@@ -175,8 +263,7 @@ Stream<T> watchRemoteSnapshots<T>({
     },
     onCancel: () async {
       stopped = true;
-      timer?.cancel();
-      await subscription?.cancel();
+      await cancelSources();
     },
   );
   return controller.stream;
