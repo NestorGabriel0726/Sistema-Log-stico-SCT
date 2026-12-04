@@ -1,3 +1,4 @@
+import '../../../app/operational_ui_boundary.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -341,7 +342,7 @@ class _PassagesTabState extends ConsumerState<PassagesTab> {
     BuildContext context,
     PassageGroup group,
   ) async {
-    if (_isDeletingRemotePassage) return;
+    if (!OperationalUiBoundary.isCurrent(context) || _isDeletingRemotePassage) return;
     final access = ref.read(eventEffectiveAccessProvider(widget.eventId));
     if (!access.isReady || !access.canEditPassages) return;
     await Navigator.push<Object?>(
@@ -359,14 +360,14 @@ class _PassagesTabState extends ConsumerState<PassagesTab> {
     await Navigator.push<Object?>(context, MaterialPageRoute(
       builder: (_) => RemotePaymentPage(eventId: widget.eventId, passageId: group.id),
     ));
-    if (mounted) _retryRemoteLoad(true);
+    if ((mounted && OperationalUiBoundary.isCurrent(context))) _retryRemoteLoad(true);
   }
 
   Future<void> _onRemoteDeletePassagePressed(
     PassageGroup group,
     List<Passenger> passengers,
   ) async {
-    if (_isDeletingRemotePassage) return;
+    if (!OperationalUiBoundary.isCurrent(context) || _isDeletingRemotePassage) return;
     final access = ref.read(eventEffectiveAccessProvider(widget.eventId));
     if (!access.isReady || !access.canDeletePassages) return;
 
@@ -374,7 +375,7 @@ class _PassagesTabState extends ConsumerState<PassagesTab> {
       group: group,
       passengers: passengers,
     );
-    if (!confirmed || !mounted || _isDeletingRemotePassage) return;
+    if (!confirmed || (!mounted || !OperationalUiBoundary.isCurrent(context)) || _isDeletingRemotePassage) return;
 
     final latestAccess = ref.read(eventEffectiveAccessProvider(widget.eventId));
     if (!latestAccess.isReady || !latestAccess.canDeletePassages) {
@@ -398,12 +399,12 @@ class _PassagesTabState extends ConsumerState<PassagesTab> {
         orphanReceiptCandidates: const <String>[],
       );
     } finally {
-      if (mounted) {
+      if ((mounted && OperationalUiBoundary.isCurrent(context))) {
         setState(() => _deletingPassageId = null);
       }
     }
 
-    if (!mounted) return;
+    if ((!mounted || !OperationalUiBoundary.isCurrent(context))) return;
     if (!outcome.result.ok) {
       await showStoreMessage(context, outcome.result);
       return;
@@ -633,7 +634,7 @@ class _PassagesTabState extends ConsumerState<PassagesTab> {
                           context,
                           MaterialPageRoute(builder: (_) => PassageFormPage(eventId: widget.eventId)),
                         );
-                        if (mounted) _retryRemoteLoad(canViewFinancialData);
+                        if ((mounted && OperationalUiBoundary.isCurrent(context))) _retryRemoteLoad(canViewFinancialData);
                       },
                       icon: const Icon(Icons.add),
                       label: const Text('Nova passagem'),
@@ -902,7 +903,7 @@ class _PassagesTabState extends ConsumerState<PassagesTab> {
         ),
       ),
     );
-    if (!context.mounted || action == null) return;
+    if ((!context.mounted || !OperationalUiBoundary.isCurrent(context)) || action == null) return;
     if (action == 'edit') {
       await Navigator.push(
         context,
@@ -966,7 +967,7 @@ class _PassagesTabState extends ConsumerState<PassagesTab> {
     }
 
     final confirmed = await _showDeletionConfirmDialog(impact);
-    if (!confirmed || !mounted) return;
+    if (!confirmed || (!mounted || !OperationalUiBoundary.isCurrent(context))) return;
 
     final passageBefore = store.passageById(group.id);
     if (passageBefore == null) return;
@@ -989,12 +990,12 @@ class _PassagesTabState extends ConsumerState<PassagesTab> {
         .deletePassage(passageId: group.id);
 
     if (!outcome.result.ok) {
-      if (mounted) await showStoreMessage(context, outcome.result);
+      if ((mounted && OperationalUiBoundary.isCurrent(context))) await showStoreMessage(context, outcome.result);
       return;
     }
 
     await store.flushPersist();
-    if (!mounted) return;
+    if ((!mounted || !OperationalUiBoundary.isCurrent(context))) return;
 
     if (store.lastPersistError != null) {
       store.restoreDeletedPassageInMemory(
@@ -1024,9 +1025,9 @@ class _PassagesTabState extends ConsumerState<PassagesTab> {
       }
     }
 
-    if (!mounted) return;
+    if ((!mounted || !OperationalUiBoundary.isCurrent(context))) return;
     await showStoreMessage(context, outcome.result);
-    if (failedDeletes.isNotEmpty && mounted) {
+    if (failedDeletes.isNotEmpty && (mounted && OperationalUiBoundary.isCurrent(context))) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(

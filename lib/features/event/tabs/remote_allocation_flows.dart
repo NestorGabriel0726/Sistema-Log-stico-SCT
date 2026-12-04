@@ -1,3 +1,4 @@
+import '../../../app/operational_ui_boundary.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -10,7 +11,10 @@ import '../../../domain/repositories/repositories_provider.dart';
 
 // Prevent overlapping dialogs and writes for the same event in this client.
 // The database is authoritative across all clients.
-final _busyEvents = Provider<Set<String>>((ref) => <String>{});
+final _busyEvents = Provider<Set<String>>((ref) {
+  ref.watch(operationalUiEpochProvider);
+  return <String>{};
+});
 
 class _Snapshot {
   const _Snapshot(this.passengers, this.vehicles, this.allocations);
@@ -79,12 +83,13 @@ bool _authorized(WidgetRef ref, String eventId, {String? desistVehicle}) {
 
 Future<void> _withGuard(BuildContext context, WidgetRef ref, String eventId,
     Future<void> Function() action) async {
+  if (!OperationalUiBoundary.isCurrent(context)) return;
   final busy = ref.read(_busyEvents);
   if (!busy.add(eventId)) return;
   try {
     await action();
   } catch (_) {
-    if (context.mounted) {
+    if ((context.mounted && OperationalUiBoundary.isCurrent(context))) {
       ref.invalidate(eventAllocationsProvider(eventId));
       await showStoreMessage(context, const StoreResult.error(
         'Operação não confirmada. Confira a lista atualizada antes de tentar novamente.'));
@@ -95,9 +100,9 @@ Future<void> _withGuard(BuildContext context, WidgetRef ref, String eventId,
 }
 
 Future<void> _refreshResult(BuildContext context, WidgetRef ref, String eventId, StoreResult result) async {
-  if (!context.mounted) return;
+  if ((!context.mounted || !OperationalUiBoundary.isCurrent(context))) return;
   await showStoreMessage(context, result);
-  if (!context.mounted) return;
+  if ((!context.mounted || !OperationalUiBoundary.isCurrent(context))) return;
   // Refresh even after uncertain mutation responses; do not retry.
   ref.invalidate(eventAllocationsProvider(eventId));
 }
@@ -132,9 +137,9 @@ Future<void> remoteAllocate(BuildContext context, WidgetRef ref, String eventId,
     final current = snapshot?.vehicle(vehicle.id);
     if (snapshot == null || current == null) { await _unavailable(context); return; }
     final chosen = await _pickPassenger(context,snapshot.free(dayId,current.id),'Alocar passageiro');
-    if (!context.mounted || chosen == null) return;
+    if ((!context.mounted || !OperationalUiBoundary.isCurrent(context)) || chosen == null) return;
     final stop = current.stops.isEmpty ? null : await _pickStop(context,current);
-    if (!context.mounted || (current.stops.isNotEmpty && stop == null) || !_authorized(ref,eventId)) return;
+    if ((!context.mounted || !OperationalUiBoundary.isCurrent(context)) || (current.stops.isNotEmpty && stop == null) || !_authorized(ref,eventId)) return;
     final result = await ref.read(allocationsRepositoryProvider).allocate(
       passengerId: chosen.id, vehicleId: current.id, dayId: dayId, stopId: stop?.id);
     await _refreshResult(context,ref,eventId,result);
@@ -155,13 +160,13 @@ Future<void> remoteRelocate(BuildContext context, WidgetRef ref, String eventId,
           ListTile(title: Text(v.name), onTap: () => Navigator.pop(ctx,v)),
       ],
     ));
-    if (target == null || !context.mounted) return;
+    if (target == null || (!context.mounted || !OperationalUiBoundary.isCurrent(context))) return;
     final stop = target.stops.isEmpty ? null : await _pickStop(context,target);
-    if (!context.mounted || (target.stops.isNotEmpty && stop == null)) return;
+    if ((!context.mounted || !OperationalUiBoundary.isCurrent(context)) || (target.stops.isNotEmpty && stop == null)) return;
     final confirmed = await confirmDialog(context,
       'Realocar ${snapshot.names(group)} para ${target.name}? O histórico original será preservado.',
       title: 'Confirmar realocação');
-    if (!context.mounted || !confirmed || !_authorized(ref,eventId)) return;
+    if ((!context.mounted || !OperationalUiBoundary.isCurrent(context)) || !confirmed || !_authorized(ref,eventId)) return;
     final result = await ref.read(allocationsRepositoryProvider).relocateGroup(
       allocationIds: group.map((a)=>a.id).toList(), targetVehicleId: target.id,
       targetStopId: stop?.id, confirmed: true);
@@ -192,7 +197,7 @@ Future<void> remoteDesist(BuildContext context, WidgetRef ref, String eventId, A
         if (canSubstitute) FilledButton(onPressed:()=>Navigator.pop(ctx,'sub'),child:const Text('Com substituto')),
       ],
     ));
-    if (!context.mounted || choice == null || !_authorized(ref,eventId,desistVehicle:current.vehicleId)) return;
+    if ((!context.mounted || !OperationalUiBoundary.isCurrent(context)) || choice == null || !_authorized(ref,eventId,desistVehicle:current.vehicleId)) return;
     final repo = ref.read(allocationsRepositoryProvider);
     if (choice == 'sub') {
       if (!_authorized(ref,eventId)) return;
@@ -235,18 +240,18 @@ Future<void> remoteDesist(BuildContext context, WidgetRef ref, String eventId, A
           ListTile(title: Text(p.name), subtitle: Text(descriptions[p.id] ?? p.category.label),
             onTap: () => Navigator.pop(ctx, p)),
       ]));
-      if (choice == null || !context.mounted) return;
+      if (choice == null || (!context.mounted || !OperationalUiBoundary.isCurrent(context))) return;
       if (choice == 'new') {
         final draft = await _newSubstitute(context,snapshot,passenger,current);
-        if (draft == null || !context.mounted) return;
+        if (draft == null || (!context.mounted || !OperationalUiBoundary.isCurrent(context))) return;
         final stop = vehicle.stops.isEmpty ? null : await _pickStop(context,vehicle);
-        if (!context.mounted || (vehicle.stops.isNotEmpty && stop == null)) return;
+        if ((!context.mounted || !OperationalUiBoundary.isCurrent(context)) || (vehicle.stops.isNotEmpty && stop == null)) return;
         final ok = await confirmDialog(context,
           'Cadastrar ${draft.name} na mesma passagem e substituir ${passenger.name}? O pagamento não será transferido.');
-        if (!ok || !context.mounted || !_authorized(ref,eventId) ||
+        if (!ok || (!context.mounted || !OperationalUiBoundary.isCurrent(context)) || !_authorized(ref,eventId) ||
             !ref.read(eventEffectiveAccessProvider(eventId)).canEditPassages) return;
         final result = await repo.markDesisted(allocationId:current.id,substitute:draft,substituteStopId:stop?.id);
-        if (context.mounted) {
+        if ((context.mounted && OperationalUiBoundary.isCurrent(context))) {
           ref.invalidate(eventPassengersProvider(eventId));
           ref.invalidate(eventPassagesProvider(eventId));
         }
@@ -266,11 +271,11 @@ Future<void> remoteDesist(BuildContext context, WidgetRef ref, String eventId, A
           ])),
           actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Cancelar'))],
         ));
-        if (stop == null || !context.mounted) return;
+        if (stop == null || (!context.mounted || !OperationalUiBoundary.isCurrent(context))) return;
         stopId=stop.isEmpty?null:stop;
       } else {
         final stop = vehicle.stops.isEmpty ? null : await _pickStop(context,vehicle);
-        if (!context.mounted || (vehicle.stops.isNotEmpty && stop == null)) return;
+        if ((!context.mounted || !OperationalUiBoundary.isCurrent(context)) || (vehicle.stops.isNotEmpty && stop == null)) return;
         stopId=stop?.id;
       }
       final transfer = transfers[chosen.id];
@@ -278,7 +283,7 @@ Future<void> remoteDesist(BuildContext context, WidgetRef ref, String eventId, A
         'Substituir ${passenger.name} por ${chosen.name}? '
         '${transfer == null ? '' : 'Transferir também o grupo: ${snapshot.names(transfer)}. '}'
         'Os pagamentos não serão transferidos.');
-      if (!ok || !context.mounted || !_authorized(ref,eventId)) return;
+      if (!ok || (!context.mounted || !OperationalUiBoundary.isCurrent(context)) || !_authorized(ref,eventId)) return;
       final result = transfer != null && transferRepo != null
         ? await transferRepo.substituteWithRelocation(
             allocationId: current.id, substitutePassengerId: chosen.id,
@@ -313,12 +318,12 @@ Future<void> remoteEditStop(BuildContext context, WidgetRef ref, String eventId,
       ]))),
       actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Cancelar'))],
     ));
-    if (!context.mounted || selection == null || !_authorized(ref,eventId)) return;
+    if ((!context.mounted || !OperationalUiBoundary.isCurrent(context)) || selection == null || !_authorized(ref,eventId)) return;
     final selectedName = selection.isEmpty ? 'Nenhum ponto específico' :
         vehicle.stops.where((s) => s.id == selection).firstOrNull?.name;
     if (selectedName == null) return;
     final confirmed = await confirmDialog(context, 'Alterar ponto de embarque para $selectedName?');
-    if (!context.mounted || !confirmed || !_authorized(ref,eventId)) return;
+    if ((!context.mounted || !OperationalUiBoundary.isCurrent(context)) || !confirmed || !_authorized(ref,eventId)) return;
     final result = await ref.read(allocationsRepositoryProvider).updateAllocationStop(
       allocationId:current.id,stopId:selection.isEmpty?null:selection);
     await _refreshResult(context,ref,eventId,result);

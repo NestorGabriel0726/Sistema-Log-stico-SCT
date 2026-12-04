@@ -1,3 +1,4 @@
+import '../../app/operational_ui_boundary.dart';
 import 'package:flutter/material.dart';
 
 import '../theme/app_colors.dart';
@@ -597,7 +598,7 @@ class AppDivider extends StatelessWidget {
 // ─────────────────────────────────────────────────────────────────────────────
 
 Future<void> showStoreMessage(BuildContext context, dynamic result) async {
-  if (!context.mounted) return;
+  if ((!context.mounted || !OperationalUiBoundary.isCurrent(context))) return;
   final bool isOk = result is String ? true : (result?.ok as bool? ?? true);
   final message = result is String
       ? result
@@ -618,6 +619,7 @@ Future<bool> confirmDialog(
   String message, {
   String? title,
 }) async {
+  if (!OperationalUiBoundary.isCurrent(context)) return false;
   final ok = await showDialog<bool>(
     context: context,
     builder: (ctx) => AlertDialog(
@@ -635,5 +637,5 @@ Future<bool> confirmDialog(
       ],
     ),
   );
-  return ok ?? false;
+  return context.mounted && OperationalUiBoundary.isCurrent(context) && (ok ?? false);
 }

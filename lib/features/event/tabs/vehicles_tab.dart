@@ -1,3 +1,4 @@
+import '../../../app/operational_ui_boundary.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -510,7 +511,7 @@ class _VehiclesTabState extends ConsumerState<VehiclesTab> {
                         onPressed: hasConflict || isSaving
                             ? null
                             : () async {
-                                if (isSaving) return;
+                                if (isSaving || !OperationalUiBoundary.isCurrent(dCtx)) return;
                                 setDialogState(() {
                                   isSaving = true;
                                   submitError = null;
@@ -543,8 +544,9 @@ class _VehiclesTabState extends ConsumerState<VehiclesTab> {
                                   );
                                 }
 
+                                if (!dCtx.mounted || !OperationalUiBoundary.isCurrent(dCtx)) return;
                                 if (!result.ok) {
-                                  if (dCtx.mounted) {
+                                  if ((dCtx.mounted && OperationalUiBoundary.isCurrent(dCtx))) {
                                     setDialogState(() {
                                       isSaving = false;
                                       submitError = result.message;
@@ -556,8 +558,8 @@ class _VehiclesTabState extends ConsumerState<VehiclesTab> {
                                 dialogRef.invalidate(
                                   eventVehiclesProvider(eventId),
                                 );
-                                if (ctx.mounted) Navigator.pop(ctx);
-                                if (context.mounted) {
+                                if ((ctx.mounted && OperationalUiBoundary.isCurrent(ctx))) Navigator.pop(ctx);
+                                if ((context.mounted && OperationalUiBoundary.isCurrent(context))) {
                                   await showStoreMessage(context, result);
                                 }
                               },
@@ -1020,7 +1022,7 @@ class _VehiclesTabState extends ConsumerState<VehiclesTab> {
     final store = ref.read(localStoreProvider);
     final options = store.unallocatedOnDay(widget.eventId, dayId);
     if (options.isEmpty) {
-      if (context.mounted) {
+      if ((context.mounted && OperationalUiBoundary.isCurrent(context))) {
         await showStoreMessage(
           context,
           const StoreResult.error('Não há passageiros livres neste dia.'),
@@ -1028,7 +1030,7 @@ class _VehiclesTabState extends ConsumerState<VehiclesTab> {
       }
       return;
     }
-    if (!context.mounted) return;
+    if ((!context.mounted || !OperationalUiBoundary.isCurrent(context))) return;
     final chosen = await showModalBottomSheet<Passenger>(
       context: context,
       builder: (ctx) => ListView(
@@ -1060,7 +1062,7 @@ class _VehiclesTabState extends ConsumerState<VehiclesTab> {
         ],
       ),
     );
-    if (chosen == null || !context.mounted) return;
+    if (chosen == null || (!context.mounted || !OperationalUiBoundary.isCurrent(context))) return;
 
     VehicleStop? chosenStop;
     if (vehicle.stops.isNotEmpty) {
@@ -1096,7 +1098,7 @@ class _VehiclesTabState extends ConsumerState<VehiclesTab> {
           ],
         ),
       );
-      if (chosenStop == null || !context.mounted) return;
+      if (chosenStop == null || (!context.mounted || !OperationalUiBoundary.isCurrent(context))) return;
     }
 
     final repo = ref.read(allocationsRepositoryProvider);
@@ -1106,7 +1108,7 @@ class _VehiclesTabState extends ConsumerState<VehiclesTab> {
       dayId: dayId,
       stopId: chosenStop?.id,
     );
-    if (context.mounted) await showStoreMessage(context, result);
+    if ((context.mounted && OperationalUiBoundary.isCurrent(context))) await showStoreMessage(context, result);
   }
 }
 
@@ -1416,7 +1418,7 @@ Future<void> _relocateFlow(
       ],
     ),
   );
-  if (dest == null || !context.mounted) return;
+  if (dest == null || (!context.mounted || !OperationalUiBoundary.isCurrent(context))) return;
 
   VehicleStop? chosenStop;
   if (dest.stops.isNotEmpty) {
@@ -1451,7 +1453,7 @@ Future<void> _relocateFlow(
         ],
       ),
     );
-    if (chosenStop == null || !context.mounted) return;
+    if (chosenStop == null || (!context.mounted || !OperationalUiBoundary.isCurrent(context))) return;
   }
 
   final repo = ref.read(allocationsRepositoryProvider);
@@ -1461,7 +1463,7 @@ Future<void> _relocateFlow(
     targetStopId: chosenStop?.id,
   );
   if (result.needsConfirm) {
-    if (!context.mounted) return;
+    if ((!context.mounted || !OperationalUiBoundary.isCurrent(context))) return;
     final ok = await confirmDialog(context, result.message);
     if (ok) {
       result = await repo.relocate(
@@ -1474,7 +1476,7 @@ Future<void> _relocateFlow(
       return;
     }
   }
-  if (context.mounted) await showStoreMessage(context, result);
+  if ((context.mounted && OperationalUiBoundary.isCurrent(context))) await showStoreMessage(context, result);
 }
 
 Future<void> _desistFlow(
@@ -1510,7 +1512,7 @@ Future<void> _desistFlow(
       ],
     ),
   );
-  if (choice == null || !context.mounted) return;
+  if (choice == null || (!context.mounted || !OperationalUiBoundary.isCurrent(context))) return;
   final repo = ref.read(allocationsRepositoryProvider);
   final store = ref.read(localStoreProvider);
   if (choice == 'none' || !canSubstitute) {
@@ -1520,7 +1522,7 @@ Future<void> _desistFlow(
         result.message.contains('desistência coletiva')) {
       final group = store.travelGroupForAllocation(allocation.id);
       if (group != null && group.allocationIds.length > 1) {
-        if (!context.mounted) return;
+        if ((!context.mounted || !OperationalUiBoundary.isCurrent(context))) return;
         final okGroup = await confirmDialog(
           context,
           'Desistência coletiva do grupo (${group.passengerNames.join(', ')})?\n'
@@ -1536,7 +1538,7 @@ Future<void> _desistFlow(
         }
       }
     }
-    if (context.mounted) await showStoreMessage(context, result);
+    if ((context.mounted && OperationalUiBoundary.isCurrent(context))) await showStoreMessage(context, result);
     return;
   }
   final name = TextEditingController();
@@ -1600,14 +1602,14 @@ Future<void> _desistFlow(
       ),
     ),
   );
-  if (ok != true || name.text.trim().isEmpty || !context.mounted) return;
+  if (ok != true || name.text.trim().isEmpty || (!context.mounted || !OperationalUiBoundary.isCurrent(context))) return;
   var result = await repo.markDesisted(
     allocationId: allocation.id,
     substitute: PassengerDraft(name: name.text, dayIds: [allocation.dayId]),
     substituteStopId: chosenStopId,
   );
   if (result.needsConfirm) {
-    if (!context.mounted) return;
+    if ((!context.mounted || !OperationalUiBoundary.isCurrent(context))) return;
     final yes = await confirmDialog(context, result.message);
     if (yes) {
       result = await repo.markDesisted(
@@ -1620,7 +1622,7 @@ Future<void> _desistFlow(
       return;
     }
   }
-  if (context.mounted) await showStoreMessage(context, result);
+  if ((context.mounted && OperationalUiBoundary.isCurrent(context))) await showStoreMessage(context, result);
 }
 
 Future<void> _editStopFlow(
@@ -1630,7 +1632,7 @@ Future<void> _editStopFlow(
   Vehicle vehicle,
 ) async {
   if (vehicle.stops.isEmpty) {
-    if (context.mounted) {
+    if ((context.mounted && OperationalUiBoundary.isCurrent(context))) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text(
@@ -1713,13 +1715,13 @@ Future<void> _editStopFlow(
     ),
   );
 
-  if (confirmed != true || !context.mounted) return;
+  if (confirmed != true || (!context.mounted || !OperationalUiBoundary.isCurrent(context))) return;
   final repo = ref.read(allocationsRepositoryProvider);
   final result = await repo.updateAllocationStop(
     allocationId: allocation.id,
     stopId: selectedStop?.id,
   );
-  if (context.mounted) await showStoreMessage(context, result);
+  if ((context.mounted && OperationalUiBoundary.isCurrent(context))) await showStoreMessage(context, result);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

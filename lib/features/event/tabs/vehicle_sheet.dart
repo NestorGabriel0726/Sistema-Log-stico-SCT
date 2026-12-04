@@ -1,3 +1,4 @@
+import '../../../app/operational_ui_boundary.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
@@ -34,6 +35,7 @@ Future<void> showVehicleSheet(
   String eventId, {
   Vehicle? existing,
 }) async {
+  if (!OperationalUiBoundary.isCurrent(context)) return;
   const uuid = Uuid();
   final name = TextEditingController(text: existing?.name ?? '');
   final physical = TextEditingController(
@@ -630,7 +632,7 @@ Future<void> showVehicleSheet(
                                                 )) {
                                               final eventAllocations =
                                                   await loadAllocationsForStopCheck();
-                                              if (!ctx.mounted) return;
+                                              if ((!ctx.mounted || !OperationalUiBoundary.isCurrent(ctx))) return;
                                               if (eventAllocations == null) {
                                                 await showDialog<void>(
                                                   context: ctx,
@@ -823,7 +825,7 @@ Future<void> showVehicleSheet(
                                                     ),
                                                   ),
                                                 );
-                                                if (confirmed != true ||
+                                                if (!ctx.mounted || !OperationalUiBoundary.isCurrent(ctx) || confirmed != true ||
                                                     targetStop == null) {
                                                   return;
                                                 }
@@ -907,7 +909,7 @@ Future<void> showVehicleSheet(
                           onPressed: isSaving
                               ? null
                               : () async {
-                                  if (isSaving) return;
+                                  if (isSaving || !OperationalUiBoundary.isCurrent(ctx)) return;
                                   final currentAccess = sheetRef.read(
                                     eventEffectiveAccessProvider(eventId),
                                   );
@@ -969,8 +971,9 @@ Future<void> showVehicleSheet(
                                     );
                                   }
 
+                                  if (!ctx.mounted || !OperationalUiBoundary.isCurrent(ctx)) return;
                                   if (!result.ok) {
-                                    if (ctx.mounted) {
+                                    if ((ctx.mounted && OperationalUiBoundary.isCurrent(ctx))) {
                                       setLocal(() {
                                         isSaving = false;
                                         submitError = result.message;
@@ -986,10 +989,10 @@ Future<void> showVehicleSheet(
                                     eventAllocationsProvider(eventId),
                                   );
 
-                                  if (ctx.mounted) {
+                                  if ((ctx.mounted && OperationalUiBoundary.isCurrent(ctx))) {
                                     Navigator.pop(ctx);
                                   }
-                                  if (context.mounted) {
+                                  if ((context.mounted && OperationalUiBoundary.isCurrent(context))) {
                                     await showStoreMessage(
                                       context,
                                       _successFeedbackResult(

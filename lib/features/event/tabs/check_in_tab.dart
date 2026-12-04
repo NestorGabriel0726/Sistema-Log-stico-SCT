@@ -1,3 +1,4 @@
+import '../../../app/operational_ui_boundary.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -143,10 +144,11 @@ class _CheckInTabState extends ConsumerState<CheckInTab> {
     required CheckInOutcome outcome,
     required String? passengerName,
   }) async {
+    if (!OperationalUiBoundary.isCurrent(context)) return;
     if (!_canRemoteOperation(allocationId,SctPermission.performCheckIn)) return;
     final repo = ref.read(checkInRepositoryProvider);
     var r = await repo.setCheckInOutcome(allocationId, direction, outcome);
-    if (!context.mounted) return;
+    if ((!context.mounted || !OperationalUiBoundary.isCurrent(context))) return;
     if (outcome == CheckInOutcome.attended &&
         (r.needsConfirm ||
             r.errorCode == 'EARLY_CHECKIN_BLOCKED' ||
@@ -157,7 +159,7 @@ class _CheckInTabState extends ConsumerState<CheckInTab> {
         'O evento ainda não começou hoje. Deseja registrar o comparecimento antecipado?',
         title: 'Check-in Antecipado',
       );
-      if (confirmed && context.mounted && _canRemoteOperation(allocationId,SctPermission.performCheckIn)) {
+      if (confirmed && (context.mounted && OperationalUiBoundary.isCurrent(context)) && _canRemoteOperation(allocationId,SctPermission.performCheckIn)) {
         r = await repo.setCheckInOutcome(
           allocationId,
           direction,
@@ -168,7 +170,7 @@ class _CheckInTabState extends ConsumerState<CheckInTab> {
         return;
       }
     }
-    if (!context.mounted) return;
+    if ((!context.mounted || !OperationalUiBoundary.isCurrent(context))) return;
     if (ref.read(backendModeProvider)==BackendMode.supabase) ref.invalidate(eventCheckInsProvider(widget.eventId));
     if (r.ok) {
       final name = passengerName ?? 'passageiro';
@@ -194,16 +196,17 @@ class _CheckInTabState extends ConsumerState<CheckInTab> {
     required String direction,
     required String? passengerName,
   }) async {
+    if (!OperationalUiBoundary.isCurrent(context)) return;
     final ok = await confirmDialog(
       context,
       'Deseja voltar ${_legLabel(direction).toLowerCase()} de ${passengerName ?? 'passageiro'} para Pendente?',
       title: 'Voltar a Pendente',
     );
-    if (!ok || !context.mounted || !_canRemoteOperation(allocationId,SctPermission.performCheckOut)) return;
+    if (!ok || (!context.mounted || !OperationalUiBoundary.isCurrent(context)) || !_canRemoteOperation(allocationId,SctPermission.performCheckOut)) return;
     final r = await ref
         .read(checkInRepositoryProvider)
         .revertCheckIn(allocationId, direction);
-    if (!context.mounted) return;
+    if ((!context.mounted || !OperationalUiBoundary.isCurrent(context))) return;
     if (ref.read(backendModeProvider)==BackendMode.supabase) ref.invalidate(eventCheckInsProvider(widget.eventId));
     if (r.ok) {
       ScaffoldMessenger.of(context).hideCurrentSnackBar();
@@ -248,6 +251,7 @@ class _CheckInTabState extends ConsumerState<CheckInTab> {
     required CheckInSegmentStatus status,
     required String? passengerName,
   }) async {
+    if (!OperationalUiBoundary.isCurrent(context)) return;
     final leg = _legLabel(direction);
     final attended = _attendedVerb(direction);
     final absent = _absentVerb(direction);
@@ -311,7 +315,7 @@ class _CheckInTabState extends ConsumerState<CheckInTab> {
                               'Corrigir $leg de $name para "$attended"?',
                               title: 'Corrigir registro',
                             );
-                            if (!ok || !context.mounted) return;
+                            if (!ok || (!context.mounted || !OperationalUiBoundary.isCurrent(context))) return;
                           }
                           await _applyOutcome(
                             context,
@@ -339,7 +343,7 @@ class _CheckInTabState extends ConsumerState<CheckInTab> {
                                 : 'Confirmar que $name $absent na $leg?\n\nIsso não é desistência e não altera pagamentos.',
                             title: absent,
                           );
-                          if (!ok || !context.mounted) return;
+                          if (!ok || (!context.mounted || !OperationalUiBoundary.isCurrent(context))) return;
                           await _applyOutcome(
                             context,
                             allocationId: allocationId,

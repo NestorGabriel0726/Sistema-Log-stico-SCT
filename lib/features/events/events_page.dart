@@ -1,3 +1,4 @@
+import '../../app/operational_ui_boundary.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -310,7 +311,7 @@ class EventsPage extends ConsumerWidget {
     if (authMode != AuthMode.supabase ||
         !access.isReady ||
         !access.canManageEvent) {
-      if (context.mounted) {
+      if ((context.mounted && OperationalUiBoundary.isCurrent(context))) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
             content: Text('Sem permissão para arquivar este evento.'),
@@ -326,7 +327,7 @@ class EventsPage extends ConsumerWidget {
       builder: (_) => _RemoteArchiveEventDialog(event: event),
     );
 
-    if (archived == true && context.mounted) {
+    if (archived == true && (context.mounted && OperationalUiBoundary.isCurrent(context))) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Evento arquivado com segurança.')),
       );
@@ -427,10 +428,10 @@ class EventsPage extends ConsumerWidget {
       },
     );
 
-    if (confirmed == true && context.mounted) {
+    if (confirmed == true && (context.mounted && OperationalUiBoundary.isCurrent(context))) {
       final res = store.deleteEvent(event.id, confirmed: true);
       await store.flushPersist();
-      if (context.mounted) {
+      if ((context.mounted && OperationalUiBoundary.isCurrent(context))) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
@@ -472,6 +473,7 @@ class _RemoteArchiveEventDialogState
   }
 
   Future<void> _loadImpact() async {
+    if (!OperationalUiBoundary.isCurrent(context)) return;
     setState(() {
       _loadingImpact = true;
       _loadError = null;
@@ -482,7 +484,7 @@ class _RemoteArchiveEventDialogState
     if (authMode != AuthMode.supabase ||
         !access.isReady ||
         !access.canManageEvent) {
-      if (!mounted) return;
+      if ((!mounted || !OperationalUiBoundary.isCurrent(context))) return;
       setState(() {
         _loadingImpact = false;
         _loadError = 'Sem permissão para arquivar este evento.';
@@ -494,13 +496,13 @@ class _RemoteArchiveEventDialogState
       final impact = await ref
           .read(eventsRepositoryProvider)
           .describeDeletionImpact(widget.event.id);
-      if (!mounted) return;
+      if ((!mounted || !OperationalUiBoundary.isCurrent(context))) return;
       setState(() {
         _impact = impact;
         _loadingImpact = false;
       });
     } catch (e) {
-      if (!mounted) return;
+      if ((!mounted || !OperationalUiBoundary.isCurrent(context))) return;
       setState(() {
         _loadError = mapSupabaseError(e).message;
         _loadingImpact = false;
@@ -509,7 +511,7 @@ class _RemoteArchiveEventDialogState
   }
 
   Future<void> _submitArchive() async {
-    if (_archiving) return;
+    if (!OperationalUiBoundary.isCurrent(context) || _archiving) return;
 
     final authMode = ref.read(authModeProvider);
     final access = ref.read(eventEffectiveAccessProvider(widget.event.id));
@@ -531,7 +533,7 @@ class _RemoteArchiveEventDialogState
         .read(eventsRepositoryProvider)
         .deleteEvent(widget.event.id, confirmed: true);
 
-    if (!mounted) return;
+    if ((!mounted || !OperationalUiBoundary.isCurrent(context))) return;
     if (!res.ok) {
       setState(() {
         _archiving = false;
@@ -552,7 +554,7 @@ class _RemoteArchiveEventDialogState
       }
     }
 
-    if (!mounted) return;
+    if ((!mounted || !OperationalUiBoundary.isCurrent(context))) return;
     Navigator.of(context).pop(true);
   }
 
