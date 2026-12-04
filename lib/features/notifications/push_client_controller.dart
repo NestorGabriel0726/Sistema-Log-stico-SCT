@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 
 import '../../domain/repositories/device_proof_repository.dart';
 import '../../domain/repositories/notification_devices_repository.dart';
+import 'web_simulated_wakeup_stub.dart' if (dart.library.js_interop) 'web_simulated_wakeup_web.dart';
 
 enum PushPermission { unavailable, denied, granted }
 enum PushClientState { disabled, denied, registering, simulated, unavailable, revocationPending }
@@ -81,6 +82,7 @@ class PushClientController extends ChangeNotifier {
   bool _foreground, _pendingRotation = false, _pendingWake = false;
   int _epoch = 0;
   Future<void>? _operation;
+  Completer<void>? _cancelAdapter;
   StreamSubscription<void>? _rotations, _wakeups;
   NotificationDeviceContext? _context;
   final Stopwatch _wakeClock = Stopwatch()..start();
@@ -113,7 +115,7 @@ class PushClientController extends ChangeNotifier {
   Future<void> enable() {
     if (!canEnable) return Future<void>.value();
     return _run((epoch) async {
-      final permission = await adapter.permission(request: true);
+      final permission = await _adapterCall(adapter.permission(request: true), const Duration(minutes: 1));
       _check(epoch);
       if (permission != PushPermission.granted) {
         _publish(permission == PushPermission.denied ? PushClientState.denied : PushClientState.unavailable);
@@ -139,8 +141,14 @@ class PushClientController extends ChangeNotifier {
     });
   }
 
+  Future<T> _adapterCall<T>(Future<T> future, Duration timeout) {
+    final cancellation = _cancelAdapter;
+    if (cancellation == null) return future.timeout(timeout);
+    return Future.any<T>([future, cancellation.future.then<T>((_) => throw StateError('Operação cancelada.'))]).timeout(timeout);
+  }
+
   Future<void> _prove(NotificationDeviceContext context, int epoch) async {
-    final endpoint = await adapter.endpoint();
+    final endpoint = await _adapterCall(adapter.endpoint(), const Duration(seconds: 15));
     _check(epoch);
     if (endpoint.length < 16 || endpoint.length > 4096 || RegExp(r'[\s\x00-\x1f\x7f]').hasMatch(endpoint)) {
       throw StateError('Endpoint inválido.');
@@ -151,7 +159,7 @@ class PushClientController extends ChangeNotifier {
     if (!RegExp(r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$').hasMatch(challenge)) {
       throw StateError('Desafio inválido.');
     }
-    final nonce = await adapter.receiveProof(challenge, endpoint).timeout(const Duration(minutes: 5));
+    final nonce = await _adapterCall(adapter.receiveProof(challenge, endpoint), const Duration(minutes: 5));
     _check(epoch);
     if (!RegExp(r'^[0-9a-f]{64}$').hasMatch(nonce)) throw StateError('Prova inválida.');
     final revision = await repository.complete(generation: context.generation,
@@ -208,9 +216,10 @@ class PushClientController extends ChangeNotifier {
   Future<void> _run(Future<void> Function(int) action) {
     final epoch = _epoch;
     _busy = true;
-    _notify();
+    _cancelAdapter = Completer<void>();
     final operation = _execute(epoch, action);
     _operation = operation;
+    _notify();
     return operation;
   }
   Future<void> _execute(int epoch, Future<void> Function(int) action) async {
@@ -230,6 +239,7 @@ class PushClientController extends ChangeNotifier {
       if (epoch == _epoch && !_disposed) {
         _busy = false;
         _operation = null;
+        _cancelAdapter = null;
         _notify();
         if (_foreground && _enabled && _pendingRotation) {
           _pendingRotation = false;
@@ -247,6 +257,8 @@ class PushClientController extends ChangeNotifier {
   Future<void> disable() async {
     if (!isCurrent || _retiredLocally || (_busy && !_enabled && _state == PushClientState.revocationPending)) return;
     final epoch = ++_epoch;
+    final cancellation = _cancelAdapter;
+    if (cancellation != null && !cancellation.isCompleted) cancellation.complete();
     _enabled = false;
     _stopSignals();
     _busy = true;
@@ -257,6 +269,7 @@ class PushClientController extends ChangeNotifier {
     if (isCurrent && epoch == _epoch) {
       _busy = false;
       _operation = null;
+      _cancelAdapter = null;
       _notify();
     }
   }
@@ -270,9 +283,14 @@ class PushClientController extends ChangeNotifier {
           status['congregation_id'] == repository.environmentId) {
         final generation = status['generation'];
         final revision = status['revision'];
-        if (generation is! int || revision is! int ||
-            (_context != null && generation != _context!.generation)) {
-          throw StateError('Revogação obsoleta.');
+        if (generation is! int || revision is! int) throw StateError('Revogação inválida.');
+        if (_context != null && generation != _context!.generation) {
+          // A newer generation may belong to another tab. Never revoke it
+          // or retire the whole session on behalf of this stale controller.
+          _context = null;
+          _retiredLocally = true;
+          _publish(PushClientState.unavailable);
+          return;
         }
         if (!await repository.clear(generation: generation, revision: revision)) {
           throw StateError('Revogação não confirmada.');
@@ -311,8 +329,24 @@ class PushClientController extends ChangeNotifier {
     }
   }
 
+  /// Explicit loopback-only service-worker wake-up. Production adapter is
+  /// unavailable, so no normal build can reach this path.
+  Future<void> simulateWebWakeup() async {
+    if (!enabled || !_foreground || adapter.platform != NotificationDevicePlatform.web) return;
+    final epoch = _epoch;
+    try {
+      final received = await requestSimulatedWebWakeup();
+      _check(epoch);
+      if (!received || !_enabled) return;
+      if (!_foreground || _busy) { _pendingWake = true; return; }
+      _wake();
+    } catch (_) { /* no payload, navigation or fallback */ }
+  }
+
   @override
   void dispose() {
+    final cancellation = _cancelAdapter;
+    if (cancellation != null && !cancellation.isCompleted) cancellation.complete();
     _disposed = true;
     _epoch++;
     _enabled = false;

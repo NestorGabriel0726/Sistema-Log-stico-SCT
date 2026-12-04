@@ -33,5 +33,44 @@ jobs:
       - name: Test
         run: flutter test
 
+      - name: R3.6-E Web simulation contract
+        if: github.ref == 'refs/heads/sct/supabase-integracao-final'
+        run: node --test tool/ci/r36e_web_simulation_test.mjs
+
+  r36e-platform-build:
+    if: github.ref == 'refs/heads/sct/supabase-integracao-final'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: web
+            os: ubuntu-latest
+            command: flutter build web --release
+          - platform: android
+            os: ubuntu-latest
+            command: flutter build apk --debug
+          - platform: windows
+            os: windows-latest
+            command: flutter build windows --debug
+          - platform: macos
+            os: macos-latest
+            command: flutter build macos --debug
+          - platform: ios
+            os: macos-latest
+            command: flutter build ios --debug --no-codesign
+    name: R3.6-E build ${{ matrix.platform }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Install dependencies
+        run: flutter pub get
+      - name: Compile without external credentials
+        run: ${{ matrix.command }}
+
   # Job Supabase desativado até a v2 conectar ao banco novamente.
   # Ver supabase/tests/database_security_test.sql quando reativar.

@@ -1,0 +1,44 @@
+# R3.6-E — Scoped Flutter client (simulation only)
+
+Baseline 9478ce5, R3.6-D/F1 homologated. No new dependencies, migrations,
+provider SDKs, OS permissions, production endpoint, credentials, native
+service or deployed worker. Default adapter is unavailable on every
+platform; platform classification covers Android, iOS, Web, Windows,
+macOS; Linux/other unsupported. Only explicit test injection can simulate
+permission and endpoint/proof arrival. No nonce derivation or public
+simulation RPC. Actual native OS permissions, registration and background
+delivery are gated by F, not claimed by E.
+
+One controller per operational read lease (account/session/environment/
+authority epoch). Explicit dialog before requesting permission, CAS status/
+select/consent/begin/complete. Rotation preserves consent, verifies exact
+revision, replaces proof only on server completion. Denied permission never
+registers. Callback subscriptions fenced and cancelled; local opt-out
+immediately fences adapter operations and clears secure context after
+in-flight RPCs settle. Scope change invalidates results, does not reuse JWT.
+On failed revocation, retire exact session with existing R3.6-B journal
+and best-effort close, never reopen in same session. Storage failure cannot
+guarantee persistence after process death; remote offline revocation not
+instant. A stale generation cannot revoke newer generation/another tab.
+No raw endpoint, nonce or notification content persisted/logged by client.
+
+Foreground wakeups request authenticated R3.3 reconciliation only; no
+mark-read, deep-link, local notification or business payload. Background
+signals coalesced; resume rechecks permission and reconciles, no automatic
+opt-in. Explicit user-started in-flight RPC can settle while backgrounded;
+no new background rotation. A dedicated Web service worker narrow scope
+is available only for explicit 127.0.0.1 simulation via Dart JS interop;
+fixed MessageChannel request/response, same origin, no PushManager,
+showNotification, push handler, data or Flutter root worker change.
+Unregister after test wakeup. No browser runtime or native device claims
+until tested. No service-worker registration in normal builds.
+
+Tests: 9 unit + 2 widget; live SDK with fake endpoint uses existing CI-only
+owner proof bridge, not application credentials. Mandatory R3.6-E SDK marker;
+3 Node VM Web contract tests, 5 independent platform compile jobs with
+debug/no-codesign native builds; no real platform credentials or deploy.
+Local environment has Node but no Flutter/Dart/PG/Docker; local Web checks
+possible, actual Flutter/SDK/build validation requires CI. No earlier
+migration or permissions modified. Exact-HEAD gate: DB 62 migrations/
+1124 pgTAP + D worker, Flutter expected 1412, Web tests/build matrix and
+Realtime accumulated markers. Not homologated until all required tests pass.

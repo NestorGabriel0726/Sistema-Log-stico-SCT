@@ -9,7 +9,7 @@ void main() {
   testWidgets('R3.6-E explicit opt-in confirmation, cancel and revoke', (tester) async {
     final h=PushHarness(); addTearDown(h.close);
     await tester.pumpWidget(ProviderScope(
-      overrides:[pushClientControllerProvider.overrideWithValue(h.controller)],
+      overrides:[pushClientControllerProvider.overrideWith((_) => h.controller)],
       child:const MaterialApp(home:PushPreferencesPage()),
     ));
     expect(h.adapter.requests,0);
@@ -27,7 +27,7 @@ void main() {
   testWidgets('R3.6-E unavailable platform shows disabled activation', (tester) async {
     final h=PushHarness(); addTearDown(h.close); h.adapter.available=false;
     await tester.pumpWidget(ProviderScope(
-      overrides:[pushClientControllerProvider.overrideWithValue(h.controller)],
+      overrides:[pushClientControllerProvider.overrideWith((_) => h.controller)],
       child:const MaterialApp(home:PushPreferencesPage()),
     ));
     expect(tester.widget<FilledButton>(find.byKey(const Key('push-enable'))).onPressed,isNull);

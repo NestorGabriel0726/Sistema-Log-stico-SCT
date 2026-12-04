@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../data/push_client_providers.dart';
+import '../../domain/repositories/notification_devices_repository.dart';
 import 'push_client_controller.dart';
 
 /// Retain one scoped controller across screens and observe app lifecycle.
@@ -82,18 +83,21 @@ class PushPreferencesPage extends ConsumerWidget {
               FilledButton(
                 key: const Key('push-enable'),
                 onPressed: controller.canEnable ? () async {
-                  final approved = await showDialog<bool>(context: context, builder: (_) => AlertDialog(
+                  final approved = await showDialog<bool>(context: context, builder: (dialogContext) => AlertDialog(
                     title: const Text('Ativar notificações simuladas?'),
                     content: const Text('Autorizo o registro simulado deste dispositivo neste ambiente. Posso revogar a autorização a qualquer momento. Nenhuma entrega real será feita.'),
                     actions: [
-                      TextButton(onPressed: () => Navigator.of(_).pop(false), child: const Text('Cancelar')),
-                      FilledButton(key: const Key('push-consent-confirm'), onPressed: () => Navigator.of(_).pop(true), child: const Text('Autorizar')),
+                      TextButton(onPressed: () => Navigator.of(dialogContext).pop(false), child: const Text('Cancelar')),
+                      FilledButton(key: const Key('push-consent-confirm'), onPressed: () => Navigator.of(dialogContext).pop(true), child: const Text('Autorizar')),
                     ],
                   ));
                   if (approved == true && context.mounted && controller.isCurrent) await controller.enable();
                 } : null,
                 child: const Text('Ativar simulação'),
               ),
+              if (controller.enabled && controller.adapter.platform == NotificationDevicePlatform.web)
+                OutlinedButton(onPressed: controller.busy ? null : () => unawaited(controller.simulateWebWakeup()),
+                  child: const Text('Simular atualização Web')),
               OutlinedButton(
                 key: const Key('push-disable'),
                 onPressed: controller.isCurrent && !controller.busy && state != PushClientState.revocationPending
