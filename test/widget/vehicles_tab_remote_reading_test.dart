@@ -492,8 +492,10 @@ void main() {
     );
 
     testWidgets(
-      '4. Restrição por escopo de veículo oculta veículos não autorizados para Capitão e Ajudante',
+      '4. Ajudante consulta toda a frota mas não recebe ações sem autorização operacional',
       (tester) async {
+        await tester.binding.setSurfaceSize(const Size(1280, 1800));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
         final fx = _remoteFixture();
 
         await tester.pumpWidget(
@@ -532,8 +534,11 @@ void main() {
 
         expect(find.text('Van Remota 02'), findsOneWidget);
         expect(find.text('Carlos Remoto'), findsOneWidget);
-        expect(find.text('Ônibus Remoto 01'), findsNothing);
-        expect(find.text('Ana Remota'), findsNothing);
+        expect(find.text('Ônibus Remoto 01'), findsOneWidget);
+        expect(find.text('Ana Remota'), findsOneWidget);
+        expect(find.byTooltip('Exportar lista'), findsNWidgets(2));
+        expect(find.byTooltip('Ações'), findsNothing);
+        expect(find.text('Alocar passageiro'), findsNothing);
       },
     );
 
