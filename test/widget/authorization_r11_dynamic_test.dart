@@ -166,6 +166,74 @@ class _Harness {
 }
 
 void main() {
+  testWidgets('R2.6 equivalent hydration keeps authority, changed grant retires it before next frame', (tester) async {
+    final h = _Harness();
+    await h.mount(tester);
+    final subscription = h.container.listen(operationalAuthorityEpochProvider, (_, __) {});
+    final old = h.container.read(operationalAuthorityEpochProvider)!;
+    await h.notifier.reconcile();
+    expect(identical(h.container.read(operationalAuthorityEpochProvider), old), isTrue);
+    h.repo.grants = [];
+    await h.notifier.reconcile();
+    expect(old.isCurrent, isFalse);
+    final denied = h.container.read(operationalAuthorityEpochProvider)!;
+    expect(identical(old, denied), isFalse);
+    h.repo.grants = [_grant('a')];
+    await h.notifier.reconcile();
+    expect(denied.isCurrent, isFalse);
+    expect(old.isCurrent, isFalse);
+    expect(identical(old, h.container.read(operationalAuthorityEpochProvider)), isFalse);
+    subscription.close();
+    await h.close(tester);
+  });
+
+  testWidgets('R2.6 whole hydration deadline retires stale grant during a stalled quiet refresh', (tester) async {
+    final h = _Harness();
+    await h.mount(tester);
+    final subscription = h.container.listen(operationalAuthorityEpochProvider, (_, __) {});
+    final old = h.container.read(operationalAuthorityEpochProvider)!;
+    final pending = Completer<List<AccessAssignment>>();
+    h.repo.nextRead = pending;
+    final read = h.notifier.reconcile();
+    await tester.pump();
+    expect(old.isCurrent, isTrue);
+    await tester.pump(const Duration(seconds: 10));
+    expect(old.isCurrent, isFalse);
+    expect(h.snapshot.hasError, isTrue);
+    pending.complete([_grant('a')]);
+    await read;
+    expect(h.snapshot.hasError, isTrue);
+    await h.notifier.reconcile();
+    expect(h.snapshot.isReady, isTrue);
+    expect(old.isCurrent, isFalse);
+    subscription.close();
+    await h.close(tester);
+  });
+
+  testWidgets('R2.6 changed vehicle assignment invalidates prior authority without changing session', (tester) async {
+    final h = _Harness();
+    h.repo.vehicleSummaries = const [
+      EnvironmentVehicleSummary(id: 'bus-a', name: 'A', eventId: 'event-a'),
+      EnvironmentVehicleSummary(id: 'bus-other', name: 'B', eventId: 'event-a'),
+    ];
+    h.repo.grants = [const AccessAssignment(id: 'helper', congregationId: 'a',
+      userId: 'user', role: EventAccessRole.captainHelper,
+      scopeKind: AssignmentScopeKind.specificEvent, eventIds: ['event-a'],
+      authorizedVehicleIds: ['bus-a'], checkInAuthorized: true)];
+    await h.mount(tester);
+    final subscription = h.container.listen(operationalAuthorityEpochProvider, (_, __) {});
+    final old = h.container.read(operationalAuthorityEpochProvider)!;
+    expect(h.access('a').can(SctPermission.performCheckIn, vehicleId: 'bus-a'), isTrue);
+    h.repo.grants = [h.repo.grants.single.copyWith(authorizedVehicleIds: ['bus-other'])];
+    await h.notifier.reconcile();
+    expect(old.isCurrent, isFalse);
+    expect(h.access('a').can(SctPermission.performCheckIn, vehicleId: 'bus-a'), isFalse);
+    expect(h.access('a').can(SctPermission.performCheckIn, vehicleId: 'bus-other'), isTrue);
+    subscription.close();
+    await h.close(tester);
+  });
+
+
   testWidgets('R1.1 periodic revocation removes action on an open screen', (tester) async {
     final h = _Harness();
     await h.mount(tester);

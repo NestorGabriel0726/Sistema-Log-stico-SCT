@@ -15,6 +15,7 @@ import 'package:transport_logistics/core/config/supabase_client.dart';
 import 'package:transport_logistics/core/widgets/receipt_view_modal.dart';
 import 'package:transport_logistics/core/widgets/ui_bits.dart';
 import 'package:transport_logistics/data/operational_read_context.dart';
+import 'package:transport_logistics/data/authorization_providers.dart';
 import 'package:transport_logistics/data/repositories/supabase_receipts_repository.dart';
 
 class _NoNetworkClient extends Fake implements SupabaseClient {}
@@ -23,6 +24,7 @@ class _Harness {
   final client = _NoNetworkClient();
   final owner = Object();
   int generation = 1;
+  OperationalAuthorityEpoch? authority;
   String user = 'user-a';
   String environment = 'environment-a';
   String session = 'session-a';
@@ -50,7 +52,7 @@ class _Harness {
     final e = environment;
     final s = session;
     return OperationalReadScope(client: client, owner: owner,
-      environmentId: e, userId: u, stamp: (u,s), generation: g,
+      environmentId: e, userId: u, stamp: (u,s), generation: g, authority: authority,
       isCurrent: () => generation == g && user == u &&
           environment == e && session == s);
   }
@@ -98,6 +100,26 @@ class _Home extends StatelessWidget {
 
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
+
+  testWidgets('R2.6 same-session permission revocation closes receipt and prevents pending continuation', (tester) async {
+    final h = _Harness();
+    final old = h.authority = OperationalAuthorityEpoch('grant');
+    await h.start(tester);
+    await tester.tap(find.text('Operação pendente'));
+    await tester.tap(find.text('Comprovante'));
+    await tester.pumpAndSettle();
+    expect(find.byType(ReceiptViewModal), findsOneWidget);
+    old.invalidate();
+    h.authority = OperationalAuthorityEpoch('denied');
+    h.delayed.complete();
+    h.publish();
+    await tester.pumpAndSettle();
+    expect(find.byType(ReceiptViewModal, skipOffstage: false), findsNothing);
+    expect(find.text('Resposta antiga'), findsNothing);
+    expect(h.continued, 0);
+    expect(h.generation, 1);
+    await h.stop(tester);
+  });
 
   testWidgets('R2.2-E environment change destroys imperative draft and dialog', (tester) async {
     final h = _Harness();
