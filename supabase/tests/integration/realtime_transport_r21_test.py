@@ -6,6 +6,7 @@ by the Flutter filters. Positive delivery and a post-write barrier prevent
 a disconnected subscriber from being mistaken for a secure subscriber.
 """
 import json
+from collections import Counter
 import subprocess
 import threading
 import time
@@ -53,13 +54,42 @@ def audit_catalog():
     print("PASS: R2.1 exact 10-table publication, RLS, anon denial, no FULL identity, INSERT/UPDATE only")
 
 
+def replication_diagnostics():
+    # Only catalog counts/booleans. Never print connection strings, claims,
+    # raw server errors, SQL containing user IDs or decoded payloads.
+    try:
+        state = json.loads(sql("""
+          SELECT jsonb_build_object(
+            'logical_wal', current_setting('wal_level') = 'logical',
+            'logical_slots', (SELECT count(*) FROM pg_replication_slots
+                                WHERE slot_type='logical' AND database=current_database()),
+            'active_logical_slots', (SELECT count(*) FROM pg_replication_slots
+                                WHERE slot_type='logical' AND database=current_database() AND active),
+            'walsenders', (SELECT count(*) FROM pg_stat_replication),
+            'subscription_catalog', to_regclass('realtime.subscription') IS NOT NULL)
+        """))
+        if state["subscription_catalog"]:
+            state["subscription_rows"] = int(sql("SELECT count(*) FROM realtime.subscription"))
+        print("R2.1-F1 replication diagnostics: "+json.dumps(state,sort_keys=True),flush=True)
+    except Exception:
+        print("R2.1-F1 replication diagnostics unavailable",flush=True)
+
+
 class Subscriber:
     def __init__(self, key, jwt, name, filters=None):
         self.name = name
         self.topic = "realtime:r21-" + name
         self.events = []
         self.lock = threading.Lock()
-        self.ready = threading.Event()
+        self.ready = threading.Event()  # Phoenix join acknowledgment
+        self.postgres_ready = threading.Event()  # distinct CDC registration
+        self.subscription_ids = {}
+        self.frame_counts = Counter()
+        self.change_counts = Counter()
+        self.system_counts = Counter()
+        self.heartbeats = 0
+        self.last_heartbeat_reply = time.monotonic()
+        self.pending_heartbeat = None
         self.failure = None
         self.closed = False
         self.rejected = False
@@ -79,53 +109,112 @@ class Subscriber:
         self.thread.start()
 
     def send(self,event,payload,topic=None):
+        ref=str(self.ref)
         self.ws.send(json.dumps({"topic":topic or self.topic,"event":event,
-                                 "payload":payload,"ref":str(self.ref),
+                                 "payload":payload,"ref":ref,
                                  "join_ref":"1" if topic is None else None}))
         self.ref += 1
+        return ref
 
     def receive(self):
         heartbeat = time.monotonic()+10
         try:
             while not self.closed:
                 if time.monotonic() >= heartbeat:
-                    self.send("heartbeat",{},"phoenix")
+                    assert self.pending_heartbeat is None, "heartbeat reply missing"
+                    self.pending_heartbeat=self.send("heartbeat",{},"phoenix")
                     heartbeat=time.monotonic()+10
                 try:
                     msg=json.loads(self.ws.recv(timeout=1))
                 except TimeoutError:
                     continue
+                assert isinstance(msg,dict), "expected Phoenix v1 JSON object"
                 event=msg.get("event")
                 payload=msg.get("payload",{})
-                if event=="phx_reply" and str(msg.get("ref"))=="1":
+                assert isinstance(payload,dict), "invalid Phoenix payload shape"
+                with self.lock:
+                    self.frame_counts[event if event in (
+                        "phx_reply","system","postgres_changes","phx_error",
+                        "phx_close","presence_state","presence_diff","broadcast"
+                    ) else "other"] += 1
+                if event=="phx_reply" and msg.get("topic")=="phoenix":
+                    assert self.pending_heartbeat==str(msg.get("ref")), "heartbeat ref mismatch"
+                    assert payload.get("status")=="ok", "heartbeat rejected"
+                    self.pending_heartbeat=None
+                    self.last_heartbeat_reply=time.monotonic()
+                    self.heartbeats+=1
+                elif event=="phx_reply" and str(msg.get("ref"))=="1":
                     if payload.get("status")!="ok":
                         self.rejected=True
                         self.ready.set()
+                        self.postgres_ready.set()
                         return
                     actual=payload.get("response",{}).get("postgres_changes",[])
                     assert len(actual)==len(self.configs), "subscription bindings missing"
                     for requested,confirmed in zip(self.configs,actual):
                         for field in ("event","schema","table","filter"):
                             assert (confirmed.get(field) or "")==(requested.get(field) or ""), "subscription binding differs"
+                        binding_id=confirmed.get("id")
+                        assert isinstance(binding_id,int) and binding_id not in self.subscription_ids, "invalid subscription id"
+                        self.subscription_ids[binding_id]=requested["table"]
                     self.ready.set()
                 elif event=="postgres_changes":
-                    data=payload.get("data",{})
+                    assert msg.get("topic")==self.topic, "unexpected change topic"
+                    data=payload.get("data")
+                    assert isinstance(data,dict), "missing CDC data object"
                     assert data.get("schema")=="public", "unexpected schema"
                     assert not data.get("errors"), "change payload error"
+                    table=data.get("table")
+                    kind=data.get("type")
+                    assert table in TABLES and kind in ("INSERT","UPDATE","DELETE","TRUNCATE"), "unknown change"
+                    ids=payload.get("ids")
+                    assert isinstance(ids,list) and ids, "missing subscription ids"
+                    assert all(self.subscription_ids.get(i)==table for i in ids), "CDC subscription id mismatch"
+                    if kind in ("INSERT","UPDATE"):
+                        assert isinstance(data.get("record"),dict), "missing change record"
+                        assert data["record"].get("id"), "change record missing primary key"
                     with self.lock:
                         self.events.append(data)
+                        self.change_counts[(table,kind)]+=1
                 elif event in ("phx_error","phx_close"):
                     raise AssertionError("channel closed before validation")
-                elif event=="system" and payload.get("status")=="error":
-                    raise AssertionError("server reported replication error")
+                elif event=="system":
+                    extension=payload.get("extension")
+                    status=payload.get("status")
+                    safe_extension=extension if extension in ("postgres_changes","system") else "other"
+                    safe_status=status if status in ("ok","error","timeout") else "other"
+                    with self.lock:
+                        self.system_counts[(safe_extension,safe_status)]+=1
+                    if status in ("error","timeout"):
+                        raise AssertionError("server reported replication error or timeout")
+                    if extension=="postgres_changes" and status=="ok":
+                        self.postgres_ready.set()
         except Exception as exc:
             if not self.closed:
-                self.failure=type(exc).__name__
+                # Assertion messages in this receiver are fixed literals.
+                self.failure=(str(exc) if isinstance(exc,AssertionError)
+                              else type(exc).__name__)
                 self.ready.set()
+                self.postgres_ready.set()
+
+    def diagnostics(self):
+        with self.lock:
+            return {
+                "joined":self.ready.is_set(),
+                "postgres_ready":self.postgres_ready.is_set(),
+                "join_rejected":self.rejected,
+                "bindings":len(self.subscription_ids),
+                "frames":dict(self.frame_counts),
+                "changes":{table+":"+kind:n for (table,kind),n in self.change_counts.items()},
+                "system":{ext+":"+status:n for (ext,status),n in self.system_counts.items()},
+                "heartbeat_replies":self.heartbeats,
+                "failure":self.failure,
+            }
 
     def check(self):
         assert self.failure is None, f"{self.name}: channel failure ({self.failure})"
         assert self.rejected or self.thread.is_alive(), f"{self.name}: reader stopped"
+        assert self.rejected or time.monotonic()-self.last_heartbeat_reply < 30, f"{self.name}: heartbeat expired"
 
     def snapshot(self):
         self.check()
@@ -175,6 +264,12 @@ def main():
     assert assigned["success"]
     with ExitStack() as stack:
         clients={}
+        # Registered last (LIFO) after connections below so diagnostics see
+        # live slots and channel state, rather than a torn-down stack.
+        def diagnostics():
+            replication_diagnostics()
+            for name,sub in clients.items():
+                print("R2.1-F1 channel "+name+": "+json.dumps(sub.diagnostics(),sort_keys=True),flush=True)
         def listen(name,jwt,filters=None):
             sub=Subscriber(key,jwt,name,filters)
             stack.callback(sub.close)
@@ -183,30 +278,72 @@ def main():
             listen(name,jwt)
         listen("anon",None)
         listen("filtered",token,{"vehicles":"event_id=eq."+EVENT})
+        stack.callback(diagnostics)
+        deadline=time.monotonic()+45
         for name,sub in clients.items():
-            assert sub.ready.wait(20), f"{name}: no WebSocket join acknowledgment"
+            assert sub.ready.wait(max(0,deadline-time.monotonic())), f"{name}: no WebSocket join acknowledgment"
             sub.check()
             assert name=="anon" or not sub.rejected, f"{name}: authenticated join rejected"
-        # Positive control: wait until every legitimate subscription receives
-        # a permitted row, including the unrelated congregation and filter.
-        def wait_for(name,table,row_id,kind=None,start=0):
+            if not sub.rejected:
+                assert sub.postgres_ready.wait(max(0,deadline-time.monotonic())), f"{name}: no PostgreSQL subscription confirmation"
+                sub.check()
+        print("PASS: R2.1-F1 Phoenix v1 join bindings and PostgreSQL subscription readiness",flush=True)
+        replication_diagnostics()
+        # Distinguish authorization failure from CDC failure using the real
+        # authenticated REST API. REST success never substitutes for a frame.
+        for name,(_,jwt) in accounts.items():
+            probe=EXT_EVENT if name=="external" else EVENT
+            visible=request(key,"/rest/v1/events?select=id&id=eq."+probe,token=jwt)
+            assert visible==[{"id":probe}],f"{name}: positive REST control denied"
+        # Positive delivery with a unique committed marker. Retry only startup
+        # probes while the replication worker becomes ready, never a failed
+        # authorization assertion. All startup frames remain subject to RLS
+        # assertions below; no discarded buffer.
+        def matching(name,table,row_id,kind=None,start=0,field=None,value=None):
+            for e in clients[name].snapshot()[start:]:
+                record=e.get("record") or {}
+                if (e.get("table")==table and record.get("id")==row_id
+                    and (kind is None or e.get("type")==kind)
+                    and (field is None or record.get(field)==value)):
+                    return e
+            return None
+        def wait_for(name,table,row_id,kind=None,start=0,field=None,value=None):
             limit=time.monotonic()+20
             while time.monotonic()<limit:
-                for e in clients[name].snapshot()[start:]:
-                    if e.get("table")==table and e.get("record",{}).get("id")==row_id and (kind is None or e.get("type")==kind):
-                        return e
+                result=matching(name,table,row_id,kind,start,field,value)
+                if result is not None:
+                    return result
                 time.sleep(.1)
             raise AssertionError(f"{name}: missing expected {table} {kind or 'change'}")
-        sql(f"UPDATE public.events SET theme='R21 ready' WHERE id IN ('{EVENT}','{EXT_EVENT}');"
-            f"UPDATE public.vehicles SET name='R21 ready' WHERE id IN ('{BUS}','{EXT_BUS}');")
-        for name in ("admin","helper","captain","member"):
-            wait_for(name,"events",EVENT,"UPDATE")
-        wait_for("external","events",EXT_EVENT,"UPDATE")
-        for name in ("admin","helper","captain"):
-            wait_for(name,"vehicles",BUS,"UPDATE")
-        wait_for("external","vehicles",EXT_BUS,"UPDATE")
-        wait_for("filtered","vehicles",BUS,"UPDATE")
-        print("PASS: R2.1 authenticated WebSocket joins and positive delivery controls")
+        controls=(
+            [(n,"events",EVENT,"theme") for n in ("admin","helper","captain","member")]
+            + [("external","events",EXT_EVENT,"theme")]
+            + [(n,"vehicles",BUS,"name") for n in ("admin","helper","captain","filtered")]
+            + [("external","vehicles",EXT_BUS,"name")]
+        )
+        for attempt in range(1,7):
+            marker=f"R21 ready {attempt}"
+            sql(f"UPDATE public.events SET theme='{marker}' WHERE id IN ('{EVENT}','{EXT_EVENT}');"
+                f"UPDATE public.vehicles SET name='{marker}' WHERE id IN ('{BUS}','{EXT_BUS}');")
+            until=time.monotonic()+5
+            while time.monotonic()<until:
+                if all(matching(n,t,r,"UPDATE",field=f,value=marker) is not None
+                       for n,t,r,f in controls):
+                    break
+                time.sleep(.1)
+            else:
+                continue
+            print(f"PASS: R2.1-F1 positive delivery for all authorized connections (probe {attempt})",flush=True)
+            break
+        else:
+            raise AssertionError("no common positive delivery for all authorized WebSocket connections")
+        startup_allowed={(n,t,r) for n,t,r,_ in controls}
+        for name,sub in clients.items():
+            for e in sub.snapshot():
+                record=e.get("record") or {}
+                assert (name,e.get("table"),record.get("id")) in startup_allowed, f"{name}: unauthorized startup frame"
+                assert e.get("type")=="UPDATE",f"{name}: unexpected startup change type"
+        print("PASS: R2.1 authenticated WebSocket joins and positive delivery controls",flush=True)
         before={n:len(c.snapshot()) for n,c in clients.items()}
         sql(f"""
           UPDATE public.events SET theme='R21 event update' WHERE id='{EVENT}';
@@ -243,18 +380,23 @@ def main():
         sql(f"UPDATE public.payments SET notes='R21 protected update' WHERE id='{payment}';"
             f"UPDATE public.event_passengers SET full_name_snapshot='R21 updated passenger' WHERE id='{passenger}';")
         for name in ("admin","helper"):
-            wait_for(name,"payments",payment,"UPDATE",before[name])
+            wait_for(name,"payments",payment,"UPDATE",before[name],"notes","R21 protected update")
         for name in ("admin","helper","captain"):
-            wait_for(name,"event_passengers",passenger,"UPDATE",before[name])
+            wait_for(name,"event_passengers",passenger,"UPDATE",before[name],
+                     "full_name_snapshot","R21 updated passenger")
         # Bound the negative checks by a later, positively observed change.
+        barrier_sequence=0
         def barrier():
+            nonlocal barrier_sequence
+            barrier_sequence+=1
+            marker=f"R21 barrier {barrier_sequence}"
             marks={n:len(c.snapshot()) for n,c in clients.items()}
-            sql(f"UPDATE public.events SET theme=theme WHERE id IN ('{EVENT}','{EXT_EVENT}');"
-                f"UPDATE public.vehicles SET name=name WHERE id='{BUS}';")
+            sql(f"UPDATE public.events SET theme='{marker}' WHERE id IN ('{EVENT}','{EXT_EVENT}');"
+                f"UPDATE public.vehicles SET name='{marker}' WHERE id='{BUS}';")
             for name in ("admin","helper","captain","member"):
-                wait_for(name,"events",EVENT,"UPDATE",marks[name])
-            wait_for("external","events",EXT_EVENT,"UPDATE",marks["external"])
-            wait_for("filtered","vehicles",BUS,"UPDATE",marks["filtered"])
+                wait_for(name,"events",EVENT,"UPDATE",marks[name],"theme",marker)
+            wait_for("external","events",EXT_EVENT,"UPDATE",marks["external"],"theme",marker)
+            wait_for("filtered","vehicles",BUS,"UPDATE",marks["filtered"],"name",marker)
             time.sleep(1)
         barrier()
         for name,sub in clients.items():
@@ -307,8 +449,9 @@ def main():
         sql(f"UPDATE public.payments SET notes='R21 after revoke' WHERE id='{payment}';"
             f"UPDATE public.event_passengers SET full_name_snapshot='R21 after revoke' WHERE id='{passenger}';"
             f"UPDATE public.vehicles SET name='R21 after revoke' WHERE id='{BUS}';")
-        wait_for("admin","payments",payment,"UPDATE",marks["admin"])
-        wait_for("captain","event_passengers",passenger,"UPDATE",marks["captain"])
+        wait_for("admin","payments",payment,"UPDATE",marks["admin"],"notes","R21 after revoke")
+        wait_for("captain","event_passengers",passenger,"UPDATE",marks["captain"],
+                 "full_name_snapshot","R21 after revoke")
         barrier()
         assert all(e.get("table") in METADATA for e in clients["helper"].snapshot()[marks["helper"]:]),"revoked helper received protected payload"
         print("PASS: R2.1 committed revocation blocks later protected WebSocket frames with original JWT")
