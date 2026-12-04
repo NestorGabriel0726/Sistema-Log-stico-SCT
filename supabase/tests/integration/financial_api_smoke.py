@@ -205,6 +205,91 @@ def main():
         assert by_id[second_id]["payment_allocations"][0]["passenger_days"] == {"event_passenger_id": pax, "event_day_id": DAY}
     print("PASS: local Auth + PostgREST create, read, record, reconcile, void and helper read-only contracts")
 
+    # R1.2: financial data must not survive the removal of the qualifying
+    # role. The original JWT is deliberately reused for every API request.
+    congregation=PREFIX+"000000000003"
+    helper_assignment=PREFIX+"000000000008"
+    payment_query="/rest/v1/payments?"+urllib.parse.urlencode(
+        {"select":"id,amount_cents,status","passage_id":"eq."+passage_id})
+    allocation_query="/rest/v1/payment_allocations?"+urllib.parse.urlencode(
+        {"select":"payment_id,amount_cents","payment_id":"in.("+first["id"]+","+second_id+")"})
+    def financial_snapshot(who):
+        return [request(key,q,token=who) for q in (query,payment_query,allocation_query,metadata)]
+    baseline=financial_snapshot(admin_token)
+    assert all(baseline)
+    assert financial_snapshot(helper_token)==baseline
+    assert rpc("set_access_assignment_permission",{"p_assignment_id":helper_assignment,
+        "p_permission":"register_passages","p_is_granted":False})["success"]
+    assert financial_snapshot(helper_token)==baseline
+    assert storage_call(download,helper_token)==image
+    rpc("set_access_assignment_permission",{"p_assignment_id":helper_assignment,
+        "p_permission":"view_financial_data","p_is_granted":False},
+        rejected="VIEW_FINANCIAL_NOT_CONFIGURABLE")
+    assert rpc("revoke_event_access",{"p_assignment_id":helper_assignment})["success"]
+    assert financial_snapshot(helper_token)==[[],[],[],[]]
+    storage_call(download,helper_token,deny=True)
+    rpc("record_payment",payment,token=helper_token,rejected="PERMISSION_DENIED")
+    captain=rpc("assign_event_access",{"p_congregation_id":congregation,
+        "p_user_id":helper,"p_role":"BUS_CAPTAIN","p_scope_kind":"SPECIFIC_EVENT",
+        "p_event_ids":[EVENT],"p_vehicle_ids":[PREFIX+"000000000007"]})["assignment_id"]
+    assert financial_snapshot(helper_token)==[[],[],[],[]]
+    storage_call(download,helper_token,deny=True)
+    assert rpc("revoke_event_access",{"p_assignment_id":captain})["success"]
+    coordinator=rpc("assign_event_access",{"p_congregation_id":congregation,
+        "p_user_id":helper,"p_role":"COORDINATOR","p_scope_kind":"SPECIFIC_EVENT",
+        "p_event_ids":[EVENT]})["assignment_id"]
+    assert financial_snapshot(helper_token)==baseline
+    assert storage_call(download,helper_token)==image
+    assert rpc("revoke_event_access",{"p_assignment_id":coordinator})["success"]
+    assert financial_snapshot(helper_token)==[[],[],[],[]]
+    storage_call(download,helper_token,deny=True)
+    # Admin role changes are test-fixture operations on the isolated database,
+    # not a new client-side membership-management API.
+    other_cong,other_event=[PREFIX+f"{n:012}" for n in (11,12)]
+    fixture2=f"""
+    INSERT INTO public.profiles(id,email,full_name)
+      SELECT id,email,email FROM auth.users WHERE id='{outsider}'
+      ON CONFLICT (id) DO NOTHING;
+    INSERT INTO public.congregations(id,name,city,state)
+      VALUES ('{other_cong}','R1.2 finance other','Salvador','BA');
+    INSERT INTO public.congregation_members(congregation_id,user_id,role,status)
+      VALUES ('{other_cong}','{admin}','ADMIN','ACTIVE'),
+             ('{congregation}','{outsider}','ADMIN','ACTIVE');
+    INSERT INTO public.events(id,congregation_id,theme,type,start_date,end_date,daily_fare_cents,minimum_paying_age,status,created_by)
+      VALUES ('{other_event}','{other_cong}','R1.2 finance other','REGIONAL_CONVENTION',
+          '2027-07-10','2027-07-11',10000,6,'OPEN','{admin}');
+    """
+    subprocess.run(["psql",DSN,"-v","ON_ERROR_STOP=1","-q"],
+        input=fixture2,text=True,check=True,capture_output=True)
+    def admin_for(env,who):
+        return rpc("is_environment_admin",{"p_congregation_id":env},token=who)
+    assert admin_for(congregation,admin_token) is True
+    assert admin_for(other_cong,admin_token) is True
+    assert admin_for(other_cong,outsider_token) is False
+    assert financial_snapshot(outsider_token)==baseline
+    def change_role(role):
+        subprocess.run(["psql",DSN,"-v","ON_ERROR_STOP=1","-q"],
+            input=f"UPDATE public.congregation_members SET role='{role}' WHERE congregation_id='{congregation}' AND user_id='{admin}';",
+            text=True,check=True,capture_output=True)
+    change_role("MEMBER")
+    assert admin_for(congregation,admin_token) is False
+    assert admin_for(other_cong,admin_token) is True
+    assert financial_snapshot(admin_token)==[[],[],[],[]]
+    storage_call(download,admin_token,deny=True)
+    rpc("record_payment",payment,token=admin_token,rejected="PERMISSION_DENIED")
+    rpc("patch_event_checkin_settings",{"p_event_id":EVENT,"p_captain_checkin_enabled":False},
+        token=admin_token,rejected="PERMISSION_DENIED")
+    assert rpc("patch_event_checkin_settings",{"p_event_id":other_event,"p_captain_checkin_enabled":False},
+        token=admin_token)["success"]
+    assert financial_snapshot(outsider_token)==baseline
+    assert storage_call(download,outsider_token)==image
+    change_role("ADMIN")
+    assert admin_for(congregation,admin_token) is True
+    assert financial_snapshot(admin_token)==baseline
+    assert storage_call(download,admin_token)==image
+    print("PASS: R1.2 financial role revocation, private receipts, administrator downgrade and independent environment access")
+
+
 
 if __name__ == "__main__":
     main()
