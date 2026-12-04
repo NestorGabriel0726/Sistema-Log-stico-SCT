@@ -25,6 +25,8 @@ TABLES = (
 P = "e2210000-0000-4000-8000-"
 CONG, EVENT, DAY, BUS, HELPER_ASSIGN, OTHER_EVENT, OTHER_BUS, STOP, NOTICE, EXT_CONG, EXT_EVENT, EXT_BUS = [
     P + f"{n:012}" for n in (3,4,5,7,8,11,12,13,14,15,16,17)]
+PICKUP = P + "000000000018"
+BLOCKED = {"anon", "anon-public", "admin-public"}
 METADATA = {"events", "event_days"}
 OPERATIONS = METADATA | {"vehicles", "vehicle_stops", "event_passengers", "passenger_allocations", "check_ins"}
 FINANCE = OPERATIONS | {"passages", "payments"}
@@ -141,6 +143,7 @@ def verify_anon_denial_validator():
         {"schema":"private"},
         {"commit_timestamp":"unexpected protected content"},
         {"commit_timestamp":"2026-12-04T12:00:00"},
+        {"commit_timestamp":123},
         {"record":[]},
         {"extra":{"id":"protected-id"}},
     ]
@@ -168,7 +171,8 @@ def verify_anon_denial_validator():
 class Subscriber:
     def __init__(self, key, jwt, name, filters=None):
         self.name = name
-        self.topic = "realtime:r21-" + name
+        self.topic = "realtime:sct-r21-" + name
+        self.private = not name.endswith("-public")
         self.events = []
         self.lock = threading.Lock()
         self.ready = threading.Event()  # Phoenix join acknowledgment
@@ -194,7 +198,7 @@ class Subscriber:
                     **({"filter":filters[t]} if filters and t in filters else {})}
                    for t in (filters if filters else TABLES)]
         self.send("phx_join", {"config":{"broadcast":{"ack":False,"self":False},
-            "presence":{"key":"","enabled":False},"postgres_changes":configs,"private":False},
+            "presence":{"key":"","enabled":False},"postgres_changes":configs,"private":self.private},
             "access_token":jwt or key})
         self.configs = configs
         self.thread = threading.Thread(target=self.receive, daemon=True)
@@ -238,16 +242,20 @@ class Subscriber:
                 elif event=="phx_reply" and str(msg.get("ref"))=="1":
                     if payload.get("status")!="ok":
                         # Do not treat arbitrary join failures as proof of security.
-                        assert self.name=="anon", "authenticated join rejected"
+                        assert self.name in BLOCKED, "authorized private join rejected"
                         response=payload.get("response")
-                        assert isinstance(response,dict) and set(response)=={"reason"}, "unexpected anonymous join error envelope"
-                        assert payload.get("status")=="error" and response["reason"] in (
-                            "Unauthorized", UNAUTHORIZED
-                        ), "unexpected anonymous join rejection"
+                        assert isinstance(response,dict) and set(response)=={"reason"}, "unexpected join error envelope"
+                        topic=self.topic.removeprefix("realtime:")
+                        expected=("Unauthorized: You do not have permissions to read from this Channel topic: "+topic
+                                  if self.private else "PrivateOnly: This project only allows private channels")
+                        assert payload.get("status")=="error" and response["reason"]==expected, "unexpected private admission rejection"
                         self.rejected=True
                         self.ready.set()
                         self.postgres_ready.set()
-                        return
+                        # Keep the socket alive, receive heartbeats and inspect
+                        # any later frames. A dead reader cannot prove isolation.
+                        continue
+                    assert self.name not in BLOCKED, "forbidden join accepted"
                     actual=payload.get("response",{}).get("postgres_changes",[])
                     assert len(actual)==len(self.configs), "subscription bindings missing"
                     for requested,confirmed in zip(self.configs,actual):
@@ -259,6 +267,7 @@ class Subscriber:
                     self.ready.set()
                 elif event=="postgres_changes":
                     assert msg.get("topic")==self.topic, "unexpected change topic"
+                    assert not self.rejected, "rejected subscription received CDC activity"
                     data=payload.get("data")
                     assert isinstance(data,dict), "missing CDC data object"
                     assert data.get("schema")=="public", "unexpected schema"
@@ -287,6 +296,7 @@ class Subscriber:
                 elif event in ("phx_error","phx_close"):
                     raise AssertionError("channel closed before validation")
                 elif event=="system":
+                    assert not self.rejected, "rejected channel received system activity"
                     extension=payload.get("extension")
                     status=payload.get("status")
                     safe_extension=extension if extension in ("postgres_changes","system") else "other"
@@ -323,8 +333,8 @@ class Subscriber:
 
     def check(self):
         assert self.failure is None, f"{self.name}: channel failure ({self.failure})"
-        assert self.rejected or self.thread.is_alive(), f"{self.name}: reader stopped"
-        assert self.rejected or time.monotonic()-self.last_heartbeat_reply < 30, f"{self.name}: heartbeat expired"
+        assert self.thread.is_alive(), f"{self.name}: reader stopped"
+        assert time.monotonic()-self.last_heartbeat_reply < 30, f"{self.name}: heartbeat expired"
 
     def snapshot(self):
         self.check()
@@ -366,9 +376,11 @@ def main():
       INSERT INTO public.vehicles(id,event_id,name,type,physical_capacity,local_capacity,status)
         VALUES ('{OTHER_BUS}','{OTHER_EVENT}','R21 unassigned bus','BUS',40,40,'ACTIVE'),
                ('{EXT_BUS}','{EXT_EVENT}','R21 external bus','BUS',40,40,'ACTIVE');
+      INSERT INTO public.vehicle_stops(id,vehicle_id,name,sequence)
+        VALUES ('{PICKUP}','{BUS}','R21 required pickup',2);
     """)
-    def rpc(name,params,who=token):
-        return request(key,"/rest/v1/rpc/"+name,token=who,payload=params)
+    def rpc(name,params,who=token,rejected=None):
+        return request(key,"/rest/v1/rpc/"+name,token=who,payload=params,rejected=rejected)
     assigned=rpc("assign_event_access",{"p_congregation_id":CONG,"p_user_id":captain,
         "p_role":"BUS_CAPTAIN","p_scope_kind":"SPECIFIC_EVENT","p_event_ids":[EVENT],
         "p_vehicle_ids":[BUS]})
@@ -388,17 +400,27 @@ def main():
         for name,(_,jwt) in accounts.items():
             listen(name,jwt)
         listen("anon",None)
+        listen("anon-public",None)
+        listen("admin-public",token)
         listen("filtered",token,{"vehicles":"event_id=eq."+EVENT})
         stack.callback(diagnostics)
         deadline=time.monotonic()+45
         for name,sub in clients.items():
             assert sub.ready.wait(max(0,deadline-time.monotonic())), f"{name}: no WebSocket join acknowledgment"
             sub.check()
-            assert name=="anon" or not sub.rejected, f"{name}: authenticated join rejected"
+            assert sub.rejected==(name in BLOCKED), f"{name}: private admission mismatch"
             if not sub.rejected:
                 assert sub.postgres_ready.wait(max(0,deadline-time.monotonic())), f"{name}: no PostgreSQL subscription confirmation"
                 sub.check()
         print("PASS: R2.1-F1 Phoenix v1 join bindings and PostgreSQL subscription readiness",flush=True)
+        print("PASS: R2.1-F3 anonymous private/public and authenticated public joins rejected",flush=True)
+        assert sql("SELECT count(*) FROM _realtime.tenants WHERE private_only")=="1", "private-only setting lost"
+        # Confirm blocked sockets did not register CDC subscriptions. The
+        # authenticated public attempt uses the administrator JWT; verify
+        # exact count for all six legitimate connections after readiness.
+        assert sql("SELECT count(*) FROM realtime.subscription")=="51", "unexpected CDC registrations"
+        assert sql("SELECT count(*) FROM realtime.subscription WHERE claims->>'role'='anon'")=="0", "anonymous CDC registration"
+        print("PASS: R2.1-F3 only 51 authorized CDC bindings; zero anonymous registrations",flush=True)
         replication_diagnostics()
         # Distinguish authorization failure from CDC failure using the real
         # authenticated REST API. REST success never substitutes for a frame.
@@ -473,8 +495,14 @@ def main():
         passage=group["passage_id"]
         passenger=sql(f"SELECT id FROM public.event_passengers WHERE event_id='{EVENT}'")
         payment=sql(f"SELECT id FROM public.payments WHERE passage_id='{passage}'")
-        allocation=rpc("allocate_passenger_for_day",{"p_passenger_id":passenger,
-            "p_event_day_id":DAY,"p_vehicle_id":BUS,"p_stop_id":None})["allocation_id"]
+        allocation_params={"p_passenger_id":passenger,"p_event_day_id":DAY,
+                           "p_vehicle_id":BUS,"p_stop_id":None}
+        rpc("allocate_passenger_for_day",allocation_params,rejected="STOP_REQUIRED_FOR_VEHICLE")
+        assert sql(f"SELECT count(*) FROM public.passenger_allocations a JOIN public.passenger_days d ON d.id=a.passenger_day_id WHERE d.event_passenger_id='{passenger}'")=="0", "rejected allocation mutated data"
+        allocation_params["p_stop_id"]=PICKUP
+        allocation=rpc("allocate_passenger_for_day",allocation_params)["allocation_id"]
+        assert sql(f"SELECT count(*) FROM public.passenger_allocations WHERE id='{allocation}' AND stop_id='{PICKUP}'")=="1"
+        print("PASS: R2.1-F3 STOP_REQUIRED_FOR_VEHICLE reproduced; valid pickup allocation succeeded",flush=True)
         assert rpc("set_checkin_outcome",{"p_allocation_id":allocation,"p_trip_direction":"OUTBOUND",
             "p_outcome":"ATTENDED","p_confirm_early":True})["success"]
         check=sql(f"SELECT id FROM public.check_ins WHERE passenger_allocation_id='{allocation}'")
@@ -483,7 +511,7 @@ def main():
               "passages":passage,"payments":payment,"notifications":NOTICE}
         allowed={"admin":FINANCE|{"notifications"},"helper":FINANCE,
                  "captain":OPERATIONS,"member":METADATA,"external":set(),
-                 "anon":set(),"filtered":{"vehicles"}}
+                 "anon":set(),"anon-public":set(),"admin-public":set(),"filtered":{"vehicles"}}
         for name,tables in allowed.items():
             for table in tables:
                 wait_for(name,table,rows[table],start=before[name])
@@ -568,6 +596,23 @@ def main():
         print("PASS: R2.1 committed revocation blocks later protected WebSocket frames with original JWT")
         for sub in clients.values():
             sub.check()
+        # Observe a heartbeat after the last write on all rejected sockets.
+        # This is not a substitute for the preceding positive CDC barriers.
+        mark=time.monotonic()
+        until=mark+20
+        while time.monotonic()<until:
+            for name in BLOCKED:
+                clients[name].check()
+            if all(clients[name].last_heartbeat_reply>mark for name in BLOCKED):
+                break
+            time.sleep(.1)
+        else:
+            raise AssertionError("rejected socket heartbeat not observed after last write")
+        for name in BLOCKED:
+            sub=clients[name]
+            assert not sub.snapshot() and not sub.denials, f"{name}: rejected socket received activity"
+            assert sub.frame_counts["postgres_changes"]==0, f"{name}: rejected socket received CDC"
+        print("PASS: R2.1-F3 rejected sockets stayed live without CDC or activity metadata through final barrier",flush=True)
         anon=clients["anon"]
         assert not anon.snapshot(), "anonymous row payload received"
         # No raw payload or identifier is printed. A strictly validated 401
