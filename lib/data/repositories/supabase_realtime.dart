@@ -79,30 +79,25 @@ class SupabaseRealtimeHub {
     final stamp = sessionStamp(_client.auth.currentSession);
     if (!_matches(stamp)) return const Stream<void>.empty();
 
-    final channels = <RealtimeChannel>[];
+    final channels = <RecoveringPrivateChannel<RealtimeChannel>>[];
     StreamSubscription<void>? authSub;
     late final StreamController<void> controller;
     var stopped = false;
     Future<void>? cleanup;
 
+    bool current() => !stopped && _matches(stamp);
     Future<void> stop() {
       if (cleanup != null) return cleanup!;
       stopped = true;
-      final owned = List<RealtimeChannel>.of(channels);
+      final owned = List.of(channels);
       channels.clear();
+      // Disable every slot synchronously before awaiting transport cleanup.
+      final removals = owned.map((slot) => slot.dispose()).toList();
       cleanup = Future<void>(() async {
         try {
           await authSub?.cancel();
+          await Future.wait(removals);
         } finally {
-          // Only this stream's channels; never remove another watch's channels.
-          for (final channel in owned) {
-            try {
-              await _client.removeChannel(channel);
-            } catch (_) {
-              // The local callbacks remain disabled even if transport cleanup
-              // fails. Reconnect/error handling is covered separately in R2.3.
-            }
-          }
           _stops.remove(stop);
           unawaited(controller.close());
         }
@@ -111,55 +106,58 @@ class SupabaseRealtimeHub {
     }
 
     void signal() {
-      if (!stopped && _matches(stamp) && !controller.isClosed) {
-        controller.add(null);
+      if (current() && !controller.isClosed) controller.add(null);
+    }
+
+    void unavailable() {
+      if (current() && !controller.isClosed) {
+        controller.addError(StateError('Transporte remoto temporariamente indisponível.'));
       }
     }
 
     controller = StreamController<void>.broadcast(
       onListen: () {
-        if (stopped || !_matches(stamp)) {
+        if (!current()) {
           unawaited(stop());
           return;
         }
         _stops.add(stop);
         authSub = _invalidations(stamp!).listen((_) => unawaited(stop()),
             onError: (Object _, StackTrace __) => unawaited(stop()));
-        try {
-          for (final table in tables.toSet().where(publishedTables.contains)) {
-            final tableFilter = filter == null
-                ? eventFilter(table, eventId)
-                : PostgresChangeFilter(
-                    type: PostgresChangeFilterType.eq,
-                    column: filter.split('=')[0],
-                    value: filter.substring(filter.indexOf('=') + 1),
-                  );
-            var channel = _client.channel(
+        for (final table in tables.toSet().where(publishedTables.contains)) {
+          final tableFilter = filter == null
+              ? eventFilter(table, eventId)
+              : PostgresChangeFilter(
+                  type: PostgresChangeFilterType.eq,
+                  column: filter.split('=')[0],
+                  value: filter.substring(filter.indexOf('=') + 1),
+                );
+          final slot = RecoveringPrivateChannel<RealtimeChannel>(
+            isCurrent: current,
+            create: () => _client.channel(
               '$channelPrefix$table-${identityHashCode(this)}-${_sequence++}-${DateTime.now().microsecondsSinceEpoch}',
               opts: channelOptions,
-            );
-            channels.add(channel);
-            channel = channel.onPostgresChanges(
-              event: PostgresChangeEvent.insert,
-              schema: 'public',
-              table: table,
-              filter: tableFilter,
-              callback: (_) => signal(),
-            );
-            channel = channel.onPostgresChanges(
-              event: PostgresChangeEvent.update,
-              schema: 'public',
-              table: table,
-              filter: tableFilter,
-              callback: (_) => signal(),
-            );
-            channel.subscribe((status, error) {
-              if (status == RealtimeSubscribeStatus.subscribed) signal();
-            });
-          }
-        } catch (_) {
-          controller.addError(StateError('Inscrição remota indisponível.'));
-          unawaited(stop());
+            ),
+            subscribe: (channel, status, change) {
+              channel.onPostgresChanges(
+                event: PostgresChangeEvent.insert, schema: 'public',
+                table: table, filter: tableFilter, callback: (_) => change(),
+              ).onPostgresChanges(
+                event: PostgresChangeEvent.update, schema: 'public',
+                table: table, filter: tableFilter, callback: (_) => change(),
+              ).subscribe((value, _) => status(value));
+            },
+            remove: (channel) async {
+              if (_client.getChannels().contains(channel)) {
+                await _client.removeChannel(channel);
+              }
+              return !_client.getChannels().contains(channel);
+            },
+            onSignal: signal,
+            onUnavailable: unavailable,
+          );
+          channels.add(slot);
+          slot.start();
         }
       },
       onCancel: () => unawaited(stop()),
@@ -205,6 +203,127 @@ class SupabaseRealtimeHub {
   }
 }
 
+
+/// One owned private subscription. Give the pinned SDK time to rejoin on
+/// timeout/error; recreate only if recovery does not arrive. Closed channels
+/// are removed by the SDK and need a fresh instance. No global disconnect,
+/// duplicate active slot or public fallback. Delays are capped, not attempts.
+class RecoveringPrivateChannel<C> {
+  RecoveringPrivateChannel({
+    required this.isCurrent, required this.create, required this.subscribe,
+    required this.remove, required this.onSignal, required this.onUnavailable,
+    this.retryDelay = defaultRetryDelay,
+  });
+
+  final bool Function() isCurrent;
+  final C Function() create;
+  final void Function(C, void Function(RealtimeSubscribeStatus), void Function()) subscribe;
+  final Future<bool> Function(C) remove;
+  final void Function() onSignal;
+  final void Function() onUnavailable;
+  final Duration Function(int) retryDelay;
+
+  static Duration defaultRetryDelay(int attempt) =>
+      Duration(seconds: const [5, 10, 20, 40, 60][attempt.clamp(0, 4)]);
+
+  C? _channel;
+  Timer? _retry;
+  Future<void>? _replacement;
+  bool _disposed = false;
+  bool _ready = false;
+  bool _reported = false;
+  int _attempt = 0;
+  int _generation = 0;
+
+  bool get _active => !_disposed && isCurrent();
+
+  void start() {
+    if (!_active || _channel != null || _replacement != null) return;
+    final generation = ++_generation;
+    try {
+      final channel = create();
+      _channel = channel;
+      subscribe(channel, (status) {
+        if (!_active || generation != _generation) return;
+        if (status == RealtimeSubscribeStatus.subscribed) {
+          _ready = true;
+          _reported = false;
+          _attempt = 0;
+          _retry?.cancel();
+          _retry = null;
+          // A join/rejoin is an invalidation, never a replay of missed CDC.
+          onSignal();
+        } else {
+          _failed();
+        }
+      }, () {
+        if (_active && _ready && generation == _generation) onSignal();
+      });
+    } catch (_) {
+      _failed();
+    }
+  }
+
+  void _failed() {
+    if (!_active) return;
+    _ready = false;
+    if (!_reported) {
+      _reported = true;
+      onUnavailable();
+    }
+    _schedule();
+  }
+
+  void _schedule() {
+    if (!_active || _retry != null) return;
+    _retry = Timer(retryDelay(_attempt++), () {
+      _retry = null;
+      if (!_active) return;
+      _replacement = _replace().whenComplete(() {
+        _replacement = null;
+        if (_active && _channel == null) start();
+      });
+    });
+  }
+
+  Future<void> _replace() async {
+    ++_generation; // retire callbacks before awaiting unsubscribe
+    _ready = false;
+    final old = _channel;
+    if (old != null) {
+      try {
+        if (!await remove(old)) {
+          _schedule(); // cannot prove removal: never create a duplicate
+          return;
+        }
+      } catch (_) {
+        _schedule();
+        return;
+      }
+      _channel = null;
+    }
+  }
+
+  Future<void> dispose() async {
+    if (_disposed) return;
+    _disposed = true;
+    ++_generation;
+    _ready = false;
+    _retry?.cancel();
+    _retry = null;
+    await _replacement;
+    final old = _channel;
+    _channel = null;
+    if (old != null) {
+      try {
+        await remove(old);
+      } catch (_) {
+        // No callbacks or retries survive disposal, even if cleanup fails.
+      }
+    }
+  }
+}
+
 /// Read-only synchronization: subscribe before first read, coalesce refreshes,
 /// recover from failed requests and reconcile missed events/deletions periodically.
 /// No change payload is used as application state. No local fallback.
@@ -212,6 +331,7 @@ Stream<T> watchRemoteSnapshots<T>({
   required Future<T> Function() load,
   Stream<void> Function()? signals,
   Duration interval = const Duration(seconds: 10),
+  Duration readTimeout = const Duration(seconds: 25),
   bool Function()? isCurrent,
   Stream<void>? invalidations,
 }) {
@@ -222,6 +342,7 @@ Stream<T> watchRemoteSnapshots<T>({
   var stopped = false;
   var running = false;
   var dirty = false;
+  var transportGeneration = 0;
   Future<void> cancelSources() async {
     timer?.cancel();
     await subscription?.cancel();
@@ -254,8 +375,9 @@ Stream<T> watchRemoteSnapshots<T>({
         dirty = false;
         try {
           if (!current()) return;
-          final snapshot = await load();
-          if (current()) controller.add(snapshot);
+          final generation = transportGeneration;
+          final snapshot = await load().timeout(readTimeout);
+          if (current() && generation == transportGeneration) controller.add(snapshot);
         } catch (error, stack) {
           if (current()) controller.addError(error, stack);
         }
@@ -273,7 +395,10 @@ Stream<T> watchRemoteSnapshots<T>({
         try {
           subscription = signals().listen((_) => unawaited(refresh()),
             onError: (Object error, StackTrace stack) {
-              // A transport notification is optional; periodic reads remain authoritative.
+              // Do not publish an in-flight pre-disconnect snapshot. REST
+              // remains authoritative even while the private socket recovers.
+              transportGeneration++;
+              unawaited(refresh());
             });
         } catch (_) {
           // The read path must continue even if Realtime is unavailable.
