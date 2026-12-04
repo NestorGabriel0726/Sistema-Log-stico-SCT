@@ -22,6 +22,22 @@ INSERT INTO public.events(id,congregation_id,theme,type,start_date,end_date,dail
 AUTH=f"""SET LOCAL ROLE authenticated;
 SET LOCAL request.jwt.claim.sub='{U}';
 SET LOCAL request.jwt.claims='{{"sub":"{U}","role":"authenticated","session_id":"{S}"}}';"""
+def statement(session, query):
+    """PsqlSession is interactive: every SQL statement must be terminated."""
+    command = query.strip()
+    if not command:
+        raise AssertionError("empty SQL statement")
+    if not command.endswith(";"):
+        command += ";"
+    output = session.exec_sync(command).strip()
+    if any(marker in output for marker in ("ERROR:", "FATAL:", "40P01")):
+        raise AssertionError(f"R3.6-C SQL failed: {output}")
+    return output
+
+def expect_result(session, query, expected, label):
+    actual = statement(session, query)
+    assert actual == expected, f"{label}: expected {expected!r}, got {actual!r}"
+
 def main():
     sql(FIXTURE)
     sql(f"BEGIN; {AUTH} SELECT public.select_secure_notification_device_context('{E}',0,0); SELECT public.set_notification_device_consent('{E}',1,0,true); COMMIT;")
@@ -36,11 +52,12 @@ def main():
         return sql(f"SELECT count(*) FROM sct_push_private.outbox r JOIN public.notifications n ON n.id=r.notification_id WHERE n.occurrence_key='{key}'")
     first=PsqlSession(DSN,"r36c_insert")
     try:
-        assert first.exec_sync("BEGIN;").strip()=="BEGIN"
-        assert "ERROR" not in first.exec_sync(emit("r364:rollback"))
-        assert first.exec_sync("SELECT count(*) FROM sct_push_private.outbox r JOIN public.notifications n ON n.id=r.notification_id WHERE n.occurrence_key='r364:rollback'").strip()=="1"
+        expect_result(first, "BEGIN", "BEGIN", "transaction begins")
+        expect_result(first, "SET LOCAL statement_timeout = '20s'", "SET", "bounded statement timeout")
+        statement(first, emit("r364:rollback"))
+        expect_result(first, "SELECT count(*) FROM sct_push_private.outbox r JOIN public.notifications n ON n.id=r.notification_id WHERE n.occurrence_key='r364:rollback'", "1", "root visible inside inserting transaction")
         assert count("r364:rollback")=="0"
-        assert first.exec_sync("ROLLBACK;").strip()=="ROLLBACK"
+        expect_result(first, "ROLLBACK", "ROLLBACK", "transaction rolled back")
     finally:
         first.close()
     assert count("r364:rollback")=="0"
@@ -53,13 +70,15 @@ def main():
     before_notice,before_root=sql(notice_count),sql(root_count)
     first=PsqlSession(DSN,"r36c_business_rollback")
     try:
-        assert first.exec_sync("BEGIN;").strip()=="BEGIN"
-        assert "ERROR" not in first.exec_sync(AUTH+f" UPDATE public.events SET theme='R36C business rollback' WHERE id='{event}';")
-        assert first.exec_sync(notice_count+";").strip()==str(int(before_notice)+1)
-        first.exec_sync("RESET ROLE;")
-        assert first.exec_sync(root_count+";").strip()==str(int(before_root)+1)
+        expect_result(first, "BEGIN", "BEGIN", "transaction begins")
+        expect_result(first, "SET LOCAL statement_timeout = '20s'", "SET", "bounded statement timeout")
+        statement(first, AUTH)
+        expect_result(first, f"UPDATE public.events SET theme='R36C business rollback' WHERE id='{event}'", "UPDATE 1", "authorized business update")
+        expect_result(first, notice_count, str(int(before_notice)+1), "recipient sees new notification inside transaction")
+        expect_result(first, "RESET ROLE", "RESET", "return to database owner")
+        expect_result(first, root_count, str(int(before_root)+1), "root created inside business transaction")
         assert sql(root_count)==before_root
-        assert first.exec_sync("ROLLBACK;").strip()=="ROLLBACK"
+        expect_result(first, "ROLLBACK", "ROLLBACK", "transaction rolled back")
     finally:
         first.close()
     assert sql(notice_count)==before_notice and sql(root_count)==before_root
@@ -74,8 +93,9 @@ def main():
     result={}
     worker=threading.Thread(target=run_async_command,args=(DSN,"r36c_expand_second","SET LOCAL statement_timeout='20s'; "+expand,result))
     try:
-        assert first.exec_sync("BEGIN; SET LOCAL statement_timeout='20s';").startswith("BEGIN")
-        assert first.exec_sync(expand).strip()=="1"
+        expect_result(first, "BEGIN", "BEGIN", "expansion transaction begins")
+        expect_result(first, "SET LOCAL statement_timeout = '20s'", "SET", "bounded statement timeout")
+        expect_result(first, expand, "1", "first expansion inserts exactly one job")
         worker.start()
         assert wait_app_locked(DSN,"r36c_expand_second")
         commit_s1_and_verify(first,"R3.6-C expansion race")
@@ -88,10 +108,11 @@ def main():
     claim=f"SELECT count(*) FROM sct_push_private.claim(50,'{nid}');"
     first=PsqlSession(DSN,"r36c_claim_first")
     try:
-        assert first.exec_sync("BEGIN;").strip()=="BEGIN"
-        assert first.exec_sync(claim).strip()=="1"
+        expect_result(first, "BEGIN", "BEGIN", "transaction begins")
+        expect_result(first, "SET LOCAL statement_timeout = '20s'", "SET", "bounded statement timeout")
+        expect_result(first, claim, "1", "first claimant owns one job")
         assert sql(claim)=="0", "SKIP LOCKED did not exclude in-flight claim"
-        assert first.exec_sync("ROLLBACK;").strip()=="ROLLBACK"
+        expect_result(first, "ROLLBACK", "ROLLBACK", "transaction rolled back")
     finally:
         first.close()
     assert sql(claim)=="1"
