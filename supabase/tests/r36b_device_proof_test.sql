@@ -1,5 +1,5 @@
 BEGIN;
-SELECT plan(33);
+SELECT plan(43);
 INSERT INTO auth.users(id,email) VALUES ('e3600000-0000-4000-8000-000000000001','r36b-a@example.test'),('e3600000-0000-4000-8000-000000000002','r36b-b@example.test');
 INSERT INTO public.profiles(id,email,full_name) SELECT id,email,email FROM auth.users WHERE id IN ('e3600000-0000-4000-8000-000000000001','e3600000-0000-4000-8000-000000000002') ON CONFLICT(id) DO NOTHING;
 INSERT INTO public.congregations(id,name,city,state) VALUES ('e3600000-0000-4000-8000-000000000003','R36B A','Salvador','BA'),('e3600000-0000-4000-8000-000000000004','R36B B','Salvador','BA');
@@ -69,5 +69,30 @@ SET LOCAL request.jwt.claims='{"sub":"e3600000-0000-4000-8000-000000000001","rol
 DO $$ BEGIN PERFORM public.close_notification_device_session(); END $$;
 SELECT throws_ok($$SELECT public.select_secure_notification_device_context('e3600000-0000-4000-8000-000000000004',5,0)$$,'42501','STALE_DEVICE_CONTEXT','closed session cannot reopen');
 RESET ROLE;
+-- The second session already has consent revision 1. Prove and revoke it.
+SET LOCAL ROLE authenticated;
+SET LOCAL request.jwt.claim.sub='e3600000-0000-4000-8000-000000000002';
+SET LOCAL request.jwt.claims='{"sub":"e3600000-0000-4000-8000-000000000002","role":"authenticated","session_id":"e3600000-0000-4000-8000-000000000006"}';
+SELECT set_config('r36b.challenge3',public.begin_notification_device_proof('e3600000-0000-4000-8000-000000000003',1,1,'WEB','r36b-synthetic-other-token')::text,true);
+RESET ROLE;
+SELECT set_config('r36b.nonce3',sct_device_private.simulate_proof_delivery(current_setting('r36b.challenge3')::uuid,'r36b-synthetic-other-token'),true) IS NOT NULL;
+SET LOCAL ROLE authenticated;
+SELECT is(public.complete_notification_device_proof('e3600000-0000-4000-8000-000000000003',1,1,current_setting('r36b.challenge3')::uuid,current_setting('r36b.nonce3')),2::bigint,'second proof');
+RESET ROLE;
+SELECT is((SELECT count(*) FROM sct_device_private.simulated_verified_bindings),1::bigint,'second proof verified');
+SELECT is((SELECT sct_device_private.r36_decrypt(p.token_cipher,sct_device_private.r36_decrypt(p.wrapped_key,k.secret)) FROM sct_device_private.proven_simulated p JOIN sct_device_private.proof_keys k ON k.id=p.key_id WHERE p.session_id='e3600000-0000-4000-8000-000000000006'),'r36b-synthetic-other-token','envelope decrypt roundtrip synthetic only');
+SET LOCAL ROLE authenticated;
+SELECT is(public.set_notification_device_consent('e3600000-0000-4000-8000-000000000003',1,2,false),3::bigint,'consent withdrawal');
+SELECT throws_ok($$SELECT public.begin_notification_device_proof('e3600000-0000-4000-8000-000000000003',1,3,'WEB','r36b-synthetic-other-token')$$,'42501','DEVICE_CONSENT_REQUIRED','withdrawn consent blocks begin');
+RESET ROLE;
+SELECT is((SELECT count(*) FROM sct_device_private.simulated_verified_bindings),0::bigint,'withdrawal clears proof');
+SET LOCAL ROLE authenticated;
+SELECT is(public.set_notification_device_consent('e3600000-0000-4000-8000-000000000003',1,3,true),4::bigint,'new consent');
+SELECT ok(public.clear_secure_notification_device_context('e3600000-0000-4000-8000-000000000003',1,3),'departure still retires newer revision of same generation');
+RESET ROLE;
+SELECT is((SELECT generation FROM sct_device_private.bindings WHERE session_id='e3600000-0000-4000-8000-000000000006'),2::bigint,'departure changes generation');
+-- The attempt record survives Auth session deletion; no logout/reset bypass.
+DELETE FROM auth.sessions WHERE id='e3600000-0000-4000-8000-000000000005';
+SELECT is((SELECT count(*) FROM sct_device_private.proof_attempts WHERE user_id='e3600000-0000-4000-8000-000000000001'),2::bigint,'rate history survives session deletion');
 SELECT * FROM finish();
 ROLLBACK;

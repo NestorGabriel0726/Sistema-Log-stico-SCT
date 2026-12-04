@@ -29,8 +29,9 @@ provider in B). Legacy hash reservation is not a proof. Proof expires after
 
 Offline logout local controller retires lease; server close best effort.
 No guarantee of instant server revocation offline. No actual delivery is
-possible in B. Persisted non-sensitive revocation marker/reconciliation
-and native endpoint cancellation require further explicit implementation
-and testing before any real delivery. Test marker and regression required.
+possible in B. Native endpoint cancellation and provider-side revocation require further
+explicit implementation and testing before any real delivery. Test marker and regression required.
 
-Offline journal: session UUID only, never JWT/token; memory retired before async persist. Restore retries close only with matching session. If storage inaccessible, proof provider fails closed. No claim of instantaneous remote logout. R3.5 SQL/concurrency assertions retained with only logical view name change; additional assertions establish real destination projection empty for logical and simulated proofs. 33 new pgTAP assertions, 3 Flutter tests, real environment CAS contention, live SDK proof marker. Full CI pending.
+Offline journal: session UUID only, never JWT/token; memory retired before async persist. Restore retries close only with matching session. If storage inaccessible, proof provider fails closed. No claim of instantaneous remote logout. R3.5 SQL/concurrency assertions retained with only logical view name change; additional assertions establish real destination projection empty for logical and simulated proofs. 43 new pgTAP assertions, 3 Flutter tests, real environment CAS contention, live SDK proof marker. Full CI pending.
+
+Second review: rate history survives session deletion, expired proof ciphertext is purged during new proof starts, departure is fenced by generation (allows retirement after a concurrent rotation within that generation), journal storage is bounded by timeout and reloads cross-tab state. Added proof-consumption race and consent withdrawal/envelope round-trip coverage. Periodic purge and production key custody remain activation gates.

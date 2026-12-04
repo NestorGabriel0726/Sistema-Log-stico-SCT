@@ -34,5 +34,30 @@ def main():
     assert sql(f"SELECT congregation_id FROM sct_device_private.bindings WHERE session_id='{S}'")==F
     assert sql(f"SELECT generation FROM sct_device_private.bindings WHERE session_id='{S}'")=="2"
     print("PASS: R3.6-B concurrent environment fencing and stale selection denial")
+    # Two concurrent completions for a single delivered challenge.
+    sql(f"BEGIN; {AUTH} SELECT public.set_notification_device_consent('{F}',2,0,true); COMMIT;")
+    cid=sql(f"BEGIN; {AUTH} SELECT public.begin_notification_device_proof('{F}',2,1,'ANDROID','r361-synthetic-proof-token'); COMMIT;").splitlines()[-1].strip()
+    # The helper uses psql -q/-t/-A; synthetic values never printed.
+    import uuid
+    uuid.UUID(cid)
+    nonce=sql(f"SELECT sct_device_private.simulate_proof_delivery('{cid}','r361-synthetic-proof-token')")
+    assert len(nonce)==64
+    complete=f"SELECT public.complete_notification_device_proof('{F}',2,1,'{cid}','{nonce}');"
+    first=PsqlSession(DSN,"r36b_proof_first")
+    result={}
+    worker=threading.Thread(target=run_async_command,args=(DSN,"r36b_proof_second",AUTH+" SET LOCAL statement_timeout='20s'; "+complete,result))
+    try:
+        assert first.exec_sync("BEGIN; SET LOCAL statement_timeout='20s';").startswith("BEGIN")
+        assert "ERROR" not in first.exec_sync(AUTH+complete)
+        worker.start()
+        assert wait_app_locked(DSN,"r36b_proof_second"), "no genuine proof contention"
+        commit_s1_and_verify(first,"R3.6-B proof consumption")
+    finally:
+        first.close()
+        if worker.ident is not None: worker.join(25)
+    assert not worker.is_alive() and result.get("returncode")!=0 and "STALE_DEVICE_CONTEXT" in result.get("stderr","")
+    assert sql(f"SELECT count(*) FROM sct_device_private.simulated_verified_bindings WHERE session_id='{S}'")=="1"
+    assert sql("SELECT count(*) FROM sct_device_private.active_bindings")=="0"
+    print("PASS: R3.6-B concurrent challenge consumption, one simulated proof, zero real destinations")
 if __name__=="__main__":
     main()

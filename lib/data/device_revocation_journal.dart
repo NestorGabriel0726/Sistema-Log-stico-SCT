@@ -9,7 +9,11 @@ class DeviceRevocationJournal {
     : _read = read, _write = write;
 
   static final instance = DeviceRevocationJournal(
-    read: (key) async => (await SharedPreferences.getInstance()).getBool(key) ?? false,
+    read: (key) async {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.reload();
+      return prefs.getBool(key) ?? false;
+    },
     write: (key) async {
       if (!await (await SharedPreferences.getInstance()).setBool(key, true)) {
         throw StateError('Não foi possível registrar revogação local.');
@@ -31,7 +35,7 @@ class DeviceRevocationJournal {
     final key = keyForStamp(stamp);
     if (key == null) return;
     _retired.add(key);
-    try { await _write(key); } catch (_) {
+    try { await _write(key).timeout(const Duration(seconds: 1)); } catch (_) {
       // In-memory retirement remains authoritative until process exit.
     }
   }
@@ -41,7 +45,7 @@ class DeviceRevocationJournal {
     if (key == null) return failClosed;
     if (_retired.contains(key)) return true;
     try {
-      final stored = await _read(key);
+      final stored = await _read(key).timeout(const Duration(seconds: 1));
       return stored || _retired.contains(key);
     } catch (_) {
       // Missing/unavailable local storage is not a permission to activate.

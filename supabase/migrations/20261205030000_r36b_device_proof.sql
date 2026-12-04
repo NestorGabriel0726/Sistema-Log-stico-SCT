@@ -110,7 +110,8 @@ CREATE TABLE sct_device_private.proof_challenges (
 );
 CREATE TABLE sct_device_private.proof_attempts (
  id uuid PRIMARY KEY DEFAULT pg_catalog.gen_random_uuid(),
- session_id uuid NOT NULL REFERENCES auth.sessions(id) ON DELETE CASCADE,
+ -- Retain the one-hour rate history even after a session is deleted.
+ session_id uuid NOT NULL,
  user_id uuid NOT NULL, token_hash bytea NOT NULL,
  created_at timestamptz NOT NULL DEFAULT pg_catalog.clock_timestamp()
 );
@@ -192,7 +193,9 @@ BEGIN
  UPDATE sct_device_private.bindings SET congregation_id=NULL,generation=generation+1,revision=0,
   token=NULL,token_hash=NULL,platform=NULL,expires_at=NULL,updated_at=pg_catalog.clock_timestamp()
  WHERE session_id=sid AND user_id=auth.uid() AND NOT closed AND congregation_id=p_congregation_id
-  AND generation=p_generation AND revision=p_revision;
+  -- Generation is the departure fence. A completed rotation in this same
+  -- generation must not prevent departure, but A-B-A always changes generation.
+  AND generation=p_generation AND p_revision>=0 AND revision>=p_revision;
  GET DIAGNOSTICS n=ROW_COUNT; RETURN n=1;
 END; $$;
 
@@ -235,6 +238,7 @@ BEGIN
  h:=pg_catalog.sha256(pg_catalog.convert_to(p_token,'UTF8'));
  DELETE FROM sct_device_private.proof_attempts WHERE created_at<pg_catalog.clock_timestamp()-interval '1 hour';
  DELETE FROM sct_device_private.proof_challenges WHERE expires_at<=pg_catalog.clock_timestamp();
+ DELETE FROM sct_device_private.proven_simulated WHERE expires_at<=pg_catalog.clock_timestamp();
  IF EXISTS(SELECT 1 FROM sct_device_private.proof_challenges WHERE session_id=sid)
  OR (SELECT count(*) FROM sct_device_private.proof_attempts WHERE user_id=auth.uid())>=5
  OR (SELECT count(*) FROM sct_device_private.proof_attempts WHERE token_hash=h)>=5
