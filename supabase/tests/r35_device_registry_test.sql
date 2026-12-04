@@ -1,5 +1,5 @@
 BEGIN;
-SELECT plan(24);
+SELECT plan(26);
 INSERT INTO auth.users(id,email) VALUES ('e3500000-0000-4000-8000-000000000001','r35-a@example.test'),('e3500000-0000-4000-8000-000000000002','r35-b@example.test');
 INSERT INTO public.profiles(id,email,full_name) SELECT id,email,email FROM auth.users WHERE id IN ('e3500000-0000-4000-8000-000000000001','e3500000-0000-4000-8000-000000000002') ON CONFLICT(id) DO NOTHING;
 INSERT INTO public.congregations(id,name,city,state) VALUES ('e3500000-0000-4000-8000-000000000003','R35 A','Salvador','BA'),('e3500000-0000-4000-8000-000000000004','R35 B','Salvador','BA');
@@ -41,8 +41,10 @@ SET LOCAL request.jwt.claims='{"sub":"e3500000-0000-4000-8000-000000000001","rol
 SELECT is((public.open_notification_device_context('e3500000-0000-4000-8000-000000000004')->>'generation')::bigint,2::bigint,'environment switch retires generation');
 SELECT throws_ok($$SELECT public.register_notification_device('e3500000-0000-4000-8000-000000000003',1,3,'ANDROID','r35-synthetic-token-three')$$,'42501','STALE_DEVICE_CONTEXT','old environment denied');
 SELECT is(public.register_notification_device('e3500000-0000-4000-8000-000000000004',2,0,'IOS','r35-synthetic-token-three'),1::bigint,'new environment');
-SELECT ok(public.unregister_notification_device('e3500000-0000-4000-8000-000000000004',2,1),'unregister');
-SELECT throws_ok($$SELECT public.register_notification_device('e3500000-0000-4000-8000-000000000004',2,1,'IOS','r35-synthetic-token-three')$$,'42501','STALE_DEVICE_CONTEXT','unregister invalidates pending rotation');
+SELECT throws_ok($$SELECT public.register_notification_device('e3500000-0000-4000-8000-000000000004',2,1,'IOS','invalid token')$$,'22023','INVALID_DEVICE_REGISTRATION','invalid token rejected');
+SELECT is(public.register_notification_device('e3500000-0000-4000-8000-000000000004',2,1,'IOS',repeat('x',4096)),2::bigint,'long valid token uses bounded hash index');
+SELECT ok(public.unregister_notification_device('e3500000-0000-4000-8000-000000000004',2,2),'unregister');
+SELECT throws_ok($$SELECT public.register_notification_device('e3500000-0000-4000-8000-000000000004',2,2,'IOS','r35-synthetic-token-three')$$,'42501','STALE_DEVICE_CONTEXT','unregister invalidates pending rotation');
 RESET ROLE;
 DELETE FROM public.congregation_members WHERE user_id='e3500000-0000-4000-8000-000000000002' AND congregation_id='e3500000-0000-4000-8000-000000000003';
 SELECT is((SELECT count(*) FROM sct_device_private.active_bindings),0::bigint,'membership deletion retires token');

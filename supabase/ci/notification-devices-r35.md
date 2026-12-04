@@ -33,4 +33,6 @@ of FCM/APNs ownership. Event permission revocation is enforced by R3.2
 recipient eligibility at delivery, not by treating a device as an event grant.
 R3.5 is not homologated until full isolated CI succeeds.
 
-Acceptance candidates: 24 pgTAP assertions, actual two-session compare-and-swap contention, three unit tests and mandatory live SDK registry marker. No results asserted before CI.
+Acceptance candidates: 26 pgTAP assertions, actual two-session compare-and-swap contention, three unit tests and mandatory live SDK registry marker. No results asserted before CI.
+
+Token uniqueness uses a fixed SHA-256 digest index rather than indexing arbitrary token text; avoids index-size errors leaking token data. Tests exercise the full 4096-character bound and invalid whitespace. Raw tokens remain restricted to the private table; no provider integration is enabled.

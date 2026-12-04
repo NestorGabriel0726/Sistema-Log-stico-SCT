@@ -14,11 +14,12 @@ CREATE TABLE sct_device_private.bindings (
   revision bigint NOT NULL DEFAULT 0 CHECK (revision >= 0),
   closed boolean NOT NULL DEFAULT false,
   platform text CHECK (platform IN ('ANDROID','IOS','WEB','WINDOWS','MACOS')),
-  token text UNIQUE,
+  token text,
+  token_hash bytea UNIQUE CHECK (token_hash IS NULL OR pg_catalog.octet_length(token_hash)=32),
   expires_at timestamptz,
   updated_at timestamptz NOT NULL DEFAULT pg_catalog.clock_timestamp(),
-  CHECK ((token IS NULL AND expires_at IS NULL AND platform IS NULL)
-      OR (token IS NOT NULL AND expires_at IS NOT NULL AND platform IS NOT NULL
+  CHECK ((token IS NULL AND token_hash IS NULL AND expires_at IS NULL AND platform IS NULL)
+      OR (token IS NOT NULL AND token_hash IS NOT NULL AND expires_at IS NOT NULL AND platform IS NOT NULL
           AND congregation_id IS NOT NULL AND NOT closed))
 );
 ALTER TABLE sct_device_private.bindings ENABLE ROW LEVEL SECURITY;
@@ -68,7 +69,7 @@ BEGIN
  IF b.closed OR b.user_id<>auth.uid() THEN RAISE EXCEPTION 'DEVICE_SESSION_CLOSED' USING ERRCODE='42501'; END IF;
  IF b.congregation_id IS DISTINCT FROM p_congregation_id THEN
    UPDATE sct_device_private.bindings SET congregation_id=p_congregation_id,
-     generation=generation+1, revision=0, token=NULL, platform=NULL, expires_at=NULL,
+     generation=generation+1, revision=0, token=NULL,token_hash=NULL, platform=NULL, expires_at=NULL,
      updated_at=pg_catalog.clock_timestamp() WHERE session_id=sid RETURNING * INTO b;
  END IF;
  RETURN pg_catalog.jsonb_build_object('device_id',b.device_id,'generation',b.generation,
@@ -95,11 +96,11 @@ BEGIN
    OR b.generation<>p_generation OR b.revision<>p_revision
  THEN RAISE EXCEPTION 'STALE_DEVICE_CONTEXT' USING ERRCODE='42501'; END IF;
  -- An expired binding cannot keep a token reserved. Retain revision history.
- UPDATE sct_device_private.bindings SET token=NULL,platform=NULL,expires_at=NULL,
+ UPDATE sct_device_private.bindings SET token=NULL,token_hash=NULL,platform=NULL,expires_at=NULL,
    revision=revision+1,updated_at=pg_catalog.clock_timestamp()
- WHERE session_id<>sid AND token=p_token AND expires_at<=pg_catalog.clock_timestamp();
+ WHERE session_id<>sid AND token_hash=pg_catalog.sha256(pg_catalog.convert_to(p_token,'UTF8')) AND expires_at<=pg_catalog.clock_timestamp();
  BEGIN
-   UPDATE sct_device_private.bindings SET token=p_token,platform=p_platform,
+   UPDATE sct_device_private.bindings SET token=p_token,token_hash=pg_catalog.sha256(pg_catalog.convert_to(p_token,'UTF8')),platform=p_platform,
      revision=revision+1,expires_at=pg_catalog.clock_timestamp()+interval '7 days',
      updated_at=pg_catalog.clock_timestamp() WHERE session_id=sid RETURNING revision INTO b.revision;
  EXCEPTION WHEN unique_violation THEN
@@ -115,7 +116,7 @@ DECLARE sid uuid; n integer;
 BEGIN
  sid:=sct_device_private.require_session();
  PERFORM pg_catalog.pg_advisory_xact_lock(351005::bigint);
- UPDATE sct_device_private.bindings SET token=NULL,platform=NULL,expires_at=NULL,
+ UPDATE sct_device_private.bindings SET token=NULL,token_hash=NULL,platform=NULL,expires_at=NULL,
    revision=revision+1,updated_at=pg_catalog.clock_timestamp()
  WHERE session_id=sid AND user_id=auth.uid() AND congregation_id=p_congregation_id
    AND NOT closed AND generation=p_generation AND revision=p_revision;
@@ -133,7 +134,7 @@ BEGIN
  sid:=sct_device_private.require_session();
  PERFORM pg_catalog.pg_advisory_xact_lock(351005::bigint);
  UPDATE sct_device_private.bindings SET congregation_id=NULL,generation=generation+1,
-  revision=0,token=NULL,platform=NULL,expires_at=NULL,updated_at=pg_catalog.clock_timestamp()
+  revision=0,token=NULL,token_hash=NULL,platform=NULL,expires_at=NULL,updated_at=pg_catalog.clock_timestamp()
  WHERE session_id=sid AND user_id=auth.uid() AND congregation_id=p_congregation_id AND NOT closed;
 END;
 $$;
@@ -149,7 +150,7 @@ BEGIN
  INSERT INTO sct_device_private.bindings(session_id,user_id,closed)
  VALUES(sid,auth.uid(),true) ON CONFLICT(session_id) DO UPDATE SET
    closed=true,congregation_id=NULL,generation=bindings.generation+1,revision=0,
-   token=NULL,platform=NULL,expires_at=NULL,updated_at=pg_catalog.clock_timestamp();
+   token=NULL,token_hash=NULL,platform=NULL,expires_at=NULL,updated_at=pg_catalog.clock_timestamp();
 END;
 $$;
 
@@ -172,7 +173,7 @@ BEGIN
  IF TG_OP='DELETE' OR NEW.status<>'ACTIVE' OR NEW.user_id IS DISTINCT FROM OLD.user_id
    OR NEW.congregation_id IS DISTINCT FROM OLD.congregation_id THEN
    UPDATE sct_device_private.bindings SET congregation_id=NULL,generation=generation+1,
-     revision=0,token=NULL,platform=NULL,expires_at=NULL,updated_at=pg_catalog.clock_timestamp()
+     revision=0,token=NULL,token_hash=NULL,platform=NULL,expires_at=NULL,updated_at=pg_catalog.clock_timestamp()
    WHERE user_id=OLD.user_id AND congregation_id=OLD.congregation_id AND NOT closed;
  END IF;
  IF TG_OP='DELETE' THEN RETURN OLD; END IF;
