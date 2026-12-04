@@ -752,6 +752,211 @@ Future<void> _verifyOperationalDependencies(SupabaseClient reader, String key) a
     expect(SupabaseRealtimeHub.sessionStamp(reader.auth.currentSession), originalStamp);
     stdout.writeln('PASS: R2.6 real hydrated grant, periodic revocation, vehicle reassignment, check flags and membership denial with original session');
 
+    // R2.7 combines the previous contracts in one overlapping scenario.
+    // Restore the direct reader via fixture administration, not an app RPC.
+    await _sql("UPDATE public.congregation_members SET role='ADMIN',status='ACTIVE' WHERE congregation_id='$_congregation' AND user_id='$readerId'");
+    await notifier.reconcile();
+    await _until(() => access().canManagePayments && liveScope() != null);
+    active.listen(totals, (_, __) {});
+    active.listen(allocations, (_, __) {});
+    active.listen(checkIns, (_, __) {});
+    active.listen(detail, (_, __) {});
+    await Future.wait<dynamic>([
+      active.read(financial.future), active.read(totals.future),
+      active.read(allocations.future), active.read(checkIns.future),
+      active.read(detail.future), active.read(attachments.future),
+    ]).timeout(const Duration(seconds: 40));
+    final directStamp = SupabaseRealtimeHub.sessionStamp(reader.auth.currentSession);
+    final link = await _LocalLink.start();
+    final thirdStorage = _MemoryPkceStorage();
+    final observer = SupabaseClient(link.url, key, authOptions: AuthClientOptions(
+      authFlowType: AuthFlowType.pkce, pkceAsyncStorage: thirdStorage,
+    ));
+    ProviderContainer? observerContainer;
+    try {
+      final observerEmail = 'r27-observer-${DateTime.now().microsecondsSinceEpoch}@example.test';
+      final observerPassword = List.generate(40, (_) => random.nextInt(16).toRadixString(16)).join();
+      await observer.auth.signUp(email: observerEmail, password: observerPassword);
+      if (observer.auth.currentSession == null) {
+        await observer.auth.signInWithPassword(email: observerEmail, password: observerPassword);
+      }
+      final observerId = observer.auth.currentUser!.id;
+      expect({readerId, writerId, observerId}, hasLength(3));
+      expect(RegExp(r'^[0-9a-f-]{36}$').hasMatch(observerId), isTrue);
+      await _sql("""
+        INSERT INTO public.profiles(id,email,full_name)
+        SELECT id,email,'R27 synthetic observer' FROM auth.users WHERE id='$observerId'
+        ON CONFLICT (id) DO NOTHING;
+        INSERT INTO public.congregation_members(congregation_id,user_id,role,status)
+        VALUES ('$_congregation','$observerId','MEMBER','ACTIVE');
+      """);
+      Future<String> grantObserver() async {
+        final result = await rpc('assign_event_access', {
+          'p_congregation_id': _congregation, 'p_user_id': observerId,
+          'p_role': 'COORDINATOR_HELPER', 'p_scope_kind': 'SPECIFIC_EVENT',
+          'p_event_ids': [_event], 'p_permissions': <String,bool>{},
+        });
+        return result['assignment_id'] as String;
+      }
+      final observerGrant = await grantObserver();
+      final o = observerContainer = ProviderContainer(overrides: [
+        authModeProvider.overrideWithValue(AuthMode.supabase),
+        backendModeProvider.overrideWithValue(BackendMode.supabase),
+        supabaseClientProvider.overrideWithValue(observer),
+      ]);
+      final observerIdentity = o.read(identitySessionControllerProvider);
+      await _until(() => observerIdentity.account?.id == observerId &&
+          !observerIdentity.session.restoring);
+      expect((await observerIdentity.selectEnvironment(_congregation)).ok, isTrue);
+      o.listen(operationalReadScopeProvider, (_, __) {});
+      o.listen(eventEffectiveAccessProvider(_event), (_, __) {});
+      EventEffectiveAccess observerAccess() => o.read(eventEffectiveAccessProvider(_event));
+      OperationalReadScope? observerScope() => o.read(operationalReadScopeProvider);
+      await _until(() => observerAccess().canViewFinancialData && observerScope() != null);
+      final oldScope = observerScope()!;
+      final observerStamp = SupabaseRealtimeHub.sessionStamp(observer.auth.currentSession);
+      final observerNotifier = o.read(authorizationHydrationProvider.notifier);
+      o.listen(financial, (_, __) {});
+      o.listen(totals, (_, __) {});
+      o.listen(attachments, (_, __) {});
+      o.listen(allocations, (_, __) {});
+      o.listen(checkIns, (_, __) {});
+      o.listen(detail, (_, __) {});
+      await Future.wait<dynamic>([
+        o.read(financial.future), o.read(totals.future), o.read(attachments.future),
+        o.read(allocations.future), o.read(checkIns.future), o.read(detail.future),
+      ]).timeout(const Duration(seconds: 40));
+      PassageGroup? observedGroup(ProviderContainer target) =>
+          currentList(target.read(financial)).where((g) => g.id == groupId).firstOrNull;
+      bool observedTotals(ProviderContainer target, int paid) =>
+          currentList(target.read(totals)).any((t) =>
+            t.passageId == groupId && t.expectedCents == 10000 && t.paidCents == paid);
+      expect(observedGroup(o)?.paidCents, 6000);
+      expect(observedTotals(o, 6000), isTrue);
+      expect(currentList(o.read(attachments)).any((a) => a.id == attachment.id), isTrue);
+      await expectLater(oldScope.requireEvent(_otherEvent), throwsStateError);
+      stdout.writeln('R27_INTEGRATED three real accounts and initial projections verified');
+
+      // The third account loses both REST and WebSockets; other sessions
+      // retain connectivity and compete for the same passenger-day balance.
+      link.cut();
+      await _until(() => o.read(financial).hasError, seconds: 45);
+      expect(withoutObsoleteOperationalData(o.read(financial)).hasValue, isFalse);
+      Future<String?> competingPayment(SupabaseClient actor, String method) async {
+        try {
+          final result = await actor.rpc('record_payment', params: {
+            'p_passage_id': groupId, 'p_amount_cents': 3000,
+            'p_payment_method': method, 'p_payment_date': '2026-12-04',
+            'p_allocations_known': true,
+            'p_allocations': [{'passenger_id': dayTraveler, 'event_day_id': day2, 'amount_cents': 3000}],
+          });
+          expect(result is Map && result['success'] == true, isTrue);
+          return result['payment_id'] as String;
+        } on PostgrestException catch (error) {
+          expect(error.message, contains('PASSENGER_DAY_ALLOCATION_EXCEEDS_DAILY_FARE'));
+          return null;
+        }
+      }
+      final race = await Future.wait([
+        competingPayment(writer, 'PIX'), competingPayment(reader, 'CASH'),
+      ]).timeout(const Duration(seconds: 30));
+      final winner = race.whereType<String>().toList();
+      expect(winner, hasLength(1));
+      final allocatedNow = await rpc('allocate_passenger_for_day', {
+        'p_passenger_id': dayTraveler, 'p_event_day_id': day2,
+        'p_vehicle_id': targetBus, 'p_stop_id': null,
+      });
+      final newAllocation = allocatedNow['allocation_id'] as String;
+      await rpc('set_checkin_outcome', {
+        'p_allocation_id': newAllocation, 'p_trip_direction': 'OUTBOUND',
+        'p_outcome': 'ATTENDED', 'p_confirm_early': true,
+      });
+      bool operationallyCurrent(ProviderContainer target) =>
+        currentList(target.read(allocations)).any((a) => a.id == newAllocation &&
+          a.isActive && a.vehicleId == targetBus) &&
+        currentList(target.read(checkIns)).any((r) => r.allocationId == newAllocation &&
+          r.direction == 'OUTBOUND' && r.isAttended);
+      await _until(() => observedGroup(active)?.paidCents == 9000 &&
+          observedTotals(active, 9000) && operationallyCurrent(active));
+      expect(observedGroup(active)!.paymentRecords.where((r) => r.id == winner.single),
+          hasLength(1));
+      expect(withoutObsoleteOperationalData(o.read(financial)).hasValue, isFalse);
+      stdout.writeln('R27_INTEGRATED competing financial writes and live operational updates verified');
+
+      // Revoke while disconnected. A restored connection with the original
+      // JWT must not deliver a newly committed financial projection.
+      await rpc('revoke_event_access', {'p_assignment_id': observerGrant});
+      final finalPayment = await rpc('record_payment', {
+        'p_passage_id': groupId, 'p_amount_cents': 1000,
+        'p_payment_method': 'PIX', 'p_payment_date': '2026-12-04',
+        'p_allocations_known': true,
+        'p_allocations': [{'passenger_id': dayTraveler, 'event_day_id': day2, 'amount_cents': 1000}],
+      });
+      final finalId = finalPayment['payment_id'] as String;
+      await _until(() => observedGroup(active)?.paidCents == 10000 &&
+          observedTotals(active, 10000));
+      var forbiddenFinancialDelivery = false;
+      var monitorDenial = true;
+      o.listen(financial, (_, next) {
+        if (monitorDenial && withoutObsoleteOperationalData(next).hasValue) {
+          forbiddenFinancialDelivery = true;
+        }
+      });
+      link.restore();
+      await _until(() => observerAccess().isReady && !observerAccess().canViewFinancialData &&
+          o.read(financial).hasError && o.read(totals).hasError &&
+          o.read(attachments).hasError, seconds: 65);
+      expect(oldScope.isCurrent(), isFalse);
+      expect(forbiddenFinancialDelivery, isFalse);
+      expect(await observer.from('payments').select('id').eq('id', finalId), isEmpty);
+      expect(await observer.from('payment_receipts').select('id').eq('payment_id',cashId), isEmpty);
+      await expectLater(SupabaseReceiptsRepository(observer, readScope: observerScope)
+          .download(attachment), throwsStateError);
+      await expectLater(observer.rpc('void_payment', params: {
+        'p_payment_id': finalId, 'p_reason': 'R27 denied reversal',
+      }), throwsA(isA<PostgrestException>()));
+      expect(SupabaseRealtimeHub.sessionStamp(observer.auth.currentSession), observerStamp);
+      expect(SupabaseRealtimeHub.sessionStamp(reader.auth.currentSession), directStamp);
+      stdout.writeln('R27_INTEGRATED reconnect with original revoked session denied');
+
+      // Regrant is a new authority epoch. Both independent readers converge
+      // to authoritative values without replaying either competing mutation.
+      monitorDenial = false;
+      final newGrant = await grantObserver();
+      expect(newGrant, isNot(observerGrant));
+      await observerNotifier.reconcile();
+      await _until(() => observerAccess().canViewFinancialData &&
+          observedGroup(o)?.paidCents == 10000 && observedTotals(o, 10000) &&
+          operationallyCurrent(o) && currentList(o.read(attachments)).any((a) => a.id == attachment.id),
+          seconds: 65);
+      expect(oldScope.isCurrent(), isFalse);
+      expect(observerScope() == oldScope, isFalse);
+      final restoredGroup = observedGroup(o)!;
+      expect(restoredGroup.paymentRecords.where((r) => r.id == finalId), hasLength(1));
+      expect(restoredGroup.paymentRecords.where((r) => r.id == winner.single), hasLength(1));
+      expect(restoredGroup.paymentRecords.fold<int>(0, (sum,r) => sum+r.amountCents), 10000);
+      expect(restoredGroup.voidedPaymentRecords.any((r) => r.id == cashId), isTrue);
+      final received = FinancialReceiptsQuery.query(passages: [restoredGroup]);
+      expect(received.periodTotalCents, 10000);
+      expect(received.periodTransactionCount, 3);
+      final restoredScope = observerScope()!;
+      await observerIdentity.signOut();
+      await _until(() => observerScope() == null &&
+          withoutObsoleteOperationalData(o.read(financial)).hasValue == false);
+      expect(restoredScope.isCurrent(), isFalse);
+      await _awaitChannelCount(observer, 0);
+      expect(observedGroup(active)?.paidCents, 10000);
+      expect(operationallyCurrent(active), isTrue);
+      stdout.writeln('PASS: R2.7 simultaneous sessions, competing writes, outage revocation, authorized reconciliation and isolated logout');
+    } finally {
+      link.restore();
+      observerContainer?.dispose();
+      await observer.dispose();
+      await link.dispose();
+      thirdStorage.clear();
+    }
+
+
 
   } finally {
     container?.dispose();
@@ -993,5 +1198,5 @@ void main() {
         pkceStorage.clear();
       }
     }
-  }, timeout: const Timeout(Duration(minutes: 10)));
+  }, timeout: const Timeout(Duration(minutes: 15)));
 }
