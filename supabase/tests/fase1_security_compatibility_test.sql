@@ -702,15 +702,51 @@ SELECT throws_like(
 
 SELECT pg_temp._set_jwt('10000000-0000-4000-8000-000000000004'::UUID, 'f1.capt.v1@sct.test');
 
+-- Executar cada direção em instrução independente e verificar o estado
+-- resultante na tabela e na view operacional, com o mesmo JWT de capitão.
+SELECT public.set_checkin_outcome(
+    '70000000-0000-4000-8000-000000000001'::UUID,
+    'OUTBOUND'::public.trip_direction,
+    'ABSENT'::public.check_in_outcome,
+    false
+) AS f1_t36_outbound
+\gset
+
+SELECT public.set_checkin_outcome(
+    '70000000-0000-4000-8000-000000000001'::UUID,
+    'RETURN'::public.trip_direction,
+    'ATTENDED'::public.check_in_outcome,
+    false
+) AS f1_t36_return
+\gset
+
 SELECT ok(
-    (public.set_checkin_outcome('70000000-0000-4000-8000-000000000001'::UUID, 'OUTBOUND'::public.trip_direction, 'ABSENT'::public.check_in_outcome, false)->>'outcome') = 'ABSENT'
-    AND (public.set_checkin_outcome('70000000-0000-4000-8000-000000000001'::UUID, 'RETURN'::public.trip_direction, 'ATTENDED'::public.check_in_outcome, false)->>'outcome') = 'ATTENDED'
+    (:'f1_t36_outbound'::JSONB->>'success')::BOOLEAN = true
+    AND (:'f1_t36_outbound'::JSONB->>'outcome') = 'ABSENT'
+    AND (:'f1_t36_return'::JSONB->>'success')::BOOLEAN = true
+    AND (:'f1_t36_return'::JSONB->>'outcome') = 'ATTENDED'
+    AND EXISTS (
+        SELECT 1 FROM public.check_ins
+        WHERE passenger_allocation_id = '70000000-0000-4000-8000-000000000001'::UUID
+          AND trip_direction = 'OUTBOUND'::public.trip_direction
+          AND outcome = 'ABSENT'::public.check_in_outcome
+          AND id = (:'f1_t36_outbound'::JSONB->>'checkin_id')::UUID
+    )
+    AND EXISTS (
+        SELECT 1 FROM public.check_ins
+        WHERE passenger_allocation_id = '70000000-0000-4000-8000-000000000001'::UUID
+          AND trip_direction = 'RETURN'::public.trip_direction
+          AND outcome = 'ATTENDED'::public.check_in_outcome
+          AND id = (:'f1_t36_return'::JSONB->>'checkin_id')::UUID
+    )
     AND EXISTS (
         SELECT 1
         FROM public.passenger_operational_list
         WHERE allocation_id = '70000000-0000-4000-8000-000000000001'::UUID
           AND outbound_outcome = 'ABSENT'::public.check_in_outcome
           AND return_outcome = 'ATTENDED'::public.check_in_outcome
+          AND outbound_checkin_done = false
+          AND return_checkin_done = true
     ),
     '36. set_checkin_outcome preserva OUTBOUND=ABSENT e RETURN=ATTENDED independentemente na view operacional'
 );
