@@ -11,6 +11,7 @@ import 'package:transport_logistics/domain/authorization/authorization_hydration
 import 'package:transport_logistics/domain/authorization/authorization_models.dart';
 import 'package:transport_logistics/domain/authorization/sct_permission.dart';
 import 'package:transport_logistics/domain/models.dart';
+import 'package:transport_logistics/domain/repositories/repositories_provider.dart';
 import 'package:transport_logistics/features/event/tabs/vehicle_sheet.dart';
 import 'package:transport_logistics/features/event/widgets/vehicle_departure_schedule_section.dart';
 
@@ -101,6 +102,16 @@ Future<void> _openVehicleSheet(
         localStoreProvider.overrideWith((ref) => store),
         authModeProvider.overrideWith((ref) => authMode),
         backendModeProvider.overrideWith((ref) => backendMode),
+        if (backendMode == BackendMode.supabase) ...[
+          eventDaysProvider(eventId).overrideWith((ref) async => [
+            EventDay(id:'remote-day',eventId:eventId,date:DateTime(2026,12,12),label:'Dia remoto'),
+          ]),
+          eventVehiclesProvider(eventId).overrideWith((ref) => Stream.value([
+            if (existing != null) Vehicle(id:existing.id,eventId:eventId,name:existing.name,
+              physicalCapacity:existing.physicalCapacity,localCapacity:existing.localCapacity,
+              remoteDepartureSchedules:[VehicleDaySchedule(vehicleId:existing.id,dayId:'remote-day',departureMinutes:360)]),
+          ])),
+        ],
         if (remoteSnapshot != null)
           authorizationHydrationProvider.overrideWith(
             () => _FixedHydrationNotifier(remoteSnapshot),
@@ -133,7 +144,7 @@ void main() {
 
   group('VehicleSheet — acesso efetivo remoto (Supabase)', () {
     testWidgets(
-      'Coordenador remoto autorizado com store.user == null edita veículo sem crash e com horários bloqueados no remoto',
+      'Coordenador remoto autorizado com store.user == null edita veículo com horários vindos do remoto',
       (tester) async {
         final fx = _buildFixture(localRole: null);
         expect(fx.store.user, isNull);
@@ -173,12 +184,10 @@ void main() {
 
         expect(find.text('Editar veículo'), findsOneWidget);
         expect(find.text('Salvar veículo'), findsOneWidget);
-        // Horários locais não são renderizados nem editáveis no modo Supabase.
-        expect(find.byType(VehicleDepartureScheduleSection), findsNothing);
-        expect(
-          find.textContaining('ainda não estão disponíveis no modo remoto'),
-          findsOneWidget,
-        );
+        expect(find.byType(VehicleDepartureScheduleSection), findsOneWidget);
+        expect(tester.widget<VehicleDepartureScheduleSection>(find.byType(VehicleDepartureScheduleSection)).canEdit,isTrue);
+        expect(find.text('06:00'), findsOneWidget);
+        expect(find.text('Dia remoto'), findsOneWidget);
       },
     );
 
@@ -331,7 +340,8 @@ void main() {
 
         expect(find.text('Editar veículo'), findsOneWidget);
         expect(find.text('Salvar veículo'), findsOneWidget);
-        expect(find.byType(VehicleDepartureScheduleSection), findsNothing);
+        expect(find.byType(VehicleDepartureScheduleSection), findsOneWidget);
+        expect(tester.widget<VehicleDepartureScheduleSection>(find.byType(VehicleDepartureScheduleSection)).canEdit,isFalse);
       },
     );
 

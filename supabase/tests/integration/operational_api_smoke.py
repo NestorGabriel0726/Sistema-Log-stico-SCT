@@ -123,6 +123,16 @@ def main():
     outsider,outsider_token=signup(key,"outsider205@example.test")
     assert not rows(outsider_token), "operational history leaked to nonmember"
     assert not check_rows(outsider_token), "check-in leaked to nonmember"
+    departure={"p_vehicle_id":BUS,"p_event_day_id":DAY,"p_departure_minutes":390}
+    rpc("set_vehicle_day_departure",departure,who=helper_token,rejected="PERMISSION_DENIED")
+    rpc("set_vehicle_day_departure",departure)
+    vehicle_query="/rest/v1/vehicles?"+urllib.parse.urlencode({"id":"eq."+BUS,
+      "select":"*,vehicle_stops(*),vehicle_day_schedules(*)"})
+    schedule=request(key,vehicle_query,token=token)[0]["vehicle_day_schedules"]
+    assert schedule==[{"vehicle_id":BUS,"event_day_id":DAY,"departure_minutes":390}],schedule
+    assert not request(key,vehicle_query,token=outsider_token)
+    rpc("set_vehicle_day_departure",dict(departure,p_departure_minutes=None))
+    assert not request(key,vehicle_query,token=token)[0]["vehicle_day_schedules"]
     print("PASS: authenticated operational API, group lifecycle, RLS denial and history projection")
 
 
