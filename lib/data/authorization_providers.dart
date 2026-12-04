@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../domain/repositories/repositories_provider.dart';
 
@@ -65,11 +66,14 @@ class AuthorizationHydrationNotifier extends Notifier<AuthorizationSnapshot> {
   var _lifecycle = 0;
   Timer? _refreshTimer;
   int? _inFlight;
+  Timer? _requestDeadline;
 
   void _invalidateRequests() {
     _generation++;
     _lifecycle++;
     _inFlight = null;
+    _requestDeadline?.cancel();
+    _requestDeadline = null;
     _refreshTimer?.cancel();
     _refreshTimer = null;
   }
@@ -126,7 +130,18 @@ class AuthorizationHydrationNotifier extends Notifier<AuthorizationSnapshot> {
       return;
     }
 
+    _requestDeadline?.cancel();
     _inFlight = gen;
+    // Bound the whole hydration, not each individual RPC. A quiet refresh
+    // cannot keep an old grant alive across a chain of stalled requests.
+    final deadline = Timer(const Duration(seconds: 10), () {
+      if (_inFlight != gen || _generation != gen) return;
+      _generation++;
+      _inFlight = null;
+      state = const AuthorizationSnapshot(loadState: AuthorizationLoadState.error,
+        errorMessage: 'Não foi possível confirmar as permissões.');
+    });
+    _requestDeadline = deadline;
     // An obsolete response must not publish state, perform subsequent reads,
     // or release the lock belonging to a newer request.
     bool isCurrent() {
@@ -203,6 +218,16 @@ class AuthorizationHydrationNotifier extends Notifier<AuthorizationSnapshot> {
               a.isActive).toList(growable: false)
           : myAssignments;
 
+      if (repo is SupabaseAccessAssignmentsRepository) {
+        final latest = await ref.read(authRepositoryProvider).listMyEnvironments()
+            .timeout(const Duration(seconds: 10));
+        if (!isCurrent()) return;
+        final confirmed = latest.where((m) =>
+            m.environmentId == resolvedEnvironmentId && m.isActive).firstOrNull;
+        if (confirmed == null || confirmed.role != env.role) {
+          throw StateError('Vínculo ou perfil alterado durante a confirmação.');
+        }
+      }
       final eventCong = {for (final e in events) e.id: e.congregationId};
       final vehicleEvents = {for (final v in vehicles) v.id: v.eventId};
 
@@ -233,7 +258,11 @@ class AuthorizationHydrationNotifier extends Notifier<AuthorizationSnapshot> {
         errorMessage: e.toString(),
       );
     } finally {
-      if (_inFlight == gen) _inFlight = null;
+      deadline.cancel();
+      if (_inFlight == gen) {
+        _inFlight = null;
+        _requestDeadline = null;
+      }
     }
   }
 
@@ -254,6 +283,31 @@ class AuthorizationHydrationNotifier extends Notifier<AuthorizationSnapshot> {
     state = const AuthorizationSnapshot(loadState: AuthorizationLoadState.idle);
   }
 }
+
+/// Stable authority identity; timestamps, names, and other users' grants
+/// do not retire a current operational session. Revocation, role, explicit
+/// scope, vehicle grants and check flags do. Never encode this in logs.
+String? operationalAuthorityFingerprint(AuthorizationSnapshot snapshot) {
+  final ctx = snapshot.effectiveContext;
+  if (!snapshot.isReady || !ctx.hasValidSession || ctx.congregationId == null) {
+    return null;
+  }
+  final grants = ctx.assignments.where((a) => a.isActive &&
+      a.userId == ctx.userId && a.congregationId == ctx.congregationId).map((a) {
+    final events = a.eventIds.toSet().toList()..sort();
+    final vehicles = a.authorizedVehicleIds.toSet().toList()..sort();
+    final permissions = a.permissions.entries.where((e) => e.value)
+        .map((e) => e.key.name).toList()..sort();
+    return jsonEncode([a.id, a.role.name, a.scopeKind.name,
+      for (final e in events) [e, ctx.eventCongregationIds[e]],
+      for (final v in vehicles) [v, ctx.vehicleEventIds[v]],
+      permissions, a.checkInAuthorized, a.checkOutAuthorized]);
+  }).toList()..sort();
+  return jsonEncode([ctx.userId, ctx.congregationId, ctx.isEnvironmentAdmin, grants]);
+}
+
+final operationalAuthorityProvider = Provider<String?>((ref) =>
+    ref.watch(authorizationHydrationProvider.select(operationalAuthorityFingerprint)));
 
 /// Contexto efetivo fail-closed (vazio se loading/error).
 final authorizationContextProvider = Provider<AuthorizationContext>((ref) {
