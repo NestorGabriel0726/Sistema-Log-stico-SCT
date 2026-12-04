@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - sct/supabase-integracao-final
+      - sct/r36f3-preflight
     paths:
       - 'supabase/**'
       - 'lib/data/repositories/supabase_realtime.dart'
@@ -36,7 +37,7 @@ concurrency:
 
 jobs:
   realtime-transport:
-    if: github.ref == 'refs/heads/sct/supabase-integracao-final'
+    if: (github.ref == 'refs/heads/sct/supabase-integracao-final' || github.ref == 'refs/heads/sct/r36f3-preflight')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:

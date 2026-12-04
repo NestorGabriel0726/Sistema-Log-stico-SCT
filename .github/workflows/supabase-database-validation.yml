@@ -6,6 +6,7 @@ on:
       - teste-cursor
       - cursor/etapa-1-7-pgtap-5923
       - sct/supabase-integracao-final
+      - sct/r36f3-preflight
     paths:
       - "supabase/**"
       - ".github/workflows/supabase-database-validation.yml"
@@ -334,7 +335,7 @@ jobs:
         run: supabase test db
 
       - name: Affected RPC regressions
-        if: always() && !cancelled() && steps.database.outcome == 'success' && (github.ref == 'refs/heads/cursor/etapa-1-7-pgtap-5923' || github.ref == 'refs/heads/sct/supabase-integracao-final')
+        if: always() && !cancelled() && steps.database.outcome == 'success' && (github.ref == 'refs/heads/cursor/etapa-1-7-pgtap-5923' || (github.ref == 'refs/heads/sct/supabase-integracao-final' || github.ref == 'refs/heads/sct/r36f3-preflight'))
         run: |
           failed=0
           for suite in backend_security_integrity fase1_security_compatibility fase_b24_colo_and_passenger_delete_guards fase_b25_passenger_days_and_desist fase_b263_update_passage_financial_guard fase_b272a_add_colo_passenger fase_b282a_remove_passenger_from_passage fase_b283a_delete_passage_and_financial_hardening fase_d43_passengers_and_people_security; do
@@ -343,7 +344,7 @@ jobs:
           exit "$failed"
 
       - name: Validate financial RPCs on the development branch
-        if: always() && !cancelled() && steps.database.outcome == 'success' && (github.ref == 'refs/heads/cursor/etapa-1-7-pgtap-5923' || github.ref == 'refs/heads/sct/supabase-integracao-final')
+        if: always() && !cancelled() && steps.database.outcome == 'success' && (github.ref == 'refs/heads/cursor/etapa-1-7-pgtap-5923' || (github.ref == 'refs/heads/sct/supabase-integracao-final' || github.ref == 'refs/heads/sct/r36f3-preflight'))
         run: |
           python3 --version
           psql --version
@@ -353,13 +354,13 @@ jobs:
           python3 supabase/tests/concurrency/fase_e1b31_financial_rpcs_concurrency_test.py
 
       - name: Compound passage and event RPC validation
-        if: always() && !cancelled() && steps.database.outcome == 'success' && (github.ref == 'refs/heads/cursor/etapa-1-7-pgtap-5923' || github.ref == 'refs/heads/sct/supabase-integracao-final')
+        if: always() && !cancelled() && steps.database.outcome == 'success' && (github.ref == 'refs/heads/cursor/etapa-1-7-pgtap-5923' || (github.ref == 'refs/heads/sct/supabase-integracao-final' || github.ref == 'refs/heads/sct/r36f3-preflight'))
         run: |
           supabase test db supabase/tests/fase_e1b32_compound_operations_test.sql
           python3 supabase/tests/concurrency/fase_e1b32_compound_concurrency_test.py
 
       - name: Financial allocation gate validation
-        if: always() && !cancelled() && steps.database.outcome == 'success' && (github.ref == 'refs/heads/cursor/etapa-1-7-pgtap-5923' || github.ref == 'refs/heads/sct/supabase-integracao-final')
+        if: always() && !cancelled() && steps.database.outcome == 'success' && (github.ref == 'refs/heads/cursor/etapa-1-7-pgtap-5923' || (github.ref == 'refs/heads/sct/supabase-integracao-final' || github.ref == 'refs/heads/sct/r36f3-preflight'))
         run: |
           supabase test db supabase/tests/fase_e1a_allocations_security_hardening_test.sql
           supabase test db supabase/tests/fase_e1b4_allocation_financial_gate_test.sql
@@ -367,11 +368,11 @@ jobs:
           python3 supabase/tests/concurrency/fase_e1b4_allocation_gate_concurrency_test.py
 
       - name: Verify authenticated financial API contracts
-        if: always() && !cancelled() && steps.database.outcome == 'success' && (github.ref == 'refs/heads/cursor/etapa-1-7-pgtap-5923' || github.ref == 'refs/heads/sct/supabase-integracao-final')
+        if: always() && !cancelled() && steps.database.outcome == 'success' && (github.ref == 'refs/heads/cursor/etapa-1-7-pgtap-5923' || (github.ref == 'refs/heads/sct/supabase-integracao-final' || github.ref == 'refs/heads/sct/r36f3-preflight'))
         run: python3 supabase/tests/integration/financial_api_smoke.py
 
       - name: Operational allocation integrity validation
-        if: always() && !cancelled() && steps.database.outcome == 'success' && (github.ref == 'refs/heads/cursor/etapa-1-7-pgtap-5923' || github.ref == 'refs/heads/sct/supabase-integracao-final')
+        if: always() && !cancelled() && steps.database.outcome == 'success' && (github.ref == 'refs/heads/cursor/etapa-1-7-pgtap-5923' || (github.ref == 'refs/heads/sct/supabase-integracao-final' || github.ref == 'refs/heads/sct/r36f3-preflight'))
         run: |
           supabase test db supabase/tests/fase_d2a_vehicle_security_and_delete_guard_test.sql
           supabase test db supabase/tests/fase_d2a1_vehicle_stops_rls_test.sql
@@ -384,37 +385,37 @@ jobs:
           python3 supabase/tests/integration/operational_api_smoke.py
 
       - name: R3.2 notification persistence and concurrency
-        if: always() && !cancelled() && steps.database.outcome == 'success' && github.ref == 'refs/heads/sct/supabase-integracao-final'
+        if: always() && !cancelled() && steps.database.outcome == 'success' && (github.ref == 'refs/heads/sct/supabase-integracao-final' || github.ref == 'refs/heads/sct/r36f3-preflight')
         run: |
           supabase test db supabase/tests/r32_notification_persistence_test.sql
           python3 supabase/tests/concurrency/r32_notification_concurrency_test.py
 
       - name: R3.5 device registry and concurrency
-        if: always() && !cancelled() && steps.database.outcome == 'success' && github.ref == 'refs/heads/sct/supabase-integracao-final'
+        if: always() && !cancelled() && steps.database.outcome == 'success' && (github.ref == 'refs/heads/sct/supabase-integracao-final' || github.ref == 'refs/heads/sct/r36f3-preflight')
         run: |
           supabase test db supabase/tests/r35_device_registry_test.sql
           python3 supabase/tests/concurrency/r35_device_concurrency_test.py
 
       - name: R3.6-B device proof and concurrency
-        if: always() && !cancelled() && steps.database.outcome == 'success' && github.ref == 'refs/heads/sct/supabase-integracao-final'
+        if: always() && !cancelled() && steps.database.outcome == 'success' && (github.ref == 'refs/heads/sct/supabase-integracao-final' || github.ref == 'refs/heads/sct/r36f3-preflight')
         run: |
           supabase test db supabase/tests/r36b_device_proof_test.sql
           python3 supabase/tests/concurrency/r36b_device_proof_concurrency_test.py
 
       - name: R3.6-C transactional outbox and concurrency
-        if: always() && !cancelled() && steps.database.outcome == 'success' && github.ref == 'refs/heads/sct/supabase-integracao-final'
+        if: always() && !cancelled() && steps.database.outcome == 'success' && (github.ref == 'refs/heads/sct/supabase-integracao-final' || github.ref == 'refs/heads/sct/r36f3-preflight')
         run: |
           supabase test db supabase/tests/r36c_outbox_test.sql
           python3 supabase/tests/concurrency/r36c_outbox_concurrency_test.py
 
       - name: Setup Deno for R3.6-D simulated worker
-        if: always() && !cancelled() && steps.database.outcome == 'success' && github.ref == 'refs/heads/sct/supabase-integracao-final'
+        if: always() && !cancelled() && steps.database.outcome == 'success' && (github.ref == 'refs/heads/sct/supabase-integracao-final' || github.ref == 'refs/heads/sct/r36f3-preflight')
         uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
         with:
           deno-version: v2.5.6
 
       - name: R3.6-D restricted simulated worker acceptance
-        if: always() && !cancelled() && steps.database.outcome == 'success' && github.ref == 'refs/heads/sct/supabase-integracao-final'
+        if: always() && !cancelled() && steps.database.outcome == 'success' && (github.ref == 'refs/heads/sct/supabase-integracao-final' || github.ref == 'refs/heads/sct/r36f3-preflight')
         run: |
           set -euo pipefail
           supabase test db supabase/tests/r36d_worker_test.sql
@@ -423,6 +424,18 @@ jobs:
           grep -Fq 'PASS: R3.6-D concurrent restricted service identity and denied direct access' "$RUNNER_TEMP/r36d-worker.log"
           grep -Fq 'PASS: R3.6-D live restricted worker, loopback HTTP, Retry-After, redacted payload and persistent circuit, zero real destinations' "$RUNNER_TEMP/r36d-worker.log"
           echo 'PASS: R3.6-D mandatory worker markers verified'
+
+      - name: R3.6-F3 private FID proof and external fake custody
+        if: always() && !cancelled() && steps.database.outcome == 'success' && (github.ref == 'refs/heads/sct/supabase-integracao-final' || github.ref == 'refs/heads/sct/r36f3-preflight')
+        run: |
+          set -euo pipefail
+          supabase test db supabase/tests/r36f3_fid_proof_test.sql
+          deno test --no-prompt supabase/functions/fid-proof/contract_test.mjs
+          deno test --no-prompt --allow-net=127.0.0.1 --allow-run=psql supabase/tests/integration/r36f3_fid_live_test.mjs | tee "$RUNNER_TEMP/r36f3-fid.log"
+          grep -Fq 'PASS: R3.6-F3 isolated ACL, authenticated scope, signed proof, replay and competing FID CAS' "$RUNNER_TEMP/r36f3-fid.log"
+          grep -Fq 'PASS: R3.6-F3 authenticated envelope, external fake custody rotation, tamper, expiry and retained rate fences' "$RUNNER_TEMP/r36f3-fid.log"
+          grep -Fq 'PASS: R3.6-F3 consent, account/session/environment, allowlist, kill switch, logout and revocation; zero real destinations' "$RUNNER_TEMP/r36f3-fid.log"
+          echo 'PASS: R3.6-F3 mandatory private proof markers verified'
 
       - name: Run hardened SECURITY DEFINER, RLS, policies & ACL audit
         if: always() && !cancelled() && steps.database.outcome == 'success'
