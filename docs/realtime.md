@@ -57,3 +57,35 @@ coalescidas; erros não encerram permanentemente a sincronização. A autoridade
 para escritas permanece no banco. O intervalo é uma tentativa de atualização,
 não garantia de entrega em dez segundos. A sincronização de permissões,
 detalhes/dias, anexos e testes de dois dispositivos ainda requer homologação.
+
+## 5. R2.1 — Limite de segurança do transporte
+
+A publicação `supabase_realtime` contém somente as dez tabelas já publicadas
+nas migrations históricas: events, event_days, vehicles, vehicle_stops,
+event_passengers, passenger_allocations, check_ins, passages, payments e
+notifications. A nova migration configura INSERT/UPDATE, excluindo DELETE
+e TRUNCATE no servidor. Exclusões continuam reconciliadas por SELECT.
+Não se publicam pessoas, comprovantes, destinações financeiras, auditoria,
+atribuições de acesso ou dispositivos de notificação. A RLS e os contratos
+RPC da R1 permanecem inalterados.
+
+O cliente descarta o conteúdo do payload e usa o evento como sinal.
+Isso não significa anonimização do transporte: os Postgres Changes podem
+conter dados pessoais e financeiros dos registros que a sessão tem
+autorização de ler. A política de SELECT é a fronteira de autorização,
+inclusive para assinantes sem filtros. O nome do canal não é uma credencial.
+Os filtros de evento reduzem notificações irrelevantes quando existe a coluna
+na tabela base; tabelas relacionadas sem event_id permanecem sob RLS e
+reconciliação. Não são utilizados Broadcast ou Presence para dados do SCT
+neste mecanismo. A troca de sessão, ambiente e descarte de cache pertencem à
+R2.2; as dependências de atualização ficam nas R2.4/R2.5 e a integração de
+permissões dinâmicas na R2.6.
+
+O workflow independente `Supabase Realtime Transport Validation` usa a CLI
+fixada, banco descartável sem seed, Auth real, API PostgREST e conexões
+WebSocket Phoenix reais. Verifica catálogo/ACL/RLS, recebimento positivo,
+isolamento de papéis e congregações, filtro de evento, notificações
+individuais, ausência de DELETE no transporte e revogação com JWT já aberto.
+Os testes não substituem a CI SQL/Flutter anterior nem o teste em dispositivos.
+Nenhuma alteração é aplicada aos projetos Supabase hospedados nesta missão.
+Referência: https://supabase.com/docs/guides/realtime/postgres-changes
