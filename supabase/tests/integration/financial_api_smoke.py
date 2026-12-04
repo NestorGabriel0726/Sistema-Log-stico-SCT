@@ -80,7 +80,143 @@ def signup(key, email):
     return user_id, auth["access_token"]
 
 
+# PostgREST returns relations as unordered row collections unless order is
+# explicitly requested. Only these known relation arrays are unordered; keep
+# the order of any other JSON arrays, every field, value, type and duplicate.
+FINANCIAL_DATASETS = ("passages", "payments", "payment_allocations", "payment_receipts")
+UNORDERED_RELATIONS = {
+    (name,) for name in FINANCIAL_DATASETS
+} | {
+    ("passages", "passage_passengers"),
+    ("passages", "payments"),
+    ("passages", "payments", "payment_allocations"),
+}
+
+
+def canonical_json(value):
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True,
+                      allow_nan=False)
+
+
+def normalize_financial_rows(value, path):
+    if isinstance(value, dict):
+        return {key: normalize_financial_rows(item, path + (key,))
+                for key, item in value.items()}
+    if isinstance(value, list):
+        rows = [normalize_financial_rows(item, path) for item in value]
+        if path in UNORDERED_RELATIONS:
+            assert all(isinstance(row, dict) for row in rows), (
+                f"{'.'.join(path)}: expected a collection of JSON objects")
+            rows.sort(key=canonical_json)
+        return rows
+    return value
+
+
+def describe_difference(expected, actual, path):
+    # Report the first structural/value mismatch without exposing values,
+    # credentials, personal data or entire API responses.
+    if type(expected) is not type(actual):
+        return f"{path}: type {type(expected).__name__} != {type(actual).__name__}"
+    if isinstance(expected, dict):
+        missing = sorted(expected.keys() - actual.keys())
+        extra = sorted(actual.keys() - expected.keys())
+        if missing or extra:
+            return f"{path}: missing fields={missing}, extra fields={extra}"
+        for key in sorted(expected):
+            if canonical_json(expected[key]) != canonical_json(actual[key]):
+                return describe_difference(expected[key], actual[key], f"{path}.{key}")
+    elif isinstance(expected, list):
+        if len(expected) != len(actual):
+            return f"{path}: expected {len(expected)} items, received {len(actual)}"
+        for index, (left, right) in enumerate(zip(expected, actual)):
+            if canonical_json(left) != canonical_json(right):
+                return describe_difference(left, right, f"{path}[{index}]")
+    return f"{path}: value mismatch"
+
+
+def assert_financial_snapshot(actual, expected, stage, *, report_order=True):
+    assert len(actual) == len(expected) == len(FINANCIAL_DATASETS), (
+        f"{stage}: expected {len(FINANCIAL_DATASETS)} financial datasets")
+    for name, got, want in zip(FINANCIAL_DATASETS, actual, expected):
+        assert isinstance(got, list) and isinstance(want, list), (
+            f"{stage}: {name}: expected row arrays")
+        normalized_got = normalize_financial_rows(got, (name,))
+        normalized_want = normalize_financial_rows(want, (name,))
+        if canonical_json(normalized_got) != canonical_json(normalized_want):
+            detail = describe_difference(normalized_want, normalized_got, name)
+            raise AssertionError(
+                f"{stage}: financial content differs: {detail}; "
+                f"expected rows={len(want)}, received rows={len(got)}")
+        if report_order and canonical_json(got) != canonical_json(want):
+            print(f"INFO: {stage}: {name}: row ordering differed; full content matches")
+
+
+def verify_snapshot_comparator():
+    # A deterministic regression check independent of API or database order.
+    a = {"id": "a", "amount_cents": 3000,
+         "payment_allocations": [{"amount_cents": 1000}, {"amount_cents": 2000}]}
+    b = {"id": "b", "amount_cents": 4000, "payment_allocations": []}
+    expected = [[{"id": "passage", "payments": [a, b],
+                  "passage_passengers": [{"id": "x"}, {"id": "y"}],
+                  "other_json": [1, 2]}],
+                [{"id": "a"}, {"id": "b"}],
+                [{"payment_id": "a", "amount_cents": 3000}], [{"id": "receipt"}]]
+    def clone(value):
+        return json.loads(json.dumps(value))
+    reordered = clone(expected)
+    reordered[0][0]["payments"].reverse()
+    reordered[0][0]["payments"][1]["payment_allocations"].reverse()
+    reordered[0][0]["passage_passengers"].reverse()
+    reordered[1].reverse()
+    assert_financial_snapshot(reordered, expected, "comparator order-only", report_order=False)
+
+    # Reordering a genuine JSON array is not a relation-order exception.
+    cases = []
+    changed = clone(expected)
+    changed[0][0]["other_json"].reverse()
+    cases.append(("ordered JSON changed", changed))
+    changed = clone(expected)
+    changed[0][0]["payments"][0]["payment_allocations"][0]["amount_cents"] = 999
+    cases.append(("nested amount changed", changed))
+    changed = clone(expected)
+    changed[0][0]["payments"][0]["amount_cents"] = True
+    cases.append(("value type changed", changed))
+    changed = clone(expected)
+    changed[0][0]["payments"][0]["payment_allocations"].pop()
+    cases.append(("nested row missing", changed))
+    changed = clone(expected)
+    changed[1].append(changed[1][0])
+    cases.append(("duplicate row", changed))
+    changed = clone(expected)
+    changed[3] = []
+    cases.append(("receipt missing", changed))
+    changed = clone(expected)
+    changed[0][0]["payments"][0].pop("amount_cents")
+    cases.append(("field missing", changed))
+    changed = clone(expected)
+    changed[0][0]["payments"][0]["unexpected"] = None
+    cases.append(("extra field", changed))
+    for label, changed in cases:
+        try:
+            assert_financial_snapshot(changed, expected, label, report_order=False)
+        except AssertionError as exc:
+            assert "financial content differs:" in str(exc), str(exc)
+        else:
+            raise AssertionError(f"comparator incorrectly accepted: {label}")
+    try:
+        assert_financial_snapshot(expected, [[], [], [], []],
+                                  "revoked role leaked rows", report_order=False)
+    except AssertionError as exc:
+        assert "financial content differs:" in str(exc), str(exc)
+    else:
+        raise AssertionError("comparator accepted rows after revocation")
+    assert_financial_snapshot([[], [], [], []], [[], [], [], []],
+                              "revoked role has no rows", report_order=False)
+    print("PASS: R1.3-F1 comparator accepts relation permutations and rejects 9 content/authorization mismatches")
+
+
 def main():
+    verify_snapshot_comparator()
     key = local_key()
     admin, admin_token = signup(key, "admin35@example.test")
     helper, helper_token = signup(key, "helper35@example.test")
@@ -217,31 +353,31 @@ def main():
         return [request(key,q,token=who) for q in (query,payment_query,allocation_query,metadata)]
     baseline=financial_snapshot(admin_token)
     assert all(baseline)
-    assert financial_snapshot(helper_token)==baseline
+    assert_financial_snapshot(financial_snapshot(helper_token), baseline, "coordinator helper initial read")
     assert rpc("set_access_assignment_permission",{"p_assignment_id":helper_assignment,
         "p_permission":"register_passages","p_is_granted":False})["success"]
-    assert financial_snapshot(helper_token)==baseline
+    assert_financial_snapshot(financial_snapshot(helper_token), baseline, "helper after operational permission revoked")
     assert storage_call(download,helper_token)==image
     rpc("set_access_assignment_permission",{"p_assignment_id":helper_assignment,
         "p_permission":"view_financial_data","p_is_granted":False},
         rejected="VIEW_FINANCIAL_NOT_CONFIGURABLE")
     assert rpc("revoke_event_access",{"p_assignment_id":helper_assignment})["success"]
-    assert financial_snapshot(helper_token)==[[],[],[],[]]
+    assert_financial_snapshot(financial_snapshot(helper_token), [[], [], [], []], "helper assignment revoked")
     storage_call(download,helper_token,deny=True)
     rpc("record_payment",payment,token=helper_token,rejected="PERMISSION_DENIED")
     captain=rpc("assign_event_access",{"p_congregation_id":congregation,
         "p_user_id":helper,"p_role":"BUS_CAPTAIN","p_scope_kind":"SPECIFIC_EVENT",
         "p_event_ids":[EVENT],"p_vehicle_ids":[PREFIX+"000000000007"]})["assignment_id"]
-    assert financial_snapshot(helper_token)==[[],[],[],[]]
+    assert_financial_snapshot(financial_snapshot(helper_token), [[], [], [], []], "captain has no financial authority")
     storage_call(download,helper_token,deny=True)
     assert rpc("revoke_event_access",{"p_assignment_id":captain})["success"]
     coordinator=rpc("assign_event_access",{"p_congregation_id":congregation,
         "p_user_id":helper,"p_role":"COORDINATOR","p_scope_kind":"SPECIFIC_EVENT",
         "p_event_ids":[EVENT]})["assignment_id"]
-    assert financial_snapshot(helper_token)==baseline
+    assert_financial_snapshot(financial_snapshot(helper_token), baseline, "coordinator financial authority restored")
     assert storage_call(download,helper_token)==image
     assert rpc("revoke_event_access",{"p_assignment_id":coordinator})["success"]
-    assert financial_snapshot(helper_token)==[[],[],[],[]]
+    assert_financial_snapshot(financial_snapshot(helper_token), [[], [], [], []], "coordinator assignment revoked")
     storage_call(download,helper_token,deny=True)
     # Admin role changes are test-fixture operations on the isolated database,
     # not a new client-side membership-management API.
@@ -266,7 +402,7 @@ def main():
     assert admin_for(congregation,admin_token) is True
     assert admin_for(other_cong,admin_token) is True
     assert admin_for(other_cong,outsider_token) is False
-    assert financial_snapshot(outsider_token)==baseline
+    assert_financial_snapshot(financial_snapshot(outsider_token), baseline, "second administrator initial read")
     def change_role(role):
         subprocess.run(["psql",DSN,"-v","ON_ERROR_STOP=1","-q"],
             input=f"UPDATE public.congregation_members SET role='{role}' WHERE congregation_id='{congregation}' AND user_id='{admin}';",
@@ -274,18 +410,18 @@ def main():
     change_role("MEMBER")
     assert admin_for(congregation,admin_token) is False
     assert admin_for(other_cong,admin_token) is True
-    assert financial_snapshot(admin_token)==[[],[],[],[]]
+    assert_financial_snapshot(financial_snapshot(admin_token), [[], [], [], []], "administrator downgraded to member")
     storage_call(download,admin_token,deny=True)
     rpc("record_payment",payment,token=admin_token,rejected="PERMISSION_DENIED")
     rpc("patch_event_checkin_settings",{"p_event_id":EVENT,"p_captain_checkin_enabled":False},
         token=admin_token,rejected="PERMISSION_DENIED")
     assert rpc("patch_event_checkin_settings",{"p_event_id":other_event,"p_captain_checkin_enabled":False},
         token=admin_token)["success"]
-    assert financial_snapshot(outsider_token)==baseline
+    assert_financial_snapshot(financial_snapshot(outsider_token), baseline, "second administrator remains authorized")
     assert storage_call(download,outsider_token)==image
     change_role("ADMIN")
     assert admin_for(congregation,admin_token) is True
-    assert financial_snapshot(admin_token)==baseline
+    assert_financial_snapshot(financial_snapshot(admin_token), baseline, "administrator role restored")
     assert storage_call(download,admin_token)==image
     print("PASS: R1.2 financial role revocation, private receipts, administrator downgrade and independent environment access")
 
