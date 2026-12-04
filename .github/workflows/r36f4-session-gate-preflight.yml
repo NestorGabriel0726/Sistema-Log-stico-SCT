@@ -1,0 +1,20 @@
+name: R3.6-F4 Session Gate Preflight
+on:
+  push:
+    branches:
+      - sct/r36f4-preflight
+      - sct/supabase-integracao-final
+permissions:
+  contents: read
+jobs:
+  session-gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Verify isolated session gate
+        run: |
+          node --version
+          node --test supabase/tests/integration/r36f4_session_gate_test.mjs
