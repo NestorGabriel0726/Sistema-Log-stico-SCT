@@ -30,3 +30,6 @@ the modal; the negative control requires complete removal, including
 offstage widgets. No security assertion was relaxed. The test continues
 using the project's existing Material SDK; migrating Material APIs or
 changing dependencies is outside this increment.
+
+The date-picker callbacks additionally check the specific BuildContext
+that was used to launch the dialog, not just the enclosing State lifetime.
