@@ -506,7 +506,7 @@ class _RemoteEventDetail extends ConsumerWidget {
         }
 
         return DefaultTabController(
-          length: 1 + (canViewPassages ? 1 : 0) + (canViewVehicles ? 1 : 0) + (canViewPassengers ? 1 : 0) + (canCheckIn ? 1 : 0) + (canViewOverview ? 1 : 0) + (canManageSettings ? 1 : 0),
+          length: 1 + (canViewPassages ? 1 : 0) + (canViewVehicles ? 1 : 0) + (canViewPassengers ? 1 : 0) + (canCheckIn ? 1 : 0) + (canViewOverview ? 1 : 0) + (canManageSettings ? 2 : 0),
           child: Scaffold(
             backgroundColor: isDark
                 ? AppColors.canvasDark
@@ -536,6 +536,8 @@ class _RemoteEventDetail extends ConsumerWidget {
                   if (canViewOverview)
                     const Tab(icon:Icon(Icons.space_dashboard_outlined,size:18),text:'Visão geral'),
                   if (canManageSettings)
+                    const Tab(icon:Icon(Icons.history_outlined,size:18),text:'Histórico'),
+                  if (canManageSettings)
                     const Tab(icon:Icon(Icons.tune_outlined,size:18),text:'Configurações'),
                 ],
               ),
@@ -548,6 +550,7 @@ class _RemoteEventDetail extends ConsumerWidget {
                 if (canViewPassages) PassagesTab(eventId: eventId),
                 if (canCheckIn) CheckInTab(eventId:eventId),
                 if (canViewOverview) OverviewTab(eventId:eventId,showFinance:access.canViewFinancialData),
+                if (canManageSettings) HistoryTab(eventId:eventId),
                 if (canManageSettings) RemoteEventSettingsTab(eventId:eventId),
               ],
             ),

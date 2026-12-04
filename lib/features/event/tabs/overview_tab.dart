@@ -70,6 +70,7 @@ class _OverviewTabState extends ConsumerState<OverviewTab> {
     late final bool showFinance;
     List<PassageGroup>? remotePassages;
     List<EventDay>? remoteDays;
+    AsyncValue<List<ActivityEntry>>? remoteActivity;
     if (remote) {
       final access = ref.watch(eventEffectiveAccessProvider(widget.eventId));
       if (access.isLoading) return const Center(child: CircularProgressIndicator());
@@ -118,7 +119,8 @@ class _OverviewTabState extends ConsumerState<OverviewTab> {
       } on FormatException {
         return unavailable();
       }
-      activity = const [];
+      remoteActivity = access.canManageEvent ? ref.watch(eventActivityProvider((widget.eventId,8))) : null;
+      activity = remoteActivity?.hasError == false ? (remoteActivity?.valueOrNull ?? const []) : const [];
     } else {
       final store = ref.watch(localStoreProvider);
       event = store.eventById(widget.eventId)!;
@@ -193,8 +195,9 @@ class _OverviewTabState extends ConsumerState<OverviewTab> {
             final capacity = stats.isNotEmpty
                 ? VehicleCapacitySection(key: _capacitySectionKey, stats: stats)
                 : null;
-            final recent = remote
-                ? const Text('O histórico remoto ainda está em homologação.')
+            final recent = remote && (remoteActivity == null || remoteActivity!.hasError || remoteActivity!.isLoading)
+                ? Text(remoteActivity == null ? 'Atividade recente restrita à coordenação.'
+                    : remoteActivity!.hasError ? 'Histórico remoto indisponível.' : 'Carregando atividade recente…')
                 : _RecentActivitySection(
                     activity: activity, isDark: isDark, theme: theme, cs: cs,
                   );

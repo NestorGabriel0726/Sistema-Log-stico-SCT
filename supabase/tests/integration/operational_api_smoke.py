@@ -133,6 +133,12 @@ def main():
     assert not request(key,vehicle_query,token=outsider_token)
     rpc("set_vehicle_day_departure",dict(departure,p_departure_minutes=None))
     assert not request(key,vehicle_query,token=token)[0]["vehicle_day_schedules"]
+    # Safe audit history is restricted to the coordinator, with no raw payloads.
+    audit_query="/rest/v1/event_activity_history?"+urllib.parse.urlencode({"select":"*","event_id":"eq."+EVENT})
+    audit=request(key,audit_query,token=token)
+    assert audit and all(set(row)=={"id","event_id","action","created_at","actor_name"} for row in audit)
+    assert not request(key,audit_query,token=outsider_token)
+    assert not request(key,audit_query,token=helper_token)
     print("PASS: authenticated operational API, group lifecycle, RLS denial and history projection")
 
 

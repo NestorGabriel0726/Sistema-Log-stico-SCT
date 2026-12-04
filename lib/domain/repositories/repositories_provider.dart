@@ -15,6 +15,7 @@ import '../../data/repositories/local_passengers_repository.dart';
 import '../../data/repositories/local_receipts_repository.dart';
 import '../../data/repositories/local_vehicles_repository.dart';
 import '../../data/repositories/supabase_allocations_repository.dart';
+import '../../data/repositories/supabase_activity_repository.dart';
 import '../../data/repositories/supabase_auth_repository.dart';
 import '../../data/repositories/supabase_check_in_repository.dart';
 import '../../data/repositories/supabase_events_repository.dart';
@@ -188,4 +189,12 @@ final paymentAttachmentsProvider=FutureProvider.autoDispose.family<List<RemoteRe
   final repo=ref.watch(receiptsRepositoryProvider);
   if(repo is! RemoteReceiptAccess) throw StateError('Comprovantes remotos indisponíveis.');
   return (repo as RemoteReceiptAccess).listForPayment(paymentId);
+});
+
+final eventActivityProvider=StreamProvider.autoDispose.family<List<ActivityEntry>,(String,int)>((ref,key){
+  final client=ref.watch(supabaseClientProvider);
+  if(ref.watch(backendModeProvider)!=BackendMode.supabase || client==null) {
+    return Stream.error(StateError('Histórico remoto indisponível.'));
+  }
+  return SupabaseActivityRepository(client).watch(key.$1,key.$2);
 });
