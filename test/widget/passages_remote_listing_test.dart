@@ -460,7 +460,7 @@ void main() {
   );
 
   testWidgets(
-    '7/9/10. visualização sem edição e sem permissão financeira (busCaptain) oculta ação de edição e todo dado financeiro',
+    '7/9/10. Capitão sem leitura financeira não acessa registros brutos nem edição',
     (tester) async {
       await tester.binding.setSurfaceSize(const Size(1280, 1800));
       addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -483,6 +483,7 @@ void main() {
       expect(captainAccess.canViewPassages, isTrue);
       expect(captainAccess.canEditPassages, isFalse);
       expect(captainAccess.canViewFinancialData, isFalse);
+      expect(captainAccess.canReadPassageRecords, isFalse);
 
       await tester.pumpWidget(
         ProviderScope(
@@ -505,9 +506,11 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Vê dados operacionais básicos da passagem.
-      expect(find.text('Comprador Lista Remota'), findsOneWidget);
-      expect(find.text('Passageiro Lista Remota'), findsOneWidget);
+      // Raw passage records are blocked by RLS. Even a stale mocked payload
+      // must not render. Passenger/vehicle lists are tested separately.
+      expect(find.text('Sem permissão para visualizar passagens'), findsOneWidget);
+      expect(find.text('Comprador Lista Remota'), findsNothing);
+      expect(find.text('Passageiro Lista Remota'), findsNothing);
 
       // Sem ação de edição nem criação.
       expect(find.byTooltip('Editar passagem'), findsNothing);
@@ -524,9 +527,7 @@ void main() {
       expect(find.textContaining('R\$'), findsNothing);
       expect(find.textContaining('PIX'), findsNothing);
 
-      // Tocar no card não navega para PassageFormPage.
-      await tester.tap(find.text('Comprador Lista Remota'));
-      await tester.pumpAndSettle();
+      // No raw record card or edit navigation is exposed.
       expect(find.text('Salvar alterações'), findsNothing);
     },
   );
