@@ -37,9 +37,21 @@ class IdentitySessionController extends ChangeNotifier {
   bool _disposed = false;
   int _environmentGeneration = 0;
   bool _selectingEnvironment = false;
+  int _environmentSelectionRequest = 0;
 
   int get environmentGeneration => _environmentGeneration;
   bool get selectingEnvironment => _selectingEnvironment || _disposed || _signingOut;
+
+  void _setSession(IdentitySession next) {
+    Object boundary(IdentitySession s) => (
+      s.account?.id, s.authSessionStamp, s.selectedEnvironment?.environmentId,
+      s.selectedEnvironment?.isActive, s.restoring,
+      s.selectedEnvironment != null && s.memberships.any((m) =>
+          m.environmentId == s.selectedEnvironment!.environmentId && m.isActive),
+    );
+    if (boundary(_session) != boundary(next)) _environmentGeneration++;
+    _session = next;
+  }
 
   IdentitySession get session => _session;
   String? get lastError => _lastError;
@@ -52,7 +64,7 @@ class IdentitySessionController extends ChangeNotifier {
 
   Future<void> start() async {
     final generation = ++_sessionGeneration;
-    _session = const IdentitySession(restoring: true);
+    _setSession(const IdentitySession(restoring: true));
     notifyListeners();
     final pending = await _loadPendingInvite();
     if (_disposed) return;
@@ -60,13 +72,13 @@ class IdentitySessionController extends ChangeNotifier {
       try {
         final restored = await _auth.restoreSession();
         if (!_disposed && generation == _sessionGeneration && !_signingOut) {
-          _session = restored.copyWith(restoring: false, pendingInvite: pending);
+          _setSession(restored.copyWith(restoring: false, pendingInvite: pending));
           notifyListeners();
         }
       } catch (e) {
         if (!_disposed && generation == _sessionGeneration && !_signingOut) {
           _lastError = e.toString();
-          _session = IdentitySession(restoring: false, pendingInvite: pending);
+          _setSession(IdentitySession(restoring: false, pendingInvite: pending));
           notifyListeners();
         }
       }
@@ -77,10 +89,10 @@ class IdentitySessionController extends ChangeNotifier {
     _sub = _auth.identityChanges.listen((value) {
       if (_disposed || _signingOut) return;
       _sessionGeneration++;
-      _session = value.copyWith(
+      _setSession(value.copyWith(
         restoring: false,
         pendingInvite: _session.pendingInvite,
-      );
+      ));
       notifyListeners();
     });
   }
@@ -177,17 +189,18 @@ class IdentitySessionController extends ChangeNotifier {
   }
 
   Future<StoreResult> selectEnvironment(String environmentId) async {
-    final generation = ++_environmentGeneration;
+    final generation = ++_environmentSelectionRequest;
+    _environmentGeneration++;
     _selectingEnvironment = true;
     notifyListeners();
     try {
       final result = await _auth.selectEnvironment(environmentId);
-      if (!_disposed && generation == _environmentGeneration) {
+      if (!_disposed && generation == _environmentSelectionRequest) {
         await _syncFromAuth();
       }
       return result;
     } finally {
-      if (!_disposed && generation == _environmentGeneration) {
+      if (!_disposed && generation == _environmentSelectionRequest) {
         _selectingEnvironment = false;
         notifyListeners();
       }
@@ -284,8 +297,7 @@ class IdentitySessionController extends ChangeNotifier {
     await setPendingInvite(null);
     await _syncFromAuth();
     if (result.message.isNotEmpty && result.message != 'OK') {
-      await _auth.selectEnvironment(result.message);
-      await _syncFromAuth();
+      await selectEnvironment(result.message);
     }
     return result;
   }
@@ -331,10 +343,11 @@ class IdentitySessionController extends ChangeNotifier {
   Future<void> signOut() async {
     _sessionGeneration++;
     _environmentGeneration++;
+    _environmentSelectionRequest++;
     _selectingEnvironment = false;
     _signingOut = true;
     final pending = _session.pendingInvite;
-    _session = IdentitySession(pendingInvite: pending);
+    _setSession(IdentitySession(pendingInvite: pending));
     _store.signOut();
     notifyListeners();
     try {
@@ -350,7 +363,7 @@ class IdentitySessionController extends ChangeNotifier {
     final pending = _session.pendingInvite;
     final restored = await _auth.restoreSession();
     if (_disposed || _signingOut || generation != _sessionGeneration) return;
-    _session = restored.copyWith(restoring: false, pendingInvite: pending);
+    _setSession(restored.copyWith(restoring: false, pendingInvite: pending));
     notifyListeners();
   }
 

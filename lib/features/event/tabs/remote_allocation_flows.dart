@@ -60,9 +60,9 @@ class _Snapshot {
 }
 
 _Snapshot? _snapshot(WidgetRef ref, String eventId) {
-  final p = ref.read(eventPassengersProvider(eventId));
-  final v = ref.read(eventVehiclesProvider(eventId));
-  final a = ref.read(eventAllocationsProvider(eventId));
+  final p = ref.readOperational(eventPassengersProvider(eventId));
+  final v = ref.readOperational(eventVehiclesProvider(eventId));
+  final a = ref.readOperational(eventAllocationsProvider(eventId));
   if (p.isLoading || v.isLoading || a.isLoading || p.hasError || v.hasError || a.hasError ||
       !p.hasValue || !v.hasValue || !a.hasValue) return null;
   if (p.requireValue.any((p) => p.eventId != eventId) ||

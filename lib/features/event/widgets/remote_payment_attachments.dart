@@ -74,7 +74,7 @@ class _RemotePaymentAttachmentsState extends ConsumerState<RemotePaymentAttachme
   Widget build(BuildContext context){
     final access=ref.watch(eventEffectiveAccessProvider(widget.eventId));
     if(!access.isReady||!access.canViewReceipts)return const SizedBox.shrink();
-    final data=ref.watch(paymentAttachmentsProvider(widget.paymentId));
+    final data=ref.watchOperational(paymentAttachmentsProvider(widget.paymentId));
     return Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
       const Text('Comprovantes'),
       if(data.isLoading||_busy)const LinearProgressIndicator(),

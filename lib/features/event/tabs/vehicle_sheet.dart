@@ -69,7 +69,7 @@ Future<void> showVehicleSheet(
                 sheetRef.watch(backendModeProvider) == BackendMode.supabase;
             if (existing != null && isSupabase) {
               // Mantém a leitura remota de alocações aquecida para validar paradas.
-              sheetRef.watch(eventAllocationsProvider(eventId));
+              sheetRef.watchOperational(eventAllocationsProvider(eventId));
             }
             final theme = Theme.of(ctx);
             final cs = theme.colorScheme;
@@ -145,7 +145,7 @@ Future<void> showVehicleSheet(
                 return store.allocationsForEvent(eventId, activeOnly: false);
               }
               final cached = sheetRef
-                  .read(eventAllocationsProvider(eventId))
+                  .readOperational(eventAllocationsProvider(eventId))
                   .valueOrNull;
               if (cached != null) return cached;
               try {

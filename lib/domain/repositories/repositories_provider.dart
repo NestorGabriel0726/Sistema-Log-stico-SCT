@@ -47,6 +47,7 @@ final authRepositoryProvider = Provider<AuthRepository>((ref) {
     if (client != null) {
       final repo = SupabaseAuthRepository(client);
       repo.bindAuthStateListener();
+      ref.onDispose(repo.dispose);
       return repo;
     }
   }
