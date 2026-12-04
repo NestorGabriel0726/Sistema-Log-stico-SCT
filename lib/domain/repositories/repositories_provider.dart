@@ -73,10 +73,49 @@ final eventsRepositoryProvider = Provider<EventsRepository>((ref) {
   return LocalEventsRepository(ref.watch(localStoreProvider));
 });
 
+/// Generation-bound read lease for the live SDK. Unavailable repositories
+/// still fail closed; repository-only fixtures do not have an SDK client.
+OperationalReadLease? _operationalLease(Ref ref, {String? eventId, String? paymentId}) {
+  if (ref.watch(backendModeProvider) != BackendMode.supabase ||
+      ref.watch(supabaseClientProvider) == null) return null;
+  final scope = ref.watch(operationalReadScopeProvider);
+  if (scope == null) throw StateError('Ambiente operacional indisponível.');
+  final lease = OperationalReadLease(scope, eventId: eventId, paymentId: paymentId);
+  ref.onDispose(lease.dispose);
+  return lease;
+}
+
+Stream<T> _watchOperational<T>(Ref ref, Stream<T> Function() open, {String? eventId}) {
+  final lease = _operationalLease(ref, eventId: eventId);
+  return lease == null ? open() : lease.watch(open);
+}
+
+Future<T> _readOperational<T>(Ref ref, Future<T> Function() load,
+    {String? eventId, String? paymentId}) {
+  final lease = _operationalLease(ref, eventId: eventId, paymentId: paymentId);
+  return lease == null ? load() : lease.read(load);
+}
+
+/// The UI must not expose previous remote data during reload or error.
+extension OperationalWidgetReads on WidgetRef {
+  AsyncValue<T> watchOperational<T>(ProviderListenable<AsyncValue<T>> provider) {
+    final remote = watch(backendModeProvider) == BackendMode.supabase;
+    final value = watch(provider);
+    return remote ? withoutObsoleteOperationalData(value) : value;
+  }
+
+  AsyncValue<T> readOperational<T>(ProviderListenable<AsyncValue<T>> provider) {
+    final remote = read(backendModeProvider) == BackendMode.supabase;
+    final value = read(provider);
+    return remote ? withoutObsoleteOperationalData(value) : value;
+  }
+}
+
 /// Lista operacional de eventos. No modo local acompanha o [LocalAppStore];
 /// no modo remoto lê só o repositório Supabase.
 final eventsCatalogProvider = StreamProvider<List<TransportEvent>>((ref) {
-  return ref.watch(eventsRepositoryProvider).watchEvents();
+  final repo = ref.watch(eventsRepositoryProvider);
+  return _watchOperational(ref, () => repo.watchEvents());
 });
 
 final eventDetailProvider = FutureProvider.autoDispose
@@ -91,7 +130,8 @@ final eventDetailProvider = FutureProvider.autoDispose
           }
         });
       }
-      return ref.watch(eventsRepositoryProvider).getEvent(id);
+      final repo = ref.watch(eventsRepositoryProvider);
+      return _readOperational(ref, () => repo.getEvent(id), eventId: id);
     });
 
 final eventDaysProvider = FutureProvider.autoDispose
@@ -107,7 +147,8 @@ final eventDaysProvider = FutureProvider.autoDispose
           }
         });
       }
-      return ref.watch(eventsRepositoryProvider).daysForEvent(id);
+      final repo = ref.watch(eventsRepositoryProvider);
+      return _readOperational(ref, () => repo.daysForEvent(id), eventId: id);
     });
 
 final vehiclesRepositoryProvider = Provider<VehiclesRepository>((ref) {
@@ -121,7 +162,8 @@ final vehiclesRepositoryProvider = Provider<VehiclesRepository>((ref) {
 
 final eventVehiclesProvider = StreamProvider.autoDispose
     .family<List<Vehicle>, String>((ref, eventId) {
-      return ref.watch(vehiclesRepositoryProvider).watchVehicles(eventId);
+      final repo = ref.watch(vehiclesRepositoryProvider);
+      return _watchOperational(ref, () => repo.watchVehicles(eventId), eventId: eventId);
     });
 
 final passengersRepositoryProvider = Provider<PassengersRepository>((ref) {
@@ -135,7 +177,8 @@ final passengersRepositoryProvider = Provider<PassengersRepository>((ref) {
 
 final eventPassengersProvider = StreamProvider.autoDispose
     .family<List<Passenger>, String>((ref, eventId) {
-      return ref.watch(passengersRepositoryProvider).watchPassengers(eventId);
+      final repo = ref.watch(passengersRepositoryProvider);
+      return _watchOperational(ref, () => repo.watchPassengers(eventId), eventId: eventId);
     });
 
 final passagesRepositoryProvider = Provider<PassagesRepository>((ref) {
@@ -149,7 +192,8 @@ final passagesRepositoryProvider = Provider<PassagesRepository>((ref) {
 
 final eventPassagesProvider = StreamProvider.autoDispose
     .family<List<PassageGroup>, String>((ref, eventId) {
-      return ref.watch(passagesRepositoryProvider).watchPassages(eventId);
+      final repo = ref.watch(passagesRepositoryProvider);
+      return _watchOperational(ref, () => repo.watchPassages(eventId), eventId: eventId);
     });
 
 final allocationsRepositoryProvider = Provider<AllocationsRepository>((ref) {
@@ -163,7 +207,8 @@ final allocationsRepositoryProvider = Provider<AllocationsRepository>((ref) {
 
 final eventAllocationsProvider = StreamProvider.autoDispose
     .family<List<Allocation>, String>((ref, eventId) {
-      return ref.watch(allocationsRepositoryProvider).watchForEvent(eventId);
+      final repo = ref.watch(allocationsRepositoryProvider);
+      return _watchOperational(ref, () => repo.watchForEvent(eventId), eventId: eventId);
     });
 
 final checkInRepositoryProvider = Provider<CheckInRepository>((ref) {
@@ -176,7 +221,8 @@ final checkInRepositoryProvider = Provider<CheckInRepository>((ref) {
 });
 
 final eventCheckInsProvider = StreamProvider.autoDispose.family<List<CheckInRecord>, String>((ref,eventId) {
-  return ref.watch(checkInRepositoryProvider).watchCheckIns(eventId);
+  final repo = ref.watch(checkInRepositoryProvider);
+      return _watchOperational(ref, () => repo.watchCheckIns(eventId), eventId: eventId);
 });
 
 final receiptsRepositoryProvider = Provider<ReceiptsRepository>((ref) {
@@ -191,7 +237,8 @@ final receiptsRepositoryProvider = Provider<ReceiptsRepository>((ref) {
 final paymentAttachmentsProvider=FutureProvider.autoDispose.family<List<RemoteReceiptAttachment>,String>((ref,paymentId) {
   final repo=ref.watch(receiptsRepositoryProvider);
   if(repo is! RemoteReceiptAccess) throw StateError('Comprovantes remotos indisponíveis.');
-  return (repo as RemoteReceiptAccess).listForPayment(paymentId);
+  return _readOperational(ref,
+      () => (repo as RemoteReceiptAccess).listForPayment(paymentId), paymentId: paymentId);
 });
 
 final eventActivityProvider=StreamProvider.autoDispose.family<List<ActivityEntry>,(String,int)>((ref,key){
@@ -199,5 +246,6 @@ final eventActivityProvider=StreamProvider.autoDispose.family<List<ActivityEntry
   if(ref.watch(backendModeProvider)!=BackendMode.supabase || client==null) {
     return Stream.error(StateError('Histórico remoto indisponível.'));
   }
-  return SupabaseActivityRepository(client).watch(key.$1,key.$2);
+  final repo = SupabaseActivityRepository(client);
+  return _watchOperational(ref, () => repo.watch(key.$1,key.$2), eventId: key.$1);
 });

@@ -39,7 +39,7 @@ class IdentitySessionController extends ChangeNotifier {
   bool _selectingEnvironment = false;
 
   int get environmentGeneration => _environmentGeneration;
-  bool get selectingEnvironment => _selectingEnvironment;
+  bool get selectingEnvironment => _selectingEnvironment || _disposed || _signingOut;
 
   IdentitySession get session => _session;
   String? get lastError => _lastError;

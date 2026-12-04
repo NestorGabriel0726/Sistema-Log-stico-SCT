@@ -36,6 +36,7 @@ class OperationalReadScope {
     required this.userId,
     required this.stamp,
     required this.generation,
+    required this.owner,
     required this.isCurrent,
   });
 
@@ -44,6 +45,7 @@ class OperationalReadScope {
   final String userId;
   final Object stamp;
   final int generation;
+  final Object owner;
   final bool Function() isCurrent;
 
   void check() {
@@ -53,12 +55,14 @@ class OperationalReadScope {
   @override
   bool operator ==(Object other) =>
       other is OperationalReadScope && identical(other.client, client) &&
+      identical(other.owner, owner) &&
       other.environmentId == environmentId && other.userId == userId &&
       other.stamp == stamp && other.generation == generation;
 
   @override
   int get hashCode =>
-      Object.hash(identityHashCode(client), environmentId, userId, stamp, generation);
+      Object.hash(identityHashCode(client), identityHashCode(owner),
+          environmentId, userId, stamp, generation);
 
   Future<void> requireEvent(String eventId) async {
     check();
@@ -109,7 +113,8 @@ final operationalReadScopeProvider = Provider<OperationalReadScope?>((ref) {
   if (environment == null || user == null || sdk?.user.id != user ||
       stamp == null) return null;
   return OperationalReadScope(client: client, environmentId: environment,
-      userId: user, stamp: stamp, generation: generation, isCurrent: () {
+      userId: user, stamp: stamp, generation: generation, owner: identity,
+      isCurrent: () {
     final current = client.auth.currentSession;
     return SupabaseRealtimeHub.sessionStamp(current) == stamp &&
         current?.user.id == user && identity.session.account?.id == user &&
@@ -125,4 +130,41 @@ AsyncValue<T> withoutObsoleteOperationalData<T>(AsyncValue<T> value) {
   if (value.isLoading) return AsyncLoading<T>();
   if (value.hasError) return AsyncError<T>(value.error!, value.stackTrace!);
   return value;
+}
+
+class OperationalReadLease {
+  OperationalReadLease(this.scope, {this.eventId, this.paymentId});
+  final OperationalReadScope scope;
+  final String? eventId;
+  final String? paymentId;
+  bool _active = true;
+
+  void dispose() => _active = false;
+
+  void check() {
+    if (!_active) throw StateError('Leitura operacional encerrada.');
+    scope.check();
+  }
+
+  Future<void> _validate() async {
+    check();
+    if (eventId != null) await scope.requireEvent(eventId!);
+    if (paymentId != null) await scope.requirePayment(paymentId!);
+    check();
+  }
+
+  Future<T> read<T>(Future<T> Function() load) async {
+    await _validate();
+    final data = await load();
+    await _validate();
+    return data;
+  }
+
+  Stream<T> watch<T>(Stream<T> Function() open) async* {
+    await _validate();
+    await for (final data in open()) {
+      await _validate();
+      yield data;
+    }
+  }
 }
