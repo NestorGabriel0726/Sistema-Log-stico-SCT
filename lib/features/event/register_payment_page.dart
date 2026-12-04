@@ -15,6 +15,7 @@ import '../../core/widgets/ui_bits.dart';
 import '../../data/providers.dart';
 import '../../domain/models.dart';
 import '../../domain/repositories/repositories_provider.dart';
+import 'remote_payment_page.dart';
 import 'widgets/civil_date_field.dart';
 import 'widgets/new_passenger_draft_editor.dart';
 import 'widgets/passage_financial_summary.dart';
@@ -74,7 +75,9 @@ class RegisterPaymentPageState extends ConsumerState<RegisterPaymentPage> {
   @override
   void initState() {
     super.initState();
-    _load();
+    if (ref.read(backendModeProvider) == BackendMode.local) {
+      _load();
+    }
   }
 
   Future<void> _load() async {
@@ -692,6 +695,9 @@ class RegisterPaymentPageState extends ConsumerState<RegisterPaymentPage> {
 
   @override
   Widget build(BuildContext context) {
+    if (ref.watch(backendModeProvider) == BackendMode.supabase) {
+      return RemotePaymentPage(eventId: widget.eventId, passageId: widget.passageId);
+    }
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
     final store = ref.watch(localStoreProvider);

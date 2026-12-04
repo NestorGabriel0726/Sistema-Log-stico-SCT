@@ -20,6 +20,7 @@ import '../operational_typography.dart';
 import '../passage_form_page.dart';
 import '../passages_query.dart';
 import '../register_payment_page.dart';
+import '../remote_payment_page.dart';
 import '../widgets/civil_date_field.dart';
 
 class PassagesTab extends ConsumerStatefulWidget {
@@ -350,6 +351,15 @@ class _PassagesTabState extends ConsumerState<PassagesTab> {
             PassageFormPage(eventId: widget.eventId, passageId: group.id),
       ),
     );
+  }
+
+  Future<void> _openRemoteFinancial(PassageGroup group) async {
+    final access = ref.read(eventEffectiveAccessProvider(widget.eventId));
+    if (_isDeletingRemotePassage || !access.isReady || !access.canViewFinancialData) return;
+    await Navigator.push<Object?>(context, MaterialPageRoute(
+      builder: (_) => RemotePaymentPage(eventId: widget.eventId, passageId: group.id),
+    ));
+    if (mounted) _retryRemoteLoad(true);
   }
 
   Future<void> _onRemoteDeletePassagePressed(
@@ -747,6 +757,7 @@ class _PassagesTabState extends ConsumerState<PassagesTab> {
                           passengerNames: names,
                           canEdit: canEditPassages,
                           onEdit: () => _openRemotePassageEdit(context, g),
+                          onFinancial: () => _openRemoteFinancial(g),
                           canDelete: canDeletePassages,
                           onDelete: () =>
                               _onRemoteDeletePassagePressed(g, paxList),
@@ -1092,6 +1103,7 @@ class _RemotePassageCard extends StatelessWidget {
   final String passengerNames;
   final bool canEdit;
   final VoidCallback onEdit;
+  final VoidCallback? onFinancial;
   final bool canDelete;
   final VoidCallback? onDelete;
   final bool isDeleting;
@@ -1107,6 +1119,7 @@ class _RemotePassageCard extends StatelessWidget {
     required this.passengerNames,
     required this.canEdit,
     required this.onEdit,
+    this.onFinancial,
     this.canDelete = false,
     this.onDelete,
     this.isDeleting = false,
@@ -1181,6 +1194,15 @@ class _RemotePassageCard extends StatelessWidget {
                     ),
                     if (showFinancial && status != null)
                       Flexible(child: StatusChip.finance(status!)),
+                    if (showFinancial && onFinancial != null)
+                      IconButton(
+                        key: ValueKey('remote-financial-${group.id}'),
+                        onPressed: isDeleting ? null : onFinancial,
+                        icon: const Icon(Icons.payments_outlined, size: 18),
+                        color: AppColors.brand,
+                        tooltip: 'Financeiro da passagem',
+                        visualDensity: VisualDensity.compact,
+                      ),
                     if (canEdit)
                       IconButton(
                         onPressed: isDeleting ? null : onEdit,
