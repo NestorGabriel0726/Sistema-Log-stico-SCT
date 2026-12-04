@@ -19,3 +19,5 @@ full R1/R2/R3 regression workflows and exact commit verification. Not yet
 homologated.
 
 Tests: three navigation/pagination unit scenarios, three widget scenarios (mobile read actions, wide dark history/error, local/retired lease), and live R3.4 navigation marker required in the existing R3.3 integration. Full execution pending.
+
+The environment hub uses its existing enterLocalOperations flow before routing to the authorized event, sharing the same action with the existing operational entry button. No router bypass.

@@ -34,6 +34,17 @@ class EnvironmentHubPage extends ConsumerWidget {
       return const Scaffold(body: Center(child: CircularProgressIndicator()));
     }
 
+    void openOperations([String? eventId]) {
+      final result = controller.enterLocalOperations();
+      if (!result.ok) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(result.message)),
+        );
+        return;
+      }
+      context.go(eventId == null ? '/events' : '/events/$eventId');
+    }
+
     return AuthScaffold(
       title: 'Ambiente SCT',
       subtitle: 'Conta autenticada e ambiente associado.',
@@ -41,7 +52,10 @@ class EnvironmentHubPage extends ConsumerWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           if (remote && ready)
-            const Align(alignment: Alignment.centerRight, child: NotificationBell()),
+            Align(
+              alignment: Alignment.centerRight,
+              child: NotificationBell(onOpenEvent: (id) => openOperations(id)),
+            ),
           Card(
             elevation: 0,
             color: isDark ? AppColors.surfaceDark : AppColors.surfaceLight,
@@ -122,16 +136,7 @@ class EnvironmentHubPage extends ConsumerWidget {
             ),
           if (admin) const SizedBox(height: AppSpacing.sm),
           FilledButton(
-            onPressed: !ready ? null : () {
-              final result = controller.enterLocalOperations();
-              if (!result.ok) {
-                ScaffoldMessenger.of(
-                  context,
-                ).showSnackBar(SnackBar(content: Text(result.message)));
-                return;
-              }
-              context.go('/events');
-            },
+            onPressed: !ready ? null : () => openOperations(),
             child: const Text('Abrir painel operacional (dados locais)'),
           ),
           const SizedBox(height: AppSpacing.sm),

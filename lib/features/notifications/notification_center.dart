@@ -13,7 +13,9 @@ import 'notification_navigation.dart';
 
 /// Only an authenticated remote lease may display a badge or open history.
 class NotificationBell extends ConsumerWidget {
-  const NotificationBell({super.key});
+  const NotificationBell({super.key, this.onOpenEvent});
+
+  final ValueChanged<String>? onOpenEvent;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -50,7 +52,12 @@ class NotificationBell extends ConsumerWidget {
               onOpenEvent: (id) {
                 if (context.mounted && repo.isCurrent &&
                     OperationalUiBoundary.isCurrent(context)) {
-                  context.go('/events/$id');
+                  final open = onOpenEvent;
+                  if (open != null) {
+                    open(id);
+                  } else {
+                    context.go('/events/$id');
+                  }
                 }
               },
             ),
