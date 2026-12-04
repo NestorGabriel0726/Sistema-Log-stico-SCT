@@ -12,6 +12,9 @@ import 'package:transport_logistics/core/config/supabase_client.dart';
 import 'package:transport_logistics/data/operational_read_context.dart';
 import 'package:transport_logistics/domain/repositories/repositories_provider.dart';
 import 'package:transport_logistics/domain/models.dart';
+import 'package:transport_logistics/data/repositories/supabase_receipts_repository.dart';
+import 'package:transport_logistics/features/event/overview_snapshot.dart';
+import 'package:transport_logistics/features/event/financial_receipts_query.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:transport_logistics/data/repositories/supabase_realtime.dart';
 
@@ -535,6 +538,82 @@ Future<void> _verifyOperationalDependencies(SupabaseClient reader, String key) a
         a.status == AllocationStatus.desisted));
     stdout.writeln('R24_OPERATIONS substitution and withdrawal verified');
 
+    // R2.5: observe actual financial providers using the same two distinct
+    // authenticated sessions; no manual invalidation on the reader.
+    final financial = eventPassagesProvider(_event);
+    final totals = eventFinancialTotalsProvider(_event);
+    c.listen(financial, (_, __) {});
+    c.listen(totals, (_, __) {});
+    await Future.wait<dynamic>([c.read(financial.future), c.read(totals.future)])
+        .timeout(const Duration(seconds: 30));
+    final groupId = currentList(c.read(financial)).firstWhere(
+        (g) => g.passengerIds.contains(dayTraveler)).id;
+    PassageGroup? group() => currentList(c.read(financial))
+        .where((g) => g.id == groupId).firstOrNull;
+    bool matchesTotals(int paid) => currentList(c.read(totals)).any(
+      (t) => t.passageId == groupId && t.expectedCents == 10000 && t.paidCents == paid);
+    expect(group()?.paidCents, 0);
+    expect(matchesTotals(0), isTrue);
+    final pix = await rpc('record_payment', {
+      'p_passage_id': groupId, 'p_amount_cents': 6000,
+      'p_payment_method': 'PIX', 'p_payment_date': '2026-12-04',
+      'p_allocations_known': false, 'p_payer_name_snapshot': 'R25 synthetic payer',
+    });
+    final pixId = pix['payment_id'] as String;
+    await _until(() => group()?.paidCents == 6000 && matchesTotals(6000) &&
+        group()!.paymentRecords.any((r) => r.id == pixId && r.hasUnknownAllocations));
+    await rpc('reconcile_payment_allocations', {
+      'p_payment_id': pixId,
+      'p_allocations': [{'passenger_id': dayTraveler, 'event_day_id': day2, 'amount_cents': 6000}],
+    });
+    await _until(() => group()?.paidCents == 6000 && matchesTotals(6000) &&
+        group()!.paymentRecords.any((r) => r.id == pixId && r.allocatedCents == 6000));
+    final cash = await rpc('record_payment', {
+      'p_passage_id': groupId, 'p_amount_cents': 4000,
+      'p_payment_method': 'CASH', 'p_payment_date': '2026-12-04',
+      'p_allocations_known': true,
+      'p_allocations': [{'passenger_id': dayTraveler, 'event_day_id': day2, 'amount_cents': 4000}],
+    });
+    final cashId = cash['payment_id'] as String;
+    await _until(() => group()?.paidCents == 10000 && matchesTotals(10000));
+    final dated = FinancialReceiptsQuery.query(passages: [group()!]);
+    expect(dated.periodPixCents, 6000);
+    expect(dated.periodCashCents, 4000);
+    expect(dated.periodTransactionCount, 2);
+    stdout.writeln('R25_FINANCE PIX, cash and allocation reconciliation verified');
+    final attachments = paymentAttachmentsProvider(cashId);
+    c.listen(attachments, (_, __) {});
+    expect(await c.read(attachments.future).timeout(const Duration(seconds: 30)), isEmpty);
+    final bytes = '%PDF-1.4\nR25 synthetic receipt\n%%EOF'.codeUnits;
+    final upload = await SupabaseReceiptsRepository(writer).uploadReceipt(
+      eventId: _event, paymentId: cashId, fileName: 'r25-synthetic.pdf',
+      bytes: bytes, mimeType: 'application/pdf',
+    );
+    expect(upload.ok, isTrue, reason: 'R25 private receipt upload');
+    await _until(() => currentList(c.read(attachments)).any((a) =>
+      a.paymentId == cashId && a.fileName == 'r25-synthetic.pdf'));
+    final attachment = currentList(c.read(attachments)).single;
+    final downloaded = await SupabaseReceiptsRepository(reader, readScope: scope).download(attachment);
+    expect(downloaded, bytes);
+    expect(group()?.paidCents, 10000);
+    await rpc('void_payment', {'p_payment_id': cashId, 'p_reason': 'R25 synthetic reversal'});
+    await _until(() => group()?.paidCents == 6000 && matchesTotals(6000) &&
+        group()!.voidedPaymentRecords.any((r) => r.id == cashId) &&
+        !group()!.paymentRecords.any((r) => r.id == cashId));
+    expect(currentList(c.read(attachments)).single.id, attachment.id);
+    final afterVoid = FinancialReceiptsQuery.query(passages: [group()!]);
+    expect(afterVoid.periodTotalCents, 6000);
+    expect(afterVoid.periodCashCents, 0);
+    final dashboard = OverviewSnapshot.fromData(
+      event: currentEvent()!, days: currentDays(), passengers: currentPassengers(),
+      vehicles: currentVehicles(), allocations: currentAllocations(),
+      passages: currentList(c.read(financial)), serverTotals: currentList(c.read(totals)),
+    );
+    expect(dashboard.finance.paidCents, currentList(c.read(totals))
+        .fold<int>(0, (sum, t) => sum + t.paidCents));
+    stdout.writeln('R25_FINANCE private receipt sync, reversal history and Dashboard parity verified');
+
+
     // Same user has access to foreign metadata, but the active environment
     // must deny the foreign event until explicitly selected.
     await expectLater(scope().requireEvent(_otherEvent), throwsStateError);
@@ -550,6 +629,25 @@ Future<void> _verifyOperationalDependencies(SupabaseClient reader, String key) a
         currentVehicles().isEmpty && currentPassengers().isEmpty &&
         currentAllocations().isEmpty && currentChecks().isEmpty);
     stdout.writeln('PASS: R2.4 two authenticated users, live operational projections and environment isolation');
+    await _until(() => c.read(financial).hasError && c.read(totals).hasError &&
+        c.read(attachments).hasError && currentList(c.read(financial)).isEmpty &&
+        currentList(c.read(totals)).isEmpty && currentList(c.read(attachments)).isEmpty);
+    await expectLater(scope().requireFinance(_event), throwsStateError);
+    await expectLater(SupabaseReceiptsRepository(reader, readScope: scope)
+        .download(attachment), throwsStateError);
+    // Denied financial role with a valid same-event membership. This
+    // verifies RLS and the read guard, not R2.6 permission UI hydration.
+    await _sql("UPDATE public.congregation_members SET role='MEMBER' WHERE congregation_id='$_congregation' AND user_id='$readerId'");
+    expect(await reader.from('payments').select('id').eq('id', cashId), isEmpty);
+    expect(await reader.from('payment_receipts').select('id').eq('payment_id',cashId), isEmpty);
+    environment = _congregation;
+    generation++;
+    c.read(selected.notifier).state = scope();
+    await expectLater(scope().requireFinance(_event), throwsStateError);
+    await expectLater(SupabaseReceiptsRepository(reader, readScope: scope)
+        .download(attachment), throwsStateError);
+    stdout.writeln('PASS: R2.5 two authenticated users, financial totals, private attachments, reversal and denied reads');
+
   } finally {
     container?.dispose();
     await reader.removeAllChannels();
@@ -789,5 +887,5 @@ void main() {
         pkceStorage.clear();
       }
     }
-  }, timeout: const Timeout(Duration(minutes: 9)));
+  }, timeout: const Timeout(Duration(minutes: 10)));
 }
