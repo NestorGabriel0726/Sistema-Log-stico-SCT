@@ -23,15 +23,12 @@ BEGIN
                WHERE schemaname='realtime' AND tablename='messages') THEN
         RAISE EXCEPTION 'Unexpected pre-existing Realtime message policies';
     END IF;
-    RAISE NOTICE 'R21_STAGE tenant_update';
+    -- R2.1-F6: configuration is changed by the running Realtime service
+    -- after this transaction. Do not bypass its tenant cache with SQL.
     IF NOT has_table_privilege(current_user, '_realtime.tenants', 'UPDATE') THEN
         RAISE EXCEPTION 'R21_ADMIN_TENANT_UPDATE_DENIED';
     END IF;
-    UPDATE _realtime.tenants SET private_only=true;
-    IF (SELECT count(*) FROM _realtime.tenants WHERE private_only) <> 1 THEN
-        RAISE EXCEPTION 'R21_PRIVATE_ONLY_NOT_SET';
-    END IF;
-    RAISE NOTICE 'R21_STAGE tenant_updated';
+    RAISE NOTICE 'R21_STAGE tenant_preflight';
 END;
 $$;
 -- No new grants, writes or changes to the original business-table RLS.
