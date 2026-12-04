@@ -10,7 +10,7 @@ BEGIN;
 
 CREATE EXTENSION IF NOT EXISTS pgtap;
 
-SELECT plan(12);
+SELECT plan(13);
 
 CREATE TEMP TABLE _dbsec_vars (
     k TEXT PRIMARY KEY,
@@ -151,24 +151,37 @@ SELECT throws_like(
     '5. Convite destinado a outro e-mail rejeitado (EMAIL_MISMATCH)'
 );
 
--- 6. Auto-promoção de role em congregation_members bloqueada por RLS
--- Capture the affected-row count before checking the persisted role.
-WITH upd AS (
+-- 6. Auto-promoção de role em congregation_members bloqueada por ACL/RLS
+-- O papel authenticated possui somente SELECT nesta tabela. A tentativa
+-- direta de UPDATE deve falhar com insufficient_privilege (SQLSTATE 42501).
+SELECT throws_ok(
+    $$
     UPDATE public.congregation_members
     SET role = 'ADMIN'::public.member_role
     WHERE user_id = '77777777-7777-4777-8777-777777777777'::UUID
     RETURNING id
-)
-SELECT count(*) AS dbsec_t6_updated FROM upd
-\gset
+    $$,
+    '42501',
+    NULL,
+    '6a. Tentativa de auto-promoção para ADMIN bloqueada por falta de privilégio (42501)'
+);
 
+-- Confirmar o estado persistido em uma instrução separada, ainda sob
+-- authenticated e com o mesmo JWT; ausência do vínculo também falha.
 SELECT ok(
-    :dbsec_t6_updated = 0
-    AND (
-        SELECT role FROM public.congregation_members
+    EXISTS (
+        SELECT 1 FROM public.congregation_members
+        WHERE congregation_id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'::UUID
+          AND user_id = '77777777-7777-4777-8777-777777777777'::UUID
+          AND role = 'MEMBER'::public.member_role
+          AND status = 'ACTIVE'
+    )
+    AND NOT EXISTS (
+        SELECT 1 FROM public.congregation_members
         WHERE user_id = '77777777-7777-4777-8777-777777777777'::UUID
-    ) = 'MEMBER'::public.member_role,
-    '6. Tentativa de auto-promoção para ADMIN bloqueada via RLS'
+          AND role = 'ADMIN'::public.member_role
+    ),
+    '6b. Após tentativa de auto-promoção, vínculo permanece MEMBER ativo e sem papel ADMIN visível'
 );
 
 -- 7. Usuário sem membership não visualiza congregações
