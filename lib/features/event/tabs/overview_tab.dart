@@ -195,9 +195,9 @@ class _OverviewTabState extends ConsumerState<OverviewTab> {
             final capacity = stats.isNotEmpty
                 ? VehicleCapacitySection(key: _capacitySectionKey, stats: stats)
                 : null;
-            final recent = remote && (remoteActivity == null || remoteActivity!.hasError || remoteActivity!.isLoading)
+            final recent = remote && (remoteActivity == null || remoteActivity.hasError || remoteActivity.isLoading)
                 ? Text(remoteActivity == null ? 'Atividade recente restrita à coordenação.'
-                    : remoteActivity!.hasError ? 'Histórico remoto indisponível.' : 'Carregando atividade recente…')
+                    : remoteActivity.hasError ? 'Histórico remoto indisponível.' : 'Carregando atividade recente…')
                 : _RecentActivitySection(
                     activity: activity, isDark: isDark, theme: theme, cs: cs,
                   );
