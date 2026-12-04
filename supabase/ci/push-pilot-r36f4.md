@@ -1,0 +1,32 @@
+# R3.6-F4 — preflight increment 1 (not homologated)
+Baseline 070f718: DB 125, Flutter 193, Realtime 82, Firebase SDK Probe 6, all passed.
+No production activation or promotion. The exact original F4/F5/F6 specification was
+not recovered; this incremental plan is derived from F3's documented open gates.
+## Increment 1: pure verified-session boundary
+- Accept only ES256 P-256, exact configured HTTPS issuer, authenticated audience and role,
+  bounded token and trusted pinned public JWKs. No remote key retrieval from token headers.
+- Verify signature before interpreting claims; require UUID user/session, integer exp/iat,
+  optional nbf, and deny anonymous sessions. Return only verified identity.
+- Independent injected live-session check must affirm exact ownership and active session;
+  failures and expiry during lookup deny. No authorization based on user metadata.
+- No runtime, endpoint, network, DB role, secrets, provider adapter or existing F3 changes.
+- Unsupported signing algorithms, key discovery/rotation, live Auth, DB-session binding,
+  production identity, and request/IP controls remain deployment blockers.
+## Remaining F4 gates (working scope; do not promote this increment alone)
+1. Verify actual pinned Supabase Auth signing mode and live session ownership/revocation in
+   disposable CI. Design trusted key refresh and error handling; fail closed.
+2. Bind the verified identity to a restricted database adapter; no service_role,
+   arbitrary SQL, spoofed claims or client-controlled trusted IP. Check existing membership,
+   device binding, scope and revocation atomically.
+3. Define bounded request contract and fixed operation allowlist; no plaintext logs,
+   no JWT leakage, no retry of consumed challenges. Test malformed/oversized inputs,
+   rate limits, concurrency and post-custody pre-dispatch revalidation.
+4. Android Keystore and attestation contract, including canonical ECDSA conversion and
+   fail-closed validation; use fixtures until physical validation is authorized.
+5. Preserve F3's zero real destinations and default-off control. Test full accumulated
+   DB, Flutter, Realtime and Firebase probes plus F4 mandatory markers on the same commit.
+6. Promote exact passing commit with expected HEAD; no hosted mutation.
+F5/F6: external credential/custody provisioning and physical provider validation remain
+blocked until actual prerequisites and safe test configuration are available.
+References: https://supabase.com/docs/guides/auth/jwts
+https://supabase.com/docs/guides/auth/sessions
