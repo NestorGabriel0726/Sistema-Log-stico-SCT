@@ -6,7 +6,7 @@
 
 BEGIN;
 
-SELECT plan(34);
+SELECT plan(35);
 
 CREATE TEMP TABLE _b283_ids (k TEXT PRIMARY KEY, v UUID NOT NULL);
 GRANT ALL ON TABLE _b283_ids TO authenticated;
@@ -819,6 +819,27 @@ SELECT ok(
     )::BOOLEAN = true,
     '31. Operações legítimas (leitura de payments/receipts, bucket payment-receipts SELECT/INSERT e record_payment) continuam funcionando'
 );
+
+-- O vínculo de metadados exige objeto correspondente no bucket privado.
+SELECT throws_ok(
+    $ INSERT INTO public.payment_receipts (payment_id, storage_path, file_name, mime_type, uploaded_by)
+       VALUES (
+         (SELECT v FROM _b283_ids WHERE k = 'ph_payment'),
+         (SELECT v::TEXT FROM _b283_ids WHERE k = 'event') || '/' || (SELECT v::TEXT FROM _b283_ids WHERE k = 'ph_payment') || '/extra.webp',
+         'extra.webp', 'image/webp', (SELECT v FROM _b283_ids WHERE k = 'coord')
+       ); $,
+    '42501', NULL,
+    'Metadados sem objeto correspondente no Storage são rejeitados'
+);
+-- Fixture transacional: simula o objeto que o Storage API grava antes dos
+-- metadados. A integração HTTP verifica o upload real separadamente.
+RESET ROLE;
+INSERT INTO storage.objects (bucket_id, name)
+VALUES ('payment-receipts',
+    (SELECT v::TEXT FROM _b283_ids WHERE k = 'event') || '/' ||
+    (SELECT v::TEXT FROM _b283_ids WHERE k = 'ph_payment') || '/extra.webp');
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claim.sub', (SELECT v::text FROM _b283_ids WHERE k = 'coord'), true);
 
 -- Inserção legítima de metadados de comprovante + preservação de service_role
 INSERT INTO public.payment_receipts (payment_id, storage_path, file_name, mime_type, uploaded_by)
