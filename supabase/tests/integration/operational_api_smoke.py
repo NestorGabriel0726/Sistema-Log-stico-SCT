@@ -166,16 +166,59 @@ def main():
     assert rpc("set_access_assignment_vehicles",{"p_assignment_id":captain,
         "p_vehicle_ids":[BUS]})["success"]
     assert rpc("revert_checkin",undo,who=helper_token)["success"]
-    # Other authenticated account remains denied; revocation must not affect admin.
+    # Two independent environments and an event outside the assignment scope.
+    other_congregation,other_event,unassigned_event = [
+        PREFIX+f"{n:012}" for n in (11,12,13)]
+    scopes_fixture=f"""
+    INSERT INTO public.congregations(id,name,city,state)
+      VALUES ('{other_congregation}','R1 Other','Salvador','BA');
+    INSERT INTO public.congregation_members(congregation_id,user_id,role,status)
+      VALUES ('{other_congregation}','{outsider}','ADMIN','ACTIVE');
+    INSERT INTO public.events(id,congregation_id,theme,type,start_date,end_date,daily_fare_cents,minimum_paying_age,status,created_by)
+      VALUES
+      ('{other_event}','{other_congregation}','R1 Other','REGIONAL_CONVENTION','2027-07-10','2027-07-11',10000,6,'OPEN','{outsider}'),
+      ('{unassigned_event}','{congregation}','R1 Unassigned','REGIONAL_CONVENTION','2027-07-10','2027-07-11',10000,6,'OPEN','{admin}');
+    """
+    subprocess.run(["psql",DSN,"-v","ON_ERROR_STOP=1","-q"],
+        input=scopes_fixture,text=True,check=True,capture_output=True)
+    def has_event(event,who):
+        return rpc("has_event_permission",{"p_event_id":event,
+            "p_permission":"view_passenger_lists"},who=who)
+    assert has_event(EVENT,helper_token) is True
+    assert has_event(unassigned_event,helper_token) is False
+    assert has_event(other_event,helper_token) is False
+    assert has_event(other_event,outsider_token) is True
+    assert has_event(EVENT,outsider_token) is False
+    assert has_event(other_event,token) is False
+    def event_rows(event,who):
+        return request(key,"/rest/v1/events?"+urllib.parse.urlencode(
+            {"select":"id","id":"eq."+event}),token=who)
+    assert not event_rows(other_event,token)
+    assert not event_rows(EVENT,outsider_token)
+    assert event_rows(other_event,outsider_token)==[{"id":other_event}]
     assert not rows(outsider_token) and rows(token)
     rpc("revert_checkin",undo,who=outsider_token,rejected="PERMISSION_DENIED")
+    rpc("patch_event_checkin_settings",{"p_event_id":unassigned_event,
+        "p_captain_checkin_enabled":False},who=helper_token,rejected="PERMISSION_DENIED")
+    # Promote the same account to coordinator for this event only. Its
+    # historical assignment must not bypass a later membership deactivation.
+    coordinator=rpc("assign_event_access",{"p_congregation_id":congregation,
+        "p_user_id":helper,"p_role":"COORDINATOR","p_scope_kind":"SPECIFIC_EVENT",
+        "p_event_ids":[EVENT]})["assignment_id"]
+    settings={"p_event_id":EVENT,"p_captain_checkin_enabled":True}
+    assert rpc("patch_event_checkin_settings",settings,who=helper_token)["success"]
+    assert rpc("list_environment_access_assignments",
+        {"p_congregation_id":congregation},who=helper_token)
     # Simulate an administrator deactivating a membership while leaving its
     # assignment intact. Fixture change only, on the loopback database.
     subprocess.run(["psql",DSN,"-v","ON_ERROR_STOP=1","-q"],
       input=f"UPDATE public.congregation_members SET status='INACTIVE' WHERE congregation_id='{congregation}' AND user_id='{helper}';",
       text=True,check=True,capture_output=True)
     assert not rows(helper_token) and not check_rows(helper_token)
+    assert has_event(EVENT,helper_token) is False
+    assert not event_rows(EVENT,helper_token)
     rpc("revert_checkin",undo,who=helper_token,rejected="PERMISSION_DENIED")
+    rpc("patch_event_checkin_settings",settings,who=helper_token,rejected="PERMISSION_DENIED")
     rpc("list_environment_access_assignments",{"p_congregation_id":congregation},
         who=helper_token,rejected="PERMISSION_DENIED")
     assert rows(token), "admin lost access when another membership was disabled"
