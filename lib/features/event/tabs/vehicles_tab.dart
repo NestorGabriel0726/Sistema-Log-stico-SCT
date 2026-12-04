@@ -12,6 +12,7 @@ import '../../../domain/repositories/repositories_provider.dart';
 import '../colo_responsible_display.dart';
 import '../export/passenger_list_export_sheet.dart';
 import 'vehicle_sheet.dart';
+import 'remote_allocation_flows.dart';
 
 class VehiclesTab extends ConsumerStatefulWidget {
   final String eventId;
@@ -1012,6 +1013,10 @@ class _VehiclesTabState extends ConsumerState<VehiclesTab> {
     Vehicle vehicle,
     String dayId,
   ) async {
+    if (ref.read(backendModeProvider) == BackendMode.supabase) {
+      await remoteAllocate(context, ref, widget.eventId, vehicle, dayId);
+      return;
+    }
     final store = ref.read(localStoreProvider);
     final options = store.unallocatedOnDay(widget.eventId, dayId);
     if (options.isEmpty) {
@@ -1293,6 +1298,16 @@ class _AllocationTile extends ConsumerWidget {
                   access.canAllocatePassengers))
             PopupMenuButton<String>(
               onSelected: (value) async {
+                if (ref.read(backendModeProvider) == BackendMode.supabase) {
+                  if (value == 'desist') {
+                    await remoteDesist(context, ref, eventId, allocation);
+                  } else if (value == 'move') {
+                    await remoteRelocate(context, ref, eventId, allocation);
+                  } else if (value == 'edit_stop') {
+                    await remoteEditStop(context, ref, eventId, allocation);
+                  }
+                  return;
+                }
                 if (value == 'desist' &&
                     access.canMarkPassengerDesisted(allocation.vehicleId)) {
                   await _desistFlow(

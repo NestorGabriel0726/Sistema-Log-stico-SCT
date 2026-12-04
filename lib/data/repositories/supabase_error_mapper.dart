@@ -29,6 +29,15 @@ StoreResult mapSupabaseError(Object error) {
         'Schema remoto incompatível com o domínio atual. '
         'Atualize o backend Supabase antes de continuar.',
     'VEHICLE_FULL': 'Veículo lotado neste dia.',
+    'TRAVEL_GROUP_CONFIRMATION_REQUIRED': 'O grupo mudou ou está incompleto. Atualize a lista e confirme a operação coletiva.',
+    'TRAVEL_GROUP_VEHICLE_MISMATCH': 'O responsável e seus Colos devem viajar no mesmo veículo.',
+    'COLO_REQUIRES_RESPONSIBLE_ALLOCATION': 'Aloque primeiro o responsável neste dia e no mesmo veículo.',
+    'INVALID_TRAVEL_GROUP': 'Grupo de viagem inválido ou incompleto.',
+    'STOP_REQUIRED_FOR_VEHICLE': 'Selecione o ponto de embarque do veículo.',
+    'INVALID_SUBSTITUTE_PASSENGER': 'Selecione um substituto cadastrado no evento.',
+    'SUBSTITUTE_ALREADY_ALLOCATED': 'O substituto já possui alocação ativa neste dia.',
+    'VEHICLE_EVENT_IMMUTABLE': 'Não é possível transferir o veículo para outro evento.',
+    'STOP_VEHICLE_IMMUTABLE': 'Não é possível transferir a parada para outro veículo.',
     'PASSENGER_ALREADY_ALLOCATED': 'Passageiro já alocado neste dia.',
     'PASSENGER_NOT_FOUND': 'Passageiro não encontrado.',
     'PASSENGER_INACTIVE':

@@ -12,6 +12,7 @@ import '../../core/widgets/ui_bits.dart';
 import '../../data/authorization_providers.dart';
 import '../../data/providers.dart';
 import '../../domain/models.dart';
+import '../../domain/authorization/sct_permission.dart';
 import '../../domain/repositories/repositories_provider.dart';
 import 'event_tabs.dart';
 import 'passage_form_page.dart';
@@ -384,6 +385,8 @@ class _RemoteEventDetail extends ConsumerWidget {
     final eventAsync = ref.watch(eventDetailProvider(eventId));
     final access = ref.watch(eventEffectiveAccessProvider(eventId));
     final canViewPassages = access.isReady && access.canViewPassages;
+    final canViewVehicles = access.isReady && access.canViewVehicles;
+    final canViewPassengers = access.isReady && access.can(SctPermission.viewPassengerLists);
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
 
@@ -482,7 +485,7 @@ class _RemoteEventDetail extends ConsumerWidget {
           );
         }
 
-        if (!canViewPassages) {
+        if (!canViewPassages && !canViewVehicles && !canViewPassengers) {
           return Scaffold(
             backgroundColor: isDark
                 ? AppColors.canvasDark
@@ -496,7 +499,7 @@ class _RemoteEventDetail extends ConsumerWidget {
         }
 
         return DefaultTabController(
-          length: 2,
+          length: 1 + (canViewPassages ? 1 : 0) + (canViewVehicles ? 1 : 0) + (canViewPassengers ? 1 : 0),
           child: Scaffold(
             backgroundColor: isDark
                 ? AppColors.canvasDark
@@ -504,14 +507,20 @@ class _RemoteEventDetail extends ConsumerWidget {
             appBar: AppBar(
               leading: BackButton(onPressed: () => context.go('/events')),
               title: const Text('Evento'),
-              bottom: const TabBar(
-                key: ValueKey('remote-event-detail-tab-bar'),
+              bottom: TabBar(
+                isScrollable: true,
+                key: const ValueKey('remote-event-detail-tab-bar'),
                 tabs: [
-                  Tab(
+                  const Tab(
                     icon: Icon(Icons.info_outline_rounded, size: 18),
                     text: 'Detalhes',
                   ),
-                  Tab(
+                  if (canViewVehicles)
+                    const Tab(icon: Icon(Icons.directions_bus_outlined, size: 18), text: 'Veículos'),
+                  if (canViewPassengers)
+                    const Tab(icon: Icon(Icons.people_outline, size: 18), text: 'Passageiros'),
+                  if (canViewPassages)
+                  const Tab(
                     icon: Icon(Icons.receipt_long_outlined, size: 18),
                     text: 'Passagens',
                   ),
@@ -521,7 +530,9 @@ class _RemoteEventDetail extends ConsumerWidget {
             body: TabBarView(
               children: [
                 buildDetailsBody(event),
-                PassagesTab(eventId: eventId),
+                if (canViewVehicles) VehiclesTab(eventId: eventId),
+                if (canViewPassengers) PassengersTab(eventId: eventId),
+                if (canViewPassages) PassagesTab(eventId: eventId),
               ],
             ),
           ),

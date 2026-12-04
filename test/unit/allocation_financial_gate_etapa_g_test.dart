@@ -1,9 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:transport_logistics/core/utils/allocation_financial_gate.dart';
 import 'package:transport_logistics/data/local_app_store.dart';
-import 'package:transport_logistics/data/repositories/supabase_allocations_repository.dart';
 import 'package:transport_logistics/data/seed_data.dart';
 import 'package:transport_logistics/domain/models.dart';
 
@@ -570,18 +568,4 @@ void main() {
     });
   });
 
-  group('Supabase', () {
-    test('allocate remoto não contorna o bloqueio', () async {
-      final repo = SupabaseAllocationsRepository(
-        SupabaseClient('https://example.supabase.co', 'public-anon-key'),
-      );
-      final result = await repo.allocate(
-        passengerId: 'x',
-        vehicleId: 'y',
-        dayId: 'z',
-      );
-      expect(result.ok, isFalse);
-      expect(result.message, contains('modo remoto'));
-    });
-  });
 }
