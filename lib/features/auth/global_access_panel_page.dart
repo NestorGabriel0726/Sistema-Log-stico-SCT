@@ -11,6 +11,17 @@ import '../../domain/authorization/authorization_models.dart';
 import '../../domain/authorization/sct_permission.dart';
 import '../../domain/identity_models.dart';
 
+// Administrative UI must follow the hydrated authority, not the cached role
+// in the identity session (which can be downgraded without a new login).
+bool _canManageAccess(AuthorizationSnapshot snap) {
+  final ctx = snap.effectiveContext;
+  return ctx.hasValidSession && ctx.membershipActive &&
+      (ctx.isEnvironmentAdmin || ctx.assignments.any((a) =>
+          a.isActive && a.userId == ctx.userId &&
+          a.congregationId == ctx.congregationId &&
+          a.role == EventAccessRole.coordinator));
+}
+
 /// Painel global (antes do evento): Usuários · Perfis · Acessos.
 class GlobalAccessPanelPage extends ConsumerStatefulWidget {
   const GlobalAccessPanelPage({super.key});
@@ -29,7 +40,7 @@ class _GlobalAccessPanelPageState extends ConsumerState<GlobalAccessPanelPage>
     super.initState();
     _tabs = TabController(length: 3, vsync: this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      ref.read(authorizationHydrationProvider.notifier).refresh();
+      if (mounted) ref.read(authorizationHydrationProvider.notifier).refresh();
     });
   }
 
@@ -46,17 +57,20 @@ class _GlobalAccessPanelPageState extends ConsumerState<GlobalAccessPanelPage>
     final identity = ref.watch(identitySessionControllerProvider);
     final snap = ref.watch(authorizationHydrationProvider);
     final env = identity.environment;
-    final canManage =
-        env?.isAdmin == true ||
-        snap.context.assignments.any(
-          (a) => a.isActive && a.role == EventAccessRole.coordinator,
-        );
+    final ctx = snap.effectiveContext;
+    final sameScope = ctx.userId == identity.account?.id &&
+        ctx.congregationId == env?.environmentId;
+    final canManage = sameScope && _canManageAccess(snap);
+    final isAdmin = canManage && ctx.isEnvironmentAdmin;
 
     if (env == null || identity.account == null) {
       return const Scaffold(body: Center(child: CircularProgressIndicator()));
     }
 
-    if (!canManage && !env.isAdmin) {
+    if (snap.isLoading) {
+      return const Scaffold(body: Center(child: CircularProgressIndicator()));
+    }
+    if (!canManage) {
       return Scaffold(
         appBar: AppBar(
           title: const Text('Acessos'),
@@ -65,13 +79,23 @@ class _GlobalAccessPanelPageState extends ConsumerState<GlobalAccessPanelPage>
             onPressed: () => context.go('/auth/environment'),
           ),
         ),
-        body: const Center(
+        body: Center(
           child: Padding(
-            padding: EdgeInsets.all(AppSpacing.lg),
-            child: Text(
-              'Somente Administradores e Coordenadores podem gerenciar '
-              'usuários, perfis e acessos neste ambiente.',
-              textAlign: TextAlign.center,
+            padding: const EdgeInsets.all(AppSpacing.lg),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  snap.hasError
+                      ? 'Falha ao carregar autorizações. Operações protegidas permanecem bloqueadas.'
+                      : 'Somente Administradores e Coordenadores podem gerenciar usuários, perfis e acessos neste ambiente.',
+                  textAlign: TextAlign.center,
+                ),
+                TextButton(
+                  onPressed: () => ref.read(authorizationHydrationProvider.notifier).refresh(),
+                  child: const Text('Atualizar'),
+                ),
+              ],
             ),
           ),
         ),
@@ -126,16 +150,16 @@ class _GlobalAccessPanelPageState extends ConsumerState<GlobalAccessPanelPage>
               controller: _tabs,
               children: [
                 _UsersTab(snap: snap, isDark: isDark),
-                _ProfilesTab(snap: snap, isAdmin: env.isAdmin),
-                _EventsAccessTab(snap: snap, isAdmin: env.isAdmin),
+                _ProfilesTab(snap: snap, isAdmin: isAdmin),
+                _EventsAccessTab(snap: snap, isAdmin: isAdmin),
               ],
             ),
           ),
         ],
       ),
-      floatingActionButton: env.isAdmin || canManage
+      floatingActionButton: canManage
           ? FloatingActionButton.extended(
-              onPressed: () => _openAssignSheet(context, env.isAdmin),
+              onPressed: () => _openAssignSheet(context, isAdmin, ctx.userId!, ctx.congregationId!),
               icon: const Icon(Icons.person_add_alt_1),
               label: const Text('Nova atribuição'),
             )
@@ -143,11 +167,15 @@ class _GlobalAccessPanelPageState extends ConsumerState<GlobalAccessPanelPage>
     );
   }
 
-  Future<void> _openAssignSheet(BuildContext context, bool isAdmin) async {
+  Future<void> _openAssignSheet(
+    BuildContext context, bool isAdmin, String userId, String congregationId,
+  ) async {
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
-      builder: (_) => _AssignAccessSheet(isAdmin: isAdmin),
+      builder: (_) => _AssignAccessSheet(
+        isAdmin: isAdmin, userId: userId, congregationId: congregationId,
+      ),
     );
   }
 }
@@ -223,7 +251,13 @@ class _UsersTab extends ConsumerWidget {
                             ],
                           ),
                         );
-                        if (ok != true) return;
+                        if (ok != true || !context.mounted) return;
+                        final latest = ref.read(authorizationHydrationProvider);
+                        if (!_canManageAccess(latest) ||
+                            latest.effectiveContext.userId != snap.context.userId ||
+                            latest.effectiveContext.congregationId != snap.context.congregationId) {
+                          return;
+                        }
                         final result = await ref
                             .read(authorizationHydrationProvider.notifier)
                             .runMutating(
@@ -456,9 +490,13 @@ class _EventsAccessTab extends StatelessWidget {
 }
 
 class _AssignAccessSheet extends ConsumerStatefulWidget {
-  const _AssignAccessSheet({required this.isAdmin});
+  const _AssignAccessSheet({
+    required this.isAdmin, required this.userId, required this.congregationId,
+  });
 
   final bool isAdmin;
+  final String userId;
+  final String congregationId;
 
   @override
   ConsumerState<_AssignAccessSheet> createState() => _AssignAccessSheetState();
@@ -480,7 +518,18 @@ class _AssignAccessSheetState extends ConsumerState<_AssignAccessSheet> {
   @override
   Widget build(BuildContext context) {
     final snap = ref.watch(authorizationHydrationProvider);
-    final env = ref.watch(identitySessionControllerProvider).environment!;
+    final identity = ref.watch(identitySessionControllerProvider);
+    final env = identity.environment;
+    final ctx = snap.effectiveContext;
+    if (env == null || identity.account?.id != widget.userId ||
+        env.environmentId != widget.congregationId ||
+        ctx.userId != widget.userId || ctx.congregationId != widget.congregationId ||
+        !_canManageAccess(snap) || ctx.isEnvironmentAdmin != widget.isAdmin) {
+      return const Padding(
+        padding: EdgeInsets.all(AppSpacing.lg),
+        child: Text('As permissões ou o ambiente mudaram. Feche e reabra esta tela.'),
+      );
+    }
     final bottom = MediaQuery.viewInsetsOf(context).bottom;
 
     final roles = widget.isAdmin
@@ -667,7 +716,12 @@ class _AssignAccessSheetState extends ConsumerState<_AssignAccessSheet> {
               onPressed: _saving
                   ? null
                   : () async {
-                      if (_userId == null) return;
+                      final latest = ref.read(authorizationHydrationProvider);
+                      final latestCtx = latest.effectiveContext;
+                      if (_userId == null || !_canManageAccess(latest) ||
+                          latestCtx.userId != widget.userId ||
+                          latestCtx.congregationId != widget.congregationId ||
+                          latestCtx.isEnvironmentAdmin != widget.isAdmin) return;
                       setState(() => _saving = true);
                       final vehicleMap = {
                         for (final v in snap.vehicles)
