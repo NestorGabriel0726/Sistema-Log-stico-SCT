@@ -140,6 +140,47 @@ def main():
     assert not request(key,audit_query,token=outsider_token)
     assert not request(key,audit_query,token=helper_token)
     print("PASS: authenticated operational API, group lifecycle, RLS denial and history projection")
+    # R1: exercise authorization changes without renewing any access token.
+    congregation=PREFIX+"000000000003"
+    assignment=PREFIX+"000000000008"
+    def permission(enabled):
+        return rpc("set_access_assignment_permission",{"p_assignment_id":assignment,
+            "p_permission":"allocate_passengers","p_is_granted":enabled})
+    pickup={"p_allocation_id":guardian_allocation,"p_stop_id":None}
+    rpc("update_allocation_stop",pickup,who=helper_token,rejected="PERMISSION_DENIED")
+    permission(True)
+    assert rpc("update_allocation_stop",pickup,who=helper_token)["success"]
+    permission(False)
+    rpc("update_allocation_stop",pickup,who=helper_token,rejected="PERMISSION_DENIED")
+    assert rows(helper_token), "mandatory helper read access lost after flag revocation"
+    # Revoked assignment loses all event access with the original JWT.
+    assert rpc("revoke_event_access",{"p_assignment_id":assignment})["success"]
+    assert not rows(helper_token) and not check_rows(helper_token)
+    rpc("update_allocation_stop",pickup,who=helper_token,rejected="PERMISSION_DENIED")
+    # New role, same JWT: only the assigned vehicle may be operated.
+    captain=rpc("assign_event_access",{"p_congregation_id":congregation,
+      "p_user_id":helper,"p_role":"BUS_CAPTAIN","p_scope_kind":"SPECIFIC_EVENT",
+      "p_event_ids":[EVENT],"p_vehicle_ids":[TARGET]})["assignment_id"]
+    undo={"p_allocation_id":guardian_allocation,"p_trip_direction":"RETURN"}
+    rpc("revert_checkin",undo,who=helper_token,rejected="PERMISSION_DENIED")
+    assert rpc("set_access_assignment_vehicles",{"p_assignment_id":captain,
+        "p_vehicle_ids":[BUS]})["success"]
+    assert rpc("revert_checkin",undo,who=helper_token)["success"]
+    # Other authenticated account remains denied; revocation must not affect admin.
+    assert not rows(outsider_token) and rows(token)
+    rpc("revert_checkin",undo,who=outsider_token,rejected="PERMISSION_DENIED")
+    # Simulate an administrator deactivating a membership while leaving its
+    # assignment intact. Fixture change only, on the loopback database.
+    subprocess.run(["psql",DSN,"-v","ON_ERROR_STOP=1","-q"],
+      input=f"UPDATE public.congregation_members SET status='INACTIVE' WHERE congregation_id='{congregation}' AND user_id='{helper}';",
+      text=True,check=True,capture_output=True)
+    assert not rows(helper_token) and not check_rows(helper_token)
+    rpc("revert_checkin",undo,who=helper_token,rejected="PERMISSION_DENIED")
+    rpc("list_environment_access_assignments",{"p_congregation_id":congregation},
+        who=helper_token,rejected="PERMISSION_DENIED")
+    assert rows(token), "admin lost access when another membership was disabled"
+    print("PASS: R1 live JWT permission grant/revoke, role and vehicle reassignment, membership deactivation and session isolation")
+
 
 
 if __name__=="__main__":
