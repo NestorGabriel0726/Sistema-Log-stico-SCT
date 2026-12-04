@@ -142,6 +142,10 @@ export function createProofFixture({repo,kms,provider}) {
       // KMS, fake HTTP or response fails after this point.
       const row=await repo.start(scopeId,id); assertRow(s,id,row);
       const {fid,nonce}=await readSecrets(kms,s,row);
+      // Recheck after external custody I/O; this is not a guarantee
+      // against revocation after the last committed check.
+      const current=await repo.readChallenge(scopeId,id); assertRow(s,id,current);
+      if(current.fid_hash!==row.fid_hash || current.nonce_hash!==row.nonce_hash)throw deny();
       await provider.deliver({project:s.project,app:s.app,fid,challengeId:id,nonce});
       return true;
     }),

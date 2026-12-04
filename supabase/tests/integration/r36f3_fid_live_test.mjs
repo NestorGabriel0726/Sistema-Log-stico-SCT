@@ -101,7 +101,7 @@ Deno.test('R3.6-F3 private PostgreSQL contracts, fake KMS and loopback proof',as
     eq(race.filter(x=>x.status==='fulfilled'&&x.value===p).length,1,'one CAS winner');
     eq(await rowCount('proofs'),1,'one proven binding');
     eq(await rowCount('challenges'),0,'competing pending invalidated');
-    await denied(()=>B.complete(sb,q,received.get(q).nonce,'0'.repeat(128)),'loser cannot replay');
+    await denied(async()=>B.complete(sb,q,received.get(q).nonce,await signature(b,cb,q,fid(1),received.get(q).nonce)),'loser cannot replay even with valid signature');
     await denied(()=>A.complete(sa,p,n,good),'replay denied');
     await denied(()=>B.begin(sb,fid(1),ipB),'live foreign FID cannot be taken over');
     eq(await rowCount('real_destinations'),0,'no actual destinations');
@@ -136,9 +136,21 @@ Deno.test('R3.6-F3 private PostgreSQL contracts, fake KMS and loopback proof',as
     eq(await rowCount('proofs'),0,'revoked proof removed');eq(await rowCount('challenges'),0,'revoked challenge removed');
     await denied(()=>A.deliverFake(sa,z),'retired context denied');
     const sa2=await A2.open(E,1,0,project,app,I,a.publicKey,true);
-    await denied(()=>A2.begin(sa2,fid(6),ipA),'rate persists through session change');eq(await rowCount('attempts'),6,'five A and one B');
+    await denied(()=>A2.begin(sa2,fid(6),ipB),'account rate persists through session and IP change');eq(await rowCount('attempts'),6,'five A and one B');
     await denied(()=>B.deliverFake(sb,q),'old competing claim stays retired');
     console.log('PASS: R3.6-F3 authenticated envelope, external fake custody rotation, tamper, expiry and retained rate fences');
+    // Synthetic historical rows isolate each limiter from the account cap.
+    const targetHash=await fidHash(cb,fid(9)), blockedIp='d'.repeat(64), seedUser='e36f3000-0000-4000-8000-000000000099';
+    const seed=async (n,h,ip,age='0 hours')=>await owner("INSERT INTO sct_fid_private.attempts(id,session_id,user_id,congregation_id,fid_hash,ip_hash,created_at) SELECT gen_random_uuid(),gen_random_uuid(),"+quote(seedUser)+","+quote(F)+","+quote(h)+","+quote(ip)+",clock_timestamp()-"+quote(age)+"::interval FROM generate_series(1,"+n+")");
+    const clearSeed=()=>owner('DELETE FROM sct_fid_private.attempts WHERE user_id='+quote(seedUser));
+    await seed(5,targetHash,'e'.repeat(64));
+    await denied(()=>B.begin(sb,fid(9),ipB),'cross-account FID rate cap');await clearSeed();
+    await seed(5,'f'.repeat(64),blockedIp);
+    await denied(()=>B.begin(sb,fid(9),blockedIp),'independent trusted IP rate cap');await clearSeed();
+    await seed(194,'f'.repeat(64),'e'.repeat(64));
+    await denied(()=>B.begin(sb,fid(9),ipB),'global 24-hour cap');await clearSeed();
+    await seed(994,'f'.repeat(64),'e'.repeat(64),'48 hours');
+    await denied(()=>B.begin(sb,fid(9),ipB),'global lifetime fixture cap');await clearSeed();
     const bp=await B.begin(sb,fid(7),ipB);await B.deliverFake(sb,bp);const bn=received.get(bp).nonce;
     eq(await B.complete(sb,bp,bn,await signature(b,cb,bp,fid(7),bn)),bp,'independent proof');
     await owner("UPDATE sct_fid_private.allowlist SET enabled=false WHERE installation_id="+quote(J));

@@ -93,7 +93,8 @@ CREATE TABLE sct_fid_private.proofs(
 -- IP, nonce or key. Limits count reservations, not successful deliveries.
 CREATE TABLE sct_fid_private.attempts(
  id uuid PRIMARY KEY, session_id uuid NOT NULL,user_id uuid NOT NULL,congregation_id uuid NOT NULL,
- fid_hash text NOT NULL,ip_hash text NOT NULL,
+ fid_hash text NOT NULL CHECK(fid_hash ~ '^[0-9a-f]{64}$'),
+ ip_hash text NOT NULL CHECK(ip_hash ~ '^[0-9a-f]{64}$'),
  created_at timestamptz NOT NULL DEFAULT pg_catalog.clock_timestamp()
 );
 CREATE INDEX r36f3_attempt_time ON sct_fid_private.attempts(created_at);
@@ -116,7 +117,8 @@ LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $$
 BEGIN
  IF NEW.generation<>OLD.generation OR NEW.revision<>OLD.revision OR NEW.closed
  OR NEW.congregation_id IS DISTINCT FROM OLD.congregation_id
- OR NEW.user_id IS DISTINCT FROM OLD.user_id THEN
+ OR NEW.user_id IS DISTINCT FROM OLD.user_id OR NEW.device_id IS DISTINCT FROM OLD.device_id
+ OR NEW.secure_mode IS DISTINCT FROM OLD.secure_mode THEN
   DELETE FROM sct_fid_private.scopes WHERE session_id=OLD.session_id;
  END IF;
  RETURN NEW;
@@ -134,10 +136,13 @@ CREATE TRIGGER r36f3_allowlist_retired AFTER UPDATE ON sct_fid_private.allowlist
 CREATE FUNCTION sct_fid_private.retire_control() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $$
 BEGIN
+ IF TG_OP='DELETE' THEN
+  DELETE FROM sct_fid_private.scopes; RETURN OLD;
+ END IF;
  IF NOT NEW.enabled THEN DELETE FROM sct_fid_private.scopes; END IF;
  RETURN NEW;
 END $$;
-CREATE TRIGGER r36f3_control_retired AFTER UPDATE ON sct_fid_private.control
+CREATE TRIGGER r36f3_control_retired AFTER UPDATE OR DELETE ON sct_fid_private.control
  FOR EACH ROW EXECUTE FUNCTION sct_fid_private.retire_control();
 
 CREATE FUNCTION sct_fid_private.enabled_guard() RETURNS void

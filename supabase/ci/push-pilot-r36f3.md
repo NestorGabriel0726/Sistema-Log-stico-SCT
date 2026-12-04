@@ -65,3 +65,5 @@ delivery exists here and F4 must recheck before external dispatch.
 Preflight branch sct/r36f3-preflight runs all four prior workflows with
 same gates and new DB tests. Only promote exact passing commit using
 expected HEAD fast-forward. No hosted Supabase operation.
+
+Preventive review: actual JS syntax parsed in V8 (5 modules), pgTAP plan equals 22 assertions. Portable PostgreSQL regex anchors and quantifier corrected before any branch push. Binding retirement also checks device ID and secure mode; control deletion retires scopes. Recheck started challenge after custody decryption before fake delivery. Tests independently isolate account, FID, IP, daily and fixture lifetime limits, and attempt stale completion with a valid losing key signature. Full cryptographic execution and database syntax/behavior still require actual CI.
