@@ -38,7 +38,7 @@ CREATE TABLE sct_fid_private.allowlist(
  user_id uuid NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
  congregation_id uuid NOT NULL REFERENCES public.congregations(id) ON DELETE CASCADE,
  project text NOT NULL CHECK(project ~ '^[a-z][a-z0-9-]{5,62}$'),
- app text NOT NULL CHECK(app ~ '^[a-zA-Z][a-zA-Z0-9_]+(\\.[a-zA-Z][a-zA-Z0-9_]+)+$' AND length(app)<=200),
+ app text NOT NULL CHECK(app ~ '^[a-zA-Z][a-zA-Z0-9_]+([.][a-zA-Z][a-zA-Z0-9_]+)+$' AND length(app)<=200),
  installation_id uuid NOT NULL,
  key_hash text NOT NULL CHECK(key_hash ~ '^[0-9a-f]{64}$'),
  enabled boolean NOT NULL DEFAULT false,
@@ -66,7 +66,7 @@ LANGUAGE sql IMMUTABLE SET search_path='' AS $$
  AND pg_catalog.jsonb_typeof(e->'wrapIv')='string' AND e->>'wrapIv' ~ '^[0-9a-f]{24}$'
  AND pg_catalog.jsonb_typeof(e->'wrappedKey')='string' AND e->>'wrappedKey' ~ '^[0-9a-f]{96}$'
  AND pg_catalog.jsonb_typeof(e->'iv')='string' AND e->>'iv' ~ '^[0-9a-f]{24}$'
- AND pg_catalog.jsonb_typeof(e->'ciphertext')='string' AND e->>'ciphertext' ~ '^([0-9a-f]{2}){17,256}$'
+ AND pg_catalog.jsonb_typeof(e->'ciphertext')='string' AND e->>'ciphertext' ~ '^([0-9a-f]{2})+$' AND length(e->>'ciphertext') BETWEEN 34 AND 512
  AND (e-'v'-'keyId'-'wrapIv'-'wrappedKey'-'iv'-'ciphertext')='{}'::jsonb,false)
 $$;
 CREATE TABLE sct_fid_private.challenges(
