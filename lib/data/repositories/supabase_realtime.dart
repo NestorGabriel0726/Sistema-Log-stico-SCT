@@ -9,27 +9,31 @@ class SupabaseRealtimeHub {
 
   final SupabaseClient _client;
   final _stops = <Future<void> Function()>{};
+  final _disposedSignal = StreamController<void>.broadcast(sync: true);
   var _disposed = false;
   var _sequence = 0;
 
   // session_id is a correlation identifier, NOT an authorization claim.
   // The server alone validates JWTs and enforces RLS. Keep refreshes in
   // the same session, but reject another login of the same user.
-  static Object? sessionStamp(Session? session) {
-    if (session == null) return null;
+  static Object? sessionStamp(Session? session) => session == null
+      ? null
+      : sessionStampForToken(session.user.id, session.accessToken);
+
+  static Object sessionStampForToken(String userId, String token) {
     try {
-      final parts = session.accessToken.split('.');
+      final parts = token.split('.');
       final claims = jsonDecode(utf8.decode(base64Url.decode(
         base64Url.normalize(parts[1]),
       )));
       if (claims is Map && claims['session_id'] is String &&
           (claims['session_id'] as String).isNotEmpty) {
-        return (session.user.id, claims['session_id'] as String);
+        return (userId, claims['session_id'] as String);
       }
     } catch (_) {
       // Unknown token shape: fail conservatively on token replacement.
     }
-    return (session.user.id, session.accessToken);
+    return (userId, token);
   }
 
   bool _matches(Object? stamp) =>
@@ -169,17 +173,33 @@ class SupabaseRealtimeHub {
     if (!_matches(stamp)) {
       return Stream<T>.error(StateError('Sessão remota indisponível.'));
     }
+    final invalidations = StreamController<void>.broadcast();
+    StreamSubscription<void>? authSub;
+    StreamSubscription<void>? disposeSub;
+    invalidations.onListen = () {
+      authSub = _invalidations(stamp!).listen(invalidations.add,
+          onError: (Object _, StackTrace __) => invalidations.add(null));
+      disposeSub = _disposedSignal.stream.listen(invalidations.add);
+    };
+    invalidations.onCancel = () {
+      unawaited(authSub?.cancel());
+      unawaited(disposeSub?.cancel());
+      unawaited(invalidations.close());
+    };
     return watchRemoteSnapshots(
       load: load,
       isCurrent: () => _matches(stamp),
-      invalidations: _invalidations(stamp!),
+      invalidations: invalidations.stream,
       signals: () => watchTables(tables, eventId: eventId),
       interval: const Duration(seconds: 10),
     );
   }
 
   Future<void> dispose() async {
+    if (_disposed) return;
     _disposed = true;
+    _disposedSignal.add(null);
+    unawaited(_disposedSignal.close());
     await Future.wait(List.of(_stops).map((stop) => stop()));
   }
 }
