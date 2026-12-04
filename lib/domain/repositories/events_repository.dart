@@ -43,3 +43,10 @@ abstract class EventsRepository {
 
   Stream<List<TransportEvent>> watchEvents({bool includeDeleted = false});
 }
+
+/// Remote patch semantics avoid overwriting the other flag from a stale form.
+abstract interface class RemoteEventCheckinSettings {
+  Future<StoreResult> patchCheckinSettings({
+    required String eventId, bool? captain, bool? helper,
+  });
+}

@@ -15,6 +15,7 @@ import '../../domain/models.dart';
 import '../../domain/authorization/sct_permission.dart';
 import '../../domain/repositories/repositories_provider.dart';
 import 'event_tabs.dart';
+import 'tabs/remote_event_settings_tab.dart';
 import 'passage_form_page.dart';
 import '../events/event_form_page.dart';
 
@@ -388,6 +389,7 @@ class _RemoteEventDetail extends ConsumerWidget {
     final canViewVehicles = access.isReady && access.canViewVehicles;
     final canViewPassengers = access.isReady && access.can(SctPermission.viewPassengerLists);
     final canViewOverview = canViewVehicles && canViewPassengers;
+    final canManageSettings = access.isReady && access.canManageEvent;
     final canCheckIn = access.isReady && (access.context.isEnvironmentAdmin ||
         access.can(SctPermission.performCheckIn) || access.can(SctPermission.performCheckOut) ||
         access.authorizedVehicleIds.any((id)=>access.can(SctPermission.performCheckIn,vehicleId:id) ||
@@ -490,7 +492,7 @@ class _RemoteEventDetail extends ConsumerWidget {
           );
         }
 
-        if (!canViewPassages && !canViewVehicles && !canViewPassengers && !canCheckIn) {
+        if (!canViewPassages && !canViewVehicles && !canViewPassengers && !canCheckIn && !canManageSettings) {
           return Scaffold(
             backgroundColor: isDark
                 ? AppColors.canvasDark
@@ -504,7 +506,7 @@ class _RemoteEventDetail extends ConsumerWidget {
         }
 
         return DefaultTabController(
-          length: 1 + (canViewPassages ? 1 : 0) + (canViewVehicles ? 1 : 0) + (canViewPassengers ? 1 : 0) + (canCheckIn ? 1 : 0) + (canViewOverview ? 1 : 0),
+          length: 1 + (canViewPassages ? 1 : 0) + (canViewVehicles ? 1 : 0) + (canViewPassengers ? 1 : 0) + (canCheckIn ? 1 : 0) + (canViewOverview ? 1 : 0) + (canManageSettings ? 1 : 0),
           child: Scaffold(
             backgroundColor: isDark
                 ? AppColors.canvasDark
@@ -533,6 +535,8 @@ class _RemoteEventDetail extends ConsumerWidget {
                     const Tab(icon:Icon(Icons.how_to_reg_outlined,size:18),text:'Check-in'),
                   if (canViewOverview)
                     const Tab(icon:Icon(Icons.space_dashboard_outlined,size:18),text:'Visão geral'),
+                  if (canManageSettings)
+                    const Tab(icon:Icon(Icons.tune_outlined,size:18),text:'Configurações'),
                 ],
               ),
             ),
@@ -544,6 +548,7 @@ class _RemoteEventDetail extends ConsumerWidget {
                 if (canViewPassages) PassagesTab(eventId: eventId),
                 if (canCheckIn) CheckInTab(eventId:eventId),
                 if (canViewOverview) OverviewTab(eventId:eventId,showFinance:access.canViewFinancialData),
+                if (canManageSettings) RemoteEventSettingsTab(eventId:eventId),
               ],
             ),
           ),

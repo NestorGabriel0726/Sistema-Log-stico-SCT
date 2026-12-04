@@ -98,6 +98,20 @@ class _FixedHydrationNotifier extends AuthorizationHydrationNotifier {
 }
 
 void main() {
+  test('remote checkin patch sends only the requested flag and confirms the server response',() async {
+    final client=_FakeSupabaseClient(onRpc:(_,__) async=>{
+      'success':true,'event_id':'event','captain_checkin_enabled':false,'helper_checkin_enabled':true,
+    });
+    final repo=SupabaseEventsRepository(client);
+    final result=await repo.patchCheckinSettings(eventId:'event',helper:true);
+    expect(result.ok,isTrue);
+    expect(client.rpcCalls.single.fn,'patch_event_checkin_settings');
+    expect(client.rpcCalls.single.params,{
+      'p_event_id':'event','p_captain_checkin_enabled':null,'p_helper_checkin_enabled':true,
+    });
+    expect(client.fromCalls,isEmpty);
+    expect((await repo.patchCheckinSettings(eventId:'event',captain:true)).ok,isFalse);
+  });
   const createdEventId = '11111111-1111-4111-8111-111111111111';
 
   group('SupabaseEventsRepository — createEvent e updateEvent', () {

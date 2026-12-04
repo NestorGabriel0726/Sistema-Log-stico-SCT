@@ -6,7 +6,7 @@ import 'supabase_error_mapper.dart';
 import 'supabase_mappers.dart';
 import 'supabase_realtime.dart';
 
-class SupabaseEventsRepository implements EventsRepository {
+class SupabaseEventsRepository implements EventsRepository, RemoteEventCheckinSettings {
   SupabaseEventsRepository(this._client);
 
   final SupabaseClient _client;
@@ -314,17 +314,29 @@ class SupabaseEventsRepository implements EventsRepository {
     required String eventId,
     required bool captainCheckinEnabled,
     required bool helperCheckinEnabled,
+  }) => patchCheckinSettings(eventId:eventId,captain:captainCheckinEnabled,helper:helperCheckinEnabled);
+
+  @override
+  Future<StoreResult> patchCheckinSettings({
+    required String eventId, bool? captain, bool? helper,
   }) async {
+    if (eventId.trim().isEmpty || (captain==null && helper==null)) {
+      return const StoreResult.error('Configuração inválida.');
+    }
     try {
-      await _client
-          .from('events')
-          .update({
-            'captain_checkin_enabled': captainCheckinEnabled,
-            'helper_checkin_enabled': helperCheckinEnabled,
-          })
-          .eq('id', eventId);
+      final data=await _client.rpc('patch_event_checkin_settings',params:{
+        'p_event_id':eventId,
+        'p_captain_checkin_enabled':captain,
+        'p_helper_checkin_enabled':helper,
+      });
+      if(data is! Map || data['success']!=true || data['event_id']!=eventId ||
+          data['captain_checkin_enabled'] is! bool || data['helper_checkin_enabled'] is! bool ||
+          (captain!=null && data['captain_checkin_enabled']!=captain) ||
+          (helper!=null && data['helper_checkin_enabled']!=helper)) {
+        return const StoreResult.error('Configuração não confirmada. Atualize o evento.',errorCode:'INVALID_RPC_RESPONSE');
+      }
       return const StoreResult.ok();
-    } catch (e) {
+    } catch(e) {
       return mapSupabaseError(e);
     }
   }
