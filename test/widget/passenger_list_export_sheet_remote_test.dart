@@ -287,7 +287,7 @@ void main() {
     });
 
     testWidgets(
-      'bloqueia exportação quando canAccessVehicle(vehicleId) for falso',
+      'Capitão pode exportar lista de outro veículo do mesmo evento',
       (tester) async {
         final otherVehicleCaptainAccess = buildAccess(
           loadState: AuthorizationLoadState.ready,
@@ -317,6 +317,71 @@ void main() {
 
         expect(otherVehicleCaptainAccess.canExportLists, isTrue);
         expect(otherVehicleCaptainAccess.canAccessVehicle(vehicleId), isFalse);
+        expect(otherVehicleCaptainAccess.canExportVehicleList(vehicleId), isTrue);
+
+        await tester.pumpWidget(
+          wrapSheet(
+            overrides: [
+              backendModeProvider.overrideWithValue(BackendMode.supabase),
+              authModeProvider.overrideWithValue(AuthMode.supabase),
+              forbidLocalStoreOverride(),
+              eventEffectiveAccessProvider(
+                eventId,
+              ).overrideWithValue(otherVehicleCaptainAccess),
+              eventVehiclesProvider(
+                eventId,
+              ).overrideWith((_) => Stream.value(remoteVehicles)),
+              eventDaysProvider(eventId).overrideWith((_) async => remoteDays),
+              eventAllocationsProvider(
+                eventId,
+              ).overrideWith((_) => Stream.value(remoteAllocations)),
+              eventPassengersProvider(
+                eventId,
+              ).overrideWith((_) => Stream.value(remotePassengers)),
+            ],
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('Exportar lista'), findsOneWidget);
+        expect(find.text('Tipo da lista'), findsOneWidget);
+        expect(find.text('Gerar documento'), findsOneWidget);
+        expect(find.text('Você não tem permissão para exportar listas deste veículo.'), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'bloqueia exportação de veículo pertencente a outro evento',
+      (tester) async {
+        final otherVehicleCaptainAccess = buildAccess(
+          loadState: AuthorizationLoadState.ready,
+          context: const AuthorizationContext(
+            userId: 'u-cap-other',
+            congregationId: 'c1',
+            isCongregationMember: true,
+            membershipActive: true,
+            assignments: [
+              AccessAssignment(
+                id: 'r-cap-other',
+                congregationId: 'c1',
+                userId: 'u-cap-other',
+                role: EventAccessRole.busCaptain,
+                scopeKind: AssignmentScopeKind.specificEvent,
+                eventIds: [eventId],
+                authorizedVehicleIds: [otherVehicleId],
+              ),
+            ],
+            eventCongregationIds: {eventId: 'c1'},
+            vehicleEventIds: {vehicleId: 'different-event', otherVehicleId: eventId},
+          ),
+          roles: const [EventAccessRole.busCaptain],
+          authorizedVehicleIds: const [otherVehicleId],
+          hasVehicleScopeRestriction: true,
+        );
+
+        expect(otherVehicleCaptainAccess.canExportLists, isTrue);
+        expect(otherVehicleCaptainAccess.canAccessVehicle(vehicleId), isFalse);
+        expect(otherVehicleCaptainAccess.canExportVehicleList(vehicleId), isFalse);
 
         await tester.pumpWidget(
           wrapSheet(
