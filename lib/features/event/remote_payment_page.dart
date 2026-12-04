@@ -62,7 +62,7 @@ class _RemotePaymentPageState extends ConsumerState<RemotePaymentPage> {
     try {
       final result = await action();
       if (!mounted) return;
-      if (result.ok && reset) {
+      if (reset) {
         setState(() {
           _amount = 0;
           _notes.clear();
@@ -72,9 +72,20 @@ class _RemotePaymentPageState extends ConsumerState<RemotePaymentPage> {
         });
       }
       _refresh();
-      await showStoreMessage(context, result);
+      await showStoreMessage(context, result.ok
+          ? result
+          : StoreResult.error('${result.message} Consulte o histórico atualizado antes de repetir.'));
+
     } catch (_) {
       if (!mounted) return;
+      if (reset) {
+        setState(() {
+          _amount = 0;
+          _selection = const [];
+          _valid = true;
+          _editorRevision++;
+        });
+      }
       _refresh();
       await showStoreMessage(context, const StoreResult.error(
         'Operação não confirmada. Consulte o histórico antes de tentar novamente.',

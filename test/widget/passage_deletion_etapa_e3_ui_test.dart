@@ -175,7 +175,7 @@ void main() {
     expect(store.passageById('pass-1'), isNotNull);
   });
 
-  testWidgets('modo Supabase bloqueia na UI', (tester) async {
+  testWidgets('modo Supabase oferece ações autorizadas na UI', (tester) async {
     await tester.binding.setSurfaceSize(const Size(1280, 1800));
     addTearDown(() => tester.binding.setSurfaceSize(null));
 
@@ -259,6 +259,7 @@ void main() {
     expect(find.byTooltip('Editar passagem'), findsOneWidget);
     expect(find.text('Excluir passagem'), findsNothing);
     expect(find.text('Registrar pagamento'), findsNothing);
-    expect(find.text('Nova passagem'), findsNothing);
+    expect(find.text('Nova passagem'), findsOneWidget);
+    expect(find.byTooltip('Financeiro da passagem'), findsOneWidget);
   });
 }

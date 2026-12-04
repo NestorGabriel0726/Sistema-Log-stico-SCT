@@ -242,7 +242,7 @@ void main() {
       expect(find.byTooltip('Editar passagem'), findsOneWidget);
 
       expect(find.text('Nova passagem'), findsOneWidget);
-      expect(find.text('Registrar pagamento'), findsNothing);
+      expect(find.byTooltip('Financeiro da passagem'), findsOneWidget);
       expect(find.text('Excluir passagem'), findsNothing);
     },
   );

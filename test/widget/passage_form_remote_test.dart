@@ -1109,7 +1109,7 @@ void main() {
 
       expect(find.text('Comprador Remoto'), findsOneWidget);
       expect(find.byTooltip('Editar passagem'), findsOneWidget);
-      expect(find.text('Registrar pagamento'), findsNothing);
+      expect(find.byTooltip('Financeiro da passagem'), findsOneWidget);
       expect(find.text('Excluir passagem'), findsNothing);
       expect(find.text('Nova passagem'), findsOneWidget);
     },
