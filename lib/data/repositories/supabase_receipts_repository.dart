@@ -110,11 +110,11 @@ class SupabaseReceiptsRepository implements ReceiptsRepository, RemoteReceiptAcc
           if (existing!=null && existing['payment_id']==paymentId.trim()) {
             return StoreResult.ok(path);
           }
-          if (existing==null && e is PostgrestException) {
-            await _client.storage.from(bucket).remove([path]);
-          } else {
-            return const StoreResult.error('Envio não confirmado. Consulte o histórico antes de repetir.');
-          }
+          // Never delete via the client. A privileged orphan reconciliation
+          // process can inspect unreferenced objects after the upload settles.
+          return const StoreResult.error(
+            'Envio não confirmado. Consulte o histórico antes de repetir; o arquivo pode precisar de revisão.',
+          );
         } catch (_) {
           return const StoreResult.error('Envio não confirmado; o comprovante pode precisar de revisão.');
         }

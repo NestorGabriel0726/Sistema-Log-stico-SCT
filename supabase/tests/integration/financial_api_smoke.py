@@ -179,6 +179,19 @@ def main():
     rpc("void_payment", void, token=helper_token, rejected="PERMISSION_DENIED")
     result = rpc("void_payment", void)
     assert result["success"] is True and result["status"] == "VOIDED"
+    # Try the Storage API deletion route with the financial administrator token.
+    # Storage may return an empty result rather than a permission error.
+    deletion=urllib.request.Request(BASE+"/storage/v1/object/payment-receipts",
+      headers={"apikey":key,"Authorization":"Bearer "+admin_token,"Content-Type":"application/json"},
+      data=json.dumps({"prefixes":[path]}).encode(),method="DELETE")
+    try:
+        with OPENER.open(deletion,timeout=30) as response:
+            response.read()
+    except urllib.error.HTTPError as exc:
+        assert exc.code in (400,401,403,404),f"unexpected delete HTTP {exc.code}"
+    assert storage_call(download,admin_token)==image
+    assert storage_call(download,helper_token)==image
+    assert len(request(key,metadata,token=helper_token))==1
     for token in (admin_token, helper_token):
         records = read(token)["payments"]
         assert len(records) == 2

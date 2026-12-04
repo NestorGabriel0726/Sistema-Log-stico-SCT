@@ -27,7 +27,10 @@ BEGIN
  ELSIF v_action='INSERT' THEN
   RETURN v_status='ACTIVE' AND public.is_event_coordinator(v_event);
  ELSIF v_action='DELETE' THEN
-  RETURN public.is_event_coordinator(v_event);
+  -- Never delete an object through a user token: a concurrent metadata insert
+  -- or an ambiguous upload response can make an apparently orphaned object
+  -- become a referenced receipt. Administrative reconciliation is separate.
+  RETURN false;
  END IF;
  RETURN false;
 END;
@@ -41,3 +44,6 @@ WITH CHECK (uploaded_by=auth.uid() AND mime_type IN ('image/jpeg','image/png','i
   AND public.can_access_receipt_storage_path(storage_path,'INSERT')
   AND public.try_parse_uuid(split_part(storage_path,'/',2))=payment_id
   AND EXISTS(SELECT 1 FROM storage.objects o WHERE o.bucket_id='payment-receipts' AND o.name=storage_path));
+
+-- No client UPDATE/DELETE of receipt objects, including after a void.
+DROP POLICY IF EXISTS "Coordinators can delete payment receipts from storage" ON storage.objects;

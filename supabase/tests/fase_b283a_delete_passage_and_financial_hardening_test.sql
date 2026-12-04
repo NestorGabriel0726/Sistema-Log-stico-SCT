@@ -6,7 +6,7 @@
 
 BEGIN;
 
-SELECT plan(35);
+SELECT plan(36);
 
 CREATE TEMP TABLE _b283_ids (k TEXT PRIMARY KEY, v UUID NOT NULL);
 GRANT ALL ON TABLE _b283_ids TO authenticated;
@@ -818,6 +818,14 @@ SELECT ok(
         (public.record_payment((SELECT v FROM _b283_ids WHERE k = 'pg_pay_id'), 2500, 'PIX'::public.payment_method, 'Adicional'))->>'success'
     )::BOOLEAN = true,
     '31. Operações legítimas (leitura de payments/receipts, bucket payment-receipts SELECT/INSERT e record_payment) continuam funcionando'
+);
+
+SELECT ok(
+    NOT public.can_access_receipt_storage_path(
+      (SELECT v::TEXT FROM _b283_ids WHERE k='event') || '/' ||
+      (SELECT v::TEXT FROM _b283_ids WHERE k='ph_payment') || '/novo.pdf',
+      'DELETE'),
+    'Coordenador não pode apagar objeto diretamente e comprometer comprovantes'
 );
 
 -- O vínculo de metadados exige objeto correspondente no bucket privado.
