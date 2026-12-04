@@ -30,3 +30,12 @@ F5/F6: external credential/custody provisioning and physical provider validation
 blocked until actual prerequisites and safe test configuration are available.
 References: https://supabase.com/docs/guides/auth/jwts
 https://supabase.com/docs/guides/auth/sessions
+
+## Increment 1 verification
+Node 22.16.0: six tests passed, zero failed, including independent zero-lookup
+assertions for rejected signature and claims. Local tested files matched the
+remote Git blob hashes (gate 2ea8e962e79ab7a8ff3569d5d2ae184a6f4f8537;
+tests 5df9fbd1c66abd57c94dc5761518692e2887f7d2).
+The first dedicated CI run on f93f399 passed; final cumulative gates are required
+again on the same current commit. Existing workflow branch predicates now include
+sct/r36f4-preflight without removing or weakening previously accepted conditions.
