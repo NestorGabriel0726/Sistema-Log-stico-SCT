@@ -76,13 +76,13 @@ class _PassengersTabState extends ConsumerState<PassengersTab> {
     }
 
     final canViewFinance = access.canViewFinancialData;
-    final eventAsync = ref.watch(eventDetailProvider(widget.eventId));
-    final passengersAsync = ref.watch(eventPassengersProvider(widget.eventId));
+    final eventAsync = ref.watchOperational(eventDetailProvider(widget.eventId));
+    final passengersAsync = ref.watchOperational(eventPassengersProvider(widget.eventId));
     final allocationsAsync = access.hasVehicleScopeRestriction
-        ? ref.watch(eventAllocationsProvider(widget.eventId))
+        ? ref.watchOperational(eventAllocationsProvider(widget.eventId))
         : null;
     final passagesAsync = canViewFinance
-        ? ref.watch(eventPassagesProvider(widget.eventId))
+        ? ref.watchOperational(eventPassagesProvider(widget.eventId))
         : null;
 
     final firstError =

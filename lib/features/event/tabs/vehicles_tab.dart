@@ -205,10 +205,10 @@ class _VehiclesTabState extends ConsumerState<VehiclesTab> {
 
             List<({String candidateId, String name})> candidates;
             if (isSupabase) {
-              final allocationsAsync = dialogRef.watch(
+              final allocationsAsync = dialogRef.watchOperational(
                 eventAllocationsProvider(eventId),
               );
-              final passengersAsync = dialogRef.watch(
+              final passengersAsync = dialogRef.watchOperational(
                 eventPassengersProvider(eventId),
               );
 
@@ -615,12 +615,12 @@ class _VehiclesTabState extends ConsumerState<VehiclesTab> {
       );
     }
 
-    final daysAsync = ref.watch(eventDaysProvider(widget.eventId));
-    final vehiclesAsync = ref.watch(eventVehiclesProvider(widget.eventId));
-    final allocationsAsync = ref.watch(
+    final daysAsync = ref.watchOperational(eventDaysProvider(widget.eventId));
+    final vehiclesAsync = ref.watchOperational(eventVehiclesProvider(widget.eventId));
+    final allocationsAsync = ref.watchOperational(
       eventAllocationsProvider(widget.eventId),
     );
-    final passengersAsync = ref.watch(eventPassengersProvider(widget.eventId));
+    final passengersAsync = ref.watchOperational(eventPassengersProvider(widget.eventId));
 
     final firstError =
         vehiclesAsync.asError?.error ??

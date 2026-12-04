@@ -80,12 +80,12 @@ class _OverviewTabState extends ConsumerState<OverviewTab> {
           title: 'Visão geral indisponível', subtitle: 'Sem acesso autorizado a este evento.');
       }
       showFinance = widget.showFinance && access.canViewFinancialData && access.canViewPassages;
-      final eventData = ref.watch(eventDetailProvider(widget.eventId));
-      final daysData = ref.watch(eventDaysProvider(widget.eventId));
-      final passengersData = ref.watch(eventPassengersProvider(widget.eventId));
-      final vehiclesData = ref.watch(eventVehiclesProvider(widget.eventId));
-      final allocationsData = ref.watch(eventAllocationsProvider(widget.eventId));
-      final passagesData = showFinance ? ref.watch(eventPassagesProvider(widget.eventId)) : null;
+      final eventData = ref.watchOperational(eventDetailProvider(widget.eventId));
+      final daysData = ref.watchOperational(eventDaysProvider(widget.eventId));
+      final passengersData = ref.watchOperational(eventPassengersProvider(widget.eventId));
+      final vehiclesData = ref.watchOperational(eventVehiclesProvider(widget.eventId));
+      final allocationsData = ref.watchOperational(eventAllocationsProvider(widget.eventId));
+      final passagesData = showFinance ? ref.watchOperational(eventPassagesProvider(widget.eventId)) : null;
       final sources = <AsyncValue<dynamic>>[eventData, daysData, passengersData, vehiclesData,
         allocationsData, if (passagesData != null) passagesData];
       Widget unavailable() => EmptyState(icon: Icons.cloud_off_outlined,
@@ -119,7 +119,7 @@ class _OverviewTabState extends ConsumerState<OverviewTab> {
       } on FormatException {
         return unavailable();
       }
-      remoteActivity = access.canManageEvent ? ref.watch(eventActivityProvider((widget.eventId,8))) : null;
+      remoteActivity = access.canManageEvent ? ref.watchOperational(eventActivityProvider((widget.eventId,8))) : null;
       activity = remoteActivity?.hasError == false ? (remoteActivity?.valueOrNull ?? const []) : const [];
     } else {
       final store = ref.watch(localStoreProvider);

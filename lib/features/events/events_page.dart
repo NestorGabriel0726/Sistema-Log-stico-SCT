@@ -25,7 +25,7 @@ class EventsPage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final store = ref.watch(localStoreProvider);
-    final catalog = ref.watch(eventsCatalogProvider);
+    final catalog = ref.watchOperational(eventsCatalogProvider);
     final isRemote = ref.watch(backendModeProvider) == BackendMode.supabase;
     final user = store.user;
     final creationAccess = isRemote

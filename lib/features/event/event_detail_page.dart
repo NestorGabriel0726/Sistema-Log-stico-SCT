@@ -383,7 +383,7 @@ class _RemoteEventDetail extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final eventAsync = ref.watch(eventDetailProvider(eventId));
+    final eventAsync = ref.watchOperational(eventDetailProvider(eventId));
     final access = ref.watch(eventEffectiveAccessProvider(eventId));
     final canViewPassages = access.isReady && access.canReadPassageRecords;
     final canViewVehicles = access.isReady && access.canViewVehicles;
@@ -398,7 +398,7 @@ class _RemoteEventDetail extends ConsumerWidget {
     final isDark = theme.brightness == Brightness.dark;
 
     Widget buildDetailsBody(TransportEvent event) {
-      final daysAsync = ref.watch(eventDaysProvider(eventId));
+      final daysAsync = ref.watchOperational(eventDaysProvider(eventId));
       return ListView(
         padding: const EdgeInsets.all(AppSpacing.lg),
         children: [

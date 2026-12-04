@@ -509,10 +509,10 @@ class _PassagesTabState extends ConsumerState<PassagesTab> {
     final canDeletePassages = access.isReady && access.canDeletePassages;
     final canViewFinancialData = access.canViewFinancialData;
 
-    final passagesAsync = ref.watch(eventPassagesProvider(widget.eventId));
-    final passengersAsync = ref.watch(eventPassengersProvider(widget.eventId));
+    final passagesAsync = ref.watchOperational(eventPassagesProvider(widget.eventId));
+    final passengersAsync = ref.watchOperational(eventPassengersProvider(widget.eventId));
     final eventAsync = canViewFinancialData
-        ? ref.watch(eventDetailProvider(widget.eventId))
+        ? ref.watchOperational(eventDetailProvider(widget.eventId))
         : null;
 
     if (passagesAsync.isLoading ||
