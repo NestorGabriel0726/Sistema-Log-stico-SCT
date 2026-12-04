@@ -89,3 +89,60 @@ individuais, ausência de DELETE no transporte e revogação com JWT já aberto.
 Os testes não substituem a CI SQL/Flutter anterior nem o teste em dispositivos.
 Nenhuma alteração é aplicada aos projetos Supabase hospedados nesta missão.
 Referência: https://supabase.com/docs/guides/realtime/postgres-changes
+
+## 6. R2.1-F7 — Canais privados e contrato de implantação
+
+O hub Flutter cria canais exclusivamente com `RealtimeChannelConfig(private:
+true, replicationReady: true)`, usando o prefixo reservado `sct-r21-`.
+Sem sessão Auth, não cria uma inscrição. Não há tentativa de canal público
+quando a inscrição privada falha. A leitura inicial e a reconciliação
+periódica sob RLS permanecem; a evolução do ciclo de vida é R2.2/R2.3.
+
+A migration `20261204230000_r21_private_channel_admission.sql` versiona a
+política de SELECT em `realtime.messages` homologada experimentalmente na
+R2.1-F6. Permite entrada no namespace somente a authenticated com auth.uid()
+não nulo, para a extensão broadcast usada na autorização do canal privado.
+Não concede INSERT, Presence, novos privilégios SQL ou autoridade de negócio.
+O nome do tópico não é um segredo e não delimita a autorização das linhas;
+os Postgres Changes continuam avaliando RLS nas tabelas de origem. O SCT
+não envia Broadcast nem Presence neste mecanismo.
+
+**A migration isoladamente NÃO impede inscrições públicas.** A proteção
+contra exposição de atividade anônima depende também da configuração do
+projeto Realtime: desabilitar *Allow public access* (apenas canais privados).
+O experimento aprovou esta configuração em Realtime 2.167.0, CLI 3.2.0 e
+PostgreSQL 17.12; a versão do ambiente hospedado deve ser verificada.
+
+### Checklist de implantação futura (não executar em R2.1)
+
+1. Obter autorização explícita para o ambiente alvo; não usar uma chave
+   service_role/admin no aplicativo. Fazer backup e verificar migrations,
+   ACLs, versão do serviço, publicação e políticas existentes de
+   realtime.messages. A migration falha se houver políticas preexistentes:
+   revisar conflitos com outros consumidores em vez de apagar ou relaxar RLS.
+2. Aplicar a migration pela via autorizada de deployment e validar a política.
+   Não executar o script administrativo da CI em um projeto hospedado.
+3. Em janela de manutenção, coordenar a versão privada do Flutter com
+   Realtime Settings > Allow public access desabilitado. A mudança pode
+   desconectar clientes e versões antigas com canais públicos serão rejeitadas.
+   Antes de habilitar acesso ao piloto, exigir os dois controles e validar
+   conexões autorizadas, anônimas públicas/privadas e autenticadas públicas.
+4. Confirmar a matriz de papéis, as dez tabelas, ausência de DELETE e de
+   metadados CDC a rejeitados, revogação com JWT original e funcionamento do
+   SDK real, com dados sintéticos. Se algum controle falhar, suspender o
+   piloto/uso do transporte, manter consultas autenticadas e corrigir a
+   configuração; não reabilitar canais públicos como atalho.
+5. Registrar evidências e verificar as plataformas/dispositivos na etapa
+   apropriada. Não declarar homologação de produção com base apenas na CI.
+
+Na CI descartável, o script em `supabase/ci/` somente verifica a política
+migrada. A API interna da release Realtime atualiza private_only e invalida o
+cache sem reiniciar o container (SEED_SELF_HOST ativo pode recriar o tenant).
+O workflow executa a suíte Phoenix adversarial completa e, adicionalmente,
+o hub Dart real contra o mesmo stack local, com Auth real e evento sintético.
+Nenhuma operação administrativa é direcionada a São Paulo ou Ohio.
+
+Referências:
+- https://supabase.com/docs/guides/realtime/authorization
+- https://supabase.com/docs/guides/realtime/settings
+- https://supabase.com/docs/guides/realtime/postgres-changes
