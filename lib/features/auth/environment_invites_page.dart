@@ -7,6 +7,9 @@ import 'package:go_router/go_router.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
 import '../../data/identity_providers.dart';
+import '../../data/authorization_providers.dart';
+import '../../core/config/backend_mode.dart';
+import '../../core/config/supabase_client.dart';
 import '../../data/identity_session_controller.dart';
 import '../../data/repositories/supabase_invitations_repository.dart';
 import '../../domain/identity_models.dart';
@@ -156,7 +159,10 @@ class _EnvironmentInvitesPageState
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
 
-    if (env == null || !env.isAdmin) {
+    final remote = ref.watch(backendModeProvider) == BackendMode.supabase &&
+        ref.watch(supabaseClientProvider) != null;
+    final authorized = remote ? ref.watch(authorizationContextProvider).isEnvironmentAdmin : env?.isAdmin == true;
+    if (env == null || !authorized) {
       return AuthScaffold(
         title: 'Convites',
         subtitle: 'Apenas o Administrador gerencia convites nesta etapa.',

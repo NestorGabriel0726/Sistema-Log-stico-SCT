@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import '../core/config/auth_mode.dart';
 import 'operational_ui_boundary.dart';
 import '../data/identity_providers.dart';
+import '../data/authorization_providers.dart';
 import '../data/providers.dart';
 import '../features/auth/create_environment_page.dart';
 import '../features/auth/environment_hub_page.dart';
@@ -98,7 +99,9 @@ final routerProvider = Provider<GoRouter>((ref) {
         return null;
       }
       if (onInvitesAdmin) {
-        if (identity.environment?.isAdmin == true) return null;
+        if (epoch.enforced
+            ? ref.read(authorizationContextProvider).isEnvironmentAdmin
+            : identity.environment?.isAdmin == true) return null;
         return '/auth/environment';
       }
       if (onAccessPanel) {

@@ -14,7 +14,7 @@ class OperationalUiEpoch {
   bool _active = true;
 
   bool get isCurrent => _active &&
-      (!enforced || (scope != null && scope!.isCurrent()));
+      (!enforced || (scope != null && scope!.isCurrent() && scope!.authority?.isCurrent != false));
 
   void invalidate() => _active = false;
 }

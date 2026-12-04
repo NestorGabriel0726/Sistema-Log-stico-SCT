@@ -114,6 +114,9 @@ class AuthorizationHydrationNotifier extends Notifier<AuthorizationSnapshot> {
   /// Recarrega do backend. Em falha → estado error (fail-closed, sem cache antigo).
   Future<void> refresh() => _refresh(quiet: false);
 
+  /// A healthy background confirmation must not destroy active forms.
+  Future<void> reconcile() => _inFlight != null ? Future<void>.value() : _refresh(quiet: true);
+
   Future<void> _refresh({required bool quiet}) async {
     final identity = ref.read(identitySessionControllerProvider);
     final session = identity.session;
@@ -273,7 +276,7 @@ class AuthorizationHydrationNotifier extends Notifier<AuthorizationSnapshot> {
     final result = await op();
     if (lifecycle == _lifecycle &&
         identical(ref.read(identitySessionControllerProvider).session, session)) {
-      await refresh();
+      await _refresh(quiet: true);
     }
     return result;
   }
@@ -324,7 +327,10 @@ final operationalAuthorityEpochProvider = Provider<OperationalAuthorityEpoch?>((
   if (fingerprint == null) return null;
   final epoch = OperationalAuthorityEpoch(fingerprint);
   ref.listen(authorizationHydrationProvider, (_, next) {
-    if (operationalAuthorityFingerprint(next) != fingerprint) epoch.invalidate();
+    if (operationalAuthorityFingerprint(next) != fingerprint) {
+      epoch.invalidate();
+      ref.invalidateSelf();
+    }
   });
   ref.onDispose(epoch.invalidate);
   return epoch;

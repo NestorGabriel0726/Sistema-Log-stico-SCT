@@ -5,6 +5,9 @@ import 'package:go_router/go_router.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
 import '../../data/identity_providers.dart';
+import '../../data/authorization_providers.dart';
+import '../../core/config/backend_mode.dart';
+import '../../core/config/supabase_client.dart';
 import '../../domain/identity_models.dart';
 import 'auth_shared.dart';
 
@@ -16,6 +19,13 @@ class EnvironmentHubPage extends ConsumerWidget {
     final controller = ref.watch(identitySessionControllerProvider);
     final account = controller.account;
     final env = controller.environment;
+    final remote = ref.watch(backendModeProvider) == BackendMode.supabase &&
+        ref.watch(supabaseClientProvider) != null;
+    final authority = remote ? ref.watch(authorizationHydrationProvider) : null;
+    final ctx = authority?.effectiveContext;
+    final ready = !remote || (authority!.isReady && ctx!.hasValidSession &&
+        ctx.userId == account?.id && ctx.congregationId == env?.environmentId);
+    final admin = remote ? ready && ctx!.isEnvironmentAdmin : env?.isAdmin == true;
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
 
@@ -48,7 +58,8 @@ class EnvironmentHubPage extends ConsumerWidget {
                   Text('${env.city} / ${env.state}'),
                   const SizedBox(height: AppSpacing.sm),
                   Chip(
-                    label: Text(env.role.label),
+                    label: Text(!ready ? 'Acesso não confirmado' : remote
+                        ? (admin ? 'Administrador' : 'Membro') : env.role.label),
                     backgroundColor: AppColors.brand.withValues(alpha: 0.12),
                     labelStyle: const TextStyle(
                       color: AppColors.brandDark,
@@ -80,7 +91,7 @@ class EnvironmentHubPage extends ConsumerWidget {
               style: theme.textTheme.bodySmall,
             ),
           ),
-          if (!env.isAdmin) ...[
+          if (!admin) ...[
             const SizedBox(height: AppSpacing.md),
             Text(
               'Seu acesso operacional depende das atribuições do ambiente. '
@@ -89,22 +100,26 @@ class EnvironmentHubPage extends ConsumerWidget {
               style: theme.textTheme.bodySmall,
             ),
           ],
+          if (remote && !ready) TextButton(
+            onPressed: () => ref.read(authorizationHydrationProvider.notifier).reconcile(),
+            child: const Text('Confirmar acesso novamente'),
+          ),
           const SizedBox(height: AppSpacing.lg),
           OutlinedButton.icon(
-            onPressed: () => context.go('/auth/access'),
+            onPressed: ready ? () => context.go('/auth/access') : null,
             icon: const Icon(Icons.manage_accounts_outlined),
             label: const Text('Usuários, perfis e acessos'),
           ),
           const SizedBox(height: AppSpacing.sm),
-          if (env.isAdmin)
+          if (admin)
             OutlinedButton.icon(
               onPressed: () => context.go('/auth/invites'),
               icon: const Icon(Icons.person_add_alt_1_outlined),
               label: const Text('Convites e membros'),
             ),
-          if (env.isAdmin) const SizedBox(height: AppSpacing.sm),
+          if (admin) const SizedBox(height: AppSpacing.sm),
           FilledButton(
-            onPressed: () {
+            onPressed: !ready ? null : () {
               final result = controller.enterLocalOperations();
               if (!result.ok) {
                 ScaffoldMessenger.of(

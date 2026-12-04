@@ -41,7 +41,7 @@ class _GlobalAccessPanelPageState extends ConsumerState<GlobalAccessPanelPage>
     super.initState();
     _tabs = TabController(length: 3, vsync: this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) ref.read(authorizationHydrationProvider.notifier).refresh();
+      if (mounted) ref.read(authorizationHydrationProvider.notifier).reconcile();
     });
   }
 
@@ -93,7 +93,7 @@ class _GlobalAccessPanelPageState extends ConsumerState<GlobalAccessPanelPage>
                   textAlign: TextAlign.center,
                 ),
                 TextButton(
-                  onPressed: () => ref.read(authorizationHydrationProvider.notifier).refresh(),
+                  onPressed: () => ref.read(authorizationHydrationProvider.notifier).reconcile(),
                   child: const Text('Atualizar'),
                 ),
               ],
@@ -114,7 +114,7 @@ class _GlobalAccessPanelPageState extends ConsumerState<GlobalAccessPanelPage>
           IconButton(
             tooltip: 'Atualizar',
             onPressed: () =>
-                ref.read(authorizationHydrationProvider.notifier).refresh(),
+                ref.read(authorizationHydrationProvider.notifier).reconcile(),
             icon: const Icon(Icons.refresh),
           ),
         ],
@@ -141,7 +141,7 @@ class _GlobalAccessPanelPageState extends ConsumerState<GlobalAccessPanelPage>
                 TextButton(
                   onPressed: () => ref
                       .read(authorizationHydrationProvider.notifier)
-                      .refresh(),
+                      .reconcile(),
                   child: const Text('Tentar de novo'),
                 ),
               ],
@@ -765,7 +765,7 @@ class _AssignAccessSheetState extends ConsumerState<_AssignAccessSheet> {
                         if (!context.mounted || !OperationalUiBoundary.isCurrent(context)) return;
                         await ref
                             .read(authorizationHydrationProvider.notifier)
-                            .refresh();
+                            .reconcile();
                       }
                       if ((!context.mounted || !OperationalUiBoundary.isCurrent(context))) return;
                       setState(() => _saving = false);
