@@ -47,6 +47,35 @@ SELECT lives_ok($q$SELECT pg_temp.allocate_named('Paying colo gate',pg_temp.key(
 SELECT is((SELECT count(*) FROM public.passenger_allocations WHERE vehicle_id=pg_temp.key(7) AND status='ACTIVE'),3::bigint,'one seat plus two COLO operational records');
 SELECT throws_ok($q$SELECT public.void_payment((SELECT id FROM funding),'test')$q$,'P0001','ACTIVE_VEHICLE_ALLOCATION_LOSES_FINANCIAL_COVERAGE','allocated day cannot lose payment coverage');
 SELECT lives_ok($q$SELECT public.update_transport_event(pg_temp.key(4),'E134','REGIONAL_CONVENTION','2027-07-10','2027-07-11',10000,5,NULL,NULL,NULL,false,false,'OPEN')$q$,'event billing edit preserves valid COLO allocations');
+-- Legacy funds must never mask a newly created deficit on an occupied day.
+SET LOCAL ROLE authenticated;
+SELECT throws_ok($q$UPDATE public.events SET daily_fare_cents=11000 WHERE id=pg_temp.key(4)$q$,
+ 'P0001','ACTIVE_VEHICLE_ALLOCATION_LOSES_FINANCIAL_COVERAGE','direct fare increase cannot substitute legacy funds for explicit coverage');
+SELECT throws_ok($q$SELECT public.update_transport_event(pg_temp.key(4),'E134','REGIONAL_CONVENTION','2027-07-10','2027-07-11',11000,5,NULL,NULL,NULL,false,false,'OPEN')$q$,
+ 'P0001','ACTIVE_VEHICLE_ALLOCATION_LOSES_FINANCIAL_COVERAGE','RPC fare increase also fails even with legacy funds');
+SELECT throws_ok($q$UPDATE public.events SET minimum_paying_age=1 WHERE id=pg_temp.key(4)$q$,
+ 'P0001','ACTIVE_VEHICLE_ALLOCATION_LOSES_FINANCIAL_COVERAGE','age rule cannot turn an allocated exempt COLO into an unfunded payer');
+RESET ROLE;
+SELECT is((SELECT daily_fare_cents FROM public.events WHERE id=pg_temp.key(4)),10000,'failed fare changes leave old fare');
+SELECT is((SELECT minimum_paying_age FROM public.events WHERE id=pg_temp.key(4)),5,'failed age change leaves old rule');
+SELECT throws_ok($q$UPDATE public.event_passengers SET birth_date_snapshot='2018-01-01' WHERE event_id=pg_temp.key(4) AND full_name_snapshot='Exempt gate'$q$,
+ 'P0001','ACTIVE_VEHICLE_ALLOCATION_LOSES_FINANCIAL_COVERAGE','birth date edit cannot create a new deficit with legacy money');
+SELECT throws_ok($q$UPDATE public.event_passengers SET category='ADULT' WHERE event_id=pg_temp.key(4) AND full_name_snapshot='Paying colo gate'$q$,
+ 'P0001','ACTIVE_ALLOCATION_SEAT_CATEGORY_CHANGE','paid COLO cannot become a seat occupant in a full bus');
+SELECT is((SELECT category::text FROM public.event_passengers WHERE event_id=pg_temp.key(4) AND full_name_snapshot='Paying colo gate'),'COLO','failed category edit preserves COLO');
+-- Direct event writes must also preserve received-vs-expected without a vehicle.
+INSERT INTO public.events(id,congregation_id,theme,type,start_date,end_date,daily_fare_cents,minimum_paying_age,status,created_by)
+ VALUES (pg_temp.key(10),pg_temp.key(3),'Direct fare','REGIONAL_CONVENTION','2027-07-10','2027-07-10',10000,6,'OPEN',pg_temp.key(1));
+INSERT INTO public.event_days(id,event_id,event_date,label,sequence_order)
+ VALUES (pg_temp.key(11),pg_temp.key(10),'2027-07-10','D1',1);
+SELECT public.create_passage_group(pg_temp.key(10),'Legacy direct',10000,'PIX',
+ jsonb_build_array(jsonb_build_object('name','Legacy direct','category','ADULT','day_ids',jsonb_build_array(pg_temp.key(11)))));
+SET LOCAL ROLE authenticated;
+SELECT throws_ok($q$UPDATE public.events SET daily_fare_cents=9000 WHERE id=pg_temp.key(10)$q$,
+ 'P0001','EXPECTED_AMOUNT_BELOW_RECEIVED','direct fare change cannot reduce expected below active revenue');
+SELECT lives_ok($q$UPDATE public.events SET captain_checkin_enabled=true WHERE id=pg_temp.key(10)$q$,'unrelated check-in flag update stays available');
+RESET ROLE;
+SELECT is((SELECT daily_fare_cents FROM public.events WHERE id=pg_temp.key(10)),10000,'direct fare rollback confirmed');
 CREATE TEMP TABLE source_alloc AS SELECT a.id FROM public.passenger_allocations a JOIN members m ON a.passenger_day_id=m.day WHERE m.name='Guardian gate' AND a.status='ACTIVE';
 SELECT lives_ok($q$SELECT public.relocate_passenger((SELECT id FROM source_alloc),pg_temp.key(9),NULL)$q$,'covered day can relocate');
 SELECT is((SELECT status::text FROM public.passenger_allocations WHERE id=(SELECT id FROM source_alloc)),'RELOCATED','source retained');
