@@ -36,6 +36,56 @@ Future<String> _localKey() async {
   return key;
 }
 
+// R2.1-F9: test-process-only storage for the real SDK's PKCE verifier.
+class _MemoryPkceStorage extends GotrueAsyncStorage {
+  final _items = <String, String>{};
+  int writes = 0;
+
+  @override
+  Future<String?> getItem({required String key}) async => _items[key];
+
+  @override
+  Future<void> setItem({required String key, required String value}) async {
+    _items[key] = value;
+    writes++;
+  }
+
+  @override
+  Future<void> removeItem({required String key}) async {
+    _items.remove(key);
+  }
+
+  void clear() => _items.clear();
+}
+
+bool _missingPkceStorage(Object error) =>
+    error is AssertionError &&
+    error.message == 'You need to provide asyncStorage to perform pkce flow.';
+
+// Reproduce the exact original constructor and email signup path. The
+// pinned GoTrue SDK asserts before sending the HTTP request. An unrelated
+// exception, unexpected success or session is a test failure, not a pass.
+Future<void> _verifyMissingPkceStorage(String key) async {
+  final client = SupabaseClient(_url, key);
+  try {
+    final random = Random.secure();
+    final password = List.generate(40, (_) => random.nextInt(16).toRadixString(16)).join();
+    final email = 'r21-pkce-negative-${DateTime.now().microsecondsSinceEpoch}@example.test';
+    var reproduced = false;
+    try {
+      await client.auth.signUp(email: email, password: password);
+    } catch (error) {
+      if (!_missingPkceStorage(error)) rethrow;
+      reproduced = true;
+    }
+    expect(reproduced, isTrue, reason: 'Expected missing PKCE storage assertion');
+    expect(client.auth.currentSession, isNull);
+    stdout.writeln('PASS: R2.1-F9 original SDK constructor reproduces missing PKCE storage assertion');
+  } finally {
+    await client.dispose();
+  }
+}
+
 // Fixed stage names and allowlisted error categories only. Never stringify
 // an exception, response, channel topic, token or user identifier.
 String _safeError(Object error) {
@@ -62,6 +112,8 @@ String _safeError(Object error) {
     }.contains(code) ? code : 'other';
     return 'postgrest code=$safeCode';
   }
+  if (_missingPkceStorage(error)) return 'pkce_storage_missing';
+  if (error is AssertionError) return 'sdk_assertion';
   if (error is TimeoutException) return 'timeout';
   if (error is SocketException) return 'socket';
   if (error is HttpException) return 'http';
@@ -98,6 +150,7 @@ void main() {
     SupabaseClient? cleanupClient;
     SupabaseRealtimeHub? cleanupHub;
     StreamIterator<void>? iterator;
+    final pkceStorage = _MemoryPkceStorage();
     var stage = 'local_key';
     void step(String next) {
       stdout.writeln('R21_SDK completed=$stage next=$next');
@@ -106,8 +159,17 @@ void main() {
     stdout.writeln('R21_SDK begin=$stage');
     try {
       final key = await _localKey();
+      step('pkce_missing_storage_control');
+      await _verifyMissingPkceStorage(key);
       step('client_create');
-      final client = cleanupClient = SupabaseClient(_url, key);
+      final client = cleanupClient = SupabaseClient(
+        _url,
+        key,
+        authOptions: AuthClientOptions(
+          authFlowType: AuthFlowType.pkce,
+          pkceAsyncStorage: pkceStorage,
+        ),
+      );
       final hub = cleanupHub = SupabaseRealtimeHub(client);
       step('anonymous_no_channel');
       // Direct SDK uses no anonymous subscription before sign-in.
@@ -118,6 +180,8 @@ void main() {
       final password = List.generate(40, (_) => random.nextInt(16).toRadixString(16)).join();
       final email = 'r21-sdk-${DateTime.now().microsecondsSinceEpoch}@example.test';
       await client.auth.signUp(email: email, password: password);
+      step('pkce_verifier_written');
+      expect(pkceStorage.writes > 0, isTrue);
       if (client.auth.currentSession == null) {
         step('auth_password_login');
         await client.auth.signInWithPassword(email: email, password: password);
@@ -175,6 +239,8 @@ void main() {
         await cleanupClient?.dispose();
       } catch (error) {
         fail('R2.1-F8 SDK cleanup failed category=${_safeError(error)}');
+      } finally {
+        pkceStorage.clear();
       }
     }
   }, timeout: const Timeout(Duration(minutes: 2)));
