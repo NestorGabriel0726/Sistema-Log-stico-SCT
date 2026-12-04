@@ -1965,8 +1965,8 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
             const SizedBox(height: AppSpacing.sm),
             FilledButton.tonal(
               onPressed: () {
-                ref.invalidate(eventDetailProvider(widget.eventId));
-                ref.invalidate(eventDaysProvider(widget.eventId));
+                ref.invalidateOperationalEventDetail(widget.eventId);
+                ref.invalidateOperationalEventDays(widget.eventId));
               },
               child: const Text('Tentar novamente'),
             ),

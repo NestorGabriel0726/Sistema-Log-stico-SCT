@@ -97,7 +97,7 @@ class _PassengersTabState extends ConsumerState<PassengersTab> {
         subtitle: firstError.toString(),
         action: OutlinedButton.icon(
           onPressed: () {
-            ref.invalidate(eventDetailProvider(widget.eventId));
+            ref.invalidateOperationalEventDetail(widget.eventId);
             ref.invalidate(eventPassengersProvider(widget.eventId));
             if (access.hasVehicleScopeRestriction) {
               ref.invalidate(eventAllocationsProvider(widget.eventId));
