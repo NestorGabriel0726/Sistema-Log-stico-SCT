@@ -1153,7 +1153,7 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
       return;
     }
 
-    final currentEvent = ref.read(eventDetailProvider(widget.eventId)).value;
+    final currentEvent = ref.readOperational(eventDetailProvider(widget.eventId)).value;
     if (!isLocal && currentEvent == null) {
       await showStoreMessage(context, const StoreResult.error(
         'Os dados do evento ainda não foram carregados.',
@@ -1925,8 +1925,8 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
     }
 
     // 3. Leitura remota/local via providers oficiais (sem fallback ao LocalAppStore).
-    final eventAsync = ref.watch(eventDetailProvider(widget.eventId));
-    final daysAsync = ref.watch(eventDaysProvider(widget.eventId));
+    final eventAsync = ref.watchOperational(eventDetailProvider(widget.eventId));
+    final daysAsync = ref.watchOperational(eventDaysProvider(widget.eventId));
 
     if (eventAsync.isLoading || daysAsync.isLoading) {
       return _buildStatusScaffold(

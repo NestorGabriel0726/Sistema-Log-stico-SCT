@@ -35,7 +35,7 @@ class _RemoteEventSettingsTabState extends ConsumerState<RemoteEventSettingsTab>
     final access=ref.watch(eventEffectiveAccessProvider(widget.eventId));
     if(!access.isReady||!access.canManageEvent)return const EmptyState(
       icon:Icons.lock_outline,title:'Configurações restritas',subtitle:'Somente a coordenação autorizada pode gerenciar o evento.');
-    final data=ref.watch(eventDetailProvider(widget.eventId));
+    final data=ref.watchOperational(eventDetailProvider(widget.eventId));
     return data.when(
       loading:()=>const Center(child:CircularProgressIndicator()),
       error:(_,__)=>EmptyState(icon:Icons.cloud_off_outlined,title:'Configurações indisponíveis',

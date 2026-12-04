@@ -231,10 +231,10 @@ class _RemotePaymentPageState extends ConsumerState<RemotePaymentPage> {
     if (!remote || !access.isReady || !access.canViewFinancialData || !access.canViewPassages) {
       return _status(const Text('Sem permissão para consultar pagamentos.'));
     }
-    final eventAsync = ref.watch(eventDetailProvider(widget.eventId));
-    final daysAsync = ref.watch(eventDaysProvider(widget.eventId));
-    final passagesAsync = ref.watch(eventPassagesProvider(widget.eventId));
-    final passengersAsync = ref.watch(eventPassengersProvider(widget.eventId));
+    final eventAsync = ref.watchOperational(eventDetailProvider(widget.eventId));
+    final daysAsync = ref.watchOperational(eventDaysProvider(widget.eventId));
+    final passagesAsync = ref.watchOperational(eventPassagesProvider(widget.eventId));
+    final passengersAsync = ref.watchOperational(eventPassengersProvider(widget.eventId));
     if (eventAsync.isLoading || daysAsync.isLoading || passagesAsync.isLoading || passengersAsync.isLoading) {
       return _status(const CircularProgressIndicator());
     }

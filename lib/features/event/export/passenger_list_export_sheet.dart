@@ -153,12 +153,12 @@ class _PassengerListExportSheetState
 
   Widget _buildRemoteBody(BuildContext context, ThemeData theme) {
     final access = ref.watch(eventEffectiveAccessProvider(widget.eventId));
-    final vehiclesAsync = ref.watch(eventVehiclesProvider(widget.eventId));
-    final daysAsync = ref.watch(eventDaysProvider(widget.eventId));
-    final allocationsAsync = ref.watch(
+    final vehiclesAsync = ref.watchOperational(eventVehiclesProvider(widget.eventId));
+    final daysAsync = ref.watchOperational(eventDaysProvider(widget.eventId));
+    final allocationsAsync = ref.watchOperational(
       eventAllocationsProvider(widget.eventId),
     );
-    final passengersAsync = ref.watch(eventPassengersProvider(widget.eventId));
+    final passengersAsync = ref.watchOperational(eventPassengersProvider(widget.eventId));
 
     final hasError =
         access.hasError ||

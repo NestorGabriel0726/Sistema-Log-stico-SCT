@@ -224,10 +224,10 @@ class _CheckInTabState extends ConsumerState<CheckInTab> {
   bool _canRemoteOperation(String allocationId, SctPermission permission) {
     if (ref.read(backendModeProvider) != BackendMode.supabase) return true;
     final access=ref.read(eventEffectiveAccessProvider(widget.eventId));
-    final data=ref.read(eventAllocationsProvider(widget.eventId));
+    final data=ref.readOperational(eventAllocationsProvider(widget.eventId));
     if (!access.isReady || data.isLoading || data.hasError) return false;
     final allocation=data.valueOrNull?.where((a)=>a.id==allocationId && a.isActive).firstOrNull;
-    final event=ref.read(eventDetailProvider(widget.eventId)).valueOrNull;
+    final event=ref.readOperational(eventDetailProvider(widget.eventId)).valueOrNull;
     if (allocation==null || event==null) return false;
     return _enabledOperation(access,event,allocation.vehicleId,permission);
   }
@@ -415,12 +415,12 @@ class _CheckInTabState extends ConsumerState<CheckInTab> {
     late final bool scoped;
     if (remote) {
       final access=ref.watch(eventEffectiveAccessProvider(widget.eventId));
-      final eventAsync=ref.watch(eventDetailProvider(widget.eventId));
-      final dayAsync=ref.watch(eventDaysProvider(widget.eventId));
-      final vehicleAsync=ref.watch(eventVehiclesProvider(widget.eventId));
-      final passengerAsync=ref.watch(eventPassengersProvider(widget.eventId));
-      final allocationAsync=ref.watch(eventAllocationsProvider(widget.eventId));
-      final checkAsync=ref.watch(eventCheckInsProvider(widget.eventId));
+      final eventAsync=ref.watchOperational(eventDetailProvider(widget.eventId));
+      final dayAsync=ref.watchOperational(eventDaysProvider(widget.eventId));
+      final vehicleAsync=ref.watchOperational(eventVehiclesProvider(widget.eventId));
+      final passengerAsync=ref.watchOperational(eventPassengersProvider(widget.eventId));
+      final allocationAsync=ref.watchOperational(eventAllocationsProvider(widget.eventId));
+      final checkAsync=ref.watchOperational(eventCheckInsProvider(widget.eventId));
       final sources=<AsyncValue<dynamic>>[eventAsync,dayAsync,vehicleAsync,passengerAsync,allocationAsync,checkAsync];
       if (access.hasError || sources.any((s)=>s.hasError)) {
         return EmptyState(icon:Icons.cloud_off_outlined,title:'Check-in indisponível',

@@ -29,7 +29,7 @@ class _HistoryTabState extends ConsumerState<HistoryTab> {
       final access=ref.watch(eventEffectiveAccessProvider(widget.eventId));
       if(!access.isReady||!access.canManageEvent)return const EmptyState(icon:Icons.lock_outline,
         title:'Histórico restrito',subtitle:'Somente a coordenação autorizada pode consultar este histórico.');
-      final data=ref.watch(eventActivityProvider((widget.eventId,_count)));
+      final data=ref.watchOperational(eventActivityProvider((widget.eventId,_count)));
       if(data.hasError)return EmptyState(icon:Icons.cloud_off_outlined,title:'Histórico indisponível',
         subtitle:'Não foi possível confirmar os registros remotos.',
         action:TextButton(onPressed:()=>ref.invalidate(eventActivityProvider((widget.eventId,_count))),child:const Text('Atualizar')));
