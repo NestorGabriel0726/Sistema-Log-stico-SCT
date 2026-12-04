@@ -40,6 +40,11 @@ class DeviceProofRepository {
   Future<NotificationDeviceContext> select({required int generation, required int revision}) =>
     _run(() async => NotificationDeviceContext.fromResponse(await _rpc(
       'select_secure_notification_device_context', _params(generation, revision))));
+  Future<bool> clear({required int generation, required int revision}) => _run(() async {
+    final result = await _rpc('clear_secure_notification_device_context', _params(generation, revision));
+    if (result is! bool) throw StateError('Revogação inválida.');
+    return result;
+  });
   Future<int> consent(NotificationDeviceContext context, bool granted) => _run(() async {
     final result = await _rpc('set_notification_device_consent', {
       ..._params(context.generation, context.revision), 'p_granted': granted,

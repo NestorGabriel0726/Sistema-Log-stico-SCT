@@ -10,6 +10,7 @@ import '../../data/operational_read_context.dart';
 import '../../domain/repositories/notifications_repository.dart';
 import '../../domain/repositories/repositories_provider.dart';
 import 'notification_navigation.dart';
+import 'push_preferences.dart';
 
 /// Only an authenticated remote lease may display a badge or open history.
 class NotificationBell extends ConsumerWidget {
@@ -135,7 +136,7 @@ class _NotificationCenterPageState extends ConsumerState<NotificationCenterPage>
         : AsyncError<NotificationSnapshot>(StateError('Contexto indisponível.'), StackTrace.current);
     final cs = Theme.of(context).colorScheme;
     return Scaffold(
-      appBar: AppBar(title: const Text('Notificações')),
+      appBar: AppBar(title: const Text('Notificações'), actions: const [PushPreferencesButton()]),
       body: SafeArea(
         child: Center(
           child: ConstrainedBox(

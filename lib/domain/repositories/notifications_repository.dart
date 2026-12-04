@@ -158,6 +158,12 @@ class NotificationsRepository {
     return controller.stream;
   }
 
+  /// A content-free wake-up requests an authenticated snapshot, never marks read.
+  void requestReconciliation() {
+    check();
+    _writes.add(null);
+  }
+
   Stream<NotificationSnapshot> watch() {
     check();
     return distinctOperationalSnapshots(
