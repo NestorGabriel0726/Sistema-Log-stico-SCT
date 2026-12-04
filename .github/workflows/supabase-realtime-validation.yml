@@ -57,6 +57,32 @@ jobs:
             echo "::error::Local database reset failed; raw logs omitted"
             exit 1
           fi
+      - name: Enforce private-only admission in disposable Realtime tenant
+        env:
+          PGPASSWORD: postgres
+        run: |
+          # The connection is hard-coded loopback, not linked/hosted.
+          umask 077
+          name="$(docker ps --format '{{.Names}}' | grep '^supabase_realtime_')"
+          test "$(printf '%s\n' "$name" | wc -l)" -eq 1
+          test -n "$name"
+          psql_local() { psql -X -h 127.0.0.1 -p 54322 -U postgres -d postgres -v ON_ERROR_STOP=1 "$@"; }
+          if ! psql_local -f supabase/tests/integration/realtime_private_r21_setup.sql > "$RUNNER_TEMP/r21-private.log" 2>&1; then
+            echo "::error::Private-only setup failed (raw logs withheld)"
+            grep -Eo 'Unexpected local database context|Local Realtime catalogs unavailable|Expected exactly one disposable Realtime tenant|Realtime messages must already have RLS enabled|Unexpected pre-existing Realtime message policies|permission denied|does not exist' "$RUNNER_TEMP/r21-private.log" || true
+            exit 1
+          fi
+          test "$(psql_local -Atc 'SELECT count(*) FROM _realtime.tenants WHERE private_only')" = 1
+          docker restart "$name" > /dev/null
+          ready=false
+          for i in $(seq 1 60); do
+            status="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$name")"
+            if [ "$status" = healthy ]; then ready=true; break; fi
+            sleep 1
+          done
+          test "$ready" = true
+          test "$(psql_local -Atc 'SELECT count(*) FROM _realtime.tenants WHERE private_only')" = 1
+          echo "PASS: R2.1-F3 private-only local tenant persisted after healthy restart"
       - name: Verify actual authenticated WebSocket delivery and isolation
         run: '"$RUNNER_TEMP/r21-venv/bin/python" supabase/tests/integration/realtime_transport_r21_test.py'
       - name: Safe Realtime diagnostics on failure
@@ -76,4 +102,4 @@ jobs:
         if: always()
         run: |
           supabase stop --no-backup > /dev/null 2>&1 || true
-          rm -f "$RUNNER_TEMP/r21-start.log" "$RUNNER_TEMP/r21-reset.log"
+          rm -f "$RUNNER_TEMP/r21-start.log" "$RUNNER_TEMP/r21-reset.log" "$RUNNER_TEMP/r21-private.log"
