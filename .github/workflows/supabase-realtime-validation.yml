@@ -34,7 +34,9 @@ jobs:
         with:
           version: "3.2.0"
       - name: Install pinned WebSocket test client
-        run: python3 -m pip install --disable-pip-version-check --user 'websockets==16.0'
+        run: |
+          python3 -m venv "$RUNNER_TEMP/r21-venv"
+          "$RUNNER_TEMP/r21-venv/bin/python" -m pip install --disable-pip-version-check 'websockets==16.0'
       - name: Start isolated local stack WITH Realtime
         env:
           SUPABASE_DB_MIGRATIONS_ENABLED: "false"
@@ -56,7 +58,7 @@ jobs:
             exit 1
           fi
       - name: Verify actual authenticated WebSocket delivery and isolation
-        run: python3 supabase/tests/integration/realtime_transport_r21_test.py
+        run: '"$RUNNER_TEMP/r21-venv/bin/python" supabase/tests/integration/realtime_transport_r21_test.py'
       - name: Stop isolated stack
         if: always()
         run: |
