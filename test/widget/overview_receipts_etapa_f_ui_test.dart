@@ -6,6 +6,11 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:transport_logistics/core/config/backend_mode.dart';
 import 'package:transport_logistics/core/theme/app_theme.dart';
 import 'package:transport_logistics/data/local_app_store.dart';
+import 'package:transport_logistics/data/authorization_providers.dart';
+import 'package:transport_logistics/domain/authorization/authorization_hydration.dart';
+import 'package:transport_logistics/domain/authorization/authorization_models.dart';
+import 'package:transport_logistics/domain/authorization/permission_resolver.dart';
+import 'package:transport_logistics/domain/repositories/repositories_provider.dart';
 import 'package:transport_logistics/data/providers.dart';
 import 'package:transport_logistics/data/seed_data.dart';
 import 'package:transport_logistics/domain/models.dart';
@@ -95,6 +100,7 @@ void main() {
     double textScale = 1.0,
     BackendMode mode = BackendMode.local,
     bool showFinance = true,
+    bool remoteAuthorized = false,
   }) async {
     await tester.binding.setSurfaceSize(size);
     addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -102,8 +108,25 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
-          localStoreProvider.overrideWith((ref) => store),
+          localStoreProvider.overrideWith((ref) {
+            if (remoteAuthorized) throw StateError('Remote dashboard must not consult local store');
+            return store;
+          }),
           backendModeProvider.overrideWith((ref) => mode),
+          if (remoteAuthorized) ...[
+            eventEffectiveAccessProvider(SeedData.eventId).overrideWith((ref) =>
+              EventEffectiveAccess(eventId:SeedData.eventId,loadState:AuthorizationLoadState.ready,
+                isRemote:true,resolver:const PermissionResolver(),
+                context:const AuthorizationContext(userId:'remote-admin',congregationId:'remote-env',
+                  isEnvironmentAdmin:true,isCongregationMember:true,membershipActive:true,
+                  eventCongregationIds:{SeedData.eventId:'remote-env'}))),
+            eventDetailProvider(SeedData.eventId).overrideWith((ref) async => store.eventById(SeedData.eventId)),
+            eventDaysProvider(SeedData.eventId).overrideWith((ref) async => store.daysForEvent(SeedData.eventId)),
+            eventPassengersProvider(SeedData.eventId).overrideWith((ref) => Stream.value(store.passengersForEvent(SeedData.eventId))),
+            eventVehiclesProvider(SeedData.eventId).overrideWith((ref) => Stream.value(store.vehiclesForEvent(SeedData.eventId))),
+            eventAllocationsProvider(SeedData.eventId).overrideWith((ref) => Stream.value(store.allocationsForEvent(SeedData.eventId,activeOnly:false))),
+            eventPassagesProvider(SeedData.eventId).overrideWith((ref) => Stream.value(store.passagesForEvent(SeedData.eventId))),
+          ],
         ],
         child: MediaQuery(
           data: MediaQueryData(
@@ -195,11 +218,22 @@ void main() {
     expect(find.text('16 de novembro de 2026'), findsOneWidget);
   });
 
-  testWidgets('modo Supabase mostra limitação explícita', (tester) async {
+  testWidgets('modo Supabase sem autorização não exibe valores locais', (tester) async {
     final store = prepareStore();
     await pumpOverview(tester, store: store, mode: BackendMode.supabase);
-    expect(find.textContaining('Recebimentos por data'), findsOneWidget);
-    expect(find.textContaining('modo remoto'), findsOneWidget);
+    expect(find.text('Visão geral indisponível'), findsOneWidget);
+    expect(find.text('Esperado'), findsNothing);
+    expect(find.textContaining('Recebimentos por data'), findsNothing);
+  });
+
+  testWidgets('modo Supabase autorizado exibe recebimentos por data sem ler o store', (tester) async {
+    final store = prepareStore();
+    await pumpOverview(tester, store:store,mode:BackendMode.supabase,remoteAuthorized:true);
+    expect(tester.takeException(),isNull);
+    expect(find.text('Esperado'),findsOneWidget);
+    await expandReceiptsSection(tester);
+    expect(find.text('15 de novembro de 2026'),findsOneWidget);
+    expect(find.text('16 de novembro de 2026'),findsOneWidget);
   });
 
   testWidgets('sem showFinance não exibe seção financeira', (tester) async {
