@@ -9,7 +9,28 @@ class SupabaseRealtimeHub {
   final SupabaseClient _client;
   final _channels = <RealtimeChannel>[];
 
-  Stream<void> watchTables(List<String> tables, {String? filter}) {
+  // Match the server publication. Unpublished dependencies are reconciled
+  // by authenticated reads, never by broadening the publication.
+  static const publishedTables = {
+    'events', 'event_days', 'vehicles', 'vehicle_stops', 'event_passengers',
+    'passenger_allocations', 'check_ins', 'passages', 'payments', 'notifications',
+  };
+
+  static PostgresChangeFilter? eventFilter(String table, String? eventId) {
+    if (eventId == null) return null;
+    final column = switch (table) {
+      'events' => 'id',
+      'event_days' || 'vehicles' || 'event_passengers' ||
+      'passages' || 'notifications' => 'event_id',
+      _ => null,
+    };
+    if (column == null) return null;
+    return PostgresChangeFilter(
+      type: PostgresChangeFilterType.eq, column: column, value: eventId,
+    );
+  }
+
+  Stream<void> watchTables(List<String> tables, {String? filter, String? eventId}) {
     late StreamController<void> controller;
     controller = StreamController<void>.broadcast(
       onCancel: () async {
@@ -17,7 +38,14 @@ class SupabaseRealtimeHub {
       },
     );
 
-    for (final table in tables) {
+    for (final table in tables.toSet().where(publishedTables.contains)) {
+      final tableFilter = filter == null
+          ? eventFilter(table, eventId)
+          : PostgresChangeFilter(
+              type: PostgresChangeFilterType.eq,
+              column: filter.split('=')[0],
+              value: filter.substring(filter.indexOf('=') + 1),
+            );
       var channel = _client.channel(
         'sct-$table-${identityHashCode(this)}-${DateTime.now().microsecondsSinceEpoch}',
       );
@@ -25,13 +53,7 @@ class SupabaseRealtimeHub {
         event: PostgresChangeEvent.insert,
         schema: 'public',
         table: table,
-        filter: filter == null
-            ? null
-            : PostgresChangeFilter(
-                type: PostgresChangeFilterType.eq,
-                column: filter.split('=')[0],
-                value: filter.split('=')[1],
-              ),
+        filter: tableFilter,
         callback: (_) {
           if (!controller.isClosed) controller.add(null);
         },
@@ -42,11 +64,7 @@ class SupabaseRealtimeHub {
         event: PostgresChangeEvent.update,
         schema: 'public',
         table: table,
-        filter: filter == null ? null : PostgresChangeFilter(
-          type: PostgresChangeFilterType.eq,
-          column: filter.split('=')[0],
-          value: filter.split('=')[1],
-        ),
+        filter: tableFilter,
         callback: (_) {
           if (!controller.isClosed) controller.add(null);
         },
@@ -62,7 +80,8 @@ class SupabaseRealtimeHub {
     return controller.stream;
   }
 
-  Stream<T> watchSnapshots<T>(List<String> tables, Future<T> Function() load) {
+  Stream<T> watchSnapshots<T>(List<String> tables, Future<T> Function() load,
+      {String? eventId}) {
     final userId = _client.auth.currentUser?.id;
     return watchRemoteSnapshots(
       load: () async {
@@ -75,7 +94,7 @@ class SupabaseRealtimeHub {
         }
         return result;
       },
-      signals: () => watchTables(tables),
+      signals: () => watchTables(tables, eventId: eventId),
       interval: const Duration(seconds: 10),
     );
   }
