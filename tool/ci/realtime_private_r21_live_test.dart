@@ -22,6 +22,9 @@ import 'package:transport_logistics/features/event/overview_snapshot.dart';
 import 'package:transport_logistics/features/event/financial_receipts_query.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:transport_logistics/data/repositories/supabase_realtime.dart';
+import 'package:transport_logistics/data/notification_providers.dart';
+import 'package:transport_logistics/data/repositories/supabase_notifications_repository.dart';
+import 'package:transport_logistics/domain/repositories/notifications_repository.dart';
 
 const _url = 'http://127.0.0.1:54321';
 const _congregation = 'e2210000-0000-4000-8000-000000000003';
@@ -991,6 +994,366 @@ Future<void> _verifyOperationalDependencies(SupabaseClient reader, String key) a
     await reader.removeAllChannels();
     await writer.dispose();
     storage.clear();
+  }
+}
+
+
+Future<void> _verifyNotificationSync(String key, String email, String password) async {
+  final link = await _LocalLink.start();
+  final storageA = _MemoryPkceStorage(), storageB = _MemoryPkceStorage();
+  final a = SupabaseClient(link.url, key, authOptions: AuthClientOptions(
+      authFlowType: AuthFlowType.pkce, pkceAsyncStorage: storageA));
+  final b = SupabaseClient(_url, key, authOptions: AuthClientOptions(
+      authFlowType: AuthFlowType.pkce, pkceAsyncStorage: storageB));
+  final hubA = SupabaseRealtimeHub(a);
+  final hubB = SupabaseRealtimeHub(b);
+  NotificationsRepository? repoA, repoB;
+  ProviderContainer? container;
+  var generation = 0;
+  final owner = Object();
+  try {
+    await a.auth.signInWithPassword(email: email, password: password);
+    await b.auth.signInWithPassword(email: email, password: password);
+    final user = a.auth.currentUser!.id;
+    expect(b.auth.currentUser!.id, user);
+    expect(RegExp(r'^[0-9a-f-]{36}
+  initializeRealNetworkTestBinding();
+  test('R2.1-F7 actual Flutter hub receives authenticated private CDC', () async {
+    SupabaseClient? cleanupClient;
+    SupabaseRealtimeHub? cleanupHub;
+    StreamIterator<void>? iterator;
+    StreamIterator<void>? secondIterator;
+    StreamSubscription<int>? oldSnapshot;
+    final pkceStorage = _MemoryPkceStorage();
+    var stage = 'local_key';
+    void step(String next) {
+      stdout.writeln('R21_SDK completed=$stage next=$next');
+      stage = next;
+    }
+    stdout.writeln('R21_SDK begin=$stage');
+    try {
+      final key = await _localKey();
+      step('pkce_missing_storage_control');
+      await _verifyMissingPkceStorage(key);
+      step('client_create');
+      final client = cleanupClient = SupabaseClient(
+        _url,
+        key,
+        authOptions: AuthClientOptions(
+          authFlowType: AuthFlowType.pkce,
+          pkceAsyncStorage: pkceStorage,
+        ),
+      );
+      final hub = cleanupHub = SupabaseRealtimeHub(client);
+      step('anonymous_no_channel');
+      // Direct SDK uses no anonymous subscription before sign-in.
+      await expectLater(hub.watchTables(['events']), emitsDone);
+      expect(client.getChannels(), isEmpty);
+      step('auth_signup');
+      final random = Random.secure();
+      final password = List.generate(40, (_) => random.nextInt(16).toRadixString(16)).join();
+      final email = 'r21-sdk-${DateTime.now().microsecondsSinceEpoch}@example.test';
+      await client.auth.signUp(email: email, password: password);
+      step('pkce_verifier_written');
+      expect(pkceStorage.writes > 0, isTrue);
+      if (client.auth.currentSession == null) {
+        step('auth_password_login');
+        await client.auth.signInWithPassword(email: email, password: password);
+      }
+      step('auth_session');
+      expect(client.auth.currentSession != null, isTrue);
+      final id = client.auth.currentUser?.id;
+      if (id == null || !RegExp(r'^[0-9a-f-]{36}$').hasMatch(id)) {
+        throw StateError('Invalid synthetic Auth session');
+      }
+      // Existing fixture and actual membership policy, no client bypass.
+      step('fixture_membership');
+      await _sql("""
+        INSERT INTO public.profiles(id,email,full_name)
+        SELECT id,email,'R21 SDK member' FROM auth.users WHERE id='$id'
+        ON CONFLICT (id) DO NOTHING;
+        INSERT INTO public.congregation_members(congregation_id,user_id,role,status)
+        VALUES ('$_congregation','$id','MEMBER','ACTIVE');
+      """);
+      step('authenticated_read');
+      final visible = await client.from('events').select('id').eq('id', _event);
+      expect(visible.length, 1);
+      step('private_channel_create');
+      iterator = StreamIterator(hub.watchTables(['events'], eventId: _event));
+      step('private_channel_ready');
+      expect(await iterator.moveNext().timeout(const Duration(seconds: 30)), isTrue);
+      step('channel_count');
+      expect(client.getChannels().length, 1);
+      // watchTables has no timer; a second notification must come from the
+      // subscribed SDK channel, not the authenticated read fallback.
+      step('committed_update');
+      final next = iterator.moveNext();
+      final changed = await _sql("""
+        UPDATE public.events SET theme='R21 SDK committed marker'
+        WHERE id='$_event' RETURNING id;
+      """);
+      expect(changed == _event, isTrue);
+      step('cdc_delivery');
+      expect(await next.timeout(const Duration(seconds: 20)), isTrue);
+      step('updated_authenticated_read');
+      final current = await client.from('events').select('theme').eq('id', _event).single();
+      expect(current['theme'], 'R21 SDK committed marker');
+      // The real hub exposes only void invalidations, not row payloads.
+      step('verified');
+      stdout.writeln('PASS: R2.1-F7 real Flutter private CDC and authenticated snapshot');
+
+      step('r22_independent_channels');
+      secondIterator = StreamIterator(hub.watchTables(['events'], eventId: _event));
+      expect(await secondIterator.moveNext().timeout(const Duration(seconds: 30)), isTrue);
+      expect(client.getChannels().length, 2);
+      await iterator.cancel();
+      await _awaitChannelCount(client, 1);
+      final remainingSignal = secondIterator.moveNext();
+      final secondChanged = await _sql("""
+        UPDATE public.events SET theme='R22 SDK remaining channel marker'
+        WHERE id='$_event' RETURNING id;
+      """);
+      expect(secondChanged == _event, isTrue);
+      expect(await remainingSignal.timeout(const Duration(seconds: 20)), isTrue);
+      final secondRead = await client.from('events').select('theme').eq('id', _event).single();
+      expect(secondRead['theme'], 'R22 SDK remaining channel marker');
+      stdout.writeln('PASS: R2.2 independent watch cancellation preserves remaining live CDC');
+
+      step('r22_logout_inflight');
+      final originalStamp = SupabaseRealtimeHub.sessionStamp(client.auth.currentSession);
+      final pendingRead = Completer<int>();
+      final readStarted = Completer<void>();
+      final oldDone = Completer<void>();
+      final obsoleteValues = <int>[];
+      final obsoleteErrors = <Object>[];
+      oldSnapshot = hub.watchSnapshots<int>([], () {
+        if (!readStarted.isCompleted) readStarted.complete();
+        return pendingRead.future;
+      }).listen(obsoleteValues.add,
+          onError: (Object error) => obsoleteErrors.add(error),
+          onDone: oldDone.complete);
+      await readStarted.future.timeout(const Duration(seconds: 10));
+      final closedOnLogout = secondIterator.moveNext();
+      await client.auth.signOut();
+      expect(await closedOnLogout.timeout(const Duration(seconds: 20)), isFalse);
+      await oldDone.future.timeout(const Duration(seconds: 20));
+      await _awaitChannelCount(client, 0);
+      expect(client.auth.currentSession, isNull);
+
+      step('r22_same_account_relogin');
+      await client.auth.signInWithPassword(email: email, password: password);
+      expect(client.auth.currentUser?.id == id, isTrue);
+      final renewedStamp = SupabaseRealtimeHub.sessionStamp(client.auth.currentSession);
+      expect(renewedStamp != null && renewedStamp != originalStamp, isTrue);
+      pendingRead.complete(42);
+      await Future<void>.delayed(Duration.zero);
+      expect(obsoleteValues, isEmpty);
+      expect(obsoleteErrors, hasLength(1));
+      expect(obsoleteErrors.single, isA<StateError>());
+      final newRead = await client.from('events').select('id').eq('id', _event);
+      expect(newRead.length, 1);
+      step('r22_verified');
+      stdout.writeln('PASS: R2.2 logout cancels old channels and same-account relogin rejects obsolete read');
+
+      step('r22_scope_fixture');
+      await _sql("""
+        INSERT INTO public.congregation_members(congregation_id,user_id,role,status)
+        VALUES ('$_otherCongregation','$id','MEMBER','ACTIVE');
+      """);
+      // Positive control: RLS allows both memberships. Client selection must
+      // narrow the catalog and deny the other event before operational reads.
+      final both = await client.from('events').select('id');
+      expect(both.any((row) => row['id'] == _event), isTrue);
+      expect(both.any((row) => row['id'] == _otherEvent), isTrue);
+      var generation = 1;
+      var activeEnvironment = _congregation;
+      final owner = Object();
+      OperationalReadScope scope() {
+        final g = generation;
+        final env = activeEnvironment;
+        return OperationalReadScope(
+          client: client, environmentId: env, userId: id,
+          stamp: renewedStamp!, generation: g, owner: owner,
+          isCurrent: () => generation == g && activeEnvironment == env &&
+              SupabaseRealtimeHub.sessionStamp(client.auth.currentSession) == renewedStamp,
+        );
+      }
+      final selected = StateProvider<OperationalReadScope?>((_) => scope());
+      final container = ProviderContainer(overrides: [
+        backendModeProvider.overrideWithValue(BackendMode.supabase),
+        supabaseClientProvider.overrideWithValue(client),
+        operationalReadScopeProvider.overrideWith((ref) => ref.watch(selected)),
+      ]);
+      final catalogSub = container.listen(eventsCatalogProvider, (_, __) {});
+      try {
+        step('r22_selected_catalog');
+        final first = await container.read(eventsCatalogProvider.future)
+            .timeout(const Duration(seconds: 20));
+        expect(first.any((e) => e.id == _event), isTrue);
+        expect(first.any((e) => e.id == _otherEvent), isFalse);
+        final repo = container.read(eventsRepositoryProvider);
+        expect(await repo.getEvent(_otherEvent), isNull);
+        await expectLater(scope().requireEvent(_otherEvent), throwsStateError);
+        final delayed = Completer<int>();
+        final lease = OperationalReadLease(scope(), eventId: _event);
+        final started = Completer<void>();
+        final old = lease.read(() {
+          started.complete();
+          return delayed.future;
+        });
+        final rejection = expectLater(old, throwsStateError);
+        await started.future.timeout(const Duration(seconds: 10));
+        step('r22_switch_environment');
+        activeEnvironment = _otherCongregation;
+        generation++;
+        container.read(selected.notifier).state = scope();
+        final transitional = withoutObsoleteOperationalData(
+            container.read(eventsCatalogProvider));
+        expect(transitional.valueOrNull?.any((e) => e.id == _event) ?? false, isFalse);
+        delayed.complete(99);
+        await rejection;
+        final second = await container.read(eventsCatalogProvider.future)
+            .timeout(const Duration(seconds: 20));
+        expect(second.any((e) => e.id == _otherEvent), isTrue);
+        expect(second.any((e) => e.id == _event), isFalse);
+        expect(await repo.getEvent(_event), isNull);
+        await expectLater(scope().requireEvent(_event), throwsStateError);
+        step('r22_environment_verified');
+        stdout.writeln('PASS: R2.2 selected congregation catalog, foreign event denial and obsolete Riverpod read isolation');
+      } finally {
+        catalogSub.close();
+        container.dispose();
+      }
+      step('r23_network_recovery');
+      await _verifyNetworkRecovery(key, email, password);
+      step('r23_verified');
+      step('r24_operational_dependencies');
+      await _verifyOperationalDependencies(client, key);
+      step('r24_verified');
+      step('r33_notification_sync');
+      await _verifyNotificationSync(key, email, password);
+      step('r33_verified');
+    } catch (error, stack) {
+      final line = RegExp(r'realtime_private_r21_live_test\.dart:(\d+):\d+')
+          .firstMatch(stack.toString())?.group(1) ?? 'unavailable';
+      fail('R2.1-F8 SDK failed stage=$stage category=${_safeError(error)} line=$line');
+    } finally {
+      // Cleanup must not replace an original diagnostic with a raw SDK error.
+      try {
+        await iterator?.cancel();
+        await secondIterator?.cancel();
+        await oldSnapshot?.cancel();
+        await cleanupHub?.dispose();
+        await cleanupClient?.dispose();
+      } catch (error) {
+        fail('R2.1-F8 SDK cleanup failed category=${_safeError(error)}');
+      } finally {
+        pkceStorage.clear();
+      }
+    }
+  }, timeout: const Timeout(Duration(minutes: 15)));
+}
+).hasMatch(user), isTrue);
+    await _sql("""
+      UPDATE public.congregation_members SET role='ADMIN',status='ACTIVE'
+      WHERE user_id='$user' AND congregation_id IN ('$_congregation','$_otherCongregation');
+      INSERT INTO public.congregation_members(congregation_id,user_id,role,status)
+      VALUES ('$_otherCongregation','$user','ADMIN','ACTIVE')
+      ON CONFLICT (congregation_id,user_id) DO NOTHING;
+    """);
+    OperationalReadScope scope(SupabaseClient c, String env) {
+      final stamp = SupabaseRealtimeHub.sessionStamp(c.auth.currentSession)!;
+      final captured = generation;
+      return OperationalReadScope(client: c, environmentId: env, userId: user,
+          stamp: stamp, generation: captured, owner: owner,
+          isCurrent: () => captured == generation &&
+              SupabaseRealtimeHub.sessionStamp(c.auth.currentSession) == stamp);
+    }
+    // Use a real provider on A and a second SDK-backed repository on B.
+    final selected = StateProvider<OperationalReadScope?>((_) => scope(a, _congregation));
+    final c = container = ProviderContainer(overrides: [
+      operationalReadScopeProvider.overrideWith((ref) => ref.watch(selected)),
+    ]);
+    c.listen(notificationsProvider, (_, __) {});
+    c.listen(unreadNotificationsProvider, (_, __) {});
+    repoA = c.read(notificationsRepositoryProvider)!;
+    final writer = repoB = createSupabaseNotificationsRepository(scope(b, _congregation), hubB, pageSize: 1);
+    final observed = <NotificationSnapshot>[];
+    final sub = writer.watch().listen(observed.add, onError: (Object _) {});
+    try {
+      await _until(() => c.read(notificationsProvider).hasValue && observed.isNotEmpty);
+      final firstCount = c.read(unreadNotificationsProvider).requireValue;
+      final initial = observed.last.total;
+      Future<void> emit(String event, String marker) async {
+        await _sql("""
+          BEGIN;
+          SET LOCAL ROLE authenticated;
+          SET LOCAL request.jwt.claim.sub='$user';
+          SET LOCAL request.jwt.claims='{"sub":"$user","role":"authenticated"}';
+          UPDATE public.events SET theme='$marker' WHERE id='$event';
+          COMMIT;
+        """);
+      }
+      await emit(_event, 'R33 first event');
+      await _until(() => c.read(unreadNotificationsProvider).valueOrNull == firstCount + 1 &&
+          observed.last.total == initial + 1);
+      final snapshot = observed.last;
+      final first = snapshot.page(limit: 1).single;
+      expect(first.environmentId, _congregation);
+      await emit(_otherEvent, 'R33 other environment');
+      await emit(_event, 'R33 newer event');
+      await _until(() => c.read(unreadNotificationsProvider).valueOrNull == firstCount + 2 &&
+          observed.last.total == initial + 2);
+      await writer.markAllRead(snapshot);
+      await _until(() => c.read(unreadNotificationsProvider).valueOrNull == 1 &&
+          observed.last.unreadCount == 1);
+      final newest = observed.last.page(limit: 1).single;
+      expect(newest.isUnread, isTrue);
+      final parallel = await Future.wait([writer.markRead(newest.id), repoA.markRead(newest.id)]);
+      expect(parallel, [true, true]);
+      await _until(() => c.read(unreadNotificationsProvider).valueOrNull == 0 &&
+          observed.last.unreadCount == 0);
+      stdout.writeln('PASS: R3.3 two authenticated SDK sessions, paginated history, cutoff and concurrent idempotent mark-read');
+      link.cut();
+      await _until(() => c.read(notificationsProvider).hasError, seconds: 65);
+      expect(c.read(notificationsProvider).hasValue, isFalse);
+      await emit(_event, 'R33 missed during outage');
+      link.restore();
+      await _until(() => c.read(unreadNotificationsProvider).valueOrNull == 1, seconds: 65);
+      final oldRepo = repoA;
+      final oldSnapshot = c.read(notificationsProvider).requireValue;
+      generation++;
+      c.read(selected.notifier).state = scope(a, _otherCongregation);
+      expect(c.read(notificationsProvider).valueOrNull, isNull);
+      await expectLater(oldRepo.load(), throwsStateError);
+      expect(() => oldSnapshot.total, throwsStateError);
+      await _until(() => c.read(notificationsProvider).hasValue);
+      final other = c.read(notificationsProvider).requireValue;
+      expect(other.total, greaterThanOrEqualTo(1));
+      expect(other.page().every((n) => n.environmentId == _otherCongregation), isTrue);
+      expect(other.page().every((n) => n.recipientId == user), isTrue);
+      final otherRepo = c.read(notificationsRepositoryProvider)!;
+      await a.auth.signOut();
+      c.read(selected.notifier).state = null;
+      expect(c.read(notificationsProvider).hasValue, isFalse);
+      await expectLater(otherRepo.markRead(first.id), throwsStateError);
+      await _awaitChannelCount(a, 0);
+      stdout.writeln('PASS: R3.3 real outage reconciliation, environment switch and logout discard obsolete notifications');
+    } finally {
+      await sub.cancel();
+    }
+  } finally {
+    link.restore();
+    container?.dispose();
+    repoA?.dispose();
+    repoB?.dispose();
+    await hubA.dispose();
+    await hubB.dispose();
+    await a.dispose();
+    await b.dispose();
+    await link.dispose();
+    storageA.clear();
+    storageB.clear();
   }
 }
 

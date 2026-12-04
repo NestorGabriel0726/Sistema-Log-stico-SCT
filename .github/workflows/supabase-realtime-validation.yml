@@ -7,6 +7,10 @@ on:
     paths:
       - 'supabase/**'
       - 'lib/data/repositories/supabase_realtime.dart'
+      - 'lib/data/repositories/supabase_notifications_repository.dart'
+      - 'lib/data/notification_providers.dart'
+      - 'lib/domain/repositories/notifications_repository.dart'
+      - 'test/unit/notification_sync_r33_test.dart'
       - 'test/unit/realtime_transport_r21_test.dart'
       - 'tool/ci/realtime_private_r21_live_test.dart'
       - '.github/workflows/supabase-realtime-validation.yml'
