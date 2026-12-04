@@ -1,3 +1,4 @@
+import '../../app/operational_ui_boundary.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -251,7 +252,7 @@ class _UsersTab extends ConsumerWidget {
                             ],
                           ),
                         );
-                        if (ok != true || !context.mounted) return;
+                        if (ok != true || (!context.mounted || !OperationalUiBoundary.isCurrent(context))) return;
                         final latest = ref.read(authorizationHydrationProvider);
                         if (!_canManageAccess(latest) ||
                             latest.effectiveContext.userId != snap.context.userId ||
@@ -265,7 +266,7 @@ class _UsersTab extends ConsumerWidget {
                                   .read(accessAssignmentsRepositoryProvider)
                                   .revoke(a.id),
                             );
-                        if (!context.mounted) return;
+                        if ((!context.mounted || !OperationalUiBoundary.isCurrent(context))) return;
                         ScaffoldMessenger.of(context).showSnackBar(
                           SnackBar(
                             content: Text(
@@ -716,6 +717,7 @@ class _AssignAccessSheetState extends ConsumerState<_AssignAccessSheet> {
               onPressed: _saving
                   ? null
                   : () async {
+                      if (!OperationalUiBoundary.isCurrent(context)) return;
                       final latest = ref.read(authorizationHydrationProvider);
                       final latestCtx = latest.effectiveContext;
                       if (_userId == null || !_canManageAccess(latest) ||
@@ -747,6 +749,7 @@ class _AssignAccessSheetState extends ConsumerState<_AssignAccessSheet> {
                                   checkOutAuthorized: _helperCheckOut,
                                 ),
                           );
+                      if (!context.mounted || !OperationalUiBoundary.isCurrent(context)) return;
                       // Garante veículos persistidos via RPC dedicada quando remoto.
                       if (result.ok &&
                           _vehicleIds.isNotEmpty &&
@@ -759,11 +762,12 @@ class _AssignAccessSheetState extends ConsumerState<_AssignAccessSheet> {
                               vehicleIds: _vehicleIds.toList(),
                               vehicleEventIds: vehicleMap,
                             );
+                        if (!context.mounted || !OperationalUiBoundary.isCurrent(context)) return;
                         await ref
                             .read(authorizationHydrationProvider.notifier)
                             .refresh();
                       }
-                      if (!context.mounted) return;
+                      if ((!context.mounted || !OperationalUiBoundary.isCurrent(context))) return;
                       setState(() => _saving = false);
                       Navigator.pop(context);
                       ScaffoldMessenger.of(context).showSnackBar(

@@ -49,7 +49,10 @@ class IdentitySessionController extends ChangeNotifier {
       s.selectedEnvironment != null && s.memberships.any((m) =>
           m.environmentId == s.selectedEnvironment!.environmentId && m.isActive),
     );
-    if (boundary(_session) != boundary(next)) _environmentGeneration++;
+    if (boundary(_session) != boundary(next)) {
+      _environmentGeneration++;
+      _lastInviteLink = null;
+    }
     _session = next;
   }
 
@@ -191,6 +194,7 @@ class IdentitySessionController extends ChangeNotifier {
   Future<StoreResult> selectEnvironment(String environmentId) async {
     final generation = ++_environmentSelectionRequest;
     _environmentGeneration++;
+    _lastInviteLink = null;
     _selectingEnvironment = true;
     notifyListeners();
     try {
@@ -207,6 +211,12 @@ class IdentitySessionController extends ChangeNotifier {
     }
   }
 
+  bool _currentEnvironmentOperation(int generation) =>
+      !selectingEnvironment && generation == _environmentGeneration &&
+      _session.account != null;
+
+  static const _obsoleteEnvironmentOperation = StoreResult.error('Contexto do ambiente alterado.');
+
   Future<StoreResult> createInvitation({
     required String email,
     int expiresInDays = 7,
@@ -218,12 +228,15 @@ class IdentitySessionController extends ChangeNotifier {
         'Somente o Administrador do ambiente pode criar convites.',
       );
     }
+    final generation = _environmentGeneration;
+    if (!_currentEnvironmentOperation(generation)) return _obsoleteEnvironmentOperation;
     final result = await _invites.createEnvironmentInvitation(
       environmentId: env.environmentId,
       email: email,
       expiresInDays: expiresInDays,
       eventId: eventId,
     );
+    if (!_currentEnvironmentOperation(generation)) return _obsoleteEnvironmentOperation;
     if (result.ok) {
       final parsed = parseInvitationCreatePayload(result.message);
       if (parsed != null) {
@@ -243,17 +256,26 @@ class IdentitySessionController extends ChangeNotifier {
   Future<List<EnvironmentInvitation>> listInvitations() async {
     final env = environment;
     if (env == null || !env.isAdmin) return const [];
-    return _invites.listEnvironmentInvitations(env.environmentId);
+    final generation = _environmentGeneration;
+    if (!_currentEnvironmentOperation(generation)) return const [];
+    final items = await _invites.listEnvironmentInvitations(env.environmentId);
+    return _currentEnvironmentOperation(generation) ? items : const [];
   }
 
-  Future<StoreResult> revokeInvitation(String invitationId) {
-    return _invites.revokeEnvironmentInvitation(invitationId);
+  Future<StoreResult> revokeInvitation(String invitationId) async {
+    final generation = _environmentGeneration;
+    if (!_currentEnvironmentOperation(generation)) return _obsoleteEnvironmentOperation;
+    final result = await _invites.revokeEnvironmentInvitation(invitationId);
+    return _currentEnvironmentOperation(generation) ? result : _obsoleteEnvironmentOperation;
   }
 
   Future<StoreResult> rotateInvitationToken(String invitationId) async {
+    final generation = _environmentGeneration;
+    if (!_currentEnvironmentOperation(generation)) return _obsoleteEnvironmentOperation;
     final result = await _invites.rotateEnvironmentInvitationToken(
       invitationId,
     );
+    if (!_currentEnvironmentOperation(generation)) return _obsoleteEnvironmentOperation;
     if (result.ok) {
       final parsed = parseInvitationCreatePayload(result.message);
       if (parsed != null) {
@@ -344,6 +366,7 @@ class IdentitySessionController extends ChangeNotifier {
     _sessionGeneration++;
     _environmentGeneration++;
     _environmentSelectionRequest++;
+    _lastInviteLink = null;
     _selectingEnvironment = false;
     _signingOut = true;
     final pending = _session.pendingInvite;

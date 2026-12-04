@@ -60,7 +60,7 @@ class _RemotePaymentAttachmentsState extends ConsumerState<RemotePaymentAttachme
     }finally{if((mounted && OperationalUiBoundary.isCurrent(context)))setState(()=>_busy=false);}
   }
   Future<void> _open(RemoteReceiptAttachment attachment) async {
-    if(!OperationalUiBoundary.isCurrent(context)||_busy||!ref.read(eventEffectiveAccessProvider(widget.eventId)).canViewReceipts)return;
+    if(!mounted||!OperationalUiBoundary.isCurrent(context)||_busy||!ref.read(eventEffectiveAccessProvider(widget.eventId)).canViewReceipts)return;
     final repo=ref.read(receiptsRepositoryProvider);
     if(repo is! RemoteReceiptAccess)return;
     setState(()=>_busy=true);

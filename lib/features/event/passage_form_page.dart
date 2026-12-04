@@ -234,7 +234,7 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
   }
 
   Future<void> _loadExisting() async {
-    if (!OperationalUiBoundary.isCurrent(context)) return;
+    if (!mounted || !OperationalUiBoundary.isCurrent(context)) return;
     if ((mounted && OperationalUiBoundary.isCurrent(context)) && _existingLoadStatus != _ExistingLoadStatus.loading) {
       setState(() {
         _existingLoadStatus = _ExistingLoadStatus.loading;
@@ -706,7 +706,7 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
   }
 
   Future<void> _removeRemotePassenger(_Draft draft) async {
-    if (!OperationalUiBoundary.isCurrent(context) || _saving || _addingColo || _removingPassenger) return;
+    if (!mounted || !OperationalUiBoundary.isCurrent(context) || _saving || _addingColo || _removingPassenger) return;
     final passengerId = draft.id?.trim() ?? '';
     final passageId = widget.passageId?.trim() ?? '';
     if (passengerId.isEmpty ||
@@ -776,7 +776,7 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
       return;
     }
 
-    if (!OperationalUiBoundary.isCurrent(context) || _saving || _addingColo || _removingPassenger) return;
+    if (!mounted || !OperationalUiBoundary.isCurrent(context) || _saving || _addingColo || _removingPassenger) return;
 
     setState(() {
       _removingPassenger = true;
@@ -1039,7 +1039,7 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
     TransportEvent event,
     List<EventDay> days,
   ) async {
-    if (_saving || _addingColo || _removingPassenger) return;
+    if (!mounted || !OperationalUiBoundary.isCurrent(context) || _saving || _addingColo || _removingPassenger) return;
     if (ref.read(backendModeProvider) == BackendMode.local) return;
     if (!widget.isEditing ||
         widget.passageId == null ||
@@ -1129,7 +1129,7 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
   }
 
   Future<void> _save({bool bypass = false}) async {
-    if (!OperationalUiBoundary.isCurrent(context) || _saving || _removingPassenger) return;
+    if (!mounted || !OperationalUiBoundary.isCurrent(context) || _saving || _removingPassenger) return;
     final access = ref.read(eventEffectiveAccessProvider(widget.eventId));
     final authorized =
         access.isReady &&
@@ -1496,7 +1496,7 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
   }
 
   Future<void> _pickReceiptFile() async {
-    if (!OperationalUiBoundary.isCurrent(context)) return;
+    if (!mounted || !OperationalUiBoundary.isCurrent(context)) return;
     try {
       final info = await ReceiptStorageService.instance.pickReceiptFromFiles();
       if (info != null && (!mounted || !OperationalUiBoundary.isCurrent(context))) {
@@ -1521,7 +1521,7 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
   }
 
   Future<void> _takeReceiptPhoto() async {
-    if (!OperationalUiBoundary.isCurrent(context)) return;
+    if (!mounted || !OperationalUiBoundary.isCurrent(context)) return;
     try {
       final info = await ReceiptStorageService.instance.pickReceiptFromCamera();
       if (info != null && (!mounted || !OperationalUiBoundary.isCurrent(context))) {

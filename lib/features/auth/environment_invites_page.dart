@@ -1,3 +1,4 @@
+import '../../app/operational_ui_boundary.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -42,19 +43,21 @@ class _EnvironmentInvitesPageState
   }
 
   Future<void> _reload() async {
+    if (!mounted || !OperationalUiBoundary.isCurrent(context)) return;
     try {
       final items = await ref
           .read(identitySessionControllerProvider)
           .listInvitations();
-      if (!mounted) return;
+      if (!mounted || !OperationalUiBoundary.isCurrent(context)) return;
       setState(() => _items = items);
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || !OperationalUiBoundary.isCurrent(context)) return;
       setState(() => _error = e.toString());
     }
   }
 
   Future<void> _create() async {
+    if (!mounted || !OperationalUiBoundary.isCurrent(context)) return;
     if (!_formKey.currentState!.validate()) return;
     setState(() {
       _busy = true;
@@ -66,7 +69,7 @@ class _EnvironmentInvitesPageState
       email: _email.text,
       expiresInDays: _expiresInDays,
     );
-    if (!mounted) return;
+    if (!mounted || !OperationalUiBoundary.isCurrent(context)) return;
     setState(() {
       _busy = false;
       if (!result.ok) {
@@ -88,14 +91,16 @@ class _EnvironmentInvitesPageState
   }
 
   Future<void> _copy(String link) async {
+    if (!mounted || !OperationalUiBoundary.isCurrent(context)) return;
     await Clipboard.setData(ClipboardData(text: link));
-    if (!mounted) return;
+    if (!mounted || !OperationalUiBoundary.isCurrent(context)) return;
     ScaffoldMessenger.of(
       context,
     ).showSnackBar(const SnackBar(content: Text('Link copiado.')));
   }
 
   Future<void> _revoke(EnvironmentInvitation invite) async {
+    if (!mounted || !OperationalUiBoundary.isCurrent(context)) return;
     final ok = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -115,11 +120,11 @@ class _EnvironmentInvitesPageState
         ],
       ),
     );
-    if (ok != true) return;
+    if (ok != true || !mounted || !OperationalUiBoundary.isCurrent(context)) return;
     final result = await ref
         .read(identitySessionControllerProvider)
         .revokeInvitation(invite.id);
-    if (!mounted) return;
+    if (!mounted || !OperationalUiBoundary.isCurrent(context)) return;
     if (!result.ok) {
       ScaffoldMessenger.of(
         context,
@@ -129,10 +134,11 @@ class _EnvironmentInvitesPageState
   }
 
   Future<void> _rotate(EnvironmentInvitation invite) async {
+    if (!mounted || !OperationalUiBoundary.isCurrent(context)) return;
     final result = await ref
         .read(identitySessionControllerProvider)
         .rotateInvitationToken(invite.id);
-    if (!mounted) return;
+    if (!mounted || !OperationalUiBoundary.isCurrent(context)) return;
     if (!result.ok) {
       ScaffoldMessenger.of(
         context,

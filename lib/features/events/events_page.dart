@@ -473,7 +473,7 @@ class _RemoteArchiveEventDialogState
   }
 
   Future<void> _loadImpact() async {
-    if (!OperationalUiBoundary.isCurrent(context)) return;
+    if (!mounted || !OperationalUiBoundary.isCurrent(context)) return;
     setState(() {
       _loadingImpact = true;
       _loadError = null;
@@ -511,7 +511,7 @@ class _RemoteArchiveEventDialogState
   }
 
   Future<void> _submitArchive() async {
-    if (!OperationalUiBoundary.isCurrent(context) || _archiving) return;
+    if (!mounted || !OperationalUiBoundary.isCurrent(context) || _archiving) return;
 
     final authMode = ref.read(authModeProvider);
     final access = ref.read(eventEffectiveAccessProvider(widget.event.id));
