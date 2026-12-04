@@ -6,6 +6,7 @@ import '../../domain/repositories/passages_repository.dart';
 import 'supabase_error_mapper.dart';
 import 'supabase_mappers.dart';
 import 'supabase_realtime.dart';
+import 'financial_realtime_dependencies.dart';
 
 class SupabasePassagesRepository implements PassagesRepository, RemotePaymentMaintenance {
   SupabasePassagesRepository(this._client);
@@ -484,5 +485,5 @@ class SupabasePassagesRepository implements PassagesRepository, RemotePaymentMai
   }
 
   @override
-  Stream<List<PassageGroup>> watchPassages(String eventId) => SupabaseRealtimeHub(_client).watchSnapshots(['passages','payments','payment_allocations','passage_passengers','payment_receipts'], () => listPassages(eventId), eventId: eventId);
+  Stream<List<PassageGroup>> watchPassages(String eventId) => SupabaseRealtimeHub(_client).watchSnapshots(FinancialRealtimeDependencies.passages, () => listPassages(eventId), eventId: eventId);
 }

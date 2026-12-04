@@ -79,20 +79,20 @@ final eventsRepositoryProvider = Provider<EventsRepository>((ref) {
 
 /// Generation-bound read lease for the live SDK. Unavailable repositories
 /// still fail closed; repository-only fixtures do not have an SDK client.
-OperationalReadLease? _operationalLease(Ref ref, {String? eventId, String? paymentId}) {
+OperationalReadLease? _operationalLease(Ref ref, {String? eventId, String? paymentId, bool financial = false}) {
   if (ref.watch(backendModeProvider) != BackendMode.supabase ||
       ref.watch(supabaseClientProvider) == null) {
     return null;
   }
   final scope = ref.watch(operationalReadScopeProvider);
   if (scope == null) throw StateError('Ambiente operacional indisponível.');
-  final lease = OperationalReadLease(scope, eventId: eventId, paymentId: paymentId);
+  final lease = OperationalReadLease(scope, eventId: eventId, paymentId: paymentId, financial: financial);
   ref.onDispose(lease.dispose);
   return lease;
 }
 
-Stream<T> _watchOperational<T>(Ref ref, Stream<T> Function() open, {String? eventId}) {
-  final lease = _operationalLease(ref, eventId: eventId);
+Stream<T> _watchOperational<T>(Ref ref, Stream<T> Function() open, {String? eventId, String? paymentId, bool financial = false}) {
+  final lease = _operationalLease(ref, eventId: eventId, paymentId: paymentId, financial: financial);
   return lease == null ? open() : lease.watch(open);
 }
 
@@ -239,7 +239,7 @@ final passagesRepositoryProvider = Provider<PassagesRepository>((ref) {
 final eventPassagesProvider = StreamProvider.autoDispose
     .family<List<PassageGroup>, String>((ref, eventId) {
       final repo = ref.watch(passagesRepositoryProvider);
-      return _watchOperational(ref, () => repo.watchPassages(eventId), eventId: eventId);
+      return _watchOperational(ref, () => repo.watchPassages(eventId), eventId: eventId, financial: true);
     });
 
 final allocationsRepositoryProvider = Provider<AllocationsRepository>((ref) {

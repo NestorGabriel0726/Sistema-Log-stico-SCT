@@ -75,6 +75,17 @@ class OperationalReadScope {
     }
   }
 
+  Future<void> requireFinance(String eventId) async {
+    await requireEvent(eventId);
+    final allowed = await client.rpc('has_event_permission', params: {
+      'p_event_id': eventId, 'p_permission': 'view_financial_data',
+    });
+    check();
+    if (allowed != true) {
+      throw StateError('Leitura financeira não autorizada.');
+    }
+  }
+
   Future<void> requirePayment(String paymentId, {String? eventId}) async {
     check();
     final row = await client.from('payments')
@@ -138,10 +149,11 @@ AsyncValue<T> withoutObsoleteOperationalData<T>(AsyncValue<T> value) {
 }
 
 class OperationalReadLease {
-  OperationalReadLease(this.scope, {this.eventId, this.paymentId});
+  OperationalReadLease(this.scope, {this.eventId, this.paymentId, this.financial = false});
   final OperationalReadScope scope;
   final String? eventId;
   final String? paymentId;
+  final bool financial;
   bool _active = true;
   final _stops = <void Function()>{};
 
@@ -158,7 +170,12 @@ class OperationalReadLease {
 
   Future<void> _validate() async {
     check();
-    if (eventId != null) await scope.requireEvent(eventId!);
+    if (financial) {
+      if (eventId == null) throw StateError('Evento financeiro indisponível.');
+      await scope.requireFinance(eventId!);
+    } else if (eventId != null) {
+      await scope.requireEvent(eventId!);
+    }
     if (paymentId != null) await scope.requirePayment(paymentId!);
     check();
   }
