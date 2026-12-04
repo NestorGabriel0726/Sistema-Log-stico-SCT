@@ -145,13 +145,16 @@ void main() {
     await h.start(tester);
     await tester.tap(find.text('Comprovante'));
     await tester.pumpAndSettle();
-    expect(find.text('comprovante-antigo.pdf'), findsOneWidget);
+    // A PDF shows its filename in both the toolbar and metadata body.
+    expect(find.byType(ReceiptViewModal), findsOneWidget);
+    expect(find.text('comprovante-antigo.pdf'), findsNWidgets(2));
     h.user = 'user-b';
     h.session = 'session-b';
     h.generation++;
     h.publish();
     await tester.pumpAndSettle();
-    expect(find.text('comprovante-antigo.pdf'), findsNothing);
+    expect(find.byType(ReceiptViewModal, skipOffstage: false), findsNothing);
+    expect(find.text('comprovante-antigo.pdf', skipOffstage: false), findsNothing);
     await tester.tap(find.text('Diálogo'));
     await tester.pumpAndSettle();
     h.generation++;

@@ -629,12 +629,14 @@ class _PassagesTabState extends ConsumerState<PassagesTab> {
                     child: FilledButton.icon(
                       key: const ValueKey('remote-create-passage'),
                       onPressed: _isDeletingRemotePassage ? null : () async {
-                        if (!ref.read(eventEffectiveAccessProvider(widget.eventId)).canRegisterPassages) return;
+                        if (!OperationalUiBoundary.isCurrent(context) || !ref.read(eventEffectiveAccessProvider(widget.eventId)).canRegisterPassages) return;
                         await Navigator.push<Object?>(
                           context,
                           MaterialPageRoute(builder: (_) => PassageFormPage(eventId: widget.eventId)),
                         );
-                        if ((mounted && OperationalUiBoundary.isCurrent(context))) _retryRemoteLoad(canViewFinancialData);
+                        if (mounted && context.mounted && OperationalUiBoundary.isCurrent(context)) {
+                          _retryRemoteLoad(canViewFinancialData);
+                        }
                       },
                       icon: const Icon(Icons.add),
                       label: const Text('Nova passagem'),

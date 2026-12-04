@@ -23,3 +23,10 @@ controlled router and scope; unit tests cover stale receipt context.
 All prior database and live transport checks remain mandatory.
 
 Native PDF layout callbacks also recheck the UI lifetime before returning bytes.
+
+Validation correction: the receipt PDF preview shows the filename twice
+(toolbar and metadata). The positive control checks both occurrences and
+the modal; the negative control requires complete removal, including
+offstage widgets. No security assertion was relaxed. The test continues
+using the project's existing Material SDK; migrating Material APIs or
+changing dependencies is outside this increment.
