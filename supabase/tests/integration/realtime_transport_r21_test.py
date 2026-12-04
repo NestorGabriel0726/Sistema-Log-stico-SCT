@@ -479,14 +479,31 @@ def main():
         print("PASS: R2.1 authenticated WebSocket joins and positive delivery controls",flush=True)
         before={n:len(c.snapshot()) for n,c in clients.items()}
         sql(f"""
+          BEGIN;
+          SET LOCAL ROLE authenticated;
+          SET LOCAL request.jwt.claim.sub='{admin}';
+          SET LOCAL request.jwt.claims='{{"sub":"{admin}","role":"authenticated"}}';
           UPDATE public.events SET theme='R21 event update' WHERE id='{EVENT}';
+          COMMIT;
           UPDATE public.event_days SET label='R21 day update' WHERE id='{DAY}';
           UPDATE public.vehicles SET name='R21 vehicle update' WHERE id='{BUS}';
           INSERT INTO public.vehicle_stops(id,vehicle_id,name,sequence)
             VALUES ('{STOP}','{BUS}','R21 private stop',1);
-          INSERT INTO public.notifications(id,recipient_user_id,event_id,type,title,body)
-            VALUES ('{NOTICE}','{admin}','{EVENT}','R21_TEST','R21 private notice','synthetic notice');
         """)
+        notice_ids={n:sql(f"SELECT id FROM public.notifications WHERE event_id='{EVENT}' AND type='EVENT_UPDATED' AND recipient_user_id='{accounts[n][0]}'")
+                    for n in ("admin","helper","captain")}
+        assert all(notice_ids.values()), "server-generated event notification missing"
+        assert sql(f"SELECT count(*) FROM public.notifications WHERE event_id='{EVENT}' AND type='EVENT_UPDATED'")=="3"
+        for n,notice in notice_ids.items():
+            wait_for(n,"notifications",notice,"INSERT",before[n])
+            visible=request(key,"/rest/v1/notifications?select=id&event_id=eq."+EVENT,token=accounts[n][1])
+            assert visible==[{"id":notice}], "unexpected notification history"
+        assert request(key,"/rest/v1/notifications?select=id&event_id=eq."+EVENT,token=accounts["member"][1])==[]
+        assert request(key,"/rest/v1/notifications?select=id&event_id=eq."+EVENT,token=external_token)==[]
+        assert rpc("mark_notification_read",{"p_congregation_id":CONG,"p_notification_id":notice_ids["admin"]},who=helper_token) is False
+        assert rpc("mark_notification_read",{"p_congregation_id":CONG,"p_notification_id":notice_ids["admin"]}) is True
+        wait_for("admin","notifications",notice_ids["admin"],"UPDATE",before["admin"])
+        print("PASS: R3.2 real notification INSERT/UPDATE, recipient history and mark-read isolation",flush=True)
         people=[{"name":"R21 synthetic passenger","category":"ADULT","day_ids":[DAY],
                  "allocations":[{"event_day_id":DAY,"amount_cents":10000}]}]
         group=rpc("create_passage_group",{"p_event_id":EVENT,"p_buyer_name":"R21 synthetic buyer",
@@ -508,13 +525,13 @@ def main():
         check=sql(f"SELECT id FROM public.check_ins WHERE passenger_allocation_id='{allocation}'")
         rows={"events":EVENT,"event_days":DAY,"vehicles":BUS,"vehicle_stops":STOP,
               "event_passengers":passenger,"passenger_allocations":allocation,"check_ins":check,
-              "passages":passage,"payments":payment,"notifications":NOTICE}
-        allowed={"admin":FINANCE|{"notifications"},"helper":FINANCE,
-                 "captain":OPERATIONS,"member":METADATA,"external":set(),
+              "passages":passage,"payments":payment,"notifications":notice_ids["admin"]}
+        allowed={"admin":FINANCE|{"notifications"},"helper":FINANCE|{"notifications"},
+                 "captain":OPERATIONS|{"notifications"},"member":METADATA,"external":set(),
                  "anon":set(),"anon-public":set(),"admin-public":set(),"filtered":{"vehicles"}}
         for name,tables in allowed.items():
             for table in tables:
-                wait_for(name,table,rows[table],start=before[name])
+                wait_for(name,table,notice_ids[name] if table=="notifications" else rows[table],start=before[name])
         # Mutate protected data with real committed UPDATEs as well.
         sql(f"UPDATE public.payments SET notes='R21 protected update' WHERE id='{payment}';"
             f"UPDATE public.event_passengers SET full_name_snapshot='R21 updated passenger' WHERE id='{passenger}';")
@@ -549,6 +566,11 @@ def main():
                     assert name=="external",f"{name}: external event metadata leaked"
                     continue
                 assert table in allowed[name],f"{name}: unauthorized {table} payload"
+                if table=="notifications":
+                    record=e.get("record") or {}
+                    assert record.get("recipient_user_id")==accounts[name][0], "cross-recipient CDC leak"
+                    assert record.get("congregation_id")==CONG, "cross-environment notification leak"
+                    assert name!="captain" or record.get("audience")!="FINANCE", "finance notification leaked to captain"
         assert not clients["anon"].snapshot(), "anonymous client received data"
         print("PASS: R2.1 ten published tables, authenticated role matrix, financial and personal payload isolation")
 
@@ -573,18 +595,30 @@ def main():
         # publication, not application callbacks, must suppress deletion IDs.
         marks={n:len(c.snapshot()) for n,c in clients.items()}
         sql(f"DELETE FROM public.vehicle_stops WHERE id='{STOP}';"
-            f"DELETE FROM public.notifications WHERE id='{NOTICE}';")
+            f"DELETE FROM public.notifications WHERE id='{notice_ids['admin']}';")
         barrier()
         for name,sub in clients.items():
             assert all(e.get("type")!="DELETE" for e in sub.snapshot()[marks[name]:]),f"{name}: DELETE payload leaked"
         assert sql(f"SELECT count(*) FROM public.vehicle_stops WHERE id='{STOP}'")=="0"
-        assert sql(f"SELECT count(*) FROM public.notifications WHERE id='{NOTICE}'")=="0"
+        assert sql(f"SELECT count(*) FROM public.notifications WHERE id='{notice_ids['admin']}'")=="0"
         print("PASS: R2.1 committed deletes produce no WebSocket DELETE payload")
         # Already-open helper JWT: a committed revocation must prevent later
         # raw financial/operational frames. Existing congregation metadata
         # remains readable, exactly as R1 permits.
         assert rpc("revoke_event_access",{"p_assignment_id":HELPER_ASSIGN})["success"]
+        revoked_notice=sql(f"SELECT id FROM public.notifications WHERE recipient_user_id='{helper}' AND type='ACCESS_REVOKED'")
+        assert revoked_notice
+        wait_for("helper","notifications",revoked_notice,"INSERT")
+        assert request(key,"/rest/v1/notifications?select=id&event_id=eq."+EVENT,token=helper_token)==[]
         marks={n:len(c.snapshot()) for n,c in clients.items()}
+        sql(f"""BEGIN;
+          SET LOCAL ROLE authenticated;
+          SET LOCAL request.jwt.claim.sub='{admin}';
+          SET LOCAL request.jwt.claims='{{"sub":"{admin}","role":"authenticated"}}';
+          UPDATE public.events SET theme='R32 post revoke' WHERE id='{EVENT}';
+          COMMIT;""")
+        after_notice=sql(f"SELECT id FROM public.notifications WHERE event_id='{EVENT}' AND type='EVENT_UPDATED' AND recipient_user_id='{admin}'")
+        wait_for("admin","notifications",after_notice,"INSERT",marks["admin"])
         sql(f"UPDATE public.payments SET notes='R21 after revoke' WHERE id='{payment}';"
             f"UPDATE public.event_passengers SET full_name_snapshot='R21 after revoke' WHERE id='{passenger}';"
             f"UPDATE public.vehicles SET name='R21 after revoke' WHERE id='{BUS}';")
