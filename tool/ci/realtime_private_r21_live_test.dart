@@ -145,11 +145,23 @@ Future<String> _sql(String statement) async {
   return (result.stdout as String).trim();
 }
 
+Future<void> _awaitChannelCount(SupabaseClient client, int count) async {
+  final deadline = DateTime.now().add(const Duration(seconds: 20));
+  while (client.getChannels().length != count) {
+    if (DateTime.now().isAfter(deadline)) {
+      throw StateError('Unexpected number of owned channels');
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+  }
+}
+
 void main() {
   test('R2.1-F7 actual Flutter hub receives authenticated private CDC', () async {
     SupabaseClient? cleanupClient;
     SupabaseRealtimeHub? cleanupHub;
     StreamIterator<void>? iterator;
+    StreamIterator<void>? secondIterator;
+    StreamSubscription<int>? oldSnapshot;
     final pkceStorage = _MemoryPkceStorage();
     var stage = 'local_key';
     void step(String next) {
@@ -227,6 +239,59 @@ void main() {
       // The real hub exposes only void invalidations, not row payloads.
       step('verified');
       stdout.writeln('PASS: R2.1-F7 real Flutter private CDC and authenticated snapshot');
+
+      step('r22_independent_channels');
+      secondIterator = StreamIterator(hub.watchTables(['events'], eventId: _event));
+      expect(await secondIterator.moveNext().timeout(const Duration(seconds: 30)), isTrue);
+      expect(client.getChannels().length, 2);
+      await iterator.cancel();
+      await _awaitChannelCount(client, 1);
+      final remainingSignal = secondIterator.moveNext();
+      final secondChanged = await _sql("""
+        UPDATE public.events SET theme='R22 SDK remaining channel marker'
+        WHERE id='$_event' RETURNING id;
+      """);
+      expect(secondChanged == _event, isTrue);
+      expect(await remainingSignal.timeout(const Duration(seconds: 20)), isTrue);
+      final secondRead = await client.from('events').select('theme').eq('id', _event).single();
+      expect(secondRead['theme'], 'R22 SDK remaining channel marker');
+      stdout.writeln('PASS: R2.2 independent watch cancellation preserves remaining live CDC');
+
+      step('r22_logout_inflight');
+      final originalStamp = SupabaseRealtimeHub.sessionStamp(client.auth.currentSession);
+      final pendingRead = Completer<int>();
+      final readStarted = Completer<void>();
+      final oldDone = Completer<void>();
+      final obsoleteValues = <int>[];
+      final obsoleteErrors = <Object>[];
+      oldSnapshot = hub.watchSnapshots<int>([], () {
+        if (!readStarted.isCompleted) readStarted.complete();
+        return pendingRead.future;
+      }).listen(obsoleteValues.add,
+          onError: (Object error) => obsoleteErrors.add(error),
+          onDone: oldDone.complete);
+      await readStarted.future.timeout(const Duration(seconds: 10));
+      final closedOnLogout = secondIterator.moveNext();
+      await client.auth.signOut();
+      expect(await closedOnLogout.timeout(const Duration(seconds: 20)), isFalse);
+      await oldDone.future.timeout(const Duration(seconds: 20));
+      await _awaitChannelCount(client, 0);
+      expect(client.auth.currentSession, isNull);
+
+      step('r22_same_account_relogin');
+      await client.auth.signInWithPassword(email: email, password: password);
+      expect(client.auth.currentUser?.id == id, isTrue);
+      final renewedStamp = SupabaseRealtimeHub.sessionStamp(client.auth.currentSession);
+      expect(renewedStamp != null && renewedStamp != originalStamp, isTrue);
+      pendingRead.complete(42);
+      await Future<void>.delayed(Duration.zero);
+      expect(obsoleteValues, isEmpty);
+      expect(obsoleteErrors, hasLength(1));
+      expect(obsoleteErrors.single, isA<StateError>());
+      final newRead = await client.from('events').select('id').eq('id', _event);
+      expect(newRead.length, 1);
+      step('r22_verified');
+      stdout.writeln('PASS: R2.2 logout cancels old channels and same-account relogin rejects obsolete read');
     } catch (error, stack) {
       final line = RegExp(r'realtime_private_r21_live_test\.dart:(\d+):\d+')
           .firstMatch(stack.toString())?.group(1) ?? 'unavailable';
@@ -235,6 +300,8 @@ void main() {
       // Cleanup must not replace an original diagnostic with a raw SDK error.
       try {
         await iterator?.cancel();
+        await secondIterator?.cancel();
+        await oldSnapshot?.cancel();
         await cleanupHub?.dispose();
         await cleanupClient?.dispose();
       } catch (error) {
