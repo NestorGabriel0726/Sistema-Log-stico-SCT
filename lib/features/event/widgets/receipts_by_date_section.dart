@@ -8,6 +8,7 @@ import '../../../core/theme/app_spacing.dart';
 import '../../../core/widgets/receipt_view_modal.dart';
 import '../../../core/widgets/ui_bits.dart';
 import '../../../data/providers.dart';
+import '../../../data/authorization_providers.dart';
 import '../../../domain/models.dart';
 import '../financial_receipts_query.dart';
 import '../operational_typography.dart';
@@ -60,7 +61,11 @@ String receiptsPassengersLine(ReceiptTransactionDetail detail) {
 class ReceiptsByDateSection extends ConsumerStatefulWidget {
   final String eventId;
 
-  const ReceiptsByDateSection({super.key, required this.eventId});
+  final List<PassageGroup>? remotePassages;
+  final List<EventDay>? remoteDays;
+
+  const ReceiptsByDateSection({super.key, required this.eventId,
+    this.remotePassages, this.remoteDays});
 
   @override
   ConsumerState<ReceiptsByDateSection> createState() =>
@@ -87,25 +92,21 @@ class _ReceiptsByDateSectionState extends ConsumerState<ReceiptsByDateSection> {
     final cs = theme.colorScheme;
     final isDark = theme.brightness == Brightness.dark;
     final isLocal = ref.watch(backendModeProvider) == BackendMode.local;
-    final store = ref.watch(localStoreProvider);
-    final passages = store.passagesForEvent(widget.eventId);
-    final dayLabels = {
-      for (final d in store.daysForEvent(widget.eventId)) d.id: d.label,
-    };
-
-    if (!isLocal) {
-      return _sectionShell(
-        theme: theme,
-        cs: cs,
-        isDark: isDark,
-        child: Text(
-          'A consulta detalhada de recebimentos por data ainda não está '
-          'disponível no modo remoto.',
-          style: theme.textTheme.bodySmall?.copyWith(
-            color: cs.onSurfaceVariant,
-          ),
-        ),
-      );
+    late final List<PassageGroup> passages;
+    late final Map<String,String> dayLabels;
+    if (isLocal) {
+      final store = ref.watch(localStoreProvider);
+      passages = store.passagesForEvent(widget.eventId);
+      dayLabels = {for (final d in store.daysForEvent(widget.eventId)) d.id: d.label};
+    } else {
+      final access = ref.watch(eventEffectiveAccessProvider(widget.eventId));
+      if (!access.isReady || !access.canViewFinancialData ||
+          widget.remotePassages == null || widget.remoteDays == null) {
+        return _sectionShell(theme:theme,cs:cs,isDark:isDark,
+          child:const Text('Recebimentos remotos indisponíveis.'));
+      }
+      passages = widget.remotePassages!;
+      dayLabels = {for (final d in widget.remoteDays!) d.id:d.label};
     }
 
     final result = FinancialReceiptsQuery.query(

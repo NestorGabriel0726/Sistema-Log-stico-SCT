@@ -2,6 +2,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/formatters.dart';
+import '../../../core/config/backend_mode.dart';
+import '../../../data/authorization_providers.dart';
+import '../../../domain/authorization/sct_permission.dart';
+import '../../../domain/repositories/repositories_provider.dart';
+import '../overview_snapshot.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/widgets/ui_bits.dart';
@@ -54,16 +59,77 @@ class _OverviewTabState extends ConsumerState<OverviewTab> {
 
   @override
   Widget build(BuildContext context) {
-    final store = ref.watch(localStoreProvider);
-    final event = store.eventById(widget.eventId)!;
-    final finance = store.financeSummary(widget.eventId);
-    final byMethod = store.financeSummaryByMethod(widget.eventId);
-    final perDay = store.passengersPerDay(widget.eventId);
-    final dayDatesById = {
-      for (final d in store.daysForEvent(widget.eventId)) d.id: d.date,
-    };
-    final stats = store.vehicleDayStats(widget.eventId);
-    final activity = store.activityForEvent(widget.eventId).take(8).toList();
+    final remote = ref.watch(backendModeProvider) == BackendMode.supabase;
+    late final TransportEvent event;
+    late final FinanceSummary finance;
+    late final FinanceSummaryByMethod byMethod;
+    late final List<DayCount> perDay;
+    late final Map<String, DateTime> dayDatesById;
+    late final List<VehicleDayStats> stats;
+    late final List<ActivityEntry> activity;
+    late final bool showFinance;
+    List<PassageGroup>? remotePassages;
+    List<EventDay>? remoteDays;
+    if (remote) {
+      final access = ref.watch(eventEffectiveAccessProvider(widget.eventId));
+      if (access.isLoading) return const Center(child: CircularProgressIndicator());
+      if (!access.isReady || !access.canViewVehicles ||
+          !access.can(SctPermission.viewPassengerLists)) {
+        return const EmptyState(icon: Icons.lock_outline,
+          title: 'Visão geral indisponível', subtitle: 'Sem acesso autorizado a este evento.');
+      }
+      showFinance = widget.showFinance && access.canViewFinancialData && access.canViewPassages;
+      final eventData = ref.watch(eventDetailProvider(widget.eventId));
+      final daysData = ref.watch(eventDaysProvider(widget.eventId));
+      final passengersData = ref.watch(eventPassengersProvider(widget.eventId));
+      final vehiclesData = ref.watch(eventVehiclesProvider(widget.eventId));
+      final allocationsData = ref.watch(eventAllocationsProvider(widget.eventId));
+      final passagesData = showFinance ? ref.watch(eventPassagesProvider(widget.eventId)) : null;
+      final sources = <AsyncValue<dynamic>>[eventData, daysData, passengersData, vehiclesData,
+        allocationsData, if (passagesData != null) passagesData];
+      Widget unavailable() => EmptyState(icon: Icons.cloud_off_outlined,
+        title: 'Visão geral indisponível', subtitle: 'Não foi possível confirmar os dados remotos.',
+        action: OutlinedButton(onPressed: () {
+          ref.invalidate(eventDetailProvider(widget.eventId));
+          ref.invalidate(eventDaysProvider(widget.eventId));
+          ref.invalidate(eventPassengersProvider(widget.eventId));
+          ref.invalidate(eventVehiclesProvider(widget.eventId));
+          ref.invalidate(eventAllocationsProvider(widget.eventId));
+          if (showFinance) ref.invalidate(eventPassagesProvider(widget.eventId));
+        }, child: const Text('Tentar novamente')));
+      if (sources.any((s) => s.hasError)) return unavailable();
+      if (sources.any((s) => s.isLoading || !s.hasValue)) {
+        return const Center(child: CircularProgressIndicator());
+      }
+      final loadedEvent = eventData.requireValue;
+      if (loadedEvent == null || loadedEvent.id != widget.eventId) return unavailable();
+      event = loadedEvent;
+      remoteDays = daysData.requireValue;
+      remotePassages = passagesData?.requireValue;
+      try {
+        final snapshot = OverviewSnapshot.fromData(event: event, days: remoteDays,
+          passengers: passengersData.requireValue, vehicles: vehiclesData.requireValue,
+          allocations: allocationsData.requireValue, passages: remotePassages);
+        finance = snapshot.finance;
+        byMethod = snapshot.byMethod;
+        perDay = snapshot.perDay;
+        dayDatesById = {for (final d in remoteDays) d.id: d.date};
+        stats = snapshot.stats;
+      } on FormatException {
+        return unavailable();
+      }
+      activity = const [];
+    } else {
+      final store = ref.watch(localStoreProvider);
+      event = store.eventById(widget.eventId)!;
+      finance = store.financeSummary(widget.eventId);
+      byMethod = store.financeSummaryByMethod(widget.eventId);
+      perDay = store.passengersPerDay(widget.eventId);
+      dayDatesById = {for (final d in store.daysForEvent(widget.eventId)) d.id: d.date};
+      stats = store.vehicleDayStats(widget.eventId);
+      activity = store.activityForEvent(widget.eventId).take(8).toList();
+      showFinance = widget.showFinance;
+    }
     final maxDay = perDay.fold<int>(
       1,
       (m, d) => d.passengers > m ? d.passengers : m,
@@ -86,7 +152,7 @@ class _OverviewTabState extends ConsumerState<OverviewTab> {
               _DeadlineStrip(event: event),
               const SizedBox(height: AppSpacing.lg),
             ],
-            if (widget.showFinance) ...[
+            if (showFinance) ...[
               _FinanceMetricsRow(finance: finance),
               const SizedBox(height: AppSpacing.sm),
               _FinanceByMethodCard(
@@ -108,10 +174,12 @@ class _OverviewTabState extends ConsumerState<OverviewTab> {
             final screenWide =
                 MediaQuery.sizeOf(context).width >= kOverviewTwoColumnMinWidth;
             final twoColumns = screenWide && constraints.maxWidth >= 700;
-            final receipts = widget.showFinance
+            final receipts = showFinance
                 ? ReceiptsByDateSection(
                     key: _receiptsSectionKey,
                     eventId: widget.eventId,
+                    remotePassages: remotePassages,
+                    remoteDays: remoteDays,
                   )
                 : null;
             final passengers = _PassengersPerDaySection(
@@ -125,12 +193,11 @@ class _OverviewTabState extends ConsumerState<OverviewTab> {
             final capacity = stats.isNotEmpty
                 ? VehicleCapacitySection(key: _capacitySectionKey, stats: stats)
                 : null;
-            final recent = _RecentActivitySection(
-              activity: activity,
-              isDark: isDark,
-              theme: theme,
-              cs: cs,
-            );
+            final recent = remote
+                ? const Text('O histórico remoto ainda está em homologação.')
+                : _RecentActivitySection(
+                    activity: activity, isDark: isDark, theme: theme, cs: cs,
+                  );
 
             if (!twoColumns) {
               return Column(

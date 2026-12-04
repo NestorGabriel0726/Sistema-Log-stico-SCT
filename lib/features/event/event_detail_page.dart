@@ -387,6 +387,7 @@ class _RemoteEventDetail extends ConsumerWidget {
     final canViewPassages = access.isReady && access.canViewPassages;
     final canViewVehicles = access.isReady && access.canViewVehicles;
     final canViewPassengers = access.isReady && access.can(SctPermission.viewPassengerLists);
+    final canViewOverview = canViewVehicles && canViewPassengers;
     final canCheckIn = access.isReady && (access.context.isEnvironmentAdmin ||
         access.can(SctPermission.performCheckIn) || access.can(SctPermission.performCheckOut) ||
         access.authorizedVehicleIds.any((id)=>access.can(SctPermission.performCheckIn,vehicleId:id) ||
@@ -503,7 +504,7 @@ class _RemoteEventDetail extends ConsumerWidget {
         }
 
         return DefaultTabController(
-          length: 1 + (canViewPassages ? 1 : 0) + (canViewVehicles ? 1 : 0) + (canViewPassengers ? 1 : 0) + (canCheckIn ? 1 : 0),
+          length: 1 + (canViewPassages ? 1 : 0) + (canViewVehicles ? 1 : 0) + (canViewPassengers ? 1 : 0) + (canCheckIn ? 1 : 0) + (canViewOverview ? 1 : 0),
           child: Scaffold(
             backgroundColor: isDark
                 ? AppColors.canvasDark
@@ -530,6 +531,8 @@ class _RemoteEventDetail extends ConsumerWidget {
                   ),
                   if (canCheckIn)
                     const Tab(icon:Icon(Icons.how_to_reg_outlined,size:18),text:'Check-in'),
+                  if (canViewOverview)
+                    const Tab(icon:Icon(Icons.space_dashboard_outlined,size:18),text:'Visão geral'),
                 ],
               ),
             ),
@@ -540,6 +543,7 @@ class _RemoteEventDetail extends ConsumerWidget {
                 if (canViewPassengers) PassengersTab(eventId: eventId),
                 if (canViewPassages) PassagesTab(eventId: eventId),
                 if (canCheckIn) CheckInTab(eventId:eventId),
+                if (canViewOverview) OverviewTab(eventId:eventId,showFinance:access.canViewFinancialData),
               ],
             ),
           ),
