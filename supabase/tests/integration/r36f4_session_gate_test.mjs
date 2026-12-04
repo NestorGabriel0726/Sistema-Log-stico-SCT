@@ -25,17 +25,21 @@ test('valid signature and exact active session; only trusted identifiers returne
   assert.deepEqual(identity,{userId,sessionId}); assert.ok(Object.isFrozen(identity)); assert.equal(called,1);
 });
 test('invalid signatures and JOSE headers never reach session lookup',async()=>{
-  const g=await gate(async()=>assert.fail('unexpected session lookup'));
+  let calls=0;
+  const g=await gate(async()=>{calls++;return true;});
   for(const v of [await token({}, {},other.privateKey),await token({}, {kid:'unknown'}),
     await token({}, {alg:'none'}),await token({}, {alg:'HS256'}),await token({}, {jku:'https://attacker.invalid'}),
     await token({}, {crit:['exp']}),await token({}, {typ:'other'}),'Bearer a.b.c','Basic abc',
     (await token())+'=',(await token()).replace('Bearer ','Bearer  '), 'Bearer '+'a'.repeat(9000)]) await rejected(g,v);
+  assert.equal(calls,0);
 });
 test('wrong issuer, audience, role, time or session claims rejected before lookup',async()=>{
-  const g=await gate(async()=>assert.fail('unexpected session lookup'));
+  let calls=0;
+  const g=await gate(async()=>{calls++;return true;});
   for(const p of [{iss:'https://other.invalid/auth/v1'},{aud:'anon'},{role:'service_role'},
     {sub:'invalid'},{session_id:null},{session_id:'invalid'},{exp:t},{exp:t-1},{iat:t+1},
     {exp:'9999999999'},{nbf:t+1},{is_anonymous:true},{iat:null}]) await rejected(g,await token(p));
+  assert.equal(calls,0);
 });
 test('revoked or foreign live session and lookup failure fail closed',async()=>{
   const v=await token();
