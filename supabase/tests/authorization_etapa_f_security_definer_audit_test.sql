@@ -81,13 +81,38 @@ SELECT ok(
     '7. anon sem EXECUTE em assign_event_access'
 );
 
+-- H2.7: a RPC legada de revogação também deve permanecer inacessível
+-- aos clientes e isolada, sem desabilitar a RPC moderna de ambiente.
 SELECT ok(
     NOT has_function_privilege(
         'authenticated',
         'public.create_invitation(text,uuid,uuid,public.invitation_role,uuid,integer)',
         'EXECUTE'
+    )
+    AND NOT pg_catalog.has_function_privilege(
+        'authenticated', 'public.revoke_invitation(uuid)', 'EXECUTE'
+    )
+    AND NOT pg_catalog.has_function_privilege(
+        'anon', 'public.revoke_invitation(uuid)', 'EXECUTE'
+    )
+    AND pg_catalog.has_function_privilege(
+        'authenticated', 'public.revoke_environment_invitation(uuid)', 'EXECUTE'
+    )
+    AND NOT pg_catalog.has_function_privilege(
+        'anon', 'public.revoke_environment_invitation(uuid)', 'EXECUTE'
+    )
+    AND EXISTS (
+        SELECT 1
+        FROM pg_catalog.pg_proc p
+        WHERE p.oid = 'public.revoke_invitation(uuid)'::pg_catalog.regprocedure
+          AND p.prosecdef
+          AND EXISTS (
+              SELECT 1 FROM pg_catalog.unnest(p.proconfig) AS cfg
+              WHERE cfg ~ '^search_path=(""|''''|)$'
+          )
+          AND pg_catalog.array_to_string(p.proconfig, ',') NOT ILIKE '%pg_temp%'
     ),
-    '8. authenticated sem EXECUTE em create_invitation legado'
+    '8. RPCs legadas restritas; revoke_invitation isolada; revogação de ambiente disponível apenas ao papel autorizado'
 );
 
 SELECT ok(
