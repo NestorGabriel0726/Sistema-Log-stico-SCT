@@ -195,10 +195,11 @@ class AuthorizationHydrationNotifier extends Notifier<AuthorizationSnapshot> {
       // Supabase listForUser is derived from listForEnvironment. Use the
       // latest successful response for effective permissions as well as the
       // panel, so a revocation between the two queries cannot restore a grant.
+      final resolvedEnvironmentId = env.environmentId;
       final effectiveAssignments = repo is SupabaseAccessAssignmentsRepository
           ? managed.where((a) =>
               a.userId == account.id &&
-              a.congregationId == env!.environmentId &&
+              a.congregationId == resolvedEnvironmentId &&
               a.isActive).toList(growable: false)
           : myAssignments;
 
