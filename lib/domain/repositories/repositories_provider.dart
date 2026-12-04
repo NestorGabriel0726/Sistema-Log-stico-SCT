@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/config/auth_mode.dart';
@@ -7,6 +8,8 @@ import '../../core/config/backend_mode.dart';
 import '../../core/config/supabase_client.dart';
 import '../../data/providers.dart';
 import '../../data/operational_read_context.dart';
+import '../../data/repositories/operational_realtime_dependencies.dart';
+import '../../data/repositories/supabase_realtime.dart';
 import '../../data/repositories/local_allocations_repository.dart';
 import '../../data/repositories/local_check_in_repository.dart';
 import '../../data/repositories/local_events_repository.dart';
@@ -121,17 +124,53 @@ final eventsCatalogProvider = StreamProvider<List<TransportEvent>>((ref) {
   return _watchOperational(ref, () => repo.watchEvents());
 });
 
+// Keep the public FutureProvider contracts for existing screens and tests.
+// A live remote projection replaces the former catalog comparison: day
+// edits/deletes need not change the event row or its date range.
+final remoteEventDetailSnapshotsProvider = StreamProvider.autoDispose
+    .family<TransportEvent?, String>((ref, id) {
+      final client = ref.watch(supabaseClientProvider);
+      if (client == null) return Stream.error(StateError('Backend remoto indisponível.'));
+      final repo = ref.watch(eventsRepositoryProvider);
+      final hub = SupabaseRealtimeHub(client);
+      ref.onDispose(() => unawaited(hub.dispose()));
+      return distinctOperationalSnapshots(
+        _watchOperational(ref, () => hub.watchSnapshots(
+          OperationalRealtimeDependencies.detail,
+          () => repo.getEvent(id), eventId: id,
+        ), eventId: id),
+        (event) => jsonEncode(event?.toJson()),
+      );
+    });
+
+final remoteEventDaysSnapshotsProvider = StreamProvider.autoDispose
+    .family<List<EventDay>, String>((ref, id) {
+      final client = ref.watch(supabaseClientProvider);
+      if (client == null) return Stream.error(StateError('Backend remoto indisponível.'));
+      final repo = ref.watch(eventsRepositoryProvider);
+      final hub = SupabaseRealtimeHub(client);
+      ref.onDispose(() => unawaited(hub.dispose()));
+      return distinctOperationalSnapshots(
+        _watchOperational(ref, () => hub.watchSnapshots(
+          OperationalRealtimeDependencies.days,
+          () => repo.daysForEvent(id), eventId: id,
+        ), eventId: id),
+        (days) => jsonEncode(days.map((day) => day.toJson()).toList()),
+      );
+    });
+
+FutureOr<T> operationalSnapshotValue<T>(AsyncValue<T> value, Future<T> Function() first) {
+  if (value.isLoading) return first();
+  if (value.hasError) Error.throwWithStackTrace(value.error!, value.stackTrace!);
+  return value.requireValue;
+}
+
 final eventDetailProvider = FutureProvider.autoDispose
     .family<TransportEvent?, String>((ref, id) {
-      if (ref.watch(backendModeProvider)==BackendMode.supabase &&
-          ref.watch(supabaseClientProvider)!=null) {
-        ref.listen(eventsCatalogProvider,(previous,next) {
-          final before=previous?.valueOrNull?.where((e)=>e.id==id).firstOrNull;
-          final after=next.valueOrNull?.where((e)=>e.id==id).firstOrNull;
-          if (next.hasError || (next.hasValue && jsonEncode(before?.toJson())!=jsonEncode(after?.toJson()))) {
-            ref.invalidateSelf();
-          }
-        });
+      if (ref.watch(backendModeProvider) == BackendMode.supabase &&
+          ref.watch(supabaseClientProvider) != null) {
+        final provider = remoteEventDetailSnapshotsProvider(id);
+        return operationalSnapshotValue(ref.watch(provider), () => ref.watch(provider.future));
       }
       final repo = ref.watch(eventsRepositoryProvider);
       return _readOperational(ref, () => repo.getEvent(id), eventId: id);
@@ -139,16 +178,10 @@ final eventDetailProvider = FutureProvider.autoDispose
 
 final eventDaysProvider = FutureProvider.autoDispose
     .family<List<EventDay>, String>((ref, id) {
-      if (ref.watch(backendModeProvider)==BackendMode.supabase &&
-          ref.watch(supabaseClientProvider)!=null) {
-        ref.listen(eventsCatalogProvider,(previous,next) {
-          final before=previous?.valueOrNull?.where((e)=>e.id==id).firstOrNull;
-          final after=next.valueOrNull?.where((e)=>e.id==id).firstOrNull;
-          if (next.hasError || (next.hasValue &&
-              (before?.startDate!=after?.startDate || before?.endDate!=after?.endDate))) {
-            ref.invalidateSelf();
-          }
-        });
+      if (ref.watch(backendModeProvider) == BackendMode.supabase &&
+          ref.watch(supabaseClientProvider) != null) {
+        final provider = remoteEventDaysSnapshotsProvider(id);
+        return operationalSnapshotValue(ref.watch(provider), () => ref.watch(provider.future));
       }
       final repo = ref.watch(eventsRepositoryProvider);
       return _readOperational(ref, () => repo.daysForEvent(id), eventId: id);

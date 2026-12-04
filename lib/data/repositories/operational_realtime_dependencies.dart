@@ -1,3 +1,5 @@
+import 'dart:async';
+
 /// R2.4: dependency plans for operational projections, not authorization.
 /// Only already-published operational tables may trigger a private channel.
 /// Unpublished joins and DELETEs are reconciled by authenticated SELECT.
@@ -27,4 +29,26 @@ abstract final class OperationalRealtimeDependencies {
     'allocations': ['passenger_days', 'operational_allocation_history'],
     'checkIns': ['operational_checkin_records'],
   };
+}
+
+
+/// Skip unchanged reads without swallowing recovery after an error.
+/// Each invocation owns its fingerprint; no cross-user/global cache.
+Stream<T> distinctOperationalSnapshots<T>(
+  Stream<T> source, String Function(T) fingerprint,
+) {
+  String? previous;
+  return source.transform(StreamTransformer<T,T>.fromHandlers(
+    handleData: (value, sink) {
+      final next = fingerprint(value);
+      if (previous != next) {
+        previous = next;
+        sink.add(value);
+      }
+    },
+    handleError: (error, stack, sink) {
+      previous = null;
+      sink.addError(error, stack);
+    },
+  ));
 }
