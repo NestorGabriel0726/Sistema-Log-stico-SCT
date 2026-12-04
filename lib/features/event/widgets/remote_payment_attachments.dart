@@ -53,7 +53,7 @@ class _RemotePaymentAttachmentsState extends ConsumerState<RemotePaymentAttachme
       final result=await ref.read(receiptsRepositoryProvider).uploadReceipt(
         eventId:widget.eventId,paymentId:widget.paymentId,fileName:fileName,bytes:bytes,mimeType:mime);
       if((!mounted || !OperationalUiBoundary.isCurrent(context)))return;
-      ref.invalidate(paymentAttachmentsProvider(widget.paymentId));
+      ref.invalidateOperationalPaymentAttachments(widget.paymentId);
       await showStoreMessage(context,result.ok?const StoreResult.ok('Comprovante anexado.'):result);
     }catch(_){
       if((mounted && OperationalUiBoundary.isCurrent(context)))await showStoreMessage(context,const StoreResult.error('Não foi possível anexar o comprovante.'));
@@ -79,7 +79,7 @@ class _RemotePaymentAttachmentsState extends ConsumerState<RemotePaymentAttachme
     return Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
       const Text('Comprovantes'),
       if(data.isLoading||_busy)const LinearProgressIndicator(),
-      if(data.hasError)TextButton(onPressed:_busy?null:()=>ref.invalidate(paymentAttachmentsProvider(widget.paymentId)),child:const Text('Recarregar comprovantes'))
+      if(data.hasError)TextButton(onPressed:_busy?null:()=>ref.invalidateOperationalPaymentAttachments(widget.paymentId),child:const Text('Recarregar comprovantes'))
       else if(data.hasValue&&!data.isLoading)...[
         if(data.requireValue.isEmpty)const Text('Nenhum comprovante anexado.'),
         for(final receipt in data.requireValue)ListTile(

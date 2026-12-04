@@ -9,6 +9,7 @@ import '../../core/config/supabase_client.dart';
 import '../../data/providers.dart';
 import '../../data/operational_read_context.dart';
 import '../../data/repositories/operational_realtime_dependencies.dart';
+import '../../data/repositories/financial_realtime_dependencies.dart';
 import '../../data/repositories/supabase_realtime.dart';
 import '../../data/repositories/local_allocations_repository.dart';
 import '../../data/repositories/local_check_in_repository.dart';
@@ -104,6 +105,11 @@ Future<T> _readOperational<T>(Ref ref, Future<T> Function() load,
 
 /// The UI must not expose previous remote data during reload or error.
 extension OperationalWidgetReads on WidgetRef {
+  void invalidateOperationalPaymentAttachments(String id) {
+    invalidate(remotePaymentAttachmentsSnapshotsProvider(id));
+    invalidate(paymentAttachmentsProvider(id));
+  }
+
   void invalidateOperationalEventDetail(String id) {
     invalidate(remoteEventDetailSnapshotsProvider(id));
     invalidate(eventDetailProvider(id));
@@ -282,12 +288,42 @@ final receiptsRepositoryProvider = Provider<ReceiptsRepository>((ref) {
   return LocalReceiptsRepository();
 });
 
-final paymentAttachmentsProvider=FutureProvider.autoDispose.family<List<RemoteReceiptAttachment>,String>((ref,paymentId) {
-  final repo=ref.watch(receiptsRepositoryProvider);
-  if(repo is! RemoteReceiptAccess) throw StateError('Comprovantes remotos indisponíveis.');
-  return _readOperational(ref,
-      () => (repo as RemoteReceiptAccess).listForPayment(paymentId), paymentId: paymentId);
-});
+// Receipt metadata is deliberately not published to Realtime. Reconcile
+// only the requested payment through its authenticated, scoped read.
+final remotePaymentAttachmentsSnapshotsProvider = StreamProvider.autoDispose
+    .family<List<RemoteReceiptAttachment>, String>((ref, paymentId) {
+      final client = ref.watch(supabaseClientProvider);
+      final repo = ref.watch(receiptsRepositoryProvider);
+      if (client == null || repo is! RemoteReceiptAccess) {
+        return Stream.error(StateError('Comprovantes remotos indisponíveis.'));
+      }
+      final hub = SupabaseRealtimeHub(client);
+      ref.onDispose(() => unawaited(hub.dispose()));
+      return distinctOperationalSnapshots(
+        _watchOperational(ref, () => hub.watchSnapshots(
+          FinancialRealtimeDependencies.attachments,
+          () => (repo as RemoteReceiptAccess).listForPayment(paymentId),
+        ), paymentId: paymentId),
+        (items) => jsonEncode(items.map((item) => [
+          item.id, item.paymentId, item.storagePath, item.fileName, item.mimeType,
+        ]).toList()),
+      );
+    });
+
+final paymentAttachmentsProvider = FutureProvider.autoDispose
+    .family<List<RemoteReceiptAttachment>, String>((ref, paymentId) {
+      final repo = ref.watch(receiptsRepositoryProvider);
+      if (repo is! RemoteReceiptAccess) {
+        throw StateError('Comprovantes remotos indisponíveis.');
+      }
+      if (ref.watch(backendModeProvider) == BackendMode.supabase &&
+          ref.watch(supabaseClientProvider) != null) {
+        final provider = remotePaymentAttachmentsSnapshotsProvider(paymentId);
+        return operationalSnapshotValue(ref.watch(provider), () => ref.watch(provider.future));
+      }
+      return _readOperational(ref,
+          () => (repo as RemoteReceiptAccess).listForPayment(paymentId), paymentId: paymentId);
+    });
 
 final eventActivityProvider=StreamProvider.autoDispose.family<List<ActivityEntry>,(String,int)>((ref,key){
   final client=ref.watch(supabaseClientProvider);

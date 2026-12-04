@@ -159,8 +159,16 @@ class SupabaseReceiptsRepository implements ReceiptsRepository, RemoteReceiptAcc
     final scope = _captureScope();
     if (scope != null) await scope.requirePayment(paymentId);
     final rows=await _client.from('payment_receipts').select('id,payment_id,storage_path,file_name,mime_type')
-      .eq('payment_id',paymentId).order('created_at');
-    if (scope != null) await scope.requirePayment(paymentId);
+      .eq('payment_id',paymentId).order('created_at').order('id');
+    if (scope != null) {
+      await scope.requirePayment(paymentId);
+      final eventIds = rows.map((row) => (row['storage_path'] as String?)?.split('/').first).toSet();
+      for (final eventId in eventIds) {
+        if (eventId == null) throw const FormatException('Comprovante remoto inválido.');
+        await scope.requirePayment(paymentId, eventId: eventId);
+      }
+      scope.check();
+    }
     return rows.map((row) {
       final path=row['storage_path'];
       if(row['payment_id']!=paymentId || row['id'] is! String || path is! String ||
