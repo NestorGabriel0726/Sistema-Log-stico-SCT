@@ -282,6 +282,46 @@ void main() {
     await h.close(tester);
   });
 
+  testWidgets('R1.1 same user switching environments never retains previous grants', (tester) async {
+    final h = _Harness();
+    await h.mount(tester);
+    final old = Completer<List<AccessAssignment>>();
+    h.repo.nextRead = old;
+    final pending = h.notifier.refresh();
+    await tester.pump();
+    h.repo.grants = [_grant('b')];
+    h.identity.change(_session(_b));
+    await tester.pump();
+    await tester.pump();
+    expect(h.snapshot.context.userId, 'user');
+    expect(h.snapshot.context.congregationId, 'b');
+    expect(find.text('Cadastrar B'), findsOneWidget);
+    old.complete([_grant('a')]);
+    await pending;
+    await tester.pump();
+    expect(find.text('Cadastrar A'), findsNothing);
+    expect(find.text('Cadastrar B'), findsOneWidget);
+    await h.close(tester);
+  });
+
+  testWidgets('R1.1 later assignment read wins when a grant is revoked mid-refresh', (tester) async {
+    final h = _Harness();
+    await h.mount(tester);
+    final old = Completer<List<AccessAssignment>>();
+    h.repo.nextRead = old;
+    final pending = h.notifier.refresh();
+    await tester.pump();
+    h.repo.grants = [];
+    old.complete([_grant('a')]);
+    await pending;
+    await tester.pump();
+    expect(h.snapshot.isReady, isTrue);
+    expect(h.snapshot.context.assignments, isEmpty);
+    expect(find.text('Cadastrar A'), findsNothing);
+    expect(find.text('Financeiro A'), findsNothing);
+    await h.close(tester);
+  });
+
   testWidgets('R1.1 timeout discards late result and next poll recovers', (tester) async {
     final h = _Harness();
     await h.mount(tester);
