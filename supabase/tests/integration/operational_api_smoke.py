@@ -224,6 +224,93 @@ def main():
     assert rows(token), "admin lost access when another membership was disabled"
     print("PASS: R1 live JWT permission grant/revoke, role and vehicle reassignment, membership deactivation and session isolation")
 
+    # R1.2: isolated fixture for today's event, avoiding the early check-in
+    # exception (which correctly requires a coordinator). Keep R1 untouched.
+    assistant,assistant_token=signup(key,"captain-helper-r12@example.test")
+    check_event,check_day,check_bus,check_other_bus=[
+        PREFIX+f"{n:012}" for n in (14,15,16,17)]
+    check_fixture=f"""
+    INSERT INTO public.profiles(id,email,full_name)
+      SELECT id,email,email FROM auth.users WHERE id='{assistant}'
+      ON CONFLICT (id) DO NOTHING;
+    INSERT INTO public.congregation_members(congregation_id,user_id,role,status)
+      VALUES ('{congregation}','{assistant}','MEMBER','ACTIVE'),
+             ('{other_congregation}','{assistant}','MEMBER','ACTIVE');
+    INSERT INTO public.events(id,congregation_id,theme,type,start_date,end_date,daily_fare_cents,minimum_paying_age,status,created_by,helper_checkin_enabled)
+      VALUES ('{check_event}','{congregation}','R1.2 flags','REGIONAL_CONVENTION',
+        (now() AT TIME ZONE 'America/Bahia')::date,(now() AT TIME ZONE 'America/Bahia')::date,
+        10000,6,'OPEN','{admin}',true);
+    INSERT INTO public.event_days(id,event_id,event_date,label,sequence_order)
+      VALUES ('{check_day}','{check_event}',(now() AT TIME ZONE 'America/Bahia')::date,'Today',1);
+    INSERT INTO public.vehicles(id,event_id,name,type,physical_capacity,local_capacity,status)
+      VALUES ('{check_bus}','{check_event}','Assigned','BUS',40,40,'ACTIVE'),
+             ('{check_other_bus}','{check_event}','Unassigned','BUS',40,40,'ACTIVE');
+    """
+    subprocess.run(["psql",DSN,"-v","ON_ERROR_STOP=1","-q"],
+        input=check_fixture,text=True,check=True,capture_output=True)
+    check_group=rpc("create_passage_group",{"p_event_id":check_event,
+        "p_buyer_name":"R1.2 flags","p_paid_cents":20000,"p_payment_method":"PIX",
+        "p_passengers":[{"name":name,"category":"ADULT","day_ids":[check_day],
+          "allocations":[{"event_day_id":check_day,"amount_cents":10000}]}
+          for name in ("R12 Assigned","R12 Unassigned")]})
+    assert check_group["success"]
+    check_people=request(key,"/rest/v1/event_passengers?"+urllib.parse.urlencode(
+        {"select":"id,full_name_snapshot","event_id":"eq."+check_event}),token=token)
+    check_pax={p["full_name_snapshot"]:p["id"] for p in check_people}
+    check_allocations=[rpc("allocate_passenger_for_day",{
+        "p_passenger_id":check_pax[name],"p_event_day_id":check_day,
+        "p_vehicle_id":vehicle,"p_stop_id":None})["allocation_id"]
+        for name,vehicle in (("R12 Assigned",check_bus),("R12 Unassigned",check_other_bus))]
+    flag_assignment=rpc("assign_event_access",{"p_congregation_id":congregation,
+        "p_user_id":assistant,"p_role":"CAPTAIN_HELPER","p_scope_kind":"SPECIFIC_EVENT",
+        "p_event_ids":[check_event],"p_vehicle_ids":[check_bus]})["assignment_id"]
+    def flags(checkin,checkout,who=token,rejected=None):
+        return rpc("set_captain_helper_check_flags",{"p_assignment_id":flag_assignment,
+          "p_check_in_authorized":checkin,"p_check_out_authorized":checkout},
+          who=who,rejected=rejected)
+    def r12_records():
+        records=request(key,"/rest/v1/operational_checkin_records?"+urllib.parse.urlencode(
+            {"select":"*","event_id":"eq."+check_event}),token=token)
+        return sorted(records,key=lambda row: (row["trip_direction"],str(row)))
+    def check_operation(operation,allocation,direction,allowed):
+        before=r12_records()
+        params={"p_allocation_id":allocation,"p_trip_direction":direction}
+        if operation=="set_checkin_outcome":
+            params.update(p_outcome="ATTENDED",p_confirm_early=False)
+        result=rpc(operation,params,who=assistant_token,
+            rejected=None if allowed else "PERMISSION_DENIED")
+        if allowed:
+            assert result["success"]
+        else:
+            assert r12_records()==before,"denied check operation changed records"
+    # Same token throughout; check-in/checkout are operations, not directions.
+    for can_in,can_out in ((False,False),(True,False),(False,True),(True,True),(False,False)):
+        result=flags(can_in,can_out)
+        assert result["check_in_authorized"] is can_in
+        assert result["check_out_authorized"] is can_out
+        for direction in ("OUTBOUND","RETURN"):
+            # Ensure a real row exists before testing reversal; all rejections
+            # must leave it untouched.
+            base_check={"p_allocation_id":check_allocations[0],"p_trip_direction":direction,
+                        "p_outcome":"ABSENT","p_confirm_early":False}
+            rpc("set_checkin_outcome",base_check)
+            check_operation("set_checkin_outcome",check_allocations[0],direction,can_in)
+            check_operation("revert_checkin",check_allocations[0],direction,can_out)
+            check_operation("set_checkin_outcome",check_allocations[1],direction,False)
+            check_operation("revert_checkin",check_allocations[1],direction,False)
+    flags(True,True,who=assistant_token,rejected="CANNOT_MODIFY_SELF")
+    flags(True,True,who=outsider_token,rejected="PERMISSION_DENIED")
+    # The helper is an ordinary member in the other environment, not staff.
+    assert not has_event(other_event,assistant_token)
+    assert has_event(check_event,assistant_token)
+    assert not has_event(check_event,outsider_token)
+    assert rpc("revoke_event_access",{"p_assignment_id":flag_assignment})["success"]
+    assert not has_event(check_event,assistant_token)
+    check_operation("set_checkin_outcome",check_allocations[0],"OUTBOUND",False)
+    check_operation("revert_checkin",check_allocations[0],"RETURN",False)
+    print("PASS: R1.2 independent captain-helper flags, both directions, vehicle scope and dynamic revocation")
+
+
 
 
 if __name__=="__main__":
