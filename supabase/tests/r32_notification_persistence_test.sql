@@ -97,8 +97,12 @@ SET LOCAL request.jwt.claims='{"sub":"e3200000-0000-4000-8000-000000000002","rol
 SELECT is((SELECT count(*) FROM public.notifications WHERE event_id='e3200000-0000-4000-8000-000000000004'), 0::bigint, 'revocation hides historical event notices');
 SELECT is((SELECT count(*) FROM public.notifications WHERE audience='ACCESS' AND type='ACCESS_REVOKED'), 1::bigint, 'affected active user gets generic revocation notice');
 RESET ROLE;
+SET LOCAL request.jwt.claim.sub='e3200000-0000-4000-8000-000000000001';
+SET LOCAL request.jwt.claims='{"sub":"e3200000-0000-4000-8000-000000000001","role":"authenticated"}';
 UPDATE public.congregation_members SET status='INACTIVE' WHERE congregation_id='e3200000-0000-4000-8000-000000000003' AND user_id='e3200000-0000-4000-8000-000000000002';
 SET LOCAL ROLE authenticated;
+SET LOCAL request.jwt.claim.sub='e3200000-0000-4000-8000-000000000002';
+SET LOCAL request.jwt.claims='{"sub":"e3200000-0000-4000-8000-000000000002","role":"authenticated"}';
 SELECT is((SELECT count(*) FROM public.notifications WHERE congregation_id='e3200000-0000-4000-8000-000000000003'), 0::bigint, 'inactive member cannot read access notices');
 RESET ROLE;
 SELECT * FROM finish();
