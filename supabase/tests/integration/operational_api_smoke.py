@@ -310,6 +310,124 @@ def main():
     check_operation("revert_checkin",check_allocations[0],"RETURN",False)
     print("PASS: R1.2 independent captain-helper flags, both directions, vehicle scope and dynamic revocation")
 
+    # R1.4: six independent live Auth sessions plus external administrator.
+    # All simultaneous reads are made against immutable fixture state.
+    from concurrent.futures import ThreadPoolExecutor
+    roles=("coordinator","coordinator_helper","captain","captain_helper","member")
+    accounts={name:signup(key,f"r14-{name}@example.test") for name in roles}
+    member_values=",".join(f"('{congregation}','{uid}','MEMBER','ACTIVE')"
+        for uid,_ in accounts.values())
+    user_values=",".join(f"'{uid}'" for uid,_ in accounts.values())
+    subprocess.run(["psql",DSN,"-v","ON_ERROR_STOP=1","-q"],input=f"""
+      INSERT INTO public.profiles(id,email,full_name)
+        SELECT id,email,email FROM auth.users WHERE id IN ({user_values})
+        ON CONFLICT (id) DO NOTHING;
+      INSERT INTO public.congregation_members(congregation_id,user_id,role,status)
+        VALUES {member_values};
+      """,text=True,check=True,capture_output=True)
+    def assign(name,role,**kwargs):
+        return rpc("assign_event_access",dict(p_congregation_id=congregation,
+          p_user_id=accounts[name][0],p_role=role,p_scope_kind="SPECIFIC_EVENT",
+          p_event_ids=[check_event],**kwargs))["assignment_id"]
+    grant_keys=("register_passages","edit_passages","delete_passages","create_vehicles",
+        "allocate_passengers","export_data","perform_checkin","perform_checkout",
+        "designate_captain","designate_helper")
+    granted={"register_passages","allocate_passengers","perform_checkin"}
+    coord_id=assign("coordinator","COORDINATOR")
+    helper_id=assign("coordinator_helper","COORDINATOR_HELPER",
+        p_permissions={p:p in granted for p in grant_keys})
+    captain_id=assign("captain","BUS_CAPTAIN",p_vehicle_ids=[check_bus])
+    captain_helper_id=assign("captain_helper","CAPTAIN_HELPER",
+        p_vehicle_ids=[check_bus],p_check_in_authorized=False,p_check_out_authorized=True)
+    sessions={"admin":token,"external":outsider_token,
+              **{name:jwt for name,(_,jwt) in accounts.items()}}
+    perms=set(grant_keys)|{"view_event","view_passages","view_passenger_lists",
+        "view_financial_data","view_receipts","manage_payments","manage_event","manage_event_staff"}
+    financial={"view_event","view_passages","view_passenger_lists","view_financial_data","view_receipts"}
+    lists={"view_event","view_passages","view_passenger_lists","export_data"}
+    matrix={"admin":perms,"coordinator":perms,
+        "coordinator_helper":financial|granted,"captain":lists,
+        "captain_helper":lists,"member":set(),"external":set()}
+    def rows_for(table,filters,who):
+        return request(key,"/rest/v1/"+table+"?"+urllib.parse.urlencode(filters),token=who)
+    def has(perm,event,who):
+        return rpc("has_event_permission",{"p_event_id":event,"p_permission":perm},who=who)
+    def vehicle_check(event,vehicle,op,who):
+        return rpc("can_operate_vehicle_check",{"p_event_id":event,"p_vehicle_id":vehicle,
+            "p_operation":op},who=who)
+    def check_matrix(name):
+        who=sessions[name]
+        for perm in sorted(perms):
+            assert has(perm,check_event,who) is (perm in matrix[name]),f"R1.4 {name}: {perm}"
+        for op in ("perform_checkin","perform_checkout"):
+            for vehicle in (check_bus,check_other_bus):
+                allowed=(name in ("admin","coordinator")
+                    or (name=="coordinator_helper" and op=="perform_checkin")
+                    or (name=="captain" and vehicle==check_bus)
+                    or (name=="captain_helper" and vehicle==check_bus and op=="perform_checkout"))
+                assert vehicle_check(check_event,vehicle,op,who) is allowed,f"R1.4 {name}: {op} scope"
+            assert not vehicle_check(check_event,BUS,op,who),f"R1.4 {name}: cross-event vehicle"
+        finance=name in ("admin","coordinator","coordinator_helper")
+        operational=name not in ("member","external")
+        assert bool(rows_for("passages",{"select":"id","id":"eq."+check_group["passage_id"]},who)) is finance,f"R1.4 {name}: passage RLS"
+        assert bool(rows_for("payments",{"select":"id","passage_id":"eq."+check_group["passage_id"]},who)) is finance,f"R1.4 {name}: payments RLS"
+        assert {r["id"] for r in rows_for("vehicles",{"select":"id","event_id":"eq."+check_event},who)}==({check_bus,check_other_bus} if operational else set()),f"R1.4 {name}: vehicle list RLS"
+        assert {r["id"] for r in rows_for("event_passengers",{"select":"id","event_id":"eq."+check_event},who)}==(set(check_pax.values()) if operational else set()),f"R1.4 {name}: passenger list RLS"
+        assert bool(rows_for("operational_allocation_history",{"select":"id","event_id":"eq."+check_event},who)) is operational,f"R1.4 {name}: history RLS"
+        assert has("view_passenger_lists",other_event,who) is (name=="external")
+        assert has("view_passenger_lists",unassigned_event,who) is (name=="admin")
+        return name
+    with ThreadPoolExecutor(max_workers=len(sessions)) as pool:
+        assert set(pool.map(check_matrix,sessions))==set(sessions)
+    # A member must not see other users' assignment data, even if permitted
+    # to read congregation event metadata.
+    member_jwt=sessions["member"]
+    assert not rpc("list_environment_access_assignments",{"p_congregation_id":congregation},who=member_jwt)
+    rpc("list_environment_access_assignments",{"p_congregation_id":congregation},
+        who=sessions["external"],rejected="PERMISSION_DENIED")
+    # Exercise the real write RPCs in both vehicle scopes, not just predicates.
+    for name,who in sessions.items():
+        for index,allocation in enumerate(check_allocations):
+            can_in=name in ("admin","coordinator","coordinator_helper") or (name=="captain" and index==0)
+            can_out=name in ("admin","coordinator") or (index==0 and name in ("captain","captain_helper"))
+            for operation,allowed in (("set_checkin_outcome",can_in),("revert_checkin",can_out)):
+                params={"p_allocation_id":allocation,"p_trip_direction":"OUTBOUND"}
+                if operation=="set_checkin_outcome":
+                    params.update(p_outcome="ABSENT",p_confirm_early=False)
+                before=r12_records()
+                result=rpc(operation,params,who=who,rejected=None if allowed else "PERMISSION_DENIED")
+                if allowed:
+                    assert result["success"]
+                else:
+                    assert r12_records()==before,f"R1.4 {name}: denied write changed records"
+    print("PASS: R1.4 seven simultaneous live sessions, 18 event permission keys, vehicle scope, RPC writes and RLS matrix")
+    # Independent assignments must combine grants regardless of creation
+    # order. The captain alone never gains finance or unscoped check rights.
+    mixed_a=assign("captain","COORDINATOR_HELPER",p_permissions={"perform_checkin":True})
+    mixed_b=assign("coordinator_helper","BUS_CAPTAIN",p_vehicle_ids=[check_bus])
+    for name in ("captain","coordinator_helper"):
+        who=sessions[name]
+        assert has("view_financial_data",check_event,who),f"R1.4 {name}: mixed finance"
+        assert has("view_receipts",check_event,who)
+        assert has("perform_checkin",check_event,who)
+        assert vehicle_check(check_event,check_other_bus,"perform_checkin",who)
+        assert not vehicle_check(check_event,check_other_bus,"perform_checkout",who)
+        assert vehicle_check(check_event,check_bus,"perform_checkout",who)
+        assert rows_for("payments",{"select":"id","passage_id":"eq."+check_group["passage_id"]},who)
+        assert rpc("set_checkin_outcome",{"p_allocation_id":check_allocations[1],
+          "p_trip_direction":"RETURN","p_outcome":"ABSENT","p_confirm_early":False},who=who)["success"]
+    assert rpc("revoke_event_access",{"p_assignment_id":mixed_a})["success"]
+    assert not has("view_financial_data",check_event,sessions["captain"])
+    assert not rows_for("payments",{"select":"id","passage_id":"eq."+check_group["passage_id"]},sessions["captain"])
+    assert not vehicle_check(check_event,check_other_bus,"perform_checkin",sessions["captain"])
+    assert vehicle_check(check_event,check_bus,"perform_checkout",sessions["captain"])
+    assert rpc("revoke_event_access",{"p_assignment_id":mixed_b})["success"]
+    assert has("view_financial_data",check_event,sessions["coordinator_helper"])
+    assert vehicle_check(check_event,check_other_bus,"perform_checkin",sessions["coordinator_helper"])
+    assert not vehicle_check(check_event,check_bus,"perform_checkout",sessions["coordinator_helper"])
+    print("PASS: R1.4 independent mixed-role grants in both assignment orders and selective revocation")
+
+
 
 
 
