@@ -27,8 +27,14 @@ abstract class PassengerListExportDelivery {
   static Future<bool> previewPdf({
     required Uint8List bytes,
     required String fileName,
+    bool Function()? isCurrent,
   }) {
-    return Printing.layoutPdf(name: fileName, onLayout: (_) async => bytes);
+    return Printing.layoutPdf(name: fileName, onLayout: (_) async {
+      if (isCurrent != null && !isCurrent()) {
+        throw StateError('Contexto operacional alterado.');
+      }
+      return bytes;
+    });
   }
 
   /// Compartilhamento direto do PDF (mobile/desktop quando disponível).

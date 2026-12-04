@@ -21,3 +21,5 @@ No migrations, production operations, or R2.3/R3.
 Verification: widget tests exercise the actual TransportApp with a
 controlled router and scope; unit tests cover stale receipt context.
 All prior database and live transport checks remain mandatory.
+
+Native PDF layout callbacks also recheck the UI lifetime before returning bytes.

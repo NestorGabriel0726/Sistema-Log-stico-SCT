@@ -433,6 +433,7 @@ class _EventFormPageState extends ConsumerState<EventFormPage> {
                           ? null
                           : () async {
                               final d = await _pickDate(_start);
+                              if (!mounted || !OperationalUiBoundary.isCurrent(context)) return;
                               if (d != null) setState(() => _start = d);
                             },
                     ),
@@ -444,6 +445,7 @@ class _EventFormPageState extends ConsumerState<EventFormPage> {
                           ? null
                           : () async {
                               final d = await _pickDate(_end);
+                              if (!mounted || !OperationalUiBoundary.isCurrent(context)) return;
                               if (d != null) setState(() => _end = d);
                             },
                     ),
@@ -493,6 +495,7 @@ class _EventFormPageState extends ConsumerState<EventFormPage> {
                           ? null
                           : () async {
                               final d = await _pickDate(_passageDl ?? _start);
+                              if (!mounted || !OperationalUiBoundary.isCurrent(context)) return;
                               setState(() => _passageDl = d);
                             },
                       onClear: _saving
@@ -507,6 +510,7 @@ class _EventFormPageState extends ConsumerState<EventFormPage> {
                           ? null
                           : () async {
                               final d = await _pickDate(_preDl ?? _start);
+                              if (!mounted || !OperationalUiBoundary.isCurrent(context)) return;
                               setState(() => _preDl = d);
                             },
                       onClear: _saving
@@ -521,6 +525,7 @@ class _EventFormPageState extends ConsumerState<EventFormPage> {
                           ? null
                           : () async {
                               final d = await _pickDate(_finalDl ?? _start);
+                              if (!mounted || !OperationalUiBoundary.isCurrent(context)) return;
                               setState(() => _finalDl = d);
                             },
                       onClear: _saving

@@ -2791,6 +2791,7 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
                                           firstDate: DateTime(1920),
                                           lastDate: DateTime.now(),
                                         );
+                                        if (!mounted || !OperationalUiBoundary.isCurrent(context)) return;
                                         if (picked != null) {
                                           setState(() => d.birthDate = picked);
                                         }

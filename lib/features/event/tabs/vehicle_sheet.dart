@@ -331,7 +331,7 @@ Future<void> showVehicleSheet(
                                           ],
                                         ),
                                       );
-                                      if (added == true &&
+                                      if (ctx.mounted && OperationalUiBoundary.isCurrent(ctx) && added == true &&
                                           stopNameCtrl.text.trim().isNotEmpty) {
                                         setLocal(() {
                                           final newSeq = stops.isEmpty
@@ -593,7 +593,7 @@ Future<void> showVehicleSheet(
                                                 ],
                                               ),
                                             );
-                                            if (updated == true &&
+                                            if (ctx.mounted && OperationalUiBoundary.isCurrent(ctx) && updated == true &&
                                                 editName.text
                                                     .trim()
                                                     .isNotEmpty) {

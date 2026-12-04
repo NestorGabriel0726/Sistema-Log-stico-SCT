@@ -23,10 +23,19 @@ final routerProvider = Provider<GoRouter>((ref) {
 
   final epoch = ref.watch(operationalUiEpochProvider);
   final refresh = _RouterRefresh(ref, authMode);
+  // Preserve the explicit pending invitation across authentication; never
+  // restore an operational route or draft from a previous scope.
+  final pendingInvite = authMode == AuthMode.supabase
+      ? ref.read(identitySessionControllerProvider).pendingInvite : null;
+  final initialRemoteLocation = pendingInvite?.isValid == true
+      ? Uri(path: '/invite', queryParameters: {
+          'id': pendingInvite!.invitationId, 'token': pendingInvite.token,
+        }).toString()
+      : '/auth/environment';
   final router = GoRouter(
     navigatorKey: GlobalKey<NavigatorState>(),
     initialLocation: epoch.enforced && epoch.scope != null
-        ? '/auth/environment'
+        ? initialRemoteLocation
         : authMode == AuthMode.supabase ? '/auth/login' : '/',
     overridePlatformDefaultLocation: epoch.enforced && epoch.scope != null,
     redirect: (context, state) {

@@ -539,6 +539,7 @@ class _PassengerListExportSheetState
           final ok = await PassengerListExportDelivery.previewPdf(
             bytes: doc.bytes,
             fileName: doc.fileName,
+            isCurrent: () => mounted && OperationalUiBoundary.isCurrent(context),
           );
           deliveryResult = ok
               ? PassengerListExportResultUi(
