@@ -190,10 +190,18 @@ class PushClientController extends ChangeNotifier {
     try { _reconcile(); } catch (_) { /* no local fallback */ }
   }
 
+  void _retireObsoleteContext() {
+    _context = null;
+    _enabled = false;
+    _retiredLocally = true;
+    _stopSignals();
+    _publish(PushClientState.unavailable);
+  }
+
   Future<void> rotate() {
     if (!enabled || !_foreground || _busy) return Future<void>.value();
     return _run((epoch) async {
-      final permission = await adapter.permission(request: false);
+      final permission = await _adapterCall(adapter.permission(request: false), const Duration(seconds: 15));
       _check(epoch);
       if (permission != PushPermission.granted) throw StateError('Permissão revogada.');
       final context = _context!;
@@ -202,7 +210,10 @@ class PushClientController extends ChangeNotifier {
       if (status['secure'] != true || status['closed'] != false ||
           status['congregation_id'] != repository.environmentId ||
           status['generation'] != context.generation || status['revision'] != context.revision) {
-        throw StateError('Registro obsoleto.');
+        // Another tab may already own the newer revision. A stale refresh
+        // must not automatically revoke that proof.
+        _retireObsoleteContext();
+        return;
       }
       _publish(PushClientState.registering);
       // Existing consent remains bound to this exact revision. The old
@@ -263,7 +274,21 @@ class PushClientController extends ChangeNotifier {
     _stopSignals();
     _busy = true;
     _publish(PushClientState.revocationPending);
-    await _operation;
+    final pending = _operation;
+    try {
+      if (pending != null) await pending.timeout(const Duration(seconds: 5));
+    } catch (_) {
+      // A lost RPC response can still commit. Retire the exact session
+      // locally and reconcile remotely rather than issue a competing RPC.
+      if (isCurrent && epoch == _epoch) {
+        await _recordOfflineRetirement(epoch);
+        _busy = false;
+        _operation = null;
+        _cancelAdapter = null;
+        _notify();
+      }
+      return;
+    }
     if (!isCurrent || epoch != _epoch) return;
     await _revoke(epoch);
     if (isCurrent && epoch == _epoch) {
@@ -274,11 +299,22 @@ class PushClientController extends ChangeNotifier {
     }
   }
 
+  Future<void> _recordOfflineRetirement(int epoch) async {
+    if (!isCurrent || epoch != _epoch) return;
+    _retiredLocally = true;
+    try { await _retireOffline(); } catch (_) { /* local retirement remains closed */ }
+    if (isCurrent && epoch == _epoch) _publish(PushClientState.revocationPending);
+  }
+
   Future<void> _revoke(int epoch) async {
     try {
       _check(epoch);
       final status = await repository.status();
       _check(epoch);
+      if (status['closed'] is! bool || status['secure'] is! bool ||
+          status['generation'] is! int || status['revision'] is! int) {
+        throw StateError('Revogação inválida.');
+      }
       if (status['closed'] == false && status['secure'] == true &&
           status['congregation_id'] == repository.environmentId) {
         final generation = status['generation'];
@@ -287,23 +323,23 @@ class PushClientController extends ChangeNotifier {
         if (_context != null && generation != _context!.generation) {
           // A newer generation may belong to another tab. Never revoke it
           // or retire the whole session on behalf of this stale controller.
-          _context = null;
-          _retiredLocally = true;
-          _publish(PushClientState.unavailable);
+          _retireObsoleteContext();
           return;
         }
-        if (!await repository.clear(generation: generation, revision: revision)) {
-          throw StateError('Revogação não confirmada.');
-        }
+        final cleared = await repository.clear(generation: generation, revision: revision);
         _check(epoch);
+        if (!cleared) {
+          // The atomic departure fence lost to a new generation/closure.
+          // Do not close the newer session context as a fallback.
+          _retireObsoleteContext();
+          return;
+        }
       }
       _context = null;
       _publish(PushClientState.disabled);
     } catch (_) {
       if (!isCurrent || epoch != _epoch) return;
-      _retiredLocally = true;
-      try { await _retireOffline(); } catch (_) { /* local retirement remains closed */ }
-      if (isCurrent && epoch == _epoch) _publish(PushClientState.revocationPending);
+      await _recordOfflineRetirement(epoch);
     }
   }
 

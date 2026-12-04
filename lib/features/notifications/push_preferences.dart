@@ -100,7 +100,7 @@ class PushPreferencesPage extends ConsumerWidget {
                   child: const Text('Simular atualização Web')),
               OutlinedButton(
                 key: const Key('push-disable'),
-                onPressed: controller.isCurrent && !controller.busy && state != PushClientState.revocationPending
+                onPressed: controller.isCurrent && state != PushClientState.revocationPending && state != PushClientState.unavailable
                     ? () => unawaited(controller.disable()) : null,
                 child: const Text('Revogar autorização'),
               ),

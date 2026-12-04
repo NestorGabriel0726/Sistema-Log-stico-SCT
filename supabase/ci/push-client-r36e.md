@@ -33,12 +33,14 @@ showNotification, push handler, data or Flutter root worker change.
 Unregister after test wakeup. No browser runtime or native device claims
 until tested. No service-worker registration in normal builds.
 
-Tests: 9 unit + 2 widget; live SDK with fake endpoint uses existing CI-only
+Tests: 10 unit + 2 widget; live SDK with fake endpoint uses existing CI-only
 owner proof bridge, not application credentials. Mandatory R3.6-E SDK marker;
 3 Node VM Web contract tests, 5 independent platform compile jobs with
 debug/no-codesign native builds; no real platform credentials or deploy.
 Local environment has Node but no Flutter/Dart/PG/Docker; local Web checks
 possible, actual Flutter/SDK/build validation requires CI. No earlier
 migration or permissions modified. Exact-HEAD gate: DB 62 migrations/
-1124 pgTAP + D worker, Flutter expected 1412, Web tests/build matrix and
+1124 pgTAP + D worker, Flutter expected 1413, Web tests/build matrix and
 Realtime accumulated markers. Not homologated until all required tests pass.
+
+Preventive review before branch publication: Node v22 executed all three Web VM contract tests successfully. Local Git blob hashes match staged JS files: bridge 30cb3f05566f12964080ba6d84363a2ae14e528f, SW 45c14d5fa97fbc4c4d6fe8a2898d268f48ce819d, tests c357ff2bd904ddfbc8b1a6a73cc5ee20183497f4. Actual Chromium navigation to the loopback test page was attempted, but blocked by environment policy (ERR_BLOCKED_BY_ADMINISTRATOR); no real browser execution claimed. Additional preventive review: cancelled adapter proof wait on opt-out, bounded wait for unsettled RPC, failed CAS never closes a newer generation, stale automatic rotation never revokes a newer tab's proof, explicit dialog context (Dart wildcard compatibility). No native push runtime tested. Platform build jobs are compilation gates only. No normal build activates the simulation adapter; test-only injection required.

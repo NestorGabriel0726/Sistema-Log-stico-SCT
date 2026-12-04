@@ -129,8 +129,10 @@ void main() {
     final op=h.controller.enable(); await flush();
     expect(h.adapter.proofs,1);
     final disable=h.controller.disable();
+    // Opt-out must not wait for the unresponsive simulated endpoint.
+    await disable.timeout(const Duration(seconds: 1));
     pending.complete(List.filled(64,'a').join());
-    await op; await disable;
+    await op;
     expect(h.calls,isNot(contains('complete_notification_device_proof')));
     expect(h.environment,isNull); expect(h.controller.enabled,false);
   });
@@ -150,5 +152,15 @@ void main() {
     await h.controller.enable(); h.revision++;
     await h.controller.rotate();
     expect(h.adapter.proofs,1); expect(h.controller.enabled,false);
+    expect(h.calls,isNot(contains('clear_secure_notification_device_context')));
+    expect(h.retirements,0);
+  });
+  test('R3.6-E obsolete generation cannot revoke a newer tab', () async {
+    final h=PushHarness(); addTearDown(h.close);
+    await h.controller.enable(); h.generation++;
+    await h.controller.disable();
+    expect(h.controller.state,PushClientState.unavailable);
+    expect(h.calls,isNot(contains('clear_secure_notification_device_context')));
+    expect(h.retirements,0);
   });
 }
