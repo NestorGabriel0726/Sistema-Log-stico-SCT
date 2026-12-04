@@ -208,7 +208,7 @@ class SupabaseRealtimeHub {
 /// timeout/error; recreate only if recovery does not arrive. Closed channels
 /// are removed by the SDK and need a fresh instance. No global disconnect,
 /// duplicate active slot or public fallback. Delays are capped, not attempts.
-class RecoveringPrivateChannel<C> {
+class RecoveringPrivateChannel<C extends Object> {
   RecoveringPrivateChannel({
     required this.isCurrent, required this.create, required this.subscribe,
     required this.remove, required this.onSignal, required this.onUnavailable,
@@ -224,7 +224,7 @@ class RecoveringPrivateChannel<C> {
   final Duration Function(int) retryDelay;
 
   static Duration defaultRetryDelay(int attempt) =>
-      Duration(seconds: const [5, 10, 20, 40, 60][attempt.clamp(0, 4)]);
+      Duration(seconds: const [5, 10, 20, 40, 60][attempt < 0 ? 0 : (attempt > 4 ? 4 : attempt)]);
 
   C? _channel;
   Timer? _retry;
@@ -276,7 +276,9 @@ class RecoveringPrivateChannel<C> {
 
   void _schedule() {
     if (!_active || _retry != null) return;
-    _retry = Timer(retryDelay(_attempt++), () {
+    final delay = retryDelay(_attempt);
+    if (_attempt < 4) _attempt++;
+    _retry = Timer(delay, () {
       _retry = null;
       if (!_active) return;
       _replacement = _replace().whenComplete(() {

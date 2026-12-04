@@ -143,8 +143,13 @@ class OperationalReadLease {
   final String? eventId;
   final String? paymentId;
   bool _active = true;
+  final _stops = <void Function()>{};
 
-  void dispose() => _active = false;
+  void dispose() {
+    _active = false;
+    for (final stop in List.of(_stops)) { stop(); }
+    _stops.clear();
+  }
 
   void check() {
     if (!_active) throw StateError('Leitura operacional encerrada.');
@@ -165,11 +170,97 @@ class OperationalReadLease {
     return data;
   }
 
-  Stream<T> watch<T>(Stream<T> Function() open) async* {
-    await _validate();
-    await for (final data in open()) {
-      await _validate();
-      yield data;
-    }
+  Stream<T> watch<T>(Stream<T> Function() open) => watchRecoveringScopedStream(
+    open: open, validate: _validate,
+    isCurrent: () => _active && scope.isCurrent(),
+    registerStop: _stops.add, unregisterStop: _stops.remove,
+  );
+}
+
+
+/// A transient validation or snapshot error must not terminate a Riverpod
+/// stream forever. Revalidate before opening and before publishing each data
+/// item. Never reopen an obsolete environment lease.
+Stream<T> watchRecoveringScopedStream<T>({
+  required Stream<T> Function() open,
+  required Future<void> Function() validate,
+  required bool Function() isCurrent,
+  required void Function(void Function()) registerStop,
+  required void Function(void Function()) unregisterStop,
+  Duration retryInterval = const Duration(seconds: 10),
+  Duration validationTimeout = const Duration(seconds: 25),
+}) {
+  late final StreamController<T> controller;
+  StreamSubscription<T>? source;
+  Timer? retry;
+  var stopped = false;
+
+  void stop() {
+    if (stopped) return;
+    stopped = true;
+    retry?.cancel();
+    unawaited(source?.cancel());
+    unregisterStop(stop);
+    unawaited(controller.close());
   }
+
+  bool current() {
+    if (stopped) return false;
+    if (!isCurrent()) {
+      controller.addError(StateError('Contexto operacional alterado.'));
+      stop();
+      return false;
+    }
+    return true;
+  }
+
+  Future<void> checkedValidation() async {
+    if (!current()) throw StateError('Contexto operacional alterado.');
+    await validate().timeout(validationTimeout);
+    if (!current()) throw StateError('Contexto operacional alterado.');
+  }
+
+  late Future<void> Function() connect;
+  void schedule() {
+    if (!current() || retry != null) return;
+    retry = Timer(retryInterval, () {
+      retry = null;
+      unawaited(connect());
+    });
+  }
+
+  connect = () async {
+    if (!current()) return;
+    try {
+      await checkedValidation();
+      if (!current()) return;
+      source = open().asyncMap((data) async {
+        await checkedValidation();
+        return data;
+      }).listen((data) {
+        if (current()) controller.add(data);
+      }, onError: (Object error, StackTrace stack) {
+        if (current()) controller.addError(error, stack);
+      }, onDone: () {
+        source = null;
+        if (current()) {
+          controller.addError(StateError('Sincronização remota interrompida.'));
+          schedule();
+        }
+      });
+    } catch (error, stack) {
+      if (current()) {
+        controller.addError(error, stack);
+        schedule();
+      }
+    }
+  };
+  controller = StreamController<T>(
+    onListen: () {
+      registerStop(stop);
+      unawaited(connect());
+    },
+    onCancel: stop,
+  );
+  return controller.stream.where((_) => !stopped && isCurrent());
 }
