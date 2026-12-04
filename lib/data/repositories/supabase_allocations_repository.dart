@@ -6,6 +6,7 @@ import '../../domain/repositories/allocations_repository.dart';
 import 'supabase_error_mapper.dart';
 import 'supabase_mappers.dart';
 import 'supabase_realtime.dart';
+import 'operational_realtime_dependencies.dart';
 
 class SupabaseAllocationsRepository implements AllocationsRepository, RemoteAllocationSubstitution {
   SupabaseAllocationsRepository(this._client);
@@ -220,5 +221,5 @@ class SupabaseAllocationsRepository implements AllocationsRepository, RemoteAllo
   }, idKey: 'allocation_id', expectedId: allocationId);
 
   @override
-  Stream<List<Allocation>> watchForEvent(String eventId) => SupabaseRealtimeHub(_client).watchSnapshots(['passenger_allocations'], () => listForEvent(eventId, activeOnly: false));
+  Stream<List<Allocation>> watchForEvent(String eventId) => SupabaseRealtimeHub(_client).watchSnapshots(OperationalRealtimeDependencies.allocations, () => listForEvent(eventId, activeOnly: false), eventId: eventId);
 }

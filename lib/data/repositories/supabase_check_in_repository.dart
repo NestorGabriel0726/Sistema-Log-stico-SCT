@@ -5,6 +5,7 @@ import '../../domain/repositories/check_in_repository.dart';
 import 'supabase_error_mapper.dart';
 import 'supabase_mappers.dart';
 import 'supabase_realtime.dart';
+import 'operational_realtime_dependencies.dart';
 
 class SupabaseCheckInRepository implements CheckInRepository {
   SupabaseCheckInRepository(this._client);
@@ -103,7 +104,7 @@ class SupabaseCheckInRepository implements CheckInRepository {
   }
 
   @override
-  Stream<List<CheckInRecord>> watchCheckIns(String eventId) => SupabaseRealtimeHub(_client).watchSnapshots(['check_ins'], () => _list(eventId));
+  Stream<List<CheckInRecord>> watchCheckIns(String eventId) => SupabaseRealtimeHub(_client).watchSnapshots(OperationalRealtimeDependencies.checkIns, () => _list(eventId), eventId: eventId);
 
   Future<List<CheckInRecord>> _list(String eventId) async {
     final rows = await _client

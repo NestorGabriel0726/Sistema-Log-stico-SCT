@@ -5,6 +5,7 @@ import '../../domain/repositories/passengers_repository.dart';
 import 'supabase_error_mapper.dart';
 import 'supabase_mappers.dart';
 import 'supabase_realtime.dart';
+import 'operational_realtime_dependencies.dart';
 
 class SupabasePassengersRepository implements PassengersRepository {
   SupabasePassengersRepository(this._client);
@@ -79,5 +80,5 @@ class SupabasePassengersRepository implements PassengersRepository {
   }
 
   @override
-  Stream<List<Passenger>> watchPassengers(String eventId) => SupabaseRealtimeHub(_client).watchSnapshots(['event_passengers','passenger_days','passage_passengers'], () => listPassengers(eventId), eventId: eventId);
+  Stream<List<Passenger>> watchPassengers(String eventId) => SupabaseRealtimeHub(_client).watchSnapshots(OperationalRealtimeDependencies.passengers, () => listPassengers(eventId), eventId: eventId);
 }

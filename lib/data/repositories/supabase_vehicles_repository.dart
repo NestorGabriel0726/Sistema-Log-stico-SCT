@@ -5,6 +5,7 @@ import '../../domain/repositories/vehicles_repository.dart';
 import 'supabase_error_mapper.dart';
 import 'supabase_mappers.dart';
 import 'supabase_realtime.dart';
+import 'operational_realtime_dependencies.dart';
 
 class SupabaseVehiclesRepository implements VehiclesRepository, RemoteVehicleDepartureRepository {
   SupabaseVehiclesRepository(this._client);
@@ -265,5 +266,5 @@ class SupabaseVehiclesRepository implements VehiclesRepository, RemoteVehicleDep
   }
 
   @override
-  Stream<List<Vehicle>> watchVehicles(String eventId) => SupabaseRealtimeHub(_client).watchSnapshots(['vehicles', 'vehicle_stops'], () => listVehicles(eventId), eventId: eventId);
+  Stream<List<Vehicle>> watchVehicles(String eventId) => SupabaseRealtimeHub(_client).watchSnapshots(OperationalRealtimeDependencies.vehicles, () => listVehicles(eventId), eventId: eventId);
 }

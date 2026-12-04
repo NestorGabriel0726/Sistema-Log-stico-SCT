@@ -6,6 +6,7 @@ import '../operational_read_context.dart';
 import 'supabase_error_mapper.dart';
 import 'supabase_mappers.dart';
 import 'supabase_realtime.dart';
+import 'operational_realtime_dependencies.dart';
 
 class SupabaseEventsRepository implements EventsRepository, RemoteEventCheckinSettings {
   SupabaseEventsRepository(this._client, {this.readScope});
@@ -361,5 +362,5 @@ class SupabaseEventsRepository implements EventsRepository, RemoteEventCheckinSe
   @override
   Stream<List<TransportEvent>> watchEvents({
     bool includeDeleted = false,
-  }) => SupabaseRealtimeHub(_client).watchSnapshots(['events', 'event_days'], () => listEvents(includeDeleted: includeDeleted));
+  }) => SupabaseRealtimeHub(_client).watchSnapshots(OperationalRealtimeDependencies.catalog, () => listEvents(includeDeleted: includeDeleted));
 }
