@@ -612,6 +612,23 @@ class _PassagesTabState extends ConsumerState<PassagesTab> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                if (access.canRegisterPassages)
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: FilledButton.icon(
+                      key: const ValueKey('remote-create-passage'),
+                      onPressed: _isDeletingRemotePassage ? null : () async {
+                        if (!ref.read(eventEffectiveAccessProvider(widget.eventId)).canRegisterPassages) return;
+                        await Navigator.push<Object?>(
+                          context,
+                          MaterialPageRoute(builder: (_) => PassageFormPage(eventId: widget.eventId)),
+                        );
+                        if (mounted) _retryRemoteLoad(canViewFinancialData);
+                      },
+                      icon: const Icon(Icons.add),
+                      label: const Text('Nova passagem'),
+                    ),
+                  ),
                 TextField(
                   controller: _search,
                   onChanged: (_) => setState(() {}),

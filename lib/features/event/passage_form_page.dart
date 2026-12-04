@@ -1145,19 +1145,22 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
     }
 
     final isLocal = ref.read(backendModeProvider) == BackendMode.local;
-    if (!isLocal && !widget.isEditing) {
-      await showStoreMessage(
-        context,
-        const StoreResult.error(
-          'O cadastro remoto de passagens ainda está em preparação e '
-          'está bloqueado nesta etapa.',
-        ),
-      );
+    if (!isLocal && !widget.isEditing && _paidCents > 0 &&
+        !access.canManagePayments) {
+      await showStoreMessage(context, const StoreResult.error(
+        'Sem permissão para registrar o pagamento inicial.',
+      ));
       return;
     }
 
     final currentEvent = ref.read(eventDetailProvider(widget.eventId)).value;
-    if (!isLocal) {
+    if (!isLocal && currentEvent == null) {
+      await showStoreMessage(context, const StoreResult.error(
+        'Os dados do evento ainda não foram carregados.',
+      ));
+      return;
+    }
+    if (!isLocal && widget.isEditing) {
       if (widget.passageId == null ||
           currentEvent == null ||
           _existingLoadStatus != _ExistingLoadStatus.loaded) {
@@ -1470,7 +1473,9 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
       if (!mounted) return;
       ScaffoldMessenger.of(
         context,
-      ).showSnackBar(const SnackBar(content: Text('Passagem atualizada.')));
+      ).showSnackBar(SnackBar(content: Text(
+        widget.isEditing ? 'Passagem atualizada.' : 'Passagem registrada.',
+      )));
       await _popForm(true);
     } catch (_) {
       if (!mounted) return;
@@ -1919,20 +1924,6 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
       );
     }
 
-    // 2. B.2.6.2: criação remota permanece bloqueada nesta etapa.
-    if (!isLocal && !widget.isEditing) {
-      return _buildStatusScaffold(
-        title: pageTitle,
-        body: const EmptyState(
-          icon: Icons.cloud_off_outlined,
-          title: 'Cadastro remoto em preparação',
-          subtitle:
-              'A criação de novas passagens no modo remoto ainda está em '
-              'preparação e bloqueada nesta etapa.',
-        ),
-      );
-    }
-
     // 3. Leitura remota/local via providers oficiais (sem fallback ao LocalAppStore).
     final eventAsync = ref.watch(eventDetailProvider(widget.eventId));
     final daysAsync = ref.watch(eventDaysProvider(widget.eventId));
@@ -2046,7 +2037,9 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
     final createPlan = !widget.isEditing
         ? _createDestinationPlan(event: event, receivedNowCents: paidNowCents)
         : null;
-    final showBeneficiaryEditor = createPlan?.showsBeneficiaryEditor ?? false;
+    final canManageInitialPayment = isLocal || access.canManagePayments;
+    final showBeneficiaryEditor =
+        canManageInitialPayment && (createPlan?.showsBeneficiaryEditor ?? false);
 
     return PopScope(
       canPop: _allowPop,
@@ -3054,8 +3047,9 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
                         ),
                         const SizedBox(height: AppSpacing.sm),
                         Text(
-                          'Opcional. Você pode cadastrar a passagem sem '
-                          'registrar pagamento agora.',
+                          canManageInitialPayment
+                              ? 'Opcional. Você pode cadastrar a passagem sem registrar pagamento agora.'
+                              : 'Você pode cadastrar a passagem. O pagamento deve ser registrado pelo administrador ou coordenador.',
                           style: theme.textTheme.bodySmall?.copyWith(
                             color: cs.onSurfaceVariant,
                           ),
@@ -3076,14 +3070,14 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
                                 ),
                               )
                               .toList(),
-                          onChanged: _saving
+                          onChanged: _saving || !canManageInitialPayment
                               ? null
                               : (v) => setState(() => _method = v ?? _method),
                         ),
                         const SizedBox(height: AppSpacing.sm),
                         MoneyCentsField(
                           valueCents: _paidCents,
-                          enabled: !_saving,
+                          enabled: !_saving && canManageInitialPayment,
                           labelText: 'Valor recebido agora',
                           textFieldKey: const ValueKey(
                             'passage-paid-money-field',
@@ -3099,7 +3093,7 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
                         const SizedBox(height: AppSpacing.sm),
                         TextField(
                           controller: _receipt,
-                          enabled: !_saving,
+                          enabled: !_saving && canManageInitialPayment,
                           decoration: const InputDecoration(
                             labelText: 'Comprovante (nota / referência)',
                             hintText:

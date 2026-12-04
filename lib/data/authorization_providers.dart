@@ -357,6 +357,14 @@ class EventEffectiveAccess {
   bool get canDesignateHelper => can(SctPermission.designateHelper);
   bool get canDesignateStaff => canDesignateCaptain || canDesignateHelper;
   bool get canViewFinancialData => can(SctPermission.viewFinancialData);
+
+  /// Remote financial writes are not a delegated operational permission.
+  bool get canManagePayments =>
+      isRemote && canViewFinancialData &&
+      (context.isEnvironmentAdmin ||
+          context.assignmentsForEvent(eventId).any(
+            (a) => a.isActive && a.role == EventAccessRole.coordinator,
+          ));
   bool get canViewReceipts => can(SctPermission.viewReceipts);
   bool get canViewPassages => can(SctPermission.viewPassages);
   bool get canRegisterPassages => can(SctPermission.registerPassages);

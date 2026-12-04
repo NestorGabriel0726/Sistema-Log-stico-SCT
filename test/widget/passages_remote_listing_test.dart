@@ -205,7 +205,7 @@ void main() {
   });
 
   testWidgets(
-    '1/12/13/14. listagem remota exibe passagens existentes e mantém criação/exclusão/pagamento bloqueados',
+    '1/12/13/14. listagem remota exibe passagens existentes e oferece criação autorizada',
     (tester) async {
       await tester.binding.setSurfaceSize(const Size(1280, 1800));
       addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -241,14 +241,13 @@ void main() {
       expect(find.text(AppFormatters.cents(5000)), findsWidgets);
       expect(find.byTooltip('Editar passagem'), findsOneWidget);
 
-      // Bloqueios preservados
-      expect(find.text('Nova passagem'), findsNothing);
+      expect(find.text('Nova passagem'), findsOneWidget);
       expect(find.text('Registrar pagamento'), findsNothing);
       expect(find.text('Excluir passagem'), findsNothing);
     },
   );
 
-  testWidgets('2/12. estado vazio remoto não oferece criação remota', (
+  testWidgets('2/12. estado vazio remoto oferece criação autorizada', (
     tester,
   ) async {
     await tester.pumpWidget(
@@ -276,7 +275,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Nenhuma passagem'), findsOneWidget);
-    expect(find.text('Nova passagem'), findsNothing);
+    expect(find.text('Nova passagem'), findsOneWidget);
   });
 
   testWidgets('3. estado de carregamento remoto exibe indicador sem fallback', (

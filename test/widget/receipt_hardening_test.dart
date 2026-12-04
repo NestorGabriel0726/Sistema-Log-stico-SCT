@@ -326,32 +326,9 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      await tester.tap(find.byTooltip('Excluir comprovante').first);
-      await tester.pumpAndSettle();
-      await tester.tap(
-        find.widgetWithText(FilledButton, 'Excluir comprovante'),
-      );
-      await tester.pumpAndSettle();
-
-      final save = find.text('Salvar alterações');
-      await tester.scrollUntilVisible(
-        save,
-        300,
-        scrollable: find.byType(Scrollable).first,
-      );
-      await tester.tap(save);
-      // Evita pumpAndSettle: o indicador de salvamento anima continuamente.
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 300));
-
-      expect(
-        find.text('Comprovantes indisponíveis no modo remoto'),
-        findsOneWidget,
-      );
-
-      await tester.tap(find.widgetWithText(FilledButton, 'Confirmar'));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 400));
+      // Remote authorization is unavailable; local data must not enable writes.
+      expect(find.byTooltip('Excluir comprovante'), findsNothing);
+      expect(find.text('Salvar alterações'), findsNothing);
 
       expect(recording.lastUpdateReceiptPaths, isNull);
       expect(store.passageById('pass-1')!.receiptPaths, [

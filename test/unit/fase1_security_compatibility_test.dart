@@ -306,9 +306,11 @@ void main() {
         'operational_helper_name': 'Pedro Ajudante',
       });
 
-      expect(vehicle.captainPassengerId, 'person-cap-1');
+      expect(vehicle.captainPersonId, 'person-cap-1');
+      expect(vehicle.captainPassengerId, isNull);
       expect(vehicle.captainName, 'João Capitão');
-      expect(vehicle.helperPassengerId, 'person-help-1');
+      expect(vehicle.helperPersonId, 'person-help-1');
+      expect(vehicle.helperPassengerId, isNull);
       expect(vehicle.helperName, 'Pedro Ajudante');
     });
 

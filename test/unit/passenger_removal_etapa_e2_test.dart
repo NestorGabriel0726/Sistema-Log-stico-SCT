@@ -757,7 +757,7 @@ void main() {
   });
 
   group('modo Supabase', () {
-    test('repositório remoto bloqueia remoção sem simular sucesso', () async {
+    test('repositório remoto retorna falha de comunicação sem simular sucesso', () async {
       final repo = SupabasePassagesRepository(
         SupabaseClient('https://example.supabase.co', 'public-anon-key'),
       );
@@ -766,7 +766,7 @@ void main() {
         passengerId: 'y',
       );
       expect(outcome.result.ok, isFalse);
-      expect(outcome.result.message, contains('modo remoto'));
+      expect(outcome.result.message, 'Falha de comunicação com o servidor.');
       expect(outcome.orphanReceiptCandidates, isEmpty);
     });
   });

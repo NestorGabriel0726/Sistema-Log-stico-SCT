@@ -902,7 +902,7 @@ void main() {
     expect(find.text('Passagem não encontrada'), findsNothing);
   });
 
-  testWidgets('4. criação remota permanece bloqueada nesta etapa', (
+  testWidgets('4. criação remota carrega o formulário autorizado', (
     tester,
   ) async {
     final eventsRepo = _FakeEventsRepository(
@@ -929,8 +929,9 @@ void main() {
 
     await tester.pumpAndSettle();
 
-    expect(find.text('Cadastro remoto em preparação'), findsOneWidget);
-    expect(find.text('Registrar passagem'), findsNothing);
+    expect(find.text('Cadastro remoto em preparação'), findsNothing);
+    expect(find.text('Nova passagem'), findsOneWidget);
+    expect(find.byKey(const ValueKey('passage-create-business-date')), findsOneWidget);
     expect(passagesRepo.createCalls, 0);
   });
 
@@ -1110,7 +1111,7 @@ void main() {
       expect(find.byTooltip('Editar passagem'), findsOneWidget);
       expect(find.text('Registrar pagamento'), findsNothing);
       expect(find.text('Excluir passagem'), findsNothing);
-      expect(find.text('Nova passagem'), findsNothing);
+      expect(find.text('Nova passagem'), findsOneWidget);
     },
   );
 
