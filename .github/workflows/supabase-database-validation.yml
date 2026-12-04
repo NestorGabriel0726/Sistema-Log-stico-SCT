@@ -377,6 +377,7 @@ jobs:
           supabase test db supabase/tests/fase_e201_operational_integrity_test.sql
           python3 supabase/tests/concurrency/fase_e201_operational_concurrency_test.py
           supabase test db supabase/tests/fase_e203_travel_group_operations_test.sql
+          supabase test db supabase/tests/fase_e207_local_substitution_parity_test.sql
           python3 supabase/tests/concurrency/fase_e204_group_concurrency_test.py
           python3 supabase/tests/integration/operational_api_smoke.py
 

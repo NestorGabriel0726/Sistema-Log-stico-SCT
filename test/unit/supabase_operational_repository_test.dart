@@ -100,7 +100,7 @@ void main() {
     expect(client.calls.single.params?['p_allocation_ids'],['a','b']);
     expect((await repo.markDesistedGroup(allocationIds:['a'],confirmed:true)).ok,isFalse);
   });
-  test('substitution needs a registered ID and no silent success',() async {
+  test('substitution routes new drafts and registered IDs without silent success',() async {
     final client = _FakeSupabaseClient(onRpc:(fn,params) async=>{'success':true,'replaced_allocation_id':'wrong'});
     final repo = SupabaseAllocationsRepository(client);
     expect((await repo.markDesisted(allocationId:'a',substitute:const PassengerDraft(name:'New',dayIds:['day']))).ok,isFalse);

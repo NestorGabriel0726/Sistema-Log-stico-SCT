@@ -155,6 +155,7 @@ class SupabaseAllocationsRepository implements AllocationsRepository, RemoteAllo
           'p_name': substitute.name.trim(),
           'p_category': switch (substitute.category) {
             PassengerCategory.adult => 'ADULT',
+            PassengerCategory.student => 'STUDENT',
             PassengerCategory.minor => 'MINOR',
             PassengerCategory.colo => 'COLO',
           },
