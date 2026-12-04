@@ -19,6 +19,7 @@ import 'package:transport_logistics/domain/authorization/sct_permission.dart';
 import 'package:transport_logistics/domain/identity_models.dart';
 import 'package:transport_logistics/domain/repositories/auth_repository.dart';
 import 'package:transport_logistics/domain/repositories/repositories_provider.dart';
+import 'package:transport_logistics/features/auth/global_access_panel_page.dart';
 
 const _a = EnvironmentMembership(environmentId: 'a', name: 'A',
     city: 'Salvador', state: 'BA', role: EnvironmentRole.member);
@@ -78,6 +79,7 @@ class _Assignments extends SupabaseAccessAssignmentsRepository {
   Completer<List<AccessAssignment>>? nextRead;
   bool failMembers = false;
   bool failAssignments = false;
+  List<EnvironmentVehicleSummary> vehicleSummaries = const [];
 
   @override
   Future<List<AccessAssignment>> listForUser({
@@ -102,7 +104,9 @@ class _Assignments extends SupabaseAccessAssignmentsRepository {
   @override
   Future<List<EnvironmentVehicleSummary>> listVehicleSummaries({
     required String congregationId, String? eventId,
-  }) async => [];
+  }) async => vehicleSummaries.where((v) =>
+      v.eventId == 'event-$congregationId' &&
+      (eventId == null || v.eventId == eventId)).toList();
 
   @override
   Future<List<EnvironmentMemberSummary>> listMembers(String congregationId) async {
@@ -136,9 +140,9 @@ class _Harness {
   EventEffectiveAccess access(String env) =>
       container.read(eventEffectiveAccessProvider('event-$env'));
 
-  Future<void> mount(WidgetTester tester) async {
+  Future<void> mount(WidgetTester tester, {Widget? home}) async {
     await tester.pumpWidget(UncontrolledProviderScope(container: container,
-      child: MaterialApp(home: Consumer(builder: (context, ref, _) {
+      child: MaterialApp(home: home ?? Consumer(builder: (context, ref, _) {
         final accessA = ref.watch(eventEffectiveAccessProvider('event-a'));
         final accessB = ref.watch(eventEffectiveAccessProvider('event-b'));
         return Scaffold(body: Column(children: [
@@ -341,6 +345,118 @@ void main() {
     await tester.pump();
     expect(h.snapshot.isReady, isTrue);
     expect(find.text('Cadastrar A'), findsNothing);
+    await h.close(tester);
+  });
+
+  testWidgets('R1.2 captain helper flags reconcile independently by vehicle', (tester) async {
+    final h = _Harness();
+    h.repo.vehicleSummaries = const [
+      EnvironmentVehicleSummary(id: 'bus-a', name: 'A', eventId: 'event-a'),
+      EnvironmentVehicleSummary(id: 'bus-other', name: 'Other', eventId: 'event-a'),
+      EnvironmentVehicleSummary(id: 'bus-b', name: 'B', eventId: 'event-b'),
+    ];
+    AccessAssignment helper(bool checkIn, bool checkOut) => AccessAssignment(
+      id: 'helper', congregationId: 'a', userId: 'user',
+      role: EventAccessRole.captainHelper,
+      scopeKind: AssignmentScopeKind.specificEvent,
+      eventIds: const ['event-a'],
+      authorizedVehicleIds: const ['bus-a'],
+      checkInAuthorized: checkIn, checkOutAuthorized: checkOut,
+    );
+    h.repo.grants = [helper(false, false)];
+    await h.mount(tester);
+    for (final flags in [(false, false), (true, false), (false, true),
+        (true, true), (false, false)]) {
+      h.repo.grants = [helper(flags.$1, flags.$2)];
+      await tester.pump(const Duration(seconds: 20));
+      await tester.pump();
+      final access = h.access('a');
+      expect(access.can(SctPermission.performCheckIn, vehicleId: 'bus-a'), flags.$1);
+      expect(access.can(SctPermission.performCheckOut, vehicleId: 'bus-a'), flags.$2);
+      for (final vehicle in ['bus-other', 'bus-b']) {
+        expect(access.can(SctPermission.performCheckIn, vehicleId: vehicle), isFalse);
+        expect(access.can(SctPermission.performCheckOut, vehicleId: vehicle), isFalse);
+      }
+      expect(access.canViewFinancialData, isFalse);
+      expect(access.canViewReceipts, isFalse);
+      expect(h.access('b').hasEventAccess, isFalse);
+    }
+    h.repo.grants = [];
+    await tester.pump(const Duration(seconds: 20));
+    await tester.pump();
+    expect(h.access('a').hasEventAccess, isFalse);
+    await h.close(tester);
+  });
+
+  testWidgets('R1.2 financial read follows qualifying role, not operational grants', (tester) async {
+    final h = _Harness();
+    AccessAssignment role(EventAccessRole role) => AccessAssignment(
+      id: 'role-${role.name}', congregationId: 'a', userId: 'user',
+      role: role, scopeKind: AssignmentScopeKind.specificEvent,
+      eventIds: const ['event-a'],
+    );
+    h.repo.grants = [role(EventAccessRole.coordinatorHelper)];
+    await h.mount(tester);
+    expect(find.text('Financeiro A'), findsOneWidget);
+    expect(h.access('a').canViewReceipts, isTrue);
+    expect(h.access('a').canManagePayments, isFalse);
+    h.repo.grants = [role(EventAccessRole.busCaptain)];
+    await tester.pump(const Duration(seconds: 20));
+    await tester.pump();
+    expect(find.text('Financeiro A'), findsNothing);
+    expect(h.access('a').canViewReceipts, isFalse);
+    expect(h.access('a').canManagePayments, isFalse);
+    h.repo.grants = [role(EventAccessRole.coordinator)];
+    await tester.pump(const Duration(seconds: 20));
+    await tester.pump();
+    expect(find.text('Financeiro A'), findsOneWidget);
+    expect(h.access('a').canViewReceipts, isTrue);
+    expect(h.access('a').canManagePayments, isTrue);
+    h.repo.grants = [];
+    await tester.pump(const Duration(seconds: 20));
+    await tester.pump();
+    expect(find.text('Financeiro A'), findsNothing);
+    expect(h.access('a').hasEventAccess, isFalse);
+    await h.close(tester);
+  });
+
+  testWidgets('R1.2 downgrade closes admin panel and open assignment form despite cached identity', (tester) async {
+    final h = _Harness();
+    const adminA = EnvironmentMembership(environmentId: 'a', name: 'A',
+        city: 'Salvador', state: 'BA', role: EnvironmentRole.admin);
+    const adminB = EnvironmentMembership(environmentId: 'b', name: 'B',
+        city: 'Salvador', state: 'BA', role: EnvironmentRole.admin);
+    h.auth.memberships = const [adminA, adminB];
+    h.identity.change(_session(adminA));
+    h.repo.grants = [];
+    await h.mount(tester, home: const GlobalAccessPanelPage());
+    await tester.pumpAndSettle();
+    expect(find.text('Usuários e permissões'), findsOneWidget);
+    expect(h.container.read(eventCreationAccessProvider).canCreateEvent, isTrue);
+    expect(h.access('a').canManagePayments, isTrue);
+    await tester.tap(find.text('Nova atribuição'));
+    await tester.pumpAndSettle();
+    expect(find.text('Confirmar'), findsOneWidget);
+    h.auth.memberships = const [_a, adminB];
+    await tester.pump(const Duration(seconds: 20));
+    await tester.pumpAndSettle();
+    expect(h.identity.environment!.isAdmin, isTrue); // intentionally stale cache
+    expect(h.snapshot.context.isEnvironmentAdmin, isFalse);
+    expect(h.container.read(eventCreationAccessProvider).canCreateEvent, isFalse);
+    expect(h.access('a').canManagePayments, isFalse);
+    expect(find.text('Confirmar'), findsNothing);
+    final blocked = find.text('As permissões ou o ambiente mudaram. Feche e reabra esta tela.');
+    expect(blocked, findsOneWidget);
+    Navigator.of(tester.element(blocked)).pop();
+    await tester.pumpAndSettle();
+    expect(find.text('Nova atribuição'), findsNothing);
+    expect(find.text('Somente Administradores e Coordenadores podem gerenciar usuários, perfis e acessos neste ambiente.'), findsOneWidget);
+    h.identity.change(_session(adminB));
+    await tester.pumpAndSettle();
+    expect(h.container.read(eventCreationAccessProvider).canCreateEvent, isTrue);
+    expect(h.access('b').canManagePayments, isTrue);
+    expect(h.access('a').hasEventAccess, isFalse);
+    expect(find.text('Nova atribuição'), findsOneWidget);
     await h.close(tester);
   });
 }
