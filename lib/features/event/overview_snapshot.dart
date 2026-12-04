@@ -53,7 +53,7 @@ class OverviewSnapshot {
               sum + PassageFinancialCalculator.expectedCentsForPassenger(pax[id]!, event));
           if (total == null || total.expectedCents != expectedForPassage ||
               total.paidCents != g.paidCents ||
-              g.paymentRecords.any((r) => !paymentIds.add(r.id))) {
+              g.paymentRecords.any((r) => r.id == null || !paymentIds.add(r.id!))) {
             throw const FormatException('Dados financeiros aguardando sincronização.');
           }
         }
