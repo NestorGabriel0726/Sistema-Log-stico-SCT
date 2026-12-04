@@ -1,0 +1,13 @@
+import 'package:flutter/material.dart';
+
+// Standalone compile-only application. No Firebase initialization,
+// no Supabase authentication, no permissions, no platform channel calls.
+void main() => runApp(const SdkProbe());
+
+class SdkProbe extends StatelessWidget {
+  const SdkProbe({super.key});
+  @override
+  Widget build(BuildContext context) => const MaterialApp(
+    home: Scaffold(body: Center(child: Text('SCT SDK Probe - OFFLINE'))),
+  );
+}

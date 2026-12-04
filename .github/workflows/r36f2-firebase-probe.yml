@@ -1,0 +1,95 @@
+name: R3.6-F2 Firebase SDK Probe
+on:
+  push:
+    branches:
+      - sct/r36f2-preflight
+      - sct/supabase-integracao-final
+    paths:
+      - 'tool/ci/r36f2/**'
+      - '.github/workflows/r36f2-firebase-probe.yml'
+      - 'pubspec.yaml'
+      - 'pubspec.lock'
+      - 'android/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: r36f2-firebase-probe-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  android-offline-probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.50.1'
+          cache: true
+      - name: Prepare isolated copy
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          export PROBE="$RUNNER_TEMP/r36f2-offline"
+          mkdir "$PROBE"
+          git archive HEAD | tar -x -C "$PROBE"
+          # The template directory is OUTSIDE the exported copy.
+          python3 tool/ci/r36f2/prepare.py prepare "$PROBE" "$GITHUB_WORKSPACE/tool/ci/r36f2"
+          echo "PROBE=$PROBE" >> "$GITHUB_ENV"
+      - name: Resolve and enforce candidate lock
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$PROBE"
+          if test -f "$GITHUB_WORKSPACE/tool/ci/r36f2/firebase-pubspec.lock"; then
+            cp "$GITHUB_WORKSPACE/tool/ci/r36f2/firebase-pubspec.lock" pubspec.lock
+            flutter pub get --enforce-lockfile
+            cmp pubspec.lock "$GITHUB_WORKSPACE/tool/ci/r36f2/firebase-pubspec.lock"
+          else
+            # Only the disposable ref may resolve an uncommitted candidate.
+            test "$GITHUB_REF" = refs/heads/sct/r36f2-preflight
+            flutter pub get
+          fi
+          python3 "$GITHUB_WORKSPACE/tool/ci/r36f2/prepare.py" verify-lock "$GITHUB_WORKSPACE/pubspec.lock" pubspec.lock
+          # Lockfile has package metadata only. Emit exact lines for reviewed
+          # promotion via GitHub connector; no secrets, configs or APK uploads.
+          echo "R36F2_LOCK_GIT_BLOB=$(git hash-object pubspec.lock)"
+          sed 's/^/R36F2_LOCK|/' pubspec.lock
+      - name: Compile FID contracts and inert widget tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$PROBE"
+          flutter analyze lib/r36f2_probe.dart lib/r36f2_fid_surface.dart test/r36f2_sdk_probe_test.dart
+          flutter test --no-pub test/r36f2_sdk_probe_test.dart
+          echo 'PASS: R3.6-F2 FID register/onRegistered/unregister compile-only contracts'
+      - name: Android debug and release build plus packaged manifest gates
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$PROBE"
+          ANALYZER="$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer"
+          if ! test -x "$ANALYZER"; then
+            ANALYZER="$(find "$ANDROID_HOME/cmdline-tools" -type f -name apkanalyzer | sort | tail -n 1)"
+          fi
+          test -x "$ANALYZER"
+          for variant in debug release; do
+            flutter build apk "--$variant" --no-pub --target lib/r36f2_probe.dart
+            APK="build/app/outputs/flutter-apk/app-$variant.apk"
+            test -s "$APK"
+            "$ANALYZER" manifest print "$APK" > "$RUNNER_TEMP/r36f2-$variant.xml"
+            python3 "$GITHUB_WORKSPACE/tool/ci/r36f2/prepare.py" verify-manifest "$RUNNER_TEMP/r36f2-$variant.xml"
+            if test "$variant" = release; then
+              test -s build/app/outputs/mapping/release/mapping.txt
+            fi
+            echo "PASS: R3.6-F2 Android $variant SDK probe compiled and manifest verified"
+          done
+          cmp pubspec.lock "$GITHUB_WORKSPACE/tool/ci/r36f2/firebase-pubspec.lock" || test "$GITHUB_REF" = refs/heads/sct/r36f2-preflight
+          echo 'PASS: R3.6-F2 mandatory offline SDK probe gates verified'
+      - name: Verify normal checkout unchanged
+        if: always()
+        run: git diff --exit-code

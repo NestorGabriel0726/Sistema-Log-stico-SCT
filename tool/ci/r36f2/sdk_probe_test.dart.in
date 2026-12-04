@@ -1,0 +1,21 @@
+import 'package:firebase_core/firebase_core.dart';
+import 'package:firebase_messaging/firebase_messaging.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:transport_logistics/r36f2_fid_surface.dart';
+import 'package:transport_logistics/r36f2_probe.dart';
+
+void main() {
+  test('R3.6-F2 exact FID SDK surface compiles without SDK invocation', () {
+    expect(coreAppType, FirebaseApp);
+    expect(registeredFid, isA<Stream<String> Function(FirebaseMessaging)>());
+    expect(unregisteredFid, isA<Stream<String> Function(FirebaseMessaging)>());
+    expect(registerFid, isA<Future<void> Function(FirebaseMessaging)>());
+    expect(unregisterFid, isA<Future<void> Function(FirebaseMessaging)>());
+    expect(disableAutoInit, isA<Future<void> Function(FirebaseMessaging)>());
+  });
+  testWidgets('R3.6-F2 inert offline entrypoint', (tester) async {
+    await tester.pumpWidget(const SdkProbe());
+    expect(find.text('SCT SDK Probe - OFFLINE'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+}

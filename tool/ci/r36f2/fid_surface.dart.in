@@ -1,0 +1,12 @@
+import 'package:firebase_core/firebase_core.dart';
+import 'package:firebase_messaging/firebase_messaging.dart';
+
+// Type-check only: these function tear-offs are never invoked by the probe.
+// No Firebase.initializeApp, FirebaseMessaging.instance, token fallback,
+// requestPermission, or background handler.
+Type get coreAppType => FirebaseApp;
+Stream<String> registeredFid(FirebaseMessaging sdk) => sdk.onRegistered;
+Stream<String> unregisteredFid(FirebaseMessaging sdk) => sdk.onUnregistered;
+Future<void> registerFid(FirebaseMessaging sdk) => sdk.register();
+Future<void> unregisterFid(FirebaseMessaging sdk) => sdk.unregister();
+Future<void> disableAutoInit(FirebaseMessaging sdk) => sdk.setAutoInitEnabled(false);
