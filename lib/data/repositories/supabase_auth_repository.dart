@@ -329,17 +329,44 @@ class SupabaseAuthRepository implements AuthRepository {
         'Ambiente não encontrado para esta conta.',
       );
     }
+    final previous = _selected?.environmentId;
+    if (previous != null && previous != environmentId) {
+      // Best effort: no raw token/error logging. The old client scope is
+      // already retired by the identity controller; the next open also
+      // retires the server generation. Do not block existing auth flows.
+      await _releaseDeviceContext('clear_notification_device_context',
+        {'p_congregation_id': previous}, session);
+      if (!_isCurrent(session, generation)) {
+        return const StoreResult.error('Sessão alterada.');
+      }
+    }
     _memberships = memberships;
     _selected = match;
     _emit();
     return const StoreResult.ok();
   }
 
+  Future<void> _releaseDeviceContext(String name, Map<String,dynamic> params,
+      Session session) async {
+    if (SupabaseRealtimeHub.sessionStamp(_client.auth.currentSession) !=
+        SupabaseRealtimeHub.sessionStamp(session)) return;
+    try {
+      await _client.rpc(name, params: params).timeout(const Duration(seconds: 3));
+    } catch (_) {
+      // Logout must proceed even offline or against a pre-R3.5 database.
+      // The server session check, expiry and membership guard remain mandatory.
+    }
+  }
+
   @override
   Future<void> signOut() async {
+    final session = _client.auth.currentSession;
     _signingOut = true;
     _clearIdentity();
     try {
+      if (session != null) {
+        await _releaseDeviceContext('close_notification_device_session', {}, session);
+      }
       await _client.auth.signOut();
     } finally {
       _signingOut = false;
