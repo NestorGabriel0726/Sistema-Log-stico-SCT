@@ -1,8 +1,8 @@
 BEGIN;
 SELECT no_plan();
-\ir concurrency/e1b32_fixture.inc
+\ir concurrency/e1b4_fixture.inc
 CREATE FUNCTION pg_temp.key(n int) RETURNS uuid LANGUAGE sql IMMUTABLE AS $$
- SELECT ('e1320000-0000-4000-8000-' || lpad(n::text,12,'0'))::uuid;
+ SELECT ('e1340000-0000-4000-8000-' || lpad(n::text,12,'0'))::uuid;
 $$;
 SELECT set_config('request.jwt.claim.sub',pg_temp.key(1)::text,true);
 UPDATE public.vehicles SET local_capacity=1 WHERE id=pg_temp.key(7);

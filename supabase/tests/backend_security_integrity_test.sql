@@ -148,7 +148,7 @@ BEGIN
     PERFORM public.create_passage_group(
         ev_1, 'Comprador 1', 3500, 'PIX',
         jsonb_build_array(
-            jsonb_build_object('name', 'Passageiro Alpha', 'category', 'ADULT', 'day_ids', jsonb_build_array(day_1::TEXT))
+            jsonb_build_object('name', 'Passageiro Alpha', 'category', 'ADULT', 'day_ids', jsonb_build_array(day_1::TEXT), 'allocations', jsonb_build_array(jsonb_build_object('event_day_id', day_1, 'amount_cents', 3500)))
         )
     );
     SELECT pd.id INTO pax_day_1
@@ -158,7 +158,7 @@ BEGIN
     PERFORM public.create_passage_group(
         ev_1, 'Comprador 2', 3500, 'PIX',
         jsonb_build_array(
-            jsonb_build_object('name', 'Passageiro Beta', 'category', 'ADULT', 'day_ids', jsonb_build_array(day_1::TEXT))
+            jsonb_build_object('name', 'Passageiro Beta', 'category', 'ADULT', 'day_ids', jsonb_build_array(day_1::TEXT), 'allocations', jsonb_build_array(jsonb_build_object('event_day_id', day_1, 'amount_cents', 3500)))
         )
     );
     SELECT pd.id INTO pax_day_2
