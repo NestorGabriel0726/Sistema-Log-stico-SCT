@@ -50,12 +50,12 @@ SELECT lives_ok($q$SELECT public.remove_passenger_from_passage((SELECT passage F
 SELECT lives_ok($q$SELECT public.replace_passenger_days((SELECT id FROM members WHERE name='A'),ARRAY[pg_temp.key(5),pg_temp.key(6)])$q$,
  'add a day without moving money');
 SELECT throws_ok($q$SELECT public.replace_passenger_days((SELECT DISTINCT id FROM members WHERE name='A'),ARRAY[pg_temp.key(6)])$q$,
- 'P0001','PASSENGER_DAY_HAS_FINANCIAL_HISTORY','retained financial day cannot be removed');
+ '23503','PASSENGER_DAY_HAS_FINANCIAL_HISTORY','retained financial day cannot be removed');
 INSERT INTO public.payment_receipts(id,payment_id,storage_path,file_name,mime_type,uploaded_by)
  SELECT gen_random_uuid(),id,'e132/proof.pdf','proof.pdf','application/pdf',pg_temp.key(1) FROM payment;
 SELECT lives_ok($q$SELECT public.void_payment((SELECT id FROM payment),'fixture void')$q$,'void payment');
 SELECT throws_ok($q$SELECT public.replace_passenger_days((SELECT DISTINCT id FROM members WHERE name='A'),ARRAY[pg_temp.key(6)])$q$,
- 'P0001','PASSENGER_DAY_HAS_FINANCIAL_HISTORY','voided payment still protects its historical day');
+ '23503','PASSENGER_DAY_HAS_FINANCIAL_HISTORY','voided payment still protects its historical day');
 SELECT is((SELECT count(*) FROM public.payment_receipts WHERE payment_id=(SELECT id FROM payment)),1::bigint,'receipt preserved');
 SELECT lives_ok($q$SELECT pg_temp.change_event(0,'2027-07-09',7)$q$,'voided revenue permits lower fare and earlier event start');
 SELECT is((SELECT total_paid_cents::int FROM public.passage_financial_summary WHERE passage_id=(SELECT passage FROM target)),0,'voided revenue excluded');

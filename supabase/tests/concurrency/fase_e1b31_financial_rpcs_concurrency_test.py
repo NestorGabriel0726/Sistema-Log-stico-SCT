@@ -44,7 +44,7 @@ def payment_id(label):
     return sql(f"SELECT id FROM public.payments WHERE passage_id='{PASSAGE}' AND notes='{label}'")
 
 
-def race(label, first, second, expected_error=None, *, auth=AUTH):
+def race(label, first, second, expected_error=None, *, auth=AUTH, sqlstate="P0001"):
     session = PsqlSession(DSN, "rpc_first")
     result = {}
     worker = threading.Thread(target=run_async_command, args=(
@@ -60,7 +60,10 @@ def race(label, first, second, expected_error=None, *, auth=AUTH):
         if worker.ident is not None:
             worker.join(25)
     assert not worker.is_alive() and "returncode" in result, label
-    if expected_error:
+    if expected_error and sqlstate != "P0001":
+        assert result["returncode"] != 0, label
+        assert f"{sqlstate}: {expected_error}" in result["stderr"], result
+    elif expected_error:
         assert_s2_financial_rejection_no_deadlock(result, expected_error, label, "RPC rejected")
     else:
         assert result["returncode"] == 0 and result["stdout"].strip() == "true", result

@@ -719,7 +719,7 @@ BEGIN
                        WHERE pd.event_passenger_id = v_event_pax_id AND NOT EXISTS (
                            SELECT 1 FROM jsonb_array_elements_text(coalesce(v_pax->'day_ids','[]')) x(day_id)
                            WHERE x.day_id::uuid = pd.event_day_id)) THEN
-                RAISE EXCEPTION 'PASSENGER_DAY_HAS_FINANCIAL_HISTORY';
+                RAISE EXCEPTION 'PASSENGER_DAY_HAS_FINANCIAL_HISTORY' USING ERRCODE = '23503';
             END IF;
             DELETE FROM public.passenger_days
             WHERE event_passenger_id = v_event_pax_id
@@ -1204,7 +1204,7 @@ BEGIN
                JOIN public.payment_allocations a ON a.passenger_day_id = pd.id
                WHERE pd.event_passenger_id = p_event_passenger_id
                  AND NOT (pd.event_day_id = ANY(v_unique_day_ids))) THEN
-        RAISE EXCEPTION 'PASSENGER_DAY_HAS_FINANCIAL_HISTORY';
+        RAISE EXCEPTION 'PASSENGER_DAY_HAS_FINANCIAL_HISTORY' USING ERRCODE = '23503';
     END IF;
 
     -- Aplicar substituição de dias sem alterar valores financeiros, idade ou passagem

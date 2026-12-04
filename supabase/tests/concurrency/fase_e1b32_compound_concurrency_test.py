@@ -27,7 +27,7 @@ def main():
     alloc = json.dumps([{"passenger_day_id": day, "amount_cents": 10000}])
     record = f"public.record_payment('{passage}',10000,'PIX',NULL,NULL,NULL,NULL,true,'{alloc}')"
     replace = f"public.replace_passenger_days('{first}',ARRAY['{DAY2}'::uuid])"
-    race("record / remove day", record, replace, "PASSENGER_DAY_HAS_FINANCIAL_HISTORY", auth=AUTH)
+    race("record / remove day", record, replace, "PASSENGER_DAY_HAS_FINANCIAL_HISTORY", auth=AUTH, sqlstate="23503")
     payment = sql(f"SELECT id FROM public.payments WHERE passage_id='{passage}'")
     reconcile = f"public.reconcile_payment_allocations('{payment}','{alloc}')"
     update = f"public.update_passage_group('{passage}','{EVENT}','Edited','PIX','{json.dumps(passengers)}')"
