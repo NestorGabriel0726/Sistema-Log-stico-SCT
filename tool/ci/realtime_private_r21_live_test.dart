@@ -11,6 +11,7 @@ import 'package:transport_logistics/core/config/backend_mode.dart';
 import 'package:transport_logistics/core/config/supabase_client.dart';
 import 'package:transport_logistics/data/operational_read_context.dart';
 import 'package:transport_logistics/domain/repositories/repositories_provider.dart';
+import 'package:transport_logistics/domain/models.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:transport_logistics/data/repositories/supabase_realtime.dart';
 
@@ -331,6 +332,685 @@ Future<void> _verifyNetworkRecovery(String key, String email, String password) a
     await hub.dispose();
     await client.dispose();
     await link.dispose();
+    storage.clear();
+  }
+}
+
+/// Two independent real Auth clients, one continuously observing Riverpod
+/// providers, the other writing via existing authorized RPCs. SQL is used
+/// only for disposable fixtures and isolated row-change stimuli.
+Future<void> _verifyOperationalDependencies(SupabaseClient reader, String key) async {
+  const day = 'e2210000-0000-4000-8000-000000000005';
+  const day2 = 'e2210000-0000-4000-8000-000000000006';
+  const bus = 'e2210000-0000-4000-8000-000000000007';
+  const stop = 'e2210000-0000-4000-8000-000000000018';
+  const targetBus = 'e2240000-0000-4000-8000-000000000001';
+  final storage = _MemoryPkceStorage();
+  final writer = SupabaseClient(_url, key, authOptions: AuthClientOptions(
+    authFlowType: AuthFlowType.pkce, pkceAsyncStorage: storage,
+  ));
+  ProviderContainer? container;
+  final random = Random.secure();
+  final password = List.generate(40, (_) => random.nextInt(16).toRadixString(16)).join();
+  final email = 'r24-writer-${DateTime.now().microsecondsSinceEpoch}@example.test';
+  try {
+    await writer.auth.signUp(email: email, password: password);
+    if (writer.auth.currentSession == null) {
+      await writer.auth.signInWithPassword(email: email, password: password);
+    }
+    final readerId = reader.auth.currentUser!.id;
+    final writerId = writer.auth.currentUser!.id;
+    expect(readerId == writerId, isFalse);
+    expect(RegExp(r'^[0-9a-f-]{36}
+  test('R2.1-F7 actual Flutter hub receives authenticated private CDC', () async {
+    SupabaseClient? cleanupClient;
+    SupabaseRealtimeHub? cleanupHub;
+    StreamIterator<void>? iterator;
+    StreamIterator<void>? secondIterator;
+    StreamSubscription<int>? oldSnapshot;
+    final pkceStorage = _MemoryPkceStorage();
+    var stage = 'local_key';
+    void step(String next) {
+      stdout.writeln('R21_SDK completed=$stage next=$next');
+      stage = next;
+    }
+    stdout.writeln('R21_SDK begin=$stage');
+    try {
+      final key = await _localKey();
+      step('pkce_missing_storage_control');
+      await _verifyMissingPkceStorage(key);
+      step('client_create');
+      final client = cleanupClient = SupabaseClient(
+        _url,
+        key,
+        authOptions: AuthClientOptions(
+          authFlowType: AuthFlowType.pkce,
+          pkceAsyncStorage: pkceStorage,
+        ),
+      );
+      final hub = cleanupHub = SupabaseRealtimeHub(client);
+      step('anonymous_no_channel');
+      // Direct SDK uses no anonymous subscription before sign-in.
+      await expectLater(hub.watchTables(['events']), emitsDone);
+      expect(client.getChannels(), isEmpty);
+      step('auth_signup');
+      final random = Random.secure();
+      final password = List.generate(40, (_) => random.nextInt(16).toRadixString(16)).join();
+      final email = 'r21-sdk-${DateTime.now().microsecondsSinceEpoch}@example.test';
+      await client.auth.signUp(email: email, password: password);
+      step('pkce_verifier_written');
+      expect(pkceStorage.writes > 0, isTrue);
+      if (client.auth.currentSession == null) {
+        step('auth_password_login');
+        await client.auth.signInWithPassword(email: email, password: password);
+      }
+      step('auth_session');
+      expect(client.auth.currentSession != null, isTrue);
+      final id = client.auth.currentUser?.id;
+      if (id == null || !RegExp(r'^[0-9a-f-]{36}$').hasMatch(id)) {
+        throw StateError('Invalid synthetic Auth session');
+      }
+      // Existing fixture and actual membership policy, no client bypass.
+      step('fixture_membership');
+      await _sql("""
+        INSERT INTO public.profiles(id,email,full_name)
+        SELECT id,email,'R21 SDK member' FROM auth.users WHERE id='$id'
+        ON CONFLICT (id) DO NOTHING;
+        INSERT INTO public.congregation_members(congregation_id,user_id,role,status)
+        VALUES ('$_congregation','$id','MEMBER','ACTIVE');
+      """);
+      step('authenticated_read');
+      final visible = await client.from('events').select('id').eq('id', _event);
+      expect(visible.length, 1);
+      step('private_channel_create');
+      iterator = StreamIterator(hub.watchTables(['events'], eventId: _event));
+      step('private_channel_ready');
+      expect(await iterator.moveNext().timeout(const Duration(seconds: 30)), isTrue);
+      step('channel_count');
+      expect(client.getChannels().length, 1);
+      // watchTables has no timer; a second notification must come from the
+      // subscribed SDK channel, not the authenticated read fallback.
+      step('committed_update');
+      final next = iterator.moveNext();
+      final changed = await _sql("""
+        UPDATE public.events SET theme='R21 SDK committed marker'
+        WHERE id='$_event' RETURNING id;
+      """);
+      expect(changed == _event, isTrue);
+      step('cdc_delivery');
+      expect(await next.timeout(const Duration(seconds: 20)), isTrue);
+      step('updated_authenticated_read');
+      final current = await client.from('events').select('theme').eq('id', _event).single();
+      expect(current['theme'], 'R21 SDK committed marker');
+      // The real hub exposes only void invalidations, not row payloads.
+      step('verified');
+      stdout.writeln('PASS: R2.1-F7 real Flutter private CDC and authenticated snapshot');
+
+      step('r22_independent_channels');
+      secondIterator = StreamIterator(hub.watchTables(['events'], eventId: _event));
+      expect(await secondIterator.moveNext().timeout(const Duration(seconds: 30)), isTrue);
+      expect(client.getChannels().length, 2);
+      await iterator.cancel();
+      await _awaitChannelCount(client, 1);
+      final remainingSignal = secondIterator.moveNext();
+      final secondChanged = await _sql("""
+        UPDATE public.events SET theme='R22 SDK remaining channel marker'
+        WHERE id='$_event' RETURNING id;
+      """);
+      expect(secondChanged == _event, isTrue);
+      expect(await remainingSignal.timeout(const Duration(seconds: 20)), isTrue);
+      final secondRead = await client.from('events').select('theme').eq('id', _event).single();
+      expect(secondRead['theme'], 'R22 SDK remaining channel marker');
+      stdout.writeln('PASS: R2.2 independent watch cancellation preserves remaining live CDC');
+
+      step('r22_logout_inflight');
+      final originalStamp = SupabaseRealtimeHub.sessionStamp(client.auth.currentSession);
+      final pendingRead = Completer<int>();
+      final readStarted = Completer<void>();
+      final oldDone = Completer<void>();
+      final obsoleteValues = <int>[];
+      final obsoleteErrors = <Object>[];
+      oldSnapshot = hub.watchSnapshots<int>([], () {
+        if (!readStarted.isCompleted) readStarted.complete();
+        return pendingRead.future;
+      }).listen(obsoleteValues.add,
+          onError: (Object error) => obsoleteErrors.add(error),
+          onDone: oldDone.complete);
+      await readStarted.future.timeout(const Duration(seconds: 10));
+      final closedOnLogout = secondIterator.moveNext();
+      await client.auth.signOut();
+      expect(await closedOnLogout.timeout(const Duration(seconds: 20)), isFalse);
+      await oldDone.future.timeout(const Duration(seconds: 20));
+      await _awaitChannelCount(client, 0);
+      expect(client.auth.currentSession, isNull);
+
+      step('r22_same_account_relogin');
+      await client.auth.signInWithPassword(email: email, password: password);
+      expect(client.auth.currentUser?.id == id, isTrue);
+      final renewedStamp = SupabaseRealtimeHub.sessionStamp(client.auth.currentSession);
+      expect(renewedStamp != null && renewedStamp != originalStamp, isTrue);
+      pendingRead.complete(42);
+      await Future<void>.delayed(Duration.zero);
+      expect(obsoleteValues, isEmpty);
+      expect(obsoleteErrors, hasLength(1));
+      expect(obsoleteErrors.single, isA<StateError>());
+      final newRead = await client.from('events').select('id').eq('id', _event);
+      expect(newRead.length, 1);
+      step('r22_verified');
+      stdout.writeln('PASS: R2.2 logout cancels old channels and same-account relogin rejects obsolete read');
+
+      step('r22_scope_fixture');
+      await _sql("""
+        INSERT INTO public.congregation_members(congregation_id,user_id,role,status)
+        VALUES ('$_otherCongregation','$id','MEMBER','ACTIVE');
+      """);
+      // Positive control: RLS allows both memberships. Client selection must
+      // narrow the catalog and deny the other event before operational reads.
+      final both = await client.from('events').select('id');
+      expect(both.any((row) => row['id'] == _event), isTrue);
+      expect(both.any((row) => row['id'] == _otherEvent), isTrue);
+      var generation = 1;
+      var activeEnvironment = _congregation;
+      final owner = Object();
+      OperationalReadScope scope() {
+        final g = generation;
+        final env = activeEnvironment;
+        return OperationalReadScope(
+          client: client, environmentId: env, userId: id,
+          stamp: renewedStamp!, generation: g, owner: owner,
+          isCurrent: () => generation == g && activeEnvironment == env &&
+              SupabaseRealtimeHub.sessionStamp(client.auth.currentSession) == renewedStamp,
+        );
+      }
+      final selected = StateProvider<OperationalReadScope?>((_) => scope());
+      final container = ProviderContainer(overrides: [
+        backendModeProvider.overrideWithValue(BackendMode.supabase),
+        supabaseClientProvider.overrideWithValue(client),
+        operationalReadScopeProvider.overrideWith((ref) => ref.watch(selected)),
+      ]);
+      final catalogSub = container.listen(eventsCatalogProvider, (_, __) {});
+      try {
+        step('r22_selected_catalog');
+        final first = await container.read(eventsCatalogProvider.future)
+            .timeout(const Duration(seconds: 20));
+        expect(first.any((e) => e.id == _event), isTrue);
+        expect(first.any((e) => e.id == _otherEvent), isFalse);
+        final repo = container.read(eventsRepositoryProvider);
+        expect(await repo.getEvent(_otherEvent), isNull);
+        await expectLater(scope().requireEvent(_otherEvent), throwsStateError);
+        final delayed = Completer<int>();
+        final lease = OperationalReadLease(scope(), eventId: _event);
+        final started = Completer<void>();
+        final old = lease.read(() {
+          started.complete();
+          return delayed.future;
+        });
+        final rejection = expectLater(old, throwsStateError);
+        await started.future.timeout(const Duration(seconds: 10));
+        step('r22_switch_environment');
+        activeEnvironment = _otherCongregation;
+        generation++;
+        container.read(selected.notifier).state = scope();
+        final transitional = withoutObsoleteOperationalData(
+            container.read(eventsCatalogProvider));
+        expect(transitional.valueOrNull?.any((e) => e.id == _event) ?? false, isFalse);
+        delayed.complete(99);
+        await rejection;
+        final second = await container.read(eventsCatalogProvider.future)
+            .timeout(const Duration(seconds: 20));
+        expect(second.any((e) => e.id == _otherEvent), isTrue);
+        expect(second.any((e) => e.id == _event), isFalse);
+        expect(await repo.getEvent(_event), isNull);
+        await expectLater(scope().requireEvent(_event), throwsStateError);
+        step('r22_environment_verified');
+        stdout.writeln('PASS: R2.2 selected congregation catalog, foreign event denial and obsolete Riverpod read isolation');
+      } finally {
+        catalogSub.close();
+        container.dispose();
+      }
+      step('r23_network_recovery');
+      await _verifyNetworkRecovery(key, email, password);
+      step('r23_verified');
+      step('r24_operational_dependencies');
+      await _verifyOperationalDependencies(client, key);
+      step('r24_verified');
+    } catch (error, stack) {
+      final line = RegExp(r'realtime_private_r21_live_test\.dart:(\d+):\d+')
+          .firstMatch(stack.toString())?.group(1) ?? 'unavailable';
+      fail('R2.1-F8 SDK failed stage=$stage category=${_safeError(error)} line=$line');
+    } finally {
+      // Cleanup must not replace an original diagnostic with a raw SDK error.
+      try {
+        await iterator?.cancel();
+        await secondIterator?.cancel();
+        await oldSnapshot?.cancel();
+        await cleanupHub?.dispose();
+        await cleanupClient?.dispose();
+      } catch (error) {
+        fail('R2.1-F8 SDK cleanup failed category=${_safeError(error)}');
+      } finally {
+        pkceStorage.clear();
+      }
+    }
+  }, timeout: const Timeout(Duration(minutes: 9)));
+}
+).hasMatch(writerId), isTrue);
+    expect(RegExp(r'^[0-9a-f-]{36}
+  test('R2.1-F7 actual Flutter hub receives authenticated private CDC', () async {
+    SupabaseClient? cleanupClient;
+    SupabaseRealtimeHub? cleanupHub;
+    StreamIterator<void>? iterator;
+    StreamIterator<void>? secondIterator;
+    StreamSubscription<int>? oldSnapshot;
+    final pkceStorage = _MemoryPkceStorage();
+    var stage = 'local_key';
+    void step(String next) {
+      stdout.writeln('R21_SDK completed=$stage next=$next');
+      stage = next;
+    }
+    stdout.writeln('R21_SDK begin=$stage');
+    try {
+      final key = await _localKey();
+      step('pkce_missing_storage_control');
+      await _verifyMissingPkceStorage(key);
+      step('client_create');
+      final client = cleanupClient = SupabaseClient(
+        _url,
+        key,
+        authOptions: AuthClientOptions(
+          authFlowType: AuthFlowType.pkce,
+          pkceAsyncStorage: pkceStorage,
+        ),
+      );
+      final hub = cleanupHub = SupabaseRealtimeHub(client);
+      step('anonymous_no_channel');
+      // Direct SDK uses no anonymous subscription before sign-in.
+      await expectLater(hub.watchTables(['events']), emitsDone);
+      expect(client.getChannels(), isEmpty);
+      step('auth_signup');
+      final random = Random.secure();
+      final password = List.generate(40, (_) => random.nextInt(16).toRadixString(16)).join();
+      final email = 'r21-sdk-${DateTime.now().microsecondsSinceEpoch}@example.test';
+      await client.auth.signUp(email: email, password: password);
+      step('pkce_verifier_written');
+      expect(pkceStorage.writes > 0, isTrue);
+      if (client.auth.currentSession == null) {
+        step('auth_password_login');
+        await client.auth.signInWithPassword(email: email, password: password);
+      }
+      step('auth_session');
+      expect(client.auth.currentSession != null, isTrue);
+      final id = client.auth.currentUser?.id;
+      if (id == null || !RegExp(r'^[0-9a-f-]{36}$').hasMatch(id)) {
+        throw StateError('Invalid synthetic Auth session');
+      }
+      // Existing fixture and actual membership policy, no client bypass.
+      step('fixture_membership');
+      await _sql("""
+        INSERT INTO public.profiles(id,email,full_name)
+        SELECT id,email,'R21 SDK member' FROM auth.users WHERE id='$id'
+        ON CONFLICT (id) DO NOTHING;
+        INSERT INTO public.congregation_members(congregation_id,user_id,role,status)
+        VALUES ('$_congregation','$id','MEMBER','ACTIVE');
+      """);
+      step('authenticated_read');
+      final visible = await client.from('events').select('id').eq('id', _event);
+      expect(visible.length, 1);
+      step('private_channel_create');
+      iterator = StreamIterator(hub.watchTables(['events'], eventId: _event));
+      step('private_channel_ready');
+      expect(await iterator.moveNext().timeout(const Duration(seconds: 30)), isTrue);
+      step('channel_count');
+      expect(client.getChannels().length, 1);
+      // watchTables has no timer; a second notification must come from the
+      // subscribed SDK channel, not the authenticated read fallback.
+      step('committed_update');
+      final next = iterator.moveNext();
+      final changed = await _sql("""
+        UPDATE public.events SET theme='R21 SDK committed marker'
+        WHERE id='$_event' RETURNING id;
+      """);
+      expect(changed == _event, isTrue);
+      step('cdc_delivery');
+      expect(await next.timeout(const Duration(seconds: 20)), isTrue);
+      step('updated_authenticated_read');
+      final current = await client.from('events').select('theme').eq('id', _event).single();
+      expect(current['theme'], 'R21 SDK committed marker');
+      // The real hub exposes only void invalidations, not row payloads.
+      step('verified');
+      stdout.writeln('PASS: R2.1-F7 real Flutter private CDC and authenticated snapshot');
+
+      step('r22_independent_channels');
+      secondIterator = StreamIterator(hub.watchTables(['events'], eventId: _event));
+      expect(await secondIterator.moveNext().timeout(const Duration(seconds: 30)), isTrue);
+      expect(client.getChannels().length, 2);
+      await iterator.cancel();
+      await _awaitChannelCount(client, 1);
+      final remainingSignal = secondIterator.moveNext();
+      final secondChanged = await _sql("""
+        UPDATE public.events SET theme='R22 SDK remaining channel marker'
+        WHERE id='$_event' RETURNING id;
+      """);
+      expect(secondChanged == _event, isTrue);
+      expect(await remainingSignal.timeout(const Duration(seconds: 20)), isTrue);
+      final secondRead = await client.from('events').select('theme').eq('id', _event).single();
+      expect(secondRead['theme'], 'R22 SDK remaining channel marker');
+      stdout.writeln('PASS: R2.2 independent watch cancellation preserves remaining live CDC');
+
+      step('r22_logout_inflight');
+      final originalStamp = SupabaseRealtimeHub.sessionStamp(client.auth.currentSession);
+      final pendingRead = Completer<int>();
+      final readStarted = Completer<void>();
+      final oldDone = Completer<void>();
+      final obsoleteValues = <int>[];
+      final obsoleteErrors = <Object>[];
+      oldSnapshot = hub.watchSnapshots<int>([], () {
+        if (!readStarted.isCompleted) readStarted.complete();
+        return pendingRead.future;
+      }).listen(obsoleteValues.add,
+          onError: (Object error) => obsoleteErrors.add(error),
+          onDone: oldDone.complete);
+      await readStarted.future.timeout(const Duration(seconds: 10));
+      final closedOnLogout = secondIterator.moveNext();
+      await client.auth.signOut();
+      expect(await closedOnLogout.timeout(const Duration(seconds: 20)), isFalse);
+      await oldDone.future.timeout(const Duration(seconds: 20));
+      await _awaitChannelCount(client, 0);
+      expect(client.auth.currentSession, isNull);
+
+      step('r22_same_account_relogin');
+      await client.auth.signInWithPassword(email: email, password: password);
+      expect(client.auth.currentUser?.id == id, isTrue);
+      final renewedStamp = SupabaseRealtimeHub.sessionStamp(client.auth.currentSession);
+      expect(renewedStamp != null && renewedStamp != originalStamp, isTrue);
+      pendingRead.complete(42);
+      await Future<void>.delayed(Duration.zero);
+      expect(obsoleteValues, isEmpty);
+      expect(obsoleteErrors, hasLength(1));
+      expect(obsoleteErrors.single, isA<StateError>());
+      final newRead = await client.from('events').select('id').eq('id', _event);
+      expect(newRead.length, 1);
+      step('r22_verified');
+      stdout.writeln('PASS: R2.2 logout cancels old channels and same-account relogin rejects obsolete read');
+
+      step('r22_scope_fixture');
+      await _sql("""
+        INSERT INTO public.congregation_members(congregation_id,user_id,role,status)
+        VALUES ('$_otherCongregation','$id','MEMBER','ACTIVE');
+      """);
+      // Positive control: RLS allows both memberships. Client selection must
+      // narrow the catalog and deny the other event before operational reads.
+      final both = await client.from('events').select('id');
+      expect(both.any((row) => row['id'] == _event), isTrue);
+      expect(both.any((row) => row['id'] == _otherEvent), isTrue);
+      var generation = 1;
+      var activeEnvironment = _congregation;
+      final owner = Object();
+      OperationalReadScope scope() {
+        final g = generation;
+        final env = activeEnvironment;
+        return OperationalReadScope(
+          client: client, environmentId: env, userId: id,
+          stamp: renewedStamp!, generation: g, owner: owner,
+          isCurrent: () => generation == g && activeEnvironment == env &&
+              SupabaseRealtimeHub.sessionStamp(client.auth.currentSession) == renewedStamp,
+        );
+      }
+      final selected = StateProvider<OperationalReadScope?>((_) => scope());
+      final container = ProviderContainer(overrides: [
+        backendModeProvider.overrideWithValue(BackendMode.supabase),
+        supabaseClientProvider.overrideWithValue(client),
+        operationalReadScopeProvider.overrideWith((ref) => ref.watch(selected)),
+      ]);
+      final catalogSub = container.listen(eventsCatalogProvider, (_, __) {});
+      try {
+        step('r22_selected_catalog');
+        final first = await container.read(eventsCatalogProvider.future)
+            .timeout(const Duration(seconds: 20));
+        expect(first.any((e) => e.id == _event), isTrue);
+        expect(first.any((e) => e.id == _otherEvent), isFalse);
+        final repo = container.read(eventsRepositoryProvider);
+        expect(await repo.getEvent(_otherEvent), isNull);
+        await expectLater(scope().requireEvent(_otherEvent), throwsStateError);
+        final delayed = Completer<int>();
+        final lease = OperationalReadLease(scope(), eventId: _event);
+        final started = Completer<void>();
+        final old = lease.read(() {
+          started.complete();
+          return delayed.future;
+        });
+        final rejection = expectLater(old, throwsStateError);
+        await started.future.timeout(const Duration(seconds: 10));
+        step('r22_switch_environment');
+        activeEnvironment = _otherCongregation;
+        generation++;
+        container.read(selected.notifier).state = scope();
+        final transitional = withoutObsoleteOperationalData(
+            container.read(eventsCatalogProvider));
+        expect(transitional.valueOrNull?.any((e) => e.id == _event) ?? false, isFalse);
+        delayed.complete(99);
+        await rejection;
+        final second = await container.read(eventsCatalogProvider.future)
+            .timeout(const Duration(seconds: 20));
+        expect(second.any((e) => e.id == _otherEvent), isTrue);
+        expect(second.any((e) => e.id == _event), isFalse);
+        expect(await repo.getEvent(_event), isNull);
+        await expectLater(scope().requireEvent(_event), throwsStateError);
+        step('r22_environment_verified');
+        stdout.writeln('PASS: R2.2 selected congregation catalog, foreign event denial and obsolete Riverpod read isolation');
+      } finally {
+        catalogSub.close();
+        container.dispose();
+      }
+      step('r23_network_recovery');
+      await _verifyNetworkRecovery(key, email, password);
+      step('r23_verified');
+    } catch (error, stack) {
+      final line = RegExp(r'realtime_private_r21_live_test\.dart:(\d+):\d+')
+          .firstMatch(stack.toString())?.group(1) ?? 'unavailable';
+      fail('R2.1-F8 SDK failed stage=$stage category=${_safeError(error)} line=$line');
+    } finally {
+      // Cleanup must not replace an original diagnostic with a raw SDK error.
+      try {
+        await iterator?.cancel();
+        await secondIterator?.cancel();
+        await oldSnapshot?.cancel();
+        await cleanupHub?.dispose();
+        await cleanupClient?.dispose();
+      } catch (error) {
+        fail('R2.1-F8 SDK cleanup failed category=${_safeError(error)}');
+      } finally {
+        pkceStorage.clear();
+      }
+    }
+  }, timeout: const Timeout(Duration(minutes: 4)));
+}
+).hasMatch(readerId), isTrue);
+    final beforeGrant = await reader.from('vehicles').select('id').eq('event_id', _event);
+    expect(beforeGrant, isEmpty); // R2.1 read-only member cannot see operations.
+    await _sql("""
+      INSERT INTO public.profiles(id,email,full_name)
+      SELECT id,email,'R24 synthetic writer' FROM auth.users WHERE id='$writerId'
+      ON CONFLICT (id) DO NOTHING;
+      INSERT INTO public.congregation_members(congregation_id,user_id,role,status)
+      VALUES ('$_congregation','$writerId','ADMIN','ACTIVE');
+      UPDATE public.congregation_members SET role='ADMIN'
+      WHERE congregation_id='$_congregation' AND user_id='$readerId';
+      INSERT INTO public.vehicles(id,event_id,name,type,physical_capacity,local_capacity,status)
+      VALUES ('$targetBus','$_event','R24 target','BUS',40,40,'ACTIVE');
+    """);
+    final stamp = SupabaseRealtimeHub.sessionStamp(reader.auth.currentSession)!;
+    var generation = 1;
+    var environment = _congregation;
+    final owner = Object();
+    OperationalReadScope scope() {
+      final g = generation, e = environment;
+      return OperationalReadScope(client: reader, environmentId: e,
+        userId: readerId, stamp: stamp, generation: g, owner: owner,
+        isCurrent: () => generation == g && environment == e &&
+          SupabaseRealtimeHub.sessionStamp(reader.auth.currentSession) == stamp);
+    }
+    final selected = StateProvider<OperationalReadScope?>((_) => scope());
+    final c = container = ProviderContainer(overrides: [
+      backendModeProvider.overrideWithValue(BackendMode.supabase),
+      supabaseClientProvider.overrideWithValue(reader),
+      operationalReadScopeProvider.overrideWith((ref) => ref.watch(selected)),
+    ]);
+    final catalog = eventsCatalogProvider;
+    final detail = eventDetailProvider(_event);
+    final days = eventDaysProvider(_event);
+    final vehicles = eventVehiclesProvider(_event);
+    final passengers = eventPassengersProvider(_event);
+    final allocations = eventAllocationsProvider(_event);
+    final checkIns = eventCheckInsProvider(_event);
+    c.listen(catalog, (_, __) {});
+    c.listen(detail, (_, __) {});
+    c.listen(days, (_, __) {});
+    c.listen(vehicles, (_, __) {});
+    c.listen(passengers, (_, __) {});
+    c.listen(allocations, (_, __) {});
+    c.listen(checkIns, (_, __) {});
+    List<T> currentList<T>(AsyncValue<List<T>> data) =>
+      withoutObsoleteOperationalData(data).valueOrNull ?? <T>[];
+    TransportEvent? currentEvent() =>
+      withoutObsoleteOperationalData(c.read(detail)).valueOrNull;
+    List<EventDay> currentDays() => currentList(c.read(days));
+    List<Vehicle> currentVehicles() => currentList(c.read(vehicles));
+    List<Passenger> currentPassengers() => currentList(c.read(passengers));
+    List<Allocation> currentAllocations() => currentList(c.read(allocations));
+    List<CheckInRecord> currentChecks() => currentList(c.read(checkIns));
+    Future<Map<String,dynamic>> rpc(String name, Map<String,dynamic> params) async {
+      final result = await writer.rpc(name, params: params);
+      expect(result is Map && result['success'] == true, isTrue,
+        reason: 'R24 authorized RPC: $name');
+      return Map<String,dynamic>.from(result as Map);
+    }
+    await Future.wait<dynamic>([
+      c.read(catalog.future), c.read(detail.future), c.read(days.future),
+      c.read(vehicles.future), c.read(passengers.future), c.read(allocations.future),
+      c.read(checkIns.future),
+    ]).timeout(const Duration(seconds: 30));
+    expect(currentDays().any((d) => d.id == day2), isTrue);
+    expect(currentVehicles().any((v) => v.id == bus), isTrue);
+    expect(currentPassengers(), isNotEmpty);
+    stdout.writeln('R24_OPERATIONS ready');
+
+    // Day-only mutation, unchanged event start/end. No manual invalidation.
+    await _sql("UPDATE public.event_days SET label='R24 independent day' WHERE id='$day'");
+    await _until(() => currentDays().any((d) => d.id == day && d.label == 'R24 independent day'));
+    await _sql("UPDATE public.events SET theme='R24 event marker' WHERE id='$_event'");
+    await _until(() => currentEvent()?.theme == 'R24 event marker' &&
+        currentList(c.read(catalog)).any((e) => e.id == _event && e.theme == 'R24 event marker'));
+    stdout.writeln('R24_OPERATIONS event and independent day verified');
+
+    await _sql("UPDATE public.vehicle_stops SET name='R24 pickup marker' WHERE id='$stop'");
+    await _until(() => currentVehicles().any((v) => v.id == bus &&
+        v.stops.any((s) => s.id == stop && s.name == 'R24 pickup marker')));
+    await rpc('set_vehicle_day_departure', {
+      'p_vehicle_id': bus, 'p_event_day_id': day, 'p_departure_minutes': 375,
+    });
+    await _until(() => currentVehicles().any((v) => v.id == bus &&
+        v.remoteDepartureSchedules.any((s) => s.dayId == day && s.departureMinutes == 375)));
+    await rpc('set_vehicle_day_departure', {
+      'p_vehicle_id': bus, 'p_event_day_id': day, 'p_departure_minutes': null,
+    });
+    await _until(() => currentVehicles().any((v) => v.id == bus &&
+        !v.remoteDepartureSchedules.any((s) => s.dayId == day)));
+    stdout.writeln('R24_OPERATIONS stop and departure insert/delete verified');
+
+    // Synthetic passage setup only; no financial projection is watched.
+    await rpc('create_passage_group', {
+      'p_event_id': _event, 'p_buyer_name': 'R24 operational fixture',
+      'p_paid_cents': 20000, 'p_payment_method': 'PIX',
+      'p_passengers': [
+        for (final name in ['R24 traveler A','R24 traveler B']) {
+          'name': name, 'category': 'ADULT', 'day_ids': [day],
+          'allocations': [{'event_day_id': day, 'amount_cents': 10000}],
+        },
+      ],
+    });
+    await rpc('create_passage_group', {
+      'p_event_id': _event, 'p_buyer_name': 'R24 unpaid day fixture',
+      'p_paid_cents': 0, 'p_payment_method': 'PIX',
+      'p_passengers': [{'name': 'R24 day traveler','category': 'ADULT','day_ids': [day]}],
+    });
+    await _until(() => ['R24 traveler A','R24 traveler B','R24 day traveler'].every(
+        (name) => currentPassengers().any((p) => p.name == name)));
+    final traveler = currentPassengers().firstWhere((p) => p.name == 'R24 traveler A').id;
+    final substitute = currentPassengers().firstWhere((p) => p.name == 'R24 traveler B').id;
+    final dayTraveler = currentPassengers().firstWhere((p) => p.name == 'R24 day traveler').id;
+    await rpc('replace_passenger_days', {
+      'p_event_passenger_id': dayTraveler, 'p_day_ids': [day2],
+    });
+    await _until(() => currentPassengers().any((p) => p.id == dayTraveler &&
+        p.dayIds.length == 1 && p.dayIds.single == day2));
+    stdout.writeln('R24_OPERATIONS passenger creation and unpublished day link verified');
+
+    final allocated = await rpc('allocate_passenger_for_day', {
+      'p_passenger_id': traveler, 'p_event_day_id': day,
+      'p_vehicle_id': bus, 'p_stop_id': stop,
+    });
+    final original = allocated['allocation_id'] as String;
+    await _until(() => currentAllocations().any((a) => a.id == original &&
+        a.isActive && a.stopId == stop && a.vehicleId == bus));
+    await rpc('relocate_travel_group', {
+      'p_allocation_ids': [original], 'p_target_vehicle_id': targetBus, 'p_stop_id': null,
+    });
+    await _until(() => currentAllocations().any((a) => a.id == original &&
+        a.status == AllocationStatus.relocated && a.relocatedToVehicleId == targetBus) &&
+        currentAllocations().any((a) => a.passengerId == traveler &&
+          a.isActive && a.vehicleId == targetBus));
+    final relocated = currentAllocations().firstWhere((a) =>
+        a.passengerId == traveler && a.isActive).id;
+    await rpc('set_checkin_outcome', {
+      'p_allocation_id': relocated, 'p_trip_direction': 'OUTBOUND',
+      'p_outcome': 'ATTENDED', 'p_confirm_early': true,
+    });
+    await _until(() => currentChecks().any((r) => r.allocationId == relocated &&
+        r.direction == 'OUTBOUND' && r.isAttended));
+    await rpc('set_checkin_outcome', {
+      'p_allocation_id': relocated, 'p_trip_direction': 'RETURN',
+      'p_outcome': 'ATTENDED', 'p_confirm_early': true,
+    });
+    await _until(() => currentChecks().any((r) => r.allocationId == relocated &&
+        r.direction == 'RETURN' && r.isAttended));
+    for (final direction in ['RETURN','OUTBOUND']) {
+      await rpc('revert_checkin', {
+        'p_allocation_id': relocated, 'p_trip_direction': direction,
+      });
+      await _until(() => !currentChecks().any((r) =>
+          r.allocationId == relocated && r.direction == direction));
+    }
+    stdout.writeln('R24_OPERATIONS allocation, relocation, outbound/return and revert verified');
+    final replaced = await rpc('substitute_allocated_passenger', {
+      'p_allocation_id': relocated, 'p_substitute_passenger_id': substitute,
+      'p_stop_id': null,
+    });
+    final replacement = replaced['allocation_id'] as String;
+    await _until(() => currentAllocations().any((a) => a.id == relocated && !a.isActive) &&
+        currentAllocations().any((a) => a.id == replacement && a.isActive &&
+          a.passengerId == substitute && a.replacedPassengerId == traveler));
+    await rpc('mark_passenger_desisted', {
+      'p_allocation_id': replacement, 'p_reason': 'R24 fixture',
+    });
+    await _until(() => currentAllocations().any((a) => a.id == replacement &&
+        a.status == AllocationStatus.desisted));
+    stdout.writeln('R24_OPERATIONS substitution and withdrawal verified');
+
+    // Same user has access to foreign metadata, but the active environment
+    // must deny the foreign event until explicitly selected.
+    await expectLater(scope().requireEvent(_otherEvent), throwsStateError);
+    environment = _otherCongregation;
+    generation++;
+    c.read(selected.notifier).state = scope();
+    await _until(() => currentEvent() == null && currentDays().isEmpty &&
+        currentVehicles().isEmpty && currentPassengers().isEmpty &&
+        currentAllocations().isEmpty && currentChecks().isEmpty);
+    stdout.writeln('PASS: R2.4 two authenticated users, live operational projections and environment isolation');
+  } finally {
+    container?.dispose();
+    await reader.removeAllChannels();
+    await writer.dispose();
     storage.clear();
   }
 }
