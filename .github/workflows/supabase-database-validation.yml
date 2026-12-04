@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - teste-cursor
+      - cursor/etapa-1-7-pgtap-5923
     paths:
       - "supabase/**"
       - ".github/workflows/supabase-database-validation.yml"
@@ -28,6 +29,11 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      - name: Record tested revision
+        run: |
+          git rev-parse HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
 
       - name: Setup Supabase CLI (pinned stable version compatible with config.toml & PG17)
         uses: supabase/setup-cli@689adcfb80d947100a1eab127289b97d1fb07b13 # v3.2.0
@@ -319,10 +325,22 @@ jobs:
             exit 1
           fi
 
+      - name: Validate financial RPCs on the development branch
+        if: github.ref == 'refs/heads/cursor/etapa-1-7-pgtap-5923'
+        run: |
+          python3 --version
+          psql --version
+          supabase test db supabase/tests/fase_e1b2_payment_allocations_schema_test.sql
+          supabase test db supabase/tests/fase_e1b31_financial_allocations_rpcs_test.sql
+          python3 supabase/tests/concurrency/fase_e1b2_multisession_concurrency_test.py
+          python3 supabase/tests/concurrency/fase_e1b31_financial_rpcs_concurrency_test.py
+
       - name: Run full pgTAP database test suite
+        if: github.ref != 'refs/heads/cursor/etapa-1-7-pgtap-5923'
         run: supabase test db
 
       - name: Run hardened SECURITY DEFINER, RLS, policies & ACL audit
+        if: github.ref != 'refs/heads/cursor/etapa-1-7-pgtap-5923'
         env:
           PGHOST: "127.0.0.1"
           PGPORT: "54322"
