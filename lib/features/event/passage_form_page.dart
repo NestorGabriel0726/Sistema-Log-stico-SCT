@@ -1966,7 +1966,7 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
             FilledButton.tonal(
               onPressed: () {
                 ref.invalidateOperationalEventDetail(widget.eventId);
-                ref.invalidateOperationalEventDays(widget.eventId));
+                ref.invalidateOperationalEventDays(widget.eventId);
               },
               child: const Text('Tentar novamente'),
             ),

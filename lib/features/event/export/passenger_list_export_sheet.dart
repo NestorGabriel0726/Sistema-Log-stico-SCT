@@ -290,7 +290,7 @@ class _PassengerListExportSheetState
 
   void _retryRemoteLoad() {
     ref.invalidate(eventVehiclesProvider(widget.eventId));
-    ref.invalidateOperationalEventDays(widget.eventId));
+    ref.invalidateOperationalEventDays(widget.eventId);
     ref.invalidate(eventAllocationsProvider(widget.eventId));
     ref.invalidate(eventPassengersProvider(widget.eventId));
     final access = ref.read(eventEffectiveAccessProvider(widget.eventId));

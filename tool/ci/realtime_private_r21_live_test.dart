@@ -978,7 +978,8 @@ Future<void> _verifyOperationalDependencies(SupabaseClient reader, String key) a
       await rpc('revert_checkin', {
         'p_allocation_id': relocated, 'p_trip_direction': direction,
       });
-      await _until(() => !currentChecks().any((r) =>
+      await _until(() => c.read(checkIns).hasValue && !c.read(checkIns).hasError &&
+        !c.read(checkIns).isLoading && !currentChecks().any((r) =>
           r.allocationId == relocated && r.direction == direction));
     }
     stdout.writeln('R24_OPERATIONS allocation, relocation, outbound/return and revert verified');
@@ -1003,7 +1004,12 @@ Future<void> _verifyOperationalDependencies(SupabaseClient reader, String key) a
     environment = _otherCongregation;
     generation++;
     c.read(selected.notifier).state = scope();
-    await _until(() => currentEvent() == null && currentDays().isEmpty &&
+    await _until(() => currentList(c.read(catalog)).any((e) => e.id == _otherEvent) &&
+        !currentList(c.read(catalog)).any((e) => e.id == _event) &&
+        c.read(detail).hasError && c.read(days).hasError &&
+        c.read(vehicles).hasError && c.read(passengers).hasError &&
+        c.read(allocations).hasError && c.read(checkIns).hasError &&
+        currentEvent() == null && currentDays().isEmpty &&
         currentVehicles().isEmpty && currentPassengers().isEmpty &&
         currentAllocations().isEmpty && currentChecks().isEmpty);
     stdout.writeln('PASS: R2.4 two authenticated users, live operational projections and environment isolation');
