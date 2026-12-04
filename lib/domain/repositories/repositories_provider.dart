@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/config/auth_mode.dart';
@@ -76,11 +77,32 @@ final eventsCatalogProvider = StreamProvider<List<TransportEvent>>((ref) {
 
 final eventDetailProvider = FutureProvider.autoDispose
     .family<TransportEvent?, String>((ref, id) {
+      if (ref.watch(backendModeProvider)==BackendMode.supabase &&
+          ref.watch(supabaseClientProvider)!=null) {
+        ref.listen(eventsCatalogProvider,(previous,next) {
+          final before=previous?.valueOrNull?.where((e)=>e.id==id).firstOrNull;
+          final after=next.valueOrNull?.where((e)=>e.id==id).firstOrNull;
+          if (next.hasError || (next.hasValue && jsonEncode(before?.toJson())!=jsonEncode(after?.toJson()))) {
+            ref.invalidateSelf();
+          }
+        });
+      }
       return ref.watch(eventsRepositoryProvider).getEvent(id);
     });
 
 final eventDaysProvider = FutureProvider.autoDispose
     .family<List<EventDay>, String>((ref, id) {
+      if (ref.watch(backendModeProvider)==BackendMode.supabase &&
+          ref.watch(supabaseClientProvider)!=null) {
+        ref.listen(eventsCatalogProvider,(previous,next) {
+          final before=previous?.valueOrNull?.where((e)=>e.id==id).firstOrNull;
+          final after=next.valueOrNull?.where((e)=>e.id==id).firstOrNull;
+          if (next.hasError || (next.hasValue &&
+              (before?.startDate!=after?.startDate || before?.endDate!=after?.endDate))) {
+            ref.invalidateSelf();
+          }
+        });
+      }
       return ref.watch(eventsRepositoryProvider).daysForEvent(id);
     });
 

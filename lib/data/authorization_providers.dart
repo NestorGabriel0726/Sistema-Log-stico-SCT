@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../domain/repositories/repositories_provider.dart';
 
 import '../core/config/auth_mode.dart';
 import '../core/config/backend_mode.dart';
@@ -60,9 +62,19 @@ final authorizationHydrationProvider =
 
 class AuthorizationHydrationNotifier extends Notifier<AuthorizationSnapshot> {
   var _generation = 0;
+  Timer? _refreshTimer;
+  bool _periodicRefreshRunning=false;
 
   @override
   AuthorizationSnapshot build() {
+    _generation++;
+    _refreshTimer?.cancel();
+    _periodicRefreshRunning=false;
+    ref.onDispose(() {
+      _generation++;
+      _refreshTimer?.cancel();
+      _refreshTimer=null;
+    });
     final identity = ref.watch(identitySessionControllerProvider);
     final session = identity.session;
     final account = session.account;
@@ -86,8 +98,21 @@ class AuthorizationHydrationNotifier extends Notifier<AuthorizationSnapshot> {
       );
     }
 
-    // Agenda hidratação assíncrona sem bloquear build.
-    Future.microtask(() => refresh());
+    // Only live remote sessions need periodic ACL reconciliation. Do not
+    // create timers for demo/fake repositories or a missing SDK client.
+    if (ref.watch(supabaseClientProvider)!=null) {
+      _refreshTimer=Timer.periodic(const Duration(seconds:20), (_) {
+        if (_periodicRefreshRunning || state.isLoading) return;
+        _periodicRefreshRunning=true;
+        final generation=_generation;
+        unawaited(_refresh(quiet:true).whenComplete(() {
+          if (_generation>=generation+1) _periodicRefreshRunning=false;
+        }));
+      });
+    }
+    // Capture generation so a queued hydration cannot reopen a cleared session.
+    final generation=_generation;
+    Future.microtask(() { if (generation==_generation) return refresh(); });
     return AuthorizationSnapshot(
       loadState: AuthorizationLoadState.loading,
       context: AuthorizationContext(
@@ -101,10 +126,12 @@ class AuthorizationHydrationNotifier extends Notifier<AuthorizationSnapshot> {
   }
 
   /// Recarrega do backend. Em falha → estado error (fail-closed, sem cache antigo).
-  Future<void> refresh() async {
+  Future<void> refresh() => _refresh(quiet:false);
+
+  Future<void> _refresh({required bool quiet}) async {
     final identity = ref.read(identitySessionControllerProvider);
     final account = identity.account;
-    final env = identity.environment;
+    var env = identity.environment;
     if (account == null || env == null || !env.isActive) {
       state = const AuthorizationSnapshot(
         loadState: AuthorizationLoadState.idle,
@@ -113,7 +140,7 @@ class AuthorizationHydrationNotifier extends Notifier<AuthorizationSnapshot> {
     }
 
     final gen = ++_generation;
-    state = state.copyWith(
+    if (!quiet || !state.isReady) state = state.copyWith(
       loadState: AuthorizationLoadState.loading,
       clearError: true,
       context: AuthorizationContext(
@@ -127,6 +154,15 @@ class AuthorizationHydrationNotifier extends Notifier<AuthorizationSnapshot> {
 
     try {
       final repo = ref.read(accessAssignmentsRepositoryProvider);
+      if (repo is SupabaseAccessAssignmentsRepository) {
+        final auth=ref.read(authRepositoryProvider);
+        final memberships=await auth.listMyEnvironments().timeout(const Duration(seconds:10));
+        if (gen!=_generation) return;
+        final environmentId=env.environmentId;
+        final current=memberships.where((m)=>m.environmentId==environmentId && m.isActive).firstOrNull;
+        if(current==null) throw StateError('Vínculo com o ambiente não confirmado.');
+        env=current;
+      }
       if (repo is MemoryAccessAssignmentsRepository) {
         repo.setActor(
           userId: account.id,
@@ -138,22 +174,22 @@ class AuthorizationHydrationNotifier extends Notifier<AuthorizationSnapshot> {
       final myAssignments = await repo.listForUser(
         congregationId: env.environmentId,
         userId: account.id,
-      );
-      final events = await repo.listEventSummaries(env.environmentId);
+      ).timeout(const Duration(seconds:10));
+      final events = await repo.listEventSummaries(env.environmentId).timeout(const Duration(seconds:10));
       final vehicles = await repo.listVehicleSummaries(
         congregationId: env.environmentId,
-      );
+      ).timeout(const Duration(seconds:10));
 
       List<EnvironmentMemberSummary> members = const [];
       List<AccessAssignment> managed = myAssignments;
       if (env.isAdmin) {
-        members = await repo.listMembers(env.environmentId);
-        managed = await repo.listForEnvironment(env.environmentId);
+        members = await repo.listMembers(env.environmentId).timeout(const Duration(seconds:10));
+        managed = await repo.listForEnvironment(env.environmentId).timeout(const Duration(seconds:10));
       } else {
         // Coordenador: tenta listar membros/atribuições gerenciáveis.
         try {
-          members = await repo.listMembers(env.environmentId);
-          managed = await repo.listForEnvironment(env.environmentId);
+          members = await repo.listMembers(env.environmentId).timeout(const Duration(seconds:10));
+          managed = await repo.listForEnvironment(env.environmentId).timeout(const Duration(seconds:10));
         } catch (_) {
           members = const [];
           managed = myAssignments;
@@ -205,6 +241,9 @@ class AuthorizationHydrationNotifier extends Notifier<AuthorizationSnapshot> {
 
   void clear() {
     _generation++;
+    _refreshTimer?.cancel();
+    _refreshTimer=null;
+    _periodicRefreshRunning=false;
     state = const AuthorizationSnapshot(loadState: AuthorizationLoadState.idle);
   }
 }
