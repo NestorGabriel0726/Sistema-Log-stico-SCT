@@ -1,3 +1,4 @@
+import '../../../app/operational_ui_boundary.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -424,7 +425,7 @@ class _PassengerListExportSheetState
   }
 
   Future<void> _onGenerateLocal() async {
-    if (!_canGenerate || _busy) return;
+    if (!OperationalUiBoundary.isCurrent(context) || !_canGenerate || _busy) return;
     setState(() => _busy = true);
 
     final store = ref.read(localStoreProvider);
@@ -456,7 +457,7 @@ class _PassengerListExportSheetState
     required List<Allocation> allocations,
     required List<Passenger> passengers,
   }) async {
-    if (!_canGenerate || _busy) return;
+    if (!OperationalUiBoundary.isCurrent(context) || !_canGenerate || _busy) return;
     setState(() => _busy = true);
 
     final options = PassengerListExportOptions(
@@ -514,7 +515,7 @@ class _PassengerListExportSheetState
     generated,
     required PassengerListExportOptions options,
   }) async {
-    if (!mounted) return;
+    if ((!mounted || !OperationalUiBoundary.isCurrent(context))) return;
 
     if (generated.document == null) {
       setState(() => _busy = false);
@@ -528,7 +529,7 @@ class _PassengerListExportSheetState
     try {
       if (options.format == PassengerListExportFormat.pdf) {
         final action = await _askPdfAction();
-        if (!mounted) return;
+        if ((!mounted || !OperationalUiBoundary.isCurrent(context))) return;
         if (action == null) {
           deliveryResult = const PassengerListExportResultUi(
             status: PassengerListExportStatus.cancelled,
@@ -591,10 +592,10 @@ class _PassengerListExportSheetState
       );
     }
 
-    if (!mounted) return;
+    if ((!mounted || !OperationalUiBoundary.isCurrent(context))) return;
     setState(() => _busy = false);
     _showMessage(deliveryResult);
-    if (deliveryResult.isSuccess && mounted) {
+    if (deliveryResult.isSuccess && (mounted && OperationalUiBoundary.isCurrent(context))) {
       Navigator.of(context).pop();
     }
   }

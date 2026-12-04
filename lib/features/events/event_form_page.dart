@@ -1,3 +1,4 @@
+import '../../app/operational_ui_boundary.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -62,6 +63,7 @@ class _EventFormPageState extends ConsumerState<EventFormPage> {
   }
 
   Future<void> _save() async {
+    if (!OperationalUiBoundary.isCurrent(context)) return;
     if (_saving) return;
     setState(() => _saving = true);
     try {
@@ -69,7 +71,7 @@ class _EventFormPageState extends ConsumerState<EventFormPage> {
       final existing = widget.existing;
       final minAge = int.tryParse(_minimumPayingAge.text.trim());
       if (minAge == null || minAge < 0) {
-        if (mounted) {
+        if ((mounted && OperationalUiBoundary.isCurrent(context))) {
           await showStoreMessage(
             context,
             const StoreResult.error(
@@ -111,10 +113,10 @@ class _EventFormPageState extends ConsumerState<EventFormPage> {
                 ),
               );
         if (!result.ok) {
-          if (mounted) await showStoreMessage(context, result);
+          if ((mounted && OperationalUiBoundary.isCurrent(context))) await showStoreMessage(context, result);
           return;
         }
-        if (mounted) Navigator.pop(context, true);
+        if ((mounted && OperationalUiBoundary.isCurrent(context))) Navigator.pop(context, true);
         return;
       }
 
@@ -122,7 +124,7 @@ class _EventFormPageState extends ConsumerState<EventFormPage> {
       if (existing == null) {
         final createAccess = ref.read(eventCreationAccessProvider);
         if (!createAccess.isReady || !createAccess.canCreateEvent) {
-          if (mounted) {
+          if ((mounted && OperationalUiBoundary.isCurrent(context))) {
             await showStoreMessage(
               context,
               StoreResult.error(
@@ -136,7 +138,7 @@ class _EventFormPageState extends ConsumerState<EventFormPage> {
       } else {
         final editAccess = ref.read(eventEffectiveAccessProvider(existing.id));
         if (!editAccess.isReady || !editAccess.canManageEvent) {
-          if (mounted) {
+          if ((mounted && OperationalUiBoundary.isCurrent(context))) {
             await showStoreMessage(
               context,
               StoreResult.error(
@@ -151,7 +153,7 @@ class _EventFormPageState extends ConsumerState<EventFormPage> {
 
       final trimmedTheme = _theme.text.trim();
       if (trimmedTheme.isEmpty) {
-        if (mounted) {
+        if ((mounted && OperationalUiBoundary.isCurrent(context))) {
           await showStoreMessage(
             context,
             const StoreResult.error('Informe o tema do evento.'),
@@ -160,7 +162,7 @@ class _EventFormPageState extends ConsumerState<EventFormPage> {
         return;
       }
       if (_end.isBefore(_start)) {
-        if (mounted) {
+        if ((mounted && OperationalUiBoundary.isCurrent(context))) {
           await showStoreMessage(
             context,
             const StoreResult.error(
@@ -206,7 +208,7 @@ class _EventFormPageState extends ConsumerState<EventFormPage> {
         result = mapSupabaseError(e);
       }
 
-      if (!mounted) return;
+      if ((!mounted || !OperationalUiBoundary.isCurrent(context))) return;
       if (!result.ok) {
         await showStoreMessage(context, result);
         return;
@@ -233,9 +235,9 @@ class _EventFormPageState extends ConsumerState<EventFormPage> {
         }
       }
 
-      if (mounted) Navigator.pop(context, true);
+      if ((mounted && OperationalUiBoundary.isCurrent(context))) Navigator.pop(context, true);
     } finally {
-      if (mounted) setState(() => _saving = false);
+      if ((mounted && OperationalUiBoundary.isCurrent(context))) setState(() => _saving = false);
     }
   }
 

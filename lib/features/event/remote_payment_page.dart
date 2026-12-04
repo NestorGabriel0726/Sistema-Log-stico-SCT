@@ -1,3 +1,4 @@
+import '../../app/operational_ui_boundary.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -49,6 +50,7 @@ class _RemotePaymentPageState extends ConsumerState<RemotePaymentPage> {
   }
 
   bool get _mayWrite =>
+      mounted && OperationalUiBoundary.isCurrent(context) &&
       ref.read(backendModeProvider) == BackendMode.supabase &&
       ref.read(eventEffectiveAccessProvider(widget.eventId)).canManagePayments;
 
@@ -64,7 +66,7 @@ class _RemotePaymentPageState extends ConsumerState<RemotePaymentPage> {
     setState(() => _mutating = true);
     try {
       final result = await action();
-      if (!mounted) return;
+      if ((!mounted || !OperationalUiBoundary.isCurrent(context))) return;
       if (reset) {
         setState(() {
           _amount = 0;
@@ -80,7 +82,7 @@ class _RemotePaymentPageState extends ConsumerState<RemotePaymentPage> {
           : StoreResult.error('${result.message} Consulte o histórico atualizado antes de repetir.'));
 
     } catch (_) {
-      if (!mounted) return;
+      if ((!mounted || !OperationalUiBoundary.isCurrent(context))) return;
       if (reset) {
         setState(() {
           _amount = 0;
@@ -94,7 +96,7 @@ class _RemotePaymentPageState extends ConsumerState<RemotePaymentPage> {
         'Operação não confirmada. Consulte o histórico antes de tentar novamente.',
       ));
     } finally {
-      if (mounted) setState(() => _mutating = false);
+      if ((mounted && OperationalUiBoundary.isCurrent(context))) setState(() => _mutating = false);
     }
   }
 
@@ -133,14 +135,14 @@ class _RemotePaymentPageState extends ConsumerState<RemotePaymentPage> {
         'Registrar ${AppFormatters.cents(amount)} de $payer por ${method.label}?'
         '${remainder > 0 ? '\n\n${AppFormatters.cents(remainder)} ficará sem indicação de passageiro/dia.' : ''}',
         title: 'Confirmar recebimento');
-      if (!confirmed || !mounted || !_mayWrite) return;
+      if (!confirmed || (!mounted || !OperationalUiBoundary.isCurrent(context)) || !_mayWrite) return;
       await _run(() => ref.read(passagesRepositoryProvider).addPayment(
         passageId: passage.id, extraCents: amount, method: method,
         receiptNote: notes.isEmpty ? null : notes, paymentDate: date,
         payerNameSnapshot: payer, paymentAllocations: specs,
       ), reset: true);
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if ((mounted && OperationalUiBoundary.isCurrent(context))) setState(() => _busy = false);
     }
   }
 
@@ -152,10 +154,10 @@ class _RemotePaymentPageState extends ConsumerState<RemotePaymentPage> {
     setState(() => _busy = true);
     try {
       final reason = await showDialog<String>(context: context, builder: (_) => _VoidDialog(record: record));
-      if (reason == null || !mounted || !_mayWrite) return;
+      if (reason == null || (!mounted || !OperationalUiBoundary.isCurrent(context)) || !_mayWrite) return;
       await _run(() => maintenance.voidPayment(paymentId: record.id!, reason: reason));
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if ((mounted && OperationalUiBoundary.isCurrent(context))) setState(() => _busy = false);
     }
   }
 
@@ -190,10 +192,10 @@ class _RemotePaymentPageState extends ConsumerState<RemotePaymentPage> {
     try {
       final specs = await showDialog<List<PaymentAllocationSpec>>(context: context,
         builder: (_) => _ReconcileDialog(amount: record.amountCents, cells: cells));
-      if (specs == null || !mounted || !_mayWrite) return;
+      if (specs == null || (!mounted || !OperationalUiBoundary.isCurrent(context)) || !_mayWrite) return;
       await _run(() => maintenance.reconcilePaymentAllocations(paymentId: record.id!, paymentAllocations: specs));
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if ((mounted && OperationalUiBoundary.isCurrent(context))) setState(() => _busy = false);
     }
   }
 

@@ -1,3 +1,4 @@
+import '../../../app/operational_ui_boundary.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -18,17 +19,17 @@ class RemoteEventSettingsTab extends ConsumerStatefulWidget {
 class _RemoteEventSettingsTabState extends ConsumerState<RemoteEventSettingsTab> {
   bool _busy=false;
   Future<void> _patch({bool? captain,bool? helper}) async {
-    if(_busy || !ref.read(eventEffectiveAccessProvider(widget.eventId)).canManageEvent)return;
+    if(!OperationalUiBoundary.isCurrent(context) || _busy || !ref.read(eventEffectiveAccessProvider(widget.eventId)).canManageEvent)return;
     final repo=ref.read(eventsRepositoryProvider);
     if(repo is! RemoteEventCheckinSettings)return;
     setState(()=>_busy=true);
     try {
       final result=await (repo as RemoteEventCheckinSettings).patchCheckinSettings(
         eventId:widget.eventId,captain:captain,helper:helper);
-      if(!mounted)return;
+      if((!mounted || !OperationalUiBoundary.isCurrent(context)))return;
       ref.invalidate(eventDetailProvider(widget.eventId));
       await showStoreMessage(context,result);
-    }finally{if(mounted)setState(()=>_busy=false);}
+    }finally{if((mounted && OperationalUiBoundary.isCurrent(context)))setState(()=>_busy=false);}
   }
   @override
   Widget build(BuildContext context){

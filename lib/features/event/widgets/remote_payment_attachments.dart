@@ -1,3 +1,4 @@
+import '../../../app/operational_ui_boundary.dart';
 import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -23,7 +24,7 @@ class RemotePaymentAttachments extends ConsumerStatefulWidget {
 }
 class _RemotePaymentAttachmentsState extends ConsumerState<RemotePaymentAttachments> {
   bool _busy=false;
-  bool get _mayWrite=>widget.canWrite && ref.read(eventEffectiveAccessProvider(widget.eventId)).canManagePayments;
+  bool get _mayWrite=>mounted && OperationalUiBoundary.isCurrent(context) && widget.canWrite && ref.read(eventEffectiveAccessProvider(widget.eventId)).canManagePayments;
   Future<void> _upload(bool camera) async {
     if(_busy||!_mayWrite)return;
     setState(()=>_busy=true);
@@ -32,43 +33,43 @@ class _RemotePaymentAttachmentsState extends ConsumerState<RemotePaymentAttachme
       final Uint8List bytes;
       if(camera){
         final file=await ImagePicker().pickImage(source:ImageSource.camera,maxWidth:1920,maxHeight:1920,imageQuality:85);
-        if(file==null||!mounted||!_mayWrite)return;
+        if(file==null||(!mounted || !OperationalUiBoundary.isCurrent(context))||!_mayWrite)return;
         fileName=file.name;
         bytes=await file.readAsBytes();
       }else{
         final file=await FilePicker.pickFile(type:FileType.custom,allowedExtensions:ReceiptStorageService.allowedExtensions);
-        if(file==null||!mounted||!_mayWrite)return;
+        if(file==null||(!mounted || !OperationalUiBoundary.isCurrent(context))||!_mayWrite)return;
         fileName=file.name;
         bytes=await file.readAsBytes();
       }
-      if(!mounted||!_mayWrite)return;
+      if((!mounted || !OperationalUiBoundary.isCurrent(context))||!_mayWrite)return;
       final error=ReceiptStorageService.validateFile(fileName:fileName,byteLength:bytes.length);
       if(error!=null){await showStoreMessage(context,StoreResult.error(error));return;}
       final mime=switch(fileName.split('.').last.toLowerCase()){
         'jpg'||'jpeg'=>'image/jpeg','png'=>'image/png','pdf'=>'application/pdf',_=>'',
       };
       final confirmed=await confirmDialog(context,'Anexar ${fileName} a este pagamento já registrado?');
-      if(!mounted||!confirmed||!_mayWrite)return;
+      if((!mounted || !OperationalUiBoundary.isCurrent(context))||!confirmed||!_mayWrite)return;
       final result=await ref.read(receiptsRepositoryProvider).uploadReceipt(
         eventId:widget.eventId,paymentId:widget.paymentId,fileName:fileName,bytes:bytes,mimeType:mime);
-      if(!mounted)return;
+      if((!mounted || !OperationalUiBoundary.isCurrent(context)))return;
       ref.invalidate(paymentAttachmentsProvider(widget.paymentId));
       await showStoreMessage(context,result.ok?const StoreResult.ok('Comprovante anexado.'):result);
     }catch(_){
-      if(mounted)await showStoreMessage(context,const StoreResult.error('Não foi possível anexar o comprovante.'));
-    }finally{if(mounted)setState(()=>_busy=false);}
+      if((mounted && OperationalUiBoundary.isCurrent(context)))await showStoreMessage(context,const StoreResult.error('Não foi possível anexar o comprovante.'));
+    }finally{if((mounted && OperationalUiBoundary.isCurrent(context)))setState(()=>_busy=false);}
   }
   Future<void> _open(RemoteReceiptAttachment attachment) async {
-    if(_busy||!ref.read(eventEffectiveAccessProvider(widget.eventId)).canViewReceipts)return;
+    if(!OperationalUiBoundary.isCurrent(context)||_busy||!ref.read(eventEffectiveAccessProvider(widget.eventId)).canViewReceipts)return;
     final repo=ref.read(receiptsRepositoryProvider);
     if(repo is! RemoteReceiptAccess)return;
     setState(()=>_busy=true);
     try{
       final bytes=await (repo as RemoteReceiptAccess).download(attachment);
-      if(!mounted||!ref.read(eventEffectiveAccessProvider(widget.eventId)).canViewReceipts)return;
+      if((!mounted || !OperationalUiBoundary.isCurrent(context))||!ref.read(eventEffectiveAccessProvider(widget.eventId)).canViewReceipts)return;
       await ReceiptViewModal.show(context:context,path:attachment.storagePath,fileName:attachment.fileName,bytes:Uint8List.fromList(bytes));
-    }catch(_){if(mounted)await showStoreMessage(context,const StoreResult.error('Comprovante indisponível.'));}
-    finally{if(mounted)setState(()=>_busy=false);}
+    }catch(_){if((mounted && OperationalUiBoundary.isCurrent(context)))await showStoreMessage(context,const StoreResult.error('Comprovante indisponível.'));}
+    finally{if((mounted && OperationalUiBoundary.isCurrent(context)))setState(()=>_busy=false);}
   }
   @override
   Widget build(BuildContext context){

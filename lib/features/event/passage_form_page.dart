@@ -1,3 +1,4 @@
+import '../../app/operational_ui_boundary.dart';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -233,7 +234,8 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
   }
 
   Future<void> _loadExisting() async {
-    if (mounted && _existingLoadStatus != _ExistingLoadStatus.loading) {
+    if (!OperationalUiBoundary.isCurrent(context)) return;
+    if ((mounted && OperationalUiBoundary.isCurrent(context)) && _existingLoadStatus != _ExistingLoadStatus.loading) {
       setState(() {
         _existingLoadStatus = _ExistingLoadStatus.loading;
         _existingLoadError = null;
@@ -243,7 +245,7 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
       final passagesRepo = ref.read(passagesRepositoryProvider);
       final passengersRepo = ref.read(passengersRepositoryProvider);
       final passage = await passagesRepo.getPassage(widget.passageId!);
-      if (!mounted) return;
+      if ((!mounted || !OperationalUiBoundary.isCurrent(context))) return;
       if (passage == null || passage.eventId != widget.eventId) {
         setState(() {
           _existingLoadStatus = _ExistingLoadStatus.notFound;
@@ -253,7 +255,7 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
       }
 
       final allPassengers = await passengersRepo.listPassengers(widget.eventId);
-      if (!mounted) return;
+      if ((!mounted || !OperationalUiBoundary.isCurrent(context))) return;
       final passengerMap = {for (final p in allPassengers) p.id: p};
       final loadedDrafts = <_Draft>[];
       final loadedPersistedPassengers = <Passenger>[];
@@ -315,7 +317,7 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
         old.dispose();
       }
     } catch (_) {
-      if (!mounted) return;
+      if ((!mounted || !OperationalUiBoundary.isCurrent(context))) return;
       setState(() {
         _existingLoadStatus = _ExistingLoadStatus.error;
         _existingLoadError =
@@ -433,7 +435,7 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
         ..add(onlyId);
       changed = true;
     }
-    if (changed && notify && mounted) setState(() {});
+    if (changed && notify && (mounted && OperationalUiBoundary.isCurrent(context))) setState(() {});
   }
 
   _Draft _newDraft({List<EventDay> days = const []}) {
@@ -611,7 +613,7 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
     }
 
     final confirmed = await _showRemovalConfirmDialog(impact);
-    if (!confirmed || !mounted) return;
+    if (!confirmed || (!mounted || !OperationalUiBoundary.isCurrent(context))) return;
 
     setState(() => _saving = true);
     final passageBefore = store.passageById(widget.passageId!);
@@ -639,7 +641,7 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
         );
 
     if (!outcome.result.ok) {
-      if (mounted) {
+      if ((mounted && OperationalUiBoundary.isCurrent(context))) {
         setState(() => _saving = false);
         await showStoreMessage(context, outcome.result);
       }
@@ -647,7 +649,7 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
     }
 
     await store.flushPersist();
-    if (!mounted) return;
+    if ((!mounted || !OperationalUiBoundary.isCurrent(context))) return;
 
     if (store.lastPersistError != null && passageBefore != null) {
       store.revertPassageInMemory(
@@ -679,7 +681,7 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
       }
     }
 
-    if (!mounted) return;
+    if ((!mounted || !OperationalUiBoundary.isCurrent(context))) return;
     setState(() {
       _saving = false;
       if (index < _drafts.length && _drafts[index].id == draft.id) {
@@ -691,7 +693,7 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
     });
 
     await showStoreMessage(context, outcome.result);
-    if (failedDeletes.isNotEmpty && mounted) {
+    if (failedDeletes.isNotEmpty && (mounted && OperationalUiBoundary.isCurrent(context))) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
@@ -704,7 +706,7 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
   }
 
   Future<void> _removeRemotePassenger(_Draft draft) async {
-    if (_saving || _addingColo || _removingPassenger) return;
+    if (!OperationalUiBoundary.isCurrent(context) || _saving || _addingColo || _removingPassenger) return;
     final passengerId = draft.id?.trim() ?? '';
     final passageId = widget.passageId?.trim() ?? '';
     if (passengerId.isEmpty ||
@@ -747,7 +749,7 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
     }
 
     final confirmed = await _showRemoteRemovalConfirmDialog(draft);
-    if (!confirmed || !mounted) return;
+    if (!confirmed || (!mounted || !OperationalUiBoundary.isCurrent(context))) return;
 
     // Revalidação imediata antes da chamada ao repositório (autorização e estado).
     final currentAccess = ref.read(
@@ -774,7 +776,7 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
       return;
     }
 
-    if (_saving || _addingColo || _removingPassenger) return;
+    if (!OperationalUiBoundary.isCurrent(context) || _saving || _addingColo || _removingPassenger) return;
 
     setState(() {
       _removingPassenger = true;
@@ -795,7 +797,7 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
         orphanReceiptCandidates: const <String>[],
       );
     } finally {
-      if (mounted) {
+      if ((mounted && OperationalUiBoundary.isCurrent(context))) {
         setState(() {
           _removingPassenger = false;
           _removingPassengerId = null;
@@ -803,7 +805,7 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
       }
     }
 
-    if (!mounted) return;
+    if ((!mounted || !OperationalUiBoundary.isCurrent(context))) return;
     if (!outcome.result.ok) {
       await showStoreMessage(context, outcome.result);
       return;
@@ -811,7 +813,7 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
 
     _invalidateRemotePassageProviders();
     await _loadExisting();
-    if (!mounted) return;
+    if ((!mounted || !OperationalUiBoundary.isCurrent(context))) return;
     await showStoreMessage(
       context,
       StoreResult.ok(
@@ -1091,6 +1093,9 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
           persistedPassengers: _loadedRemotePassengers,
           canViewFinancialData: access.canViewFinancialData,
           onSubmit: (draft) async {
+            if (!mounted || !OperationalUiBoundary.isCurrent(context)) {
+              return const StoreResult.error('Contexto operacional alterado.');
+            }
             final currentAccess = ref.read(
               eventEffectiveAccessProvider(widget.eventId),
             );
@@ -1110,13 +1115,13 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
         ),
       );
     } finally {
-      if (mounted) setState(() => _addingColo = false);
+      if ((mounted && OperationalUiBoundary.isCurrent(context))) setState(() => _addingColo = false);
     }
 
-    if (included == true && mounted) {
+    if (included == true && (mounted && OperationalUiBoundary.isCurrent(context))) {
       _invalidateRemotePassageProviders();
       await _loadExisting();
-      if (!mounted) return;
+      if ((!mounted || !OperationalUiBoundary.isCurrent(context))) return;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Colo incluído com sucesso.')),
       );
@@ -1124,7 +1129,7 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
   }
 
   Future<void> _save({bool bypass = false}) async {
-    if (_saving || _removingPassenger) return;
+    if (!OperationalUiBoundary.isCurrent(context) || _saving || _removingPassenger) return;
     final access = ref.read(eventEffectiveAccessProvider(widget.eventId));
     final authorized =
         access.isReady &&
@@ -1214,7 +1219,7 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
           )) {
         return;
       }
-      if (!mounted) return;
+      if ((!mounted || !OperationalUiBoundary.isCurrent(context))) return;
     }
     setState(() => _saving = true);
     final passagesRepo = ref.read(passagesRepositoryProvider);
@@ -1238,7 +1243,7 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
 
         if (plan?.showsBeneficiaryEditor == true &&
             !_paymentDestinationsValid) {
-          if (mounted) {
+          if ((mounted && OperationalUiBoundary.isCurrent(context))) {
             setState(() => _saving = false);
             ScaffoldMessenger.of(context).showSnackBar(
               const SnackBar(
@@ -1257,7 +1262,7 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
           (s, c) => s + c.amountCents,
         );
         if (allocatedSum > paidCents) {
-          if (mounted) {
+          if ((mounted && OperationalUiBoundary.isCurrent(context))) {
             setState(() => _saving = false);
             ScaffoldMessenger.of(context).showSnackBar(
               const SnackBar(
@@ -1285,8 +1290,8 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
                 ? 'Parte do valor sem passageiro'
                 : 'Pagamento sem indicar passageiros',
           );
-          if (!ok) {
-            if (mounted) setState(() => _saving = false);
+          if (!ok || !mounted || !OperationalUiBoundary.isCurrent(context)) {
+            if ((mounted && OperationalUiBoundary.isCurrent(context))) setState(() => _saving = false);
             return;
           }
         }
@@ -1362,9 +1367,9 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
           paymentAllocations: allocations,
         );
         if (result.needsConfirm) {
-          if (!mounted) return;
+          if ((!mounted || !OperationalUiBoundary.isCurrent(context))) return;
           final ok = await confirmDialog(context, result.message);
-          if (ok) {
+          if (ok && mounted && OperationalUiBoundary.isCurrent(context)) {
             result = await passagesRepo.createPassage(
               eventId: widget.eventId,
               buyerName: responsibleName,
@@ -1388,13 +1393,13 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
       }
 
       if (!result.ok) {
-        if (mounted) await showStoreMessage(context, result);
+        if ((mounted && OperationalUiBoundary.isCurrent(context))) await showStoreMessage(context, result);
         return;
       }
 
       if (isLocal && store != null) {
         await store.flushPersist();
-        if (!mounted) return;
+        if ((!mounted || !OperationalUiBoundary.isCurrent(context))) return;
         if (store.lastPersistError != null) {
           if (widget.isEditing && passageBefore != null) {
             store.revertPassageInMemory(
@@ -1435,7 +1440,7 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
         _pendingAttachments.clear();
         _pathsMarkedForRemoval.clear();
 
-        if (!mounted) return;
+        if ((!mounted || !OperationalUiBoundary.isCurrent(context))) return;
         if (failedDeletes.isNotEmpty) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
@@ -1470,7 +1475,7 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
       _orphansDiscarded = true;
       _pendingAttachments.clear();
       _pathsMarkedForRemoval.clear();
-      if (!mounted) return;
+      if ((!mounted || !OperationalUiBoundary.isCurrent(context))) return;
       ScaffoldMessenger.of(
         context,
       ).showSnackBar(SnackBar(content: Text(
@@ -1478,7 +1483,7 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
       )));
       await _popForm(true);
     } catch (_) {
-      if (!mounted) return;
+      if ((!mounted || !OperationalUiBoundary.isCurrent(context))) return;
       await showStoreMessage(
         context,
         const StoreResult.error(
@@ -1486,13 +1491,18 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
         ),
       );
     } finally {
-      if (mounted) setState(() => _saving = false);
+      if ((mounted && OperationalUiBoundary.isCurrent(context))) setState(() => _saving = false);
     }
   }
 
   Future<void> _pickReceiptFile() async {
+    if (!OperationalUiBoundary.isCurrent(context)) return;
     try {
       final info = await ReceiptStorageService.instance.pickReceiptFromFiles();
+      if (info != null && (!mounted || !OperationalUiBoundary.isCurrent(context))) {
+        await ReceiptStorageService.deleteReceipt(info.path);
+        return;
+      }
       if (info != null && mounted) {
         setState(() {
           if (!_pendingAttachments.any((a) => a.path == info.path) &&
@@ -1502,7 +1512,7 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
         });
       }
     } catch (e) {
-      if (mounted) {
+      if ((mounted && OperationalUiBoundary.isCurrent(context))) {
         ScaffoldMessenger.of(
           context,
         ).showSnackBar(SnackBar(content: Text('Erro ao anexar arquivo: $e')));
@@ -1511,8 +1521,13 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
   }
 
   Future<void> _takeReceiptPhoto() async {
+    if (!OperationalUiBoundary.isCurrent(context)) return;
     try {
       final info = await ReceiptStorageService.instance.pickReceiptFromCamera();
+      if (info != null && (!mounted || !OperationalUiBoundary.isCurrent(context))) {
+        await ReceiptStorageService.deleteReceipt(info.path);
+        return;
+      }
       if (info != null && mounted) {
         setState(() {
           if (!_pendingAttachments.any((a) => a.path == info.path) &&
@@ -1522,7 +1537,7 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
         });
       }
     } catch (e) {
-      if (mounted) {
+      if ((mounted && OperationalUiBoundary.isCurrent(context))) {
         ScaffoldMessenger.of(
           context,
         ).showSnackBar(SnackBar(content: Text('Erro ao capturar foto: $e')));
@@ -1577,16 +1592,16 @@ class _PassageFormPageState extends ConsumerState<PassageFormPage> {
         );
       },
     );
-    if (confirmed == true && mounted) {
+    if (confirmed == true && (mounted && OperationalUiBoundary.isCurrent(context))) {
       setState(() => _pathsMarkedForRemoval.add(path));
     }
   }
 
   Future<void> _popForm([Object? result]) async {
-    if (!mounted) return;
+    if ((!mounted || !OperationalUiBoundary.isCurrent(context))) return;
     setState(() => _allowPop = true);
     await Future<void>.delayed(Duration.zero);
-    if (mounted) Navigator.pop(context, result);
+    if ((mounted && OperationalUiBoundary.isCurrent(context))) Navigator.pop(context, result);
   }
 
   Future<void> _cancelForm() async {
@@ -3290,7 +3305,7 @@ class _RemoteAddColoDialogState extends State<_RemoteAddColoDialog> {
       lastDate: now,
       locale: const Locale('pt', 'BR'),
     );
-    if (picked == null || !mounted) return;
+    if (picked == null || (!mounted || !OperationalUiBoundary.isCurrent(context))) return;
     setState(() {
       _birthDate = DateTime(picked.year, picked.month, picked.day);
       _birthCtrl.text = AppFormatters.date(_birthDate!);
@@ -3396,7 +3411,7 @@ class _RemoteAddColoDialogState extends State<_RemoteAddColoDialog> {
     );
 
     final result = await widget.onSubmit(draft);
-    if (!mounted) return;
+    if ((!mounted || !OperationalUiBoundary.isCurrent(context))) return;
     if (!result.ok) {
       setState(() {
         _submitting = false;
