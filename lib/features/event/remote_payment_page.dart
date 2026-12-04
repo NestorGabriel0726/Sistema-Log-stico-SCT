@@ -34,6 +34,7 @@ class _RemotePaymentPageState extends ConsumerState<RemotePaymentPage> {
   PaymentMethod _method = PaymentMethod.pix;
   int _amount = 0;
   bool _busy = false;
+  bool _mutating = false;
   bool _valid = true;
   bool _initialized = false;
   int _editorRevision = 0;
@@ -59,6 +60,7 @@ class _RemotePaymentPageState extends ConsumerState<RemotePaymentPage> {
 
   Future<void> _run(Future<StoreResult> Function() action, {bool reset = false}) async {
     if (!_mayWrite) return;
+    setState(() => _mutating = true);
     try {
       final result = await action();
       if (!mounted) return;
@@ -90,6 +92,8 @@ class _RemotePaymentPageState extends ConsumerState<RemotePaymentPage> {
       await showStoreMessage(context, const StoreResult.error(
         'Operação não confirmada. Consulte o histórico antes de tentar novamente.',
       ));
+    } finally {
+      if (mounted) setState(() => _mutating = false);
     }
   }
 
@@ -295,7 +299,9 @@ class _RemotePaymentPageState extends ConsumerState<RemotePaymentPage> {
             TextField(controller: _payer, enabled: !_busy, decoration: const InputDecoration(labelText: 'Quem pagou')),
             const SizedBox(height: AppSpacing.sm),
             MoneyCentsField(valueCents: _amount, enabled: !_busy, labelText: 'Valor recebido agora',
-              textFieldKey: const ValueKey('remote-payment-amount'), onChanged: (value) => setState(() => _amount = value)),
+              textFieldKey: const ValueKey('remote-payment-amount'), onChanged: (value) => setState(() {
+                _amount = value;
+              })),
             const SizedBox(height: AppSpacing.sm),
             DropdownButtonFormField<PaymentMethod>(initialValue: _method,
               decoration: const InputDecoration(labelText: 'Forma de pagamento'),
@@ -314,7 +320,7 @@ class _RemotePaymentPageState extends ConsumerState<RemotePaymentPage> {
                 ? null : () => _register(passage, plan, pending), child: const Text('Registrar recebimento')),
             const Text('Anexos e inclusão simultânea de passageiro com pagamento ainda não estão disponíveis no modo remoto.'),
           ] else const Text('Consulta financeira — alterações indisponíveis para este perfil ou evento.'),
-          if (_busy) const LinearProgressIndicator(),
+          if (_mutating) const LinearProgressIndicator(),
           const SizedBox(height: AppSpacing.lg),
           Text('Pagamentos ativos', style: heading),
           if (passage.paymentRecords.isEmpty) const Text('Nenhum recebimento ativo.'),

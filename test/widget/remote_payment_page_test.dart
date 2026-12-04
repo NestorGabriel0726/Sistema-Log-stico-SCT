@@ -132,6 +132,7 @@ void main() {
     await tester.tap(submit);
     await tester.pumpAndSettle();
     expect(repo.adds, 0);
+    expect(find.byType(LinearProgressIndicator), findsNothing);
     await tester.tap(find.widgetWithText(FilledButton, 'Confirmar'));
     await tester.pumpAndSettle();
     expect(repo.adds, 1);
@@ -153,6 +154,29 @@ void main() {
     expect(find.text('Estornar'), findsNothing);
     expect(find.text('Reconciliar destinações'), findsNothing);
     expect(repo.adds + repo.voids + repo.reconciles, 0);
+  });
+
+  testWidgets('coordinator assigned to event can write', (tester) async {
+    final repo = _Repo();
+    await mount(tester, repo, access(admin: false, role: EventAccessRole.coordinator), withActive: true);
+    expect(find.byKey(const ValueKey('remote-payment-submit')), findsOneWidget);
+    expect(find.text('Estornar'), findsOneWidget);
+    expect(find.text('Reconciliar destinações'), findsOneWidget);
+  });
+
+  testWidgets('uncertain payment response resets input and does not retry', (tester) async {
+    final repo = _Repo()..result = const StoreResult.error('Resposta não confirmada.');
+    await mount(tester, repo, access());
+    await tester.enterText(find.byKey(const ValueKey('remote-payment-amount')), '5000');
+    await tester.pumpAndSettle();
+    final submit = find.byKey(const ValueKey('remote-payment-submit'));
+    await tester.ensureVisible(submit);
+    await tester.tap(submit);
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Confirmar'));
+    await tester.pumpAndSettle();
+    expect(repo.adds, 1);
+    expect(tester.widget<FilledButton>(submit).onPressed, isNull);
   });
 
   testWidgets('captain cannot read financial data', (tester) async {
