@@ -11,6 +11,14 @@ class SupabaseRealtimeHub {
 
   // Match the server publication. Unpublished dependencies are reconciled
   // by authenticated reads, never by broadening the publication.
+  // The database admission policy uses this reserved namespace. It is not
+  // a secret or a substitute for row-level authorization.
+  static const channelPrefix = 'sct-r21-';
+  static const channelOptions = RealtimeChannelConfig(
+    private: true,
+    replicationReady: true,
+  );
+
   static const publishedTables = {
     'events', 'event_days', 'vehicles', 'vehicle_stops', 'event_passengers',
     'passenger_allocations', 'check_ins', 'passages', 'payments', 'notifications',
@@ -31,6 +39,11 @@ class SupabaseRealtimeHub {
   }
 
   Stream<void> watchTables(List<String> tables, {String? filter, String? eventId}) {
+    // No anonymous SDK subscriptions, even if the server is misconfigured.
+    // The server-side private-only requirement still protects direct clients.
+    if (_client.auth.currentSession == null) {
+      return const Stream<void>.empty();
+    }
     late StreamController<void> controller;
     controller = StreamController<void>.broadcast(
       onCancel: () async {
@@ -47,7 +60,8 @@ class SupabaseRealtimeHub {
               value: filter.substring(filter.indexOf('=') + 1),
             );
       var channel = _client.channel(
-        'sct-$table-${identityHashCode(this)}-${DateTime.now().microsecondsSinceEpoch}',
+        '$channelPrefix$table-${identityHashCode(this)}-${DateTime.now().microsecondsSinceEpoch}',
+        opts: channelOptions,
       );
       channel = channel.onPostgresChanges(
         event: PostgresChangeEvent.insert,
