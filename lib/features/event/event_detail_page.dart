@@ -385,7 +385,7 @@ class _RemoteEventDetail extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final eventAsync = ref.watch(eventDetailProvider(eventId));
     final access = ref.watch(eventEffectiveAccessProvider(eventId));
-    final canViewPassages = access.isReady && access.canViewPassages;
+    final canViewPassages = access.isReady && access.canReadPassageRecords;
     final canViewVehicles = access.isReady && access.canViewVehicles;
     final canViewPassengers = access.isReady && access.can(SctPermission.viewPassengerLists);
     final canViewOverview = canViewVehicles && canViewPassengers;
