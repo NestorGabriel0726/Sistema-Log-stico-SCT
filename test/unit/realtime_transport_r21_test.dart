@@ -3,6 +3,28 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:transport_logistics/data/repositories/supabase_realtime.dart';
 
 void main() {
+  test('R2.1-F7 SDK channel configuration matches private admission', () {
+    expect(SupabaseRealtimeHub.channelPrefix, 'sct-r21-');
+    expect(SupabaseRealtimeHub.channelOptions.private, isTrue);
+    expect(SupabaseRealtimeHub.channelOptions.replicationReady, isTrue);
+    expect(SupabaseRealtimeHub.channelOptions.enabled, isFalse);
+    expect(SupabaseRealtimeHub.channelOptions.ack, isFalse);
+    expect(SupabaseRealtimeHub.channelOptions.self, isFalse);
+  });
+
+  test('R2.1-F7 unauthenticated hub creates no Realtime channel', () async {
+    final client = SupabaseClient('http://127.0.0.1:9', 'local-test-key');
+    final hub = SupabaseRealtimeHub(client);
+    try {
+      expect(client.auth.currentSession, isNull);
+      await expectLater(hub.watchTables(['events']), emitsDone);
+      expect(client.getChannels(), isEmpty);
+    } finally {
+      await hub.dispose();
+      await client.dispose();
+    }
+  });
+
   test('R2.1 client publication allowlist excludes unpublished sensitive tables', () {
     expect(SupabaseRealtimeHub.publishedTables, {
       'events', 'event_days', 'vehicles', 'vehicle_stops', 'event_passengers',
