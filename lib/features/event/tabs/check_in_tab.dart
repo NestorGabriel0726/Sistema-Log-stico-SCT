@@ -228,18 +228,17 @@ class _CheckInTabState extends ConsumerState<CheckInTab> {
     if (!access.isReady || data.isLoading || data.hasError) return false;
     final allocation=data.valueOrNull?.where((a)=>a.id==allocationId && a.isActive).firstOrNull;
     final event=ref.read(eventDetailProvider(widget.eventId)).valueOrNull;
-    if (allocation==null || event==null || !_eventAllowsCheck(access,event)) return false;
-    return access.can(permission,vehicleId:allocation.vehicleId);
+    if (allocation==null || event==null) return false;
+    return _enabledOperation(access,event,allocation.vehicleId,permission);
   }
 
-  bool _eventAllowsCheck(EventEffectiveAccess access,TransportEvent event) {
-    if (!access.isReady) return false;
-    if (access.context.isEnvironmentAdmin || access.canManageEvent) return true;
-    final roles=access.roles.map((r)=>r.name).toSet();
-    if (roles.contains('busCaptain') && !event.captainCheckinEnabled) return false;
-    if (roles.contains('captainHelper') && !event.helperCheckinEnabled &&
-        !roles.contains('busCaptain') && !roles.contains('coordinatorHelper')) return false;
-    return true;
+  bool _enabledOperation(EventEffectiveAccess access, TransportEvent event,
+      String vehicleId, SctPermission permission) {
+    return access.isReady && access.resolver.canOperateEnabledCheck(
+      access.context, permission, eventId: access.eventId, vehicleId: vehicleId,
+      captainEnabled: event.captainCheckinEnabled,
+      helperEnabled: event.helperCheckinEnabled,
+    );
   }
 
   Future<void> _openSegmentActions(
@@ -439,7 +438,7 @@ class _CheckInTabState extends ConsumerState<CheckInTab> {
         return const Center(child:CircularProgressIndicator());
       }
       final loadedEvent=eventAsync.requireValue;
-      if (loadedEvent==null || !_eventAllowsCheck(access,loadedEvent)) {
+      if (loadedEvent==null) {
         return const EmptyState(icon:Icons.lock_outline,title:'Check-in bloqueado',
           subtitle:'O coordenador ainda não liberou o check-in para o seu perfil.');
       }
@@ -449,9 +448,16 @@ class _CheckInTabState extends ConsumerState<CheckInTab> {
       final allPassengers=passengerAsync.requireValue;
       allAllocations=allocationAsync.requireValue;
       final records=checkAsync.requireValue;
-      vehicleAuthorized=(id)=>access.can(SctPermission.performCheckIn,vehicleId:id) ||
-          access.can(SctPermission.performCheckOut,vehicleId:id);
+      vehicleAuthorized=(id)=>_enabledOperation(access,event,id,SctPermission.performCheckIn) ||
+          _enabledOperation(access,event,id,SctPermission.performCheckOut);
       vehicles=allVehicles.where((v)=>v.eventId==widget.eventId && vehicleAuthorized(v.id)).toList();
+      final hadGrant = allVehicles.any((v) => v.eventId == widget.eventId &&
+          (access.can(SctPermission.performCheckIn, vehicleId: v.id) ||
+           access.can(SctPermission.performCheckOut, vehicleId: v.id)));
+      if (vehicles.isEmpty && hadGrant) {
+        return const EmptyState(icon:Icons.lock_outline,title:'Check-in bloqueado',
+          subtitle:'O coordenador ainda não liberou o check-in para o seu perfil.');
+      }
       scoped=access.hasVehicleScopeRestriction;
       passengerById=(id)=>allPassengers.where((p)=>p.id==id && p.eventId==widget.eventId).firstOrNull;
       vehicleById=(id)=>allVehicles.where((v)=>v.id==id && v.eventId==widget.eventId).firstOrNull;
