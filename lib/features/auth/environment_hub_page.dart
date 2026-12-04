@@ -9,6 +9,7 @@ import '../../data/authorization_providers.dart';
 import '../../core/config/backend_mode.dart';
 import '../../core/config/supabase_client.dart';
 import '../../domain/identity_models.dart';
+import '../notifications/notification_center.dart';
 import 'auth_shared.dart';
 
 class EnvironmentHubPage extends ConsumerWidget {
@@ -39,6 +40,8 @@ class EnvironmentHubPage extends ConsumerWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          if (remote && ready)
+            const Align(alignment: Alignment.centerRight, child: NotificationBell()),
           Card(
             elevation: 0,
             color: isDark ? AppColors.surfaceDark : AppColors.surfaceLight,

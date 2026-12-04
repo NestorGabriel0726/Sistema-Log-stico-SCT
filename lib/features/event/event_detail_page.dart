@@ -14,6 +14,7 @@ import '../../data/providers.dart';
 import '../../domain/models.dart';
 import '../../domain/authorization/sct_permission.dart';
 import '../../domain/repositories/repositories_provider.dart';
+import '../notifications/notification_center.dart';
 import 'event_tabs.dart';
 import 'tabs/remote_event_settings_tab.dart';
 import 'passage_form_page.dart';
@@ -455,6 +456,7 @@ class _RemoteEventDetail extends ConsumerWidget {
         appBar: AppBar(
           leading: BackButton(onPressed: () => context.go('/events')),
           title: const Text('Evento'),
+          actions: const [NotificationBell()],
         ),
         body: const Center(child: CircularProgressIndicator()),
       ),
@@ -463,6 +465,7 @@ class _RemoteEventDetail extends ConsumerWidget {
         appBar: AppBar(
           leading: BackButton(onPressed: () => context.go('/events')),
           title: const Text('Evento'),
+          actions: const [NotificationBell()],
         ),
         body: const EmptyState(
           icon: Icons.cloud_off_outlined,
@@ -481,6 +484,7 @@ class _RemoteEventDetail extends ConsumerWidget {
             appBar: AppBar(
               leading: BackButton(onPressed: () => context.go('/events')),
               title: const Text('Evento'),
+          actions: const [NotificationBell()],
             ),
             body: const EmptyState(
               icon: Icons.error_outline,
@@ -500,6 +504,7 @@ class _RemoteEventDetail extends ConsumerWidget {
             appBar: AppBar(
               leading: BackButton(onPressed: () => context.go('/events')),
               title: const Text('Evento'),
+          actions: const [NotificationBell()],
             ),
             body: buildDetailsBody(event),
           );
@@ -514,6 +519,7 @@ class _RemoteEventDetail extends ConsumerWidget {
             appBar: AppBar(
               leading: BackButton(onPressed: () => context.go('/events')),
               title: const Text('Evento'),
+          actions: const [NotificationBell()],
               bottom: TabBar(
                 isScrollable: true,
                 key: const ValueKey('remote-event-detail-tab-bar'),

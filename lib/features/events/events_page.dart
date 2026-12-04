@@ -17,6 +17,7 @@ import '../../data/providers.dart';
 import '../../data/repositories/supabase_error_mapper.dart';
 import '../../domain/models.dart';
 import '../../domain/repositories/repositories_provider.dart';
+import '../notifications/notification_center.dart';
 import 'event_form_page.dart';
 import 'events_visuals.dart';
 
@@ -75,6 +76,7 @@ class EventsPage extends ConsumerWidget {
                       : AppColors.borderLight.withValues(alpha: 0.5),
                   title: const Text('Eventos'),
                   actions: [
+                    if (isRemote) const NotificationBell(),
                     IconButton(
                       tooltip: 'Alternar tema',
                       icon: Icon(themeIcon, size: 20),
