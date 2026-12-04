@@ -1,0 +1,64 @@
+name: Supabase Realtime Transport Validation
+
+on:
+  push:
+    branches:
+      - sct/supabase-integracao-final
+    paths:
+      - 'supabase/**'
+      - 'lib/data/repositories/supabase_realtime.dart'
+      - '.github/workflows/supabase-realtime-validation.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sct-realtime-validation-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  realtime-transport:
+    if: github.ref == 'refs/heads/sct/supabase-integracao-final'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - name: Record tested revision
+        run: |
+          git rev-parse HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Setup pinned Supabase CLI
+        uses: supabase/setup-cli@689adcfb80d947100a1eab127289b97d1fb07b13
+        with:
+          version: "3.2.0"
+      - name: Install pinned WebSocket test client
+        run: python3 -m pip install --disable-pip-version-check --user 'websockets==16.0'
+      - name: Start isolated local stack WITH Realtime
+        env:
+          SUPABASE_DB_MIGRATIONS_ENABLED: "false"
+          SUPABASE_DB_SEED_ENABLED: "false"
+        run: |
+          supabase config validate
+          umask 077
+          if ! supabase start --exclude studio,imgproxy,mailpit,edge-runtime,logflare,vector,postgres-meta,supavisor > "$RUNNER_TEMP/r21-start.log" 2>&1; then
+            echo "::error::Local Realtime stack failed to start; raw credentials/logs omitted"
+            exit 1
+          fi
+          docker ps --format '{{.Names}}' | grep -q '^supabase_realtime_'
+          echo "Realtime container is running"
+      - name: Reset local database without seed
+        run: |
+          umask 077
+          if ! supabase db reset --local --no-seed > "$RUNNER_TEMP/r21-reset.log" 2>&1; then
+            echo "::error::Local database reset failed; raw logs omitted"
+            exit 1
+          fi
+      - name: Verify actual authenticated WebSocket delivery and isolation
+        run: python3 supabase/tests/integration/realtime_transport_r21_test.py
+      - name: Stop isolated stack
+        if: always()
+        run: |
+          supabase stop --no-backup > /dev/null 2>&1 || true
+          rm -f "$RUNNER_TEMP/r21-start.log" "$RUNNER_TEMP/r21-reset.log"
