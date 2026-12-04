@@ -401,6 +401,12 @@ jobs:
           supabase test db supabase/tests/r36b_device_proof_test.sql
           python3 supabase/tests/concurrency/r36b_device_proof_concurrency_test.py
 
+      - name: R3.6-C transactional outbox and concurrency
+        if: always() && !cancelled() && steps.database.outcome == 'success' && github.ref == 'refs/heads/sct/supabase-integracao-final'
+        run: |
+          supabase test db supabase/tests/r36c_outbox_test.sql
+          python3 supabase/tests/concurrency/r36c_outbox_concurrency_test.py
+
       - name: Run hardened SECURITY DEFINER, RLS, policies & ACL audit
         if: always() && !cancelled() && steps.database.outcome == 'success'
         env:

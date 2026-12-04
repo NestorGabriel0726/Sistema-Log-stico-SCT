@@ -40,3 +40,5 @@ Acceptance: exact-HEAD full DB/Flutter/Realtime CI, SQL rollback/duplicate/
 scope/lease/recovery/expiry/cleanup tests, real multiconnection contention,
 actual SDK-driven notification generation and simulated queue checks.
 Not homologated until actual results pass.
+
+Initial tests: 64 pgTAP assertions, three multiconnection scenarios (atomic rollback, serialized expansion, SKIP LOCKED claim rollback), live SDK mutation followed by simulated expansion/claim and revocation; mandatory marker. No results claimed until CI completes.

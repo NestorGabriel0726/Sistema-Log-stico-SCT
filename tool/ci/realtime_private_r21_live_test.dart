@@ -1234,10 +1234,35 @@ Future<void> _verifyNotificationSync(String key, String email, String password) 
       expect(await _sql("SELECT count(*) FROM sct_device_private.simulated_verified_bindings WHERE proof_id='$challenge'"),'1');
       await expectLater(proof.complete(generation:secured.generation,revision:verified,challengeId:challenge,nonce:nonce),throwsA(isA<PostgrestException>()));
       await expectLater(deviceB.open(),throwsA(isA<PostgrestException>()));
+      // A real authorized SDK mutation generates a new canonical notification
+      // and the outbox root in the same committed PostgreSQL transaction.
+      await b.from('events').update({'theme':'R36C SDK outbox event'}).eq('id',_event);
+      final r36cRows=await b.from('notifications').select('id')
+        .eq('recipient_user_id',user).eq('congregation_id',_congregation)
+        .eq('event_id',_event).order('created_at',ascending:false).limit(1);
+      expect(r36cRows,hasLength(1));
+      final outboxNotice=r36cRows.single['id'] as String;
+      expect(RegExp(r'^[0-9a-f-]{36}$').hasMatch(outboxNotice),isTrue);
+      expect(await _sql("SELECT count(*) FROM sct_push_private.outbox WHERE notification_id='$outboxNotice' AND state='pending'"),'1');
+      expect(await _sql("SELECT sct_push_private.expand_one('$outboxNotice')"),'1');
+      expect(await _sql("SELECT sct_push_private.expand_one('$outboxNotice')"),'0');
+      final handles=await _sql("SELECT job_id::text||'|'||lease_id::text FROM sct_push_private.claim(50,'$outboxNotice')");
+      final parts=handles.split('|');
+      expect(parts,hasLength(2));
+      final job=parts[0], fence=parts[1];
+      expect(RegExp(r'^[0-9a-f-]{36}$').hasMatch(job),isTrue);
+      expect(RegExp(r'^[0-9a-f-]{36}$').hasMatch(fence),isTrue);
+      expect(await _sql("SELECT count(*) FROM sct_push_private.claim(50,'$outboxNotice')"),'0');
+      await expectLater(b.schema('sct_push_private').from('jobs').select('id'),throwsA(isA<PostgrestException>()));
+      expect(await _sql("SELECT count(*) FROM sct_device_private.active_bindings"),'0');
       expect(await b.rpc('clear_secure_notification_device_context',params:{
         'p_congregation_id':_congregation,'p_generation':secured.generation,'p_revision':verified}),isTrue);
       expect(await _sql("SELECT count(*) FROM sct_device_private.simulated_verified_bindings WHERE proof_id='$challenge'"),'0');
       stdout.writeln('PASS: R3.6-B live simulated proof, replay and legacy bypass denied, fenced revocation, zero real destinations');
+      expect(await _sql("SELECT sct_push_private.begin_simulated_attempt('$job','$fence')"),'f');
+      expect(await _sql("SELECT state FROM sct_push_private.jobs WHERE id='$job'"),'suppressed');
+      expect(await _sql("SELECT count(*) FROM sct_push_private.claim(50,'$outboxNotice')"),'0');
+      stdout.writeln('PASS: R3.6-C live SDK atomic enqueue, simulated fanout, fenced claim and revocation, zero real destinations');
     } finally {
       await sub.cancel();
     }
