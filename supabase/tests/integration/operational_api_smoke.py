@@ -80,6 +80,34 @@ def main():
     assert history[result["allocation_id"]]["replaced_passenger_id"]==sub
     assert history[a3]["status"]=="RELOCATED" and history[b3]["status"]=="RELOCATED"
     assert {r["event_passenger_id"] for r in history.values() if r["status"]=="ACTIVE" and r["vehicle_id"]==BUS}=={guardian,child}
+    # E.2.7 local parity: new draft in the same passage, then substitution
+    # by a passenger already present, without creating a duplicate allocation.
+    active={r["event_passenger_id"]:r for r in history.values() if r["status"]=="ACTIVE"}
+    old_child=active[child]["id"]
+    guardian_allocation=active[guardian]["id"]
+    draft={"p_allocation_id":old_child,"p_name":"New API adult","p_category":"ADULT",
+      "p_document_type":None,"p_document_number":None,"p_birth_date":None,
+      "p_responsible_passenger_id":None,"p_stop_id":None}
+    rpc("substitute_new_passenger",draft,rejected="FINANCIAL_COVERAGE_PENDING")
+    assert rows()[old_child]["status"]=="ACTIVE"
+    draft.update(p_name="New API child",p_category="COLO",p_document_type="CPF",
+      p_document_number="20502",p_birth_date="2026-01-01",p_responsible_passenger_id=guardian)
+    rpc("substitute_new_passenger",draft,who=helper_token,rejected="PERMISSION_DENIED")
+    created=rpc("substitute_new_passenger",draft)
+    history=rows()
+    new_child=created["event_passenger_id"]
+    new_allocation=created["allocation_id"]
+    assert history[old_child]["status"]=="DESISTED"
+    assert history[new_allocation]["event_passenger_id"]==new_child
+    assert history[new_allocation]["position"]==history[old_child]["position"]
+    count_before=len(history)
+    result=rpc("substitute_allocated_passenger",{"p_allocation_id":new_allocation,
+      "p_substitute_passenger_id":guardian,"p_stop_id":None})
+    history=rows()
+    assert result["allocation_id"]==guardian_allocation and len(history)==count_before
+    assert history[new_allocation]["status"]=="DESISTED"
+    assert history[new_allocation]["replacement_passenger_id"]==guardian
+    assert history[guardian_allocation]["status"]=="ACTIVE"
     assert len(rows(helper_token))==len(history)
     outsider,outsider_token=signup(key,"outsider205@example.test")
     assert not rows(outsider_token), "operational history leaked to nonmember"

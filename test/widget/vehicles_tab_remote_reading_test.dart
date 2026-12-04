@@ -74,6 +74,18 @@ class _FakeAllocationsRepo implements AllocationsRepository {
   final calls = <String>[];
   List<String>? groupIds;
   String? chosenPassenger, chosenVehicle, chosenDay, chosenStop;
+  PassengerDraft? chosenDraft;
+  String? outgoingAllocation;
+
+  @override
+  Future<StoreResult> markDesisted({
+    required String allocationId, PassengerDraft? substitute, String? substituteStopId,
+    bool confirmRelocate=false, bool confirmGroup=false,
+  }) async {
+    calls.add('substitution');
+    chosenDraft=substitute; outgoingAllocation=allocationId; chosenStop=substituteStopId;
+    return const StoreResult.ok();
+  }
 
   @override
   Future<StoreResult> allocate({required String passengerId,required String vehicleId,required String dayId,String? stopId}) async {
@@ -734,6 +746,72 @@ void main() {
       await tester.pumpAndSettle();
       expect(repo.calls,['allocate','relocateGroup','stop','desistGroup']);
       expect(repo.groupIds,containsAll(['alloc-rem-1','alloc-rem-2']));
+    });
+
+    testWidgets('remote substitution offers same vehicle and new registration without local store',(tester) async {
+      await tester.binding.setSurfaceSize(const Size(1280,1800));
+      addTearDown(()=>tester.binding.setSurfaceSize(null));
+      final fx=_remoteFixture();
+      final repo=_FakeAllocationsRepo(allocations:[
+        ...fx.allocations,
+        const Allocation(id:'alloc-rem-5',passengerId:'pax-rem-1',vehicleId:'veh-rem-1',
+          dayId:'day-rem-2',position:2,stopId:'stop-rem-1'),
+      ]);
+      await tester.pumpWidget(ProviderScope(overrides:[
+        localStoreProvider.overrideWith((ref)=>throw StateError('local store must not be read')),
+        authModeProvider.overrideWith((ref)=>AuthMode.supabase),
+        backendModeProvider.overrideWith((ref)=>BackendMode.supabase),
+        eventsRepositoryProvider.overrideWithValue(_FakeEventsRepo(days:fx.days)),
+        vehiclesRepositoryProvider.overrideWithValue(_FakeVehiclesRepo(vehicles:fx.vehicles)),
+        allocationsRepositoryProvider.overrideWithValue(repo),
+        passengersRepositoryProvider.overrideWithValue(_FakePassengersRepo(passengers:fx.passengers)),
+        authorizationHydrationProvider.overrideWith(()=>_FixedHydrationNotifier(_coordinatorSnapshot(fx.eventId))),
+      ],child:MaterialApp(home:Scaffold(body:VehiclesTab(eventId:fx.eventId)))));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Dom 13/12'));
+      await tester.pumpAndSettle();
+
+      Future<void> openSubstitution() async {
+        await tester.tap(find.byTooltip('Ações').first);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Registrar desistência'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Com substituto'));
+        await tester.pumpAndSettle();
+      }
+
+      await openSubstitution();
+      expect(find.text('Cadastrar novo substituto'),findsOneWidget);
+      expect(find.textContaining('Já neste veículo'),findsOneWidget);
+      await tester.tap(find.text('Ana Remota').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Manter ponto atual'));
+      await tester.pumpAndSettle();
+      expect(repo.calls,isEmpty);
+      await tester.tap(find.widgetWithText(FilledButton,'Confirmar'));
+      await tester.pumpAndSettle();
+      expect(repo.calls,['substitution']);
+      expect(repo.outgoingAllocation,'alloc-rem-4');
+      expect(repo.chosenDraft?.id,'pax-rem-1');
+      expect(repo.chosenStop,isNull);
+
+      await openSubstitution();
+      await tester.tap(find.text('Cadastrar novo substituto'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.widgetWithText(TextField,'Nome completo'),'Novo substituto teste');
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Continuar'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Terminal Sul').last);
+      await tester.pumpAndSettle();
+      expect(repo.calls,hasLength(1));
+      await tester.tap(find.widgetWithText(FilledButton,'Confirmar'));
+      await tester.pumpAndSettle();
+      expect(repo.calls,['substitution','substitution']);
+      expect(repo.chosenDraft?.id,isNull);
+      expect(repo.chosenDraft?.name,'Novo substituto teste');
+      expect(repo.chosenDraft?.dayIds,['day-rem-2']);
+      expect(repo.chosenStop,'stop-rem-2');
     });
 
     testWidgets(
