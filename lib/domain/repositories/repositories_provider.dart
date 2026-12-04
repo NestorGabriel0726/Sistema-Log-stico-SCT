@@ -78,7 +78,9 @@ final eventsRepositoryProvider = Provider<EventsRepository>((ref) {
 /// still fail closed; repository-only fixtures do not have an SDK client.
 OperationalReadLease? _operationalLease(Ref ref, {String? eventId, String? paymentId}) {
   if (ref.watch(backendModeProvider) != BackendMode.supabase ||
-      ref.watch(supabaseClientProvider) == null) return null;
+      ref.watch(supabaseClientProvider) == null) {
+    return null;
+  }
   final scope = ref.watch(operationalReadScopeProvider);
   if (scope == null) throw StateError('Ambiente operacional indisponível.');
   final lease = OperationalReadLease(scope, eventId: eventId, paymentId: paymentId);

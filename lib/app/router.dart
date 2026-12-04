@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../core/config/auth_mode.dart';
+import 'operational_ui_boundary.dart';
 import '../data/identity_providers.dart';
 import '../data/providers.dart';
 import '../features/auth/create_environment_page.dart';
@@ -17,14 +18,17 @@ import '../features/event/event_detail_page.dart';
 import '../features/events/events_page.dart';
 import '../features/welcome/welcome_page.dart';
 
-final _rootKey = GlobalKey<NavigatorState>();
-
 final routerProvider = Provider<GoRouter>((ref) {
   final authMode = ref.watch(authModeProvider);
 
-  return GoRouter(
-    navigatorKey: _rootKey,
-    initialLocation: authMode == AuthMode.supabase ? '/auth/login' : '/',
+  final epoch = ref.watch(operationalUiEpochProvider);
+  final refresh = _RouterRefresh(ref, authMode);
+  final router = GoRouter(
+    navigatorKey: GlobalKey<NavigatorState>(),
+    initialLocation: epoch.enforced && epoch.scope != null
+        ? '/auth/environment'
+        : authMode == AuthMode.supabase ? '/auth/login' : '/',
+    overridePlatformDefaultLocation: epoch.enforced && epoch.scope != null,
     redirect: (context, state) {
       final location = state.matchedLocation;
       final uri = state.uri;
@@ -75,6 +79,10 @@ final routerProvider = Provider<GoRouter>((ref) {
         return '/auth/create-environment';
       }
 
+      if (epoch.enforced && !epoch.isCurrent &&
+          (location.startsWith('/events') || onInvitesAdmin || onAccessPanel)) {
+        return '/auth/environment';
+      }
       final localUser = ref.read(localStoreProvider).user;
       if (location.startsWith('/events')) {
         if (localUser == null) return '/auth/environment';
@@ -101,7 +109,7 @@ final routerProvider = Provider<GoRouter>((ref) {
       }
       return null;
     },
-    refreshListenable: _RouterRefresh(ref, authMode),
+    refreshListenable: refresh,
     routes: [
       GoRoute(path: '/', builder: (_, __) => const WelcomePage()),
       GoRoute(path: '/auth/login', builder: (_, __) => const LoginPage()),
@@ -149,6 +157,11 @@ final routerProvider = Provider<GoRouter>((ref) {
       ),
     ],
   );
+  ref.onDispose(() {
+    router.dispose();
+    refresh.dispose();
+  });
+  return router;
 });
 
 class _RouterRefresh extends ChangeNotifier {

@@ -8,6 +8,7 @@ import '../core/theme/theme_mode_provider.dart';
 import '../data/authorization_providers.dart';
 import 'backend_configuration_error_page.dart';
 import 'router.dart';
+import 'operational_ui_boundary.dart';
 
 class TransportApp extends ConsumerWidget {
   const TransportApp({super.key});
@@ -34,8 +35,13 @@ class TransportApp extends ConsumerWidget {
     }
 
     final router = ref.watch(routerProvider);
+    final epoch = ref.watch(operationalUiEpochProvider);
 
     return MaterialApp.router(
+      key: ObjectKey(epoch),
+      builder: (context, child) => OperationalUiBoundary(
+        epoch: epoch, child: child ?? const SizedBox.shrink(),
+      ),
       title: 'Transporte SCT',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.light,

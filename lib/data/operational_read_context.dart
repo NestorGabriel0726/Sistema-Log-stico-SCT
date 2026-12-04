@@ -93,7 +93,9 @@ class OperationalReadScope {
 
 final operationalReadScopeProvider = Provider<OperationalReadScope?>((ref) {
   if (ref.watch(backendModeProvider) != BackendMode.supabase ||
-      ref.watch(authModeProvider) != AuthMode.supabase) return null;
+      ref.watch(authModeProvider) != AuthMode.supabase) {
+    return null;
+  }
   final client = ref.watch(supabaseClientProvider);
   if (client == null) return null;
   final identity = ref.watch(identitySessionControllerProvider);
@@ -111,7 +113,9 @@ final operationalReadScopeProvider = Provider<OperationalReadScope?>((ref) {
   final user = identity.session.account?.id;
   final generation = identity.environmentGeneration;
   if (environment == null || user == null || sdk?.user.id != user ||
-      stamp == null) return null;
+      stamp == null) {
+    return null;
+  }
   return OperationalReadScope(client: client, environmentId: environment,
       userId: user, stamp: stamp, generation: generation, owner: identity,
       isCurrent: () {
