@@ -110,6 +110,19 @@ jobs:
           fi
           grep -Eo 'R21_STAGE [a-z_]+' "$RUNNER_TEMP/r21-private.log"
           state after_policy
+          # db reset may leave the service temporarily starting. Do not call
+          # the running release until its existing health check succeeds.
+          ready=false
+          for i in $(seq 1 60); do
+            status="$(docker inspect --format '{{.State.Health.Status}}' "$name")"
+            if [ "$status" = healthy ]; then ready=true; break; fi
+            sleep 1
+          done
+          if [ "$ready" != true ]; then
+            echo "::error::Realtime not healthy before live tenant update"
+            exit 1
+          fi
+          echo "R21 runtime_health_before=healthy"
           # Call the running release's own administrative update path.
           # No restart, seed, direct SQL update, exposed admin HTTP endpoint,
           # or client credentials. Check exported functions before invocation.
@@ -155,6 +168,7 @@ jobs:
           state after_runtime_update
           test "$(psql_admin -Atc 'SELECT count(*) FROM _realtime.tenants WHERE private_only')" = 1
           test "$(docker inspect --format '{{.State.Health.Status}}' "$name")" = healthy
+          echo "R21 runtime_health_after=healthy"
           echo "PASS: R2.1-F6 private-only local tenant verified in catalog and live cache without restart"
       - name: Verify actual authenticated WebSocket delivery and isolation
         run: '"$RUNNER_TEMP/r21-venv/bin/python" supabase/tests/integration/realtime_transport_r21_test.py'
@@ -175,4 +189,4 @@ jobs:
         if: always()
         run: |
           supabase stop --no-backup > /dev/null 2>&1 || true
-          rm -f "$RUNNER_TEMP/r21-start.log" "$RUNNER_TEMP/r21-reset.log" "$RUNNER_TEMP/r21-private.log" "$RUNNER_TEMP/r21-admin.log"
+          rm -f "$RUNNER_TEMP/r21-start.log" "$RUNNER_TEMP/r21-reset.log" "$RUNNER_TEMP/r21-private.log" "$RUNNER_TEMP/r21-admin.log" "$RUNNER_TEMP/r21-runtime.log"
