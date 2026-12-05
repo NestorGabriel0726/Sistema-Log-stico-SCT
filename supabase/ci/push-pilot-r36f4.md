@@ -121,3 +121,12 @@ Restore the exact 64-hex-character digest check and remove the duplicated block.
 Require bash -n before Flutter setup/builds. The corrected comparison fragment
 was locally checked for matching, unequal, malformed and duplicate signer output.
 No changes to test assertions or production configuration. All five workflows required.
+
+## I5 correction 5 — pinned signer and explicit validation
+Commit dfc1d2f: shell syntax, APK builds and emulator boot passed; signer stage
+failed silently with exit 1. Exact failing comparison is not known. Pin SDK
+build-tools 35.0.0; verify each signed disposable APK and one signer, compare
+its SHA-256 against the DER certificate exported from the fresh fixture keystore,
+and compare both digests. Emit only public signer metadata and stage-specific errors.
+Realtime #93 separately failed during local tenant administration; no Realtime
+code or policy was modified. All five workflows must pass on the new commit.
