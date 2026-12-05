@@ -438,6 +438,15 @@ jobs:
           grep -Fq 'PASS: R3.6-F3 consent, account/session/environment, allowlist, kill switch, logout and revocation; zero real destinations' "$RUNNER_TEMP/r36f3-fid.log"
           echo 'PASS: R3.6-F3 mandatory private proof markers verified'
 
+      - name: R3.6-F4 actual Auth and fixture gateway session binding
+        if: always() && !cancelled() && steps.database.outcome == 'success' && (github.ref == 'refs/heads/sct/supabase-integracao-final' || github.ref == 'refs/heads/sct/r36f4-preflight')
+        run: |
+          set -euo pipefail
+          deno test --no-prompt --allow-net=127.0.0.1 --allow-run=psql,supabase supabase/tests/integration/r36f4_auth_live_test.mjs | tee "$RUNNER_TEMP/r36f4-auth.log"
+          grep -Fq 'PASS: R3.6-F4 actual Auth token, tamper denial and cross-account/session PostgreSQL scope isolation' "$RUNNER_TEMP/r36f4-auth.log"
+          grep -Fq 'PASS: R3.6-F4 authoritative session deletion, original token denial, scope retirement and zero real destinations' "$RUNNER_TEMP/r36f4-auth.log"
+          echo 'PASS: R3.6-F4 mandatory live Auth fixture markers verified'
+
       - name: Run hardened SECURITY DEFINER, RLS, policies & ACL audit
         if: always() && !cancelled() && steps.database.outcome == 'success'
         env:

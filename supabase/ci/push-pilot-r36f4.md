@@ -47,3 +47,14 @@ digest, opaque result allowlist and uniform redacted denial. No dispatch or rota
 no network listener or deployed endpoint. Tests use actual ES256 signatures and injected
 fixture adapters, not live Supabase Auth or PostgreSQL. Transport provenance, atomic
 DB binding, rate/timeout at ingress and independent pre-dispatch checks remain blockers.
+
+## Increment 3 — actual Auth and fixture DB bridge (CI candidate)
+Use only the disposable loopback GoTrue /user endpoint to authenticate actual
+JWTs, report the effective signing algorithm, and independently check exact
+user/session ownership and expiry in auth.sessions. Exercise the existing F3
+fixed SQL contracts through the restricted NOLOGIN fixture role, with two
+accounts, two sessions of one account, tampered signature, real session deletion,
+retirement and zero provider calls. The owner-only psql bridge is test code,
+not a production driver. The ES256 production candidate remains unchanged;
+local Auth acceptance does not authorize HS256 in that candidate. No hosted
+access or runtime service credentials. Await mandatory live markers and all CI.
