@@ -101,3 +101,14 @@ Android instrumentation job to ubuntu-24.04 and explicitly install libpulse0
 and common emulator native runtime dependencies. Require loader presence,
 report native linkage on failure, retain KVM and all instrumented/F3 acceptance
 markers. No crypto or production changes. Rerun all five workflows on this commit.
+
+## I5 correction 3 — matching disposable APK signers
+Commit 5561c4a, F4 #12 attempt 2: HTTP 429 did not recur, libpulse0 and KVM
+passed, emulator boot completed in 28.2 s, both APKs installed. Android denied
+instrumentation because the test and target signing certificates did not match.
+Use a fresh ephemeral RSA signing fixture for disposable copies of both APKs;
+verify both APK signatures and require one identical SHA-256 signer digest before
+installation. Remove the temporary signing key immediately and copies on exit.
+Original build outputs, application configuration, AndroidKeyStore proof keys,
+F3 verifier and acceptance markers are unchanged. No production signing key,
+credentials or deployment. All five workflows required on the correction commit.

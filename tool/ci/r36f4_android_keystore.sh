@@ -22,6 +22,7 @@ fi
 "$EMULATOR" -list-avds | grep -Fx sct-f4
 "$ADB" start-server
 EMU=
+SIGN_DIR=
 cleanup() {
   local rc=$?
   trap - EXIT
@@ -33,6 +34,7 @@ cleanup() {
     echo "::endgroup::"
   fi
   if [ -n "$EMU" ]; then kill "$EMU" 2>/dev/null || true; wait "$EMU" 2>/dev/null || true; fi
+  if [ -n "$SIGN_DIR" ]; then rm -rf -- "$SIGN_DIR"; fi
   rm -f "$RUNNER_TEMP/f4-keystore-vector.json"
   exit "$rc"
 }
@@ -53,10 +55,46 @@ for i in $(seq 1 240); do
 done
 test "$booted" = 1
 echo 'PASS: R3.6-F4 disposable Android emulator boot completed'
-timeout 120 "$ADB" -s "$SERIAL" install build/app/outputs/flutter-apk/app-debug.apk
+# Instrumentation and target must share exactly one signer. Re-sign only
+# disposable copies, never the normal build output or a distribution APK.
+APP_APK=build/app/outputs/flutter-apk/app-debug.apk
 TEST_APK="$(find build/app/outputs -type f -name '*androidTest.apk' -print -quit)"
+test -s "$APP_APK"
 test -s "$TEST_APK"
-timeout 120 "$ADB" -s "$SERIAL" install "$TEST_APK"
+APKSIGNER="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
+test -x "$APKSIGNER"
+SIGN_DIR="$(mktemp -d "$RUNNER_TEMP/f4-sign.XXXXXXXX")"
+chmod 700 "$SIGN_DIR"
+export F4_SIGN_PASS="$(openssl rand -hex 32)"
+keytool -genkeypair -alias fixture -keyalg RSA -keysize 2048 -validity 2 \
+  -dname 'CN=SCT disposable instrumentation fixture' -storetype PKCS12 \
+  -keystore "$SIGN_DIR/fixture.p12" -storepass:env F4_SIGN_PASS -noprompt
+for kind in app test; do
+  if [ "$kind" = app ]; then source_apk="$APP_APK"; else source_apk="$TEST_APK"; fi
+  "$APKSIGNER" sign --ks "$SIGN_DIR/fixture.p12" --ks-key-alias fixture \
+    --ks-pass env:F4_SIGN_PASS --key-pass env:F4_SIGN_PASS \
+    --out "$SIGN_DIR/$kind.apk" "$source_apk"
+  "$APKSIGNER" verify --verbose --print-certs "$SIGN_DIR/$kind.apk" > "$SIGN_DIR/$kind.verify"
+done
+unset F4_SIGN_PASS
+rm -f "$SIGN_DIR/fixture.p12"
+for kind in app test; do
+  test "$(grep -cE '^Signer #[0-9]+ certificate SHA-256 digest: ' "$SIGN_DIR/$kind.verify")" = 1
+  sed -n 's/^Signer #1 certificate SHA-256 digest: //p' "$SIGN_DIR/$kind.verify" > "$SIGN_DIR/$kind.digest"
+  grep -Eq '^[0-9a-fA-F]{64}
+PACKAGE=com.projeto_nestor.transport_logistics
+timeout 120 "$ADB" -s "$SERIAL" shell am instrument -w "$PACKAGE.test/$PACKAGE.FidKeyStoreInstrumentation" | tee "$RUNNER_TEMP/f4-instrumentation.log"
+grep -Fq 'PASS: R3.6-F4 AndroidKeyStore non-exportable key, loss, revoke, no silent regeneration' "$RUNNER_TEMP/f4-instrumentation.log"
+grep -Fq 'INSTRUMENTATION_CODE: -1' "$RUNNER_TEMP/f4-instrumentation.log"
+"$ADB" -s "$SERIAL" exec-out run-as "$PACKAGE" cat files/f4-keystore-vector.json > "$RUNNER_TEMP/f4-keystore-vector.json"
+node tool/ci/r36f4_android_interop.mjs "$RUNNER_TEMP/f4-keystore-vector.json"
+echo 'PASS: R3.6-F4 mandatory Android Keystore and F3 interop gates verified'
+ "$SIGN_DIR/$kind.digest"
+done
+cmp "$SIGN_DIR/app.digest" "$SIGN_DIR/test.digest"
+echo 'PASS: R3.6-F4 disposable target and instrumentation APK signatures match'
+timeout 120 "$ADB" -s "$SERIAL" install "$SIGN_DIR/app.apk"
+timeout 120 "$ADB" -s "$SERIAL" install "$SIGN_DIR/test.apk"
 PACKAGE=com.projeto_nestor.transport_logistics
 timeout 120 "$ADB" -s "$SERIAL" shell am instrument -w "$PACKAGE.test/$PACKAGE.FidKeyStoreInstrumentation" | tee "$RUNNER_TEMP/f4-instrumentation.log"
 grep -Fq 'PASS: R3.6-F4 AndroidKeyStore non-exportable key, loss, revoke, no silent regeneration' "$RUNNER_TEMP/f4-instrumentation.log"
