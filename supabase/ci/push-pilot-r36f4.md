@@ -69,3 +69,18 @@ setup and independent live-session lookup only. The login is dropped in finally.
 No migration or deployed identity; production credentials, narrow session-check
 adapter and operational trust boundary remain pending. The trusted verifier can
 set claims by design; direct possession of its DB credential is outside this test.
+
+## Increment 5 — Android Keystore preflight
+Internal Android-only Java implementation; no channel, background registration or
+network activation. P-256 SHA256withECDSA in AndroidKeyStore; private key never
+exported. Strict DER to 64-byte P1363 and exact F3 transcript; public key is raw
+65-byte SEC1. Persistent app-local ledger reserves installation IDs, rejects loss,
+wrong key hash and reuse; revoke tombstones before deletion. Explicit new installation
+must pass new server allowlist and proof, not replace the old key implicitly.
+Emulator instrumentation tests non-exportability, loss by deletion, revocation,
+replacement, strict DER and persistence across object recreation. Public synthetic
+vectors only pass to unchanged F3 proof verifier in Node; mock repository retirement
+is distinct from the existing live database revocation gates. No physical hardware
+attestation, StrongBox requirement, Flutter integration, server orchestration or
+production readiness claimed. Reinstall/data clear may remove local ledger; server
+retirement and fresh allowlist remain mandatory. CI requires emulator + F3 markers.

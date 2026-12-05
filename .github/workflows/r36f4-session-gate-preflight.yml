@@ -18,3 +18,25 @@ jobs:
         run: |
           node --version
           node --test supabase/tests/integration/r36f4_session_gate_test.mjs supabase/tests/integration/r36f4_gateway_test.mjs
+
+  android-keystore:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.50.1'
+          cache: true
+      - name: Build application and instrumentation APK
+        run: |
+          set -euo pipefail
+          flutter pub get
+          flutter build apk --debug --no-pub
+          (cd android && bash ./gradlew :app:assembleDebugAndroidTest)
+          test -s build/app/outputs/flutter-apk/app-debug.apk
+      - name: Disposable Android emulator and F3 interop
+        run: bash tool/ci/r36f4_android_keystore.sh
