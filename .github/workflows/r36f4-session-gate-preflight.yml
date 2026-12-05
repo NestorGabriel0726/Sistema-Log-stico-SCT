@@ -26,6 +26,8 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
+      - name: Validate emulator script syntax before builds
+        run: bash -n tool/ci/r36f4_android_keystore.sh
       - uses: subosito/flutter-action@v2
         with:
           channel: stable

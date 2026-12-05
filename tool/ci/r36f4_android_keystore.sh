@@ -81,15 +81,7 @@ rm -f "$SIGN_DIR/fixture.p12"
 for kind in app test; do
   test "$(grep -cE '^Signer #[0-9]+ certificate SHA-256 digest: ' "$SIGN_DIR/$kind.verify")" = 1
   sed -n 's/^Signer #1 certificate SHA-256 digest: //p' "$SIGN_DIR/$kind.verify" > "$SIGN_DIR/$kind.digest"
-  grep -Eq '^[0-9a-fA-F]{64}
-PACKAGE=com.projeto_nestor.transport_logistics
-timeout 120 "$ADB" -s "$SERIAL" shell am instrument -w "$PACKAGE.test/$PACKAGE.FidKeyStoreInstrumentation" | tee "$RUNNER_TEMP/f4-instrumentation.log"
-grep -Fq 'PASS: R3.6-F4 AndroidKeyStore non-exportable key, loss, revoke, no silent regeneration' "$RUNNER_TEMP/f4-instrumentation.log"
-grep -Fq 'INSTRUMENTATION_CODE: -1' "$RUNNER_TEMP/f4-instrumentation.log"
-"$ADB" -s "$SERIAL" exec-out run-as "$PACKAGE" cat files/f4-keystore-vector.json > "$RUNNER_TEMP/f4-keystore-vector.json"
-node tool/ci/r36f4_android_interop.mjs "$RUNNER_TEMP/f4-keystore-vector.json"
-echo 'PASS: R3.6-F4 mandatory Android Keystore and F3 interop gates verified'
- "$SIGN_DIR/$kind.digest"
+  grep -Eq '^[0-9a-fA-F]{64}$' "$SIGN_DIR/$kind.digest"
 done
 cmp "$SIGN_DIR/app.digest" "$SIGN_DIR/test.digest"
 echo 'PASS: R3.6-F4 disposable target and instrumentation APK signatures match'

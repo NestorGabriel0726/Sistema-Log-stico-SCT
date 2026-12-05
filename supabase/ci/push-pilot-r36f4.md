@@ -112,3 +112,12 @@ installation. Remove the temporary signing key immediately and copies on exit.
 Original build outputs, application configuration, AndroidKeyStore proof keys,
 F3 verifier and acceptance markers are unchanged. No production signing key,
 credentials or deployment. All five workflows required on the correction commit.
+
+## I5 correction 4 — shell syntax and signer comparison
+Commit da8ffd4, F4 #13: emulator boot completed and temporary RSA key generated;
+script failed with unmatched single quote (exit 2). The signer digest regex was
+corrupted by replacement-string expansion, inserting a duplicate trailing block.
+Restore the exact 64-hex-character digest check and remove the duplicated block.
+Require bash -n before Flutter setup/builds. The corrected comparison fragment
+was locally checked for matching, unequal, malformed and duplicate signer output.
+No changes to test assertions or production configuration. All five workflows required.
