@@ -12,7 +12,12 @@ ADB="$ANDROID_HOME/platform-tools/adb"
 EMULATOR="$ANDROID_HOME/emulator/emulator"
 LOG="$RUNNER_TEMP/f4-emulator.log"
 SERIAL=emulator-5554
-"$EMULATOR" -version
+# Verify native loader and KVM before launching; preserve diagnostics on failure.
+if ! "$EMULATOR" -version; then
+  echo "::error::Android emulator native loader failed"
+  ldd "$ANDROID_HOME/emulator/qemu/linux-x86_64/qemu-system-x86_64" || true
+  exit 1
+fi
 "$EMULATOR" -accel-check
 "$EMULATOR" -list-avds | grep -Fx sct-f4
 "$ADB" start-server

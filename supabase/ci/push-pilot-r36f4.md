@@ -93,3 +93,11 @@ Use isolated AVD home, explicit accelerated emulator/serial, supported SwiftShad
 mode, prestarted ADB, bounded boot polling with process-liveness checks and failure
 diagnostics from disposable emulator only. No change to crypto, instrumentation or
 acceptance criteria. All five workflows must pass on the correction commit.
+
+## I5 correction 2 — native emulator loader
+Commit c1ea21b, F4 #11: both APK builds succeeded; emulator -version failed
+with exit 127 on ubuntu-26.04 because libpulse.so.0 was absent. Pin only the
+Android instrumentation job to ubuntu-24.04 and explicitly install libpulse0
+and common emulator native runtime dependencies. Require loader presence,
+report native linkage on failure, retain KVM and all instrumented/F3 acceptance
+markers. No crypto or production changes. Rerun all five workflows on this commit.
