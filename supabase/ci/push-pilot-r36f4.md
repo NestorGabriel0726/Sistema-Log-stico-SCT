@@ -84,3 +84,12 @@ is distinct from the existing live database revocation gates. No physical hardwa
 attestation, StrongBox requirement, Flutter integration, server orchestration or
 production readiness claimed. Reinstall/data clear may remove local ledger; server
 retirement and fresh allowlist remain mandatory. CI requires emulator + F3 markers.
+
+## I5 correction 1 — emulator startup
+Commit 93d8703: four cumulative workflows passed; F4 job compiled both APKs but
+ADB wait-for-device timed out (124), before instrumentation. Emulator stderr was
+redirected and unavailable, so the precise startup cause is not established.
+Use isolated AVD home, explicit accelerated emulator/serial, supported SwiftShader
+mode, prestarted ADB, bounded boot polling with process-liveness checks and failure
+diagnostics from disposable emulator only. No change to crypto, instrumentation or
+acceptance criteria. All five workflows must pass on the correction commit.
