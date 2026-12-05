@@ -58,3 +58,14 @@ retirement and zero provider calls. The owner-only psql bridge is test code,
 not a production driver. The ES256 production candidate remains unchanged;
 local Auth acceptance does not authorize HS256 in that candidate. No hosted
 access or runtime service credentials. Await mandatory live markers and all CI.
+
+## Increment 4 — independently authenticated restricted fixture service
+The CI-only PostgreSQL login uses a fresh random secret in process memory, NOINHERIT,
+NO elevated attributes, and explicit SET membership of the existing private fixture
+role. Proof operations connect as that login, not postgres. Negative controls deny
+SET ROLE to privileged/API roles, direct auth/private reads, switch modification,
+and private function invocation before SET ROLE. Owner is still used for fixture
+setup and independent live-session lookup only. The login is dropped in finally.
+No migration or deployed identity; production credentials, narrow session-check
+adapter and operational trust boundary remain pending. The trusted verifier can
+set claims by design; direct possession of its DB credential is outside this test.

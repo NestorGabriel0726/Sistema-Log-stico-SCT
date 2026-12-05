@@ -10,10 +10,24 @@ const ok=(v,label)=>{if(!v)throw Error(label);};
 const deny=()=>Error('FID_GATEWAY_DENIED');
 const quote=v=>{ok(uuid(v),'invalid UUID');return "'"+v+"'";};
 const lit=v=>typeof v==='boolean'?(v?'true':'false'):Number.isSafeInteger(v)?String(v):"pg_catalog.convert_from(pg_catalog.decode('"+hex(enc.encode(typeof v==='string'?v:JSON.stringify(v)))+"','hex'),'UTF8')";
-async function sql(statement,prefix=''){
-  const r=await new Deno.Command('psql',{args:['-X','-q','-t','-A','-v','ON_ERROR_STOP=1','-h','127.0.0.1','-p','54322','-U','postgres','-d','postgres','-c',"BEGIN; SET LOCAL statement_timeout='5s'; "+prefix+statement+'; COMMIT;'],env:{PGPASSWORD:'postgres',PGCONNECT_TIMEOUT:'3'},stdout:'piped',stderr:'piped',signal:AbortSignal.timeout(12000)}).output();
+// The login and its random secret exist only inside this disposable test.
+// SQL is passed on stdin, not in process arguments. Error details stay private.
+const login='sct_f4_ci_login', password=hex(crypto.getRandomValues(new Uint8Array(32)));
+async function runSql(statement,prefix='',restricted=false){
+  const child=new Deno.Command('psql',{args:['-X','-q','-t','-A','-v','ON_ERROR_STOP=1','-v','VERBOSITY=verbose','-h','127.0.0.1','-p','54322','-U',restricted?login:'postgres','-d','postgres'],env:{PGPASSWORD:restricted?password:'postgres',PGCONNECT_TIMEOUT:'3'},stdin:'piped',stdout:'piped',stderr:'piped',signal:AbortSignal.timeout(12000)}).spawn();
+  const writer=child.stdin.getWriter();
+  await writer.write(enc.encode("BEGIN; SET LOCAL statement_timeout='5s'; "+prefix+statement+'; COMMIT;'));
+  await writer.close();
+  return await child.output();
+}
+async function sql(statement,prefix='',restricted=false){
+  const r=await runSql(statement,prefix,restricted);
   if(!r.success)throw Error('F4_DISPOSABLE_SQL_FAILED');
   return dec.decode(r.stdout).trim();
+}
+async function aclDenied(statement,prefix=''){
+  const r=await runSql(statement,prefix,true);
+  ok(!r.success&&dec.decode(r.stderr).includes('42501'),'expected restricted login ACL denial');
 }
 function claims(identity,role){
   ok(uuid(identity.userId)&&uuid(identity.sessionId),'invalid identity');
@@ -81,12 +95,22 @@ Deno.test('R3.6-F4 actual local Auth token, restricted fixture DB and gateway re
   const gateway=createFixtureGateway({sessionGate:gate,ipDigestForTransport:async peer=>{ok(peer==='fixture-loopback','unexpected transport');return 'c'.repeat(64);},
     proofForIdentity:async id=>{
       factories++;
-      const repo=createFixtureRepository(async(statement,args)=>JSON.parse(await sql(statement.replace(/\$(\d+)/g,(_,i)=>lit(args[Number(i)-1])),claims(id,'sct_fid_proof_fixture'))));
+      const repo=createFixtureRepository(async(statement,args)=>JSON.parse(await sql(statement.replace(/\$(\d+)/g,(_,i)=>lit(args[Number(i)-1])),claims(id,'sct_fid_proof_fixture'),true)));
       return {kind:'FIXTURE_ONLY',...createProofFixture({repo,kms,provider:{kind:'FIXTURE_ONLY',async deliver(){deliveries++;throw deny();}}})};
     }});
   const call=async(token,body)=>gateway(new Request('https://fixture.invalid/fid-proof',{method:'POST',headers:{authorization:'Bearer '+token,'content-type':'application/json'},body:JSON.stringify(body)}),'fixture-loopback');
   async function rejected(token,body){const r=await call(token,body);ok(r.status===403,'unexpected gateway approval');ok((await r.json()).error==='FID_GATEWAY_DENIED','unredacted denial');}
   try{
+    await sql("CREATE ROLE "+login+" LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS NOREPLICATION PASSWORD '"+password+"'; GRANT sct_fid_proof_fixture TO "+login+" WITH INHERIT FALSE, SET TRUE");
+    ok(await sql("SELECT session_user=current_user AND current_user='"+login+"'",'',true)==='t','restricted login not established');
+    ok(await sql("SELECT current_user='sct_fid_proof_fixture' AND session_user='"+login+"'","SET LOCAL ROLE sct_fid_proof_fixture; ",true)==='t','restricted role not established');
+    for(const role of ['postgres','service_role','authenticator','authenticated','sct_push_worker_simulated'])await aclDenied("SELECT 1","SET LOCAL ROLE "+role+"; ");
+    await aclDenied("SELECT * FROM auth.sessions");
+    await aclDenied("SELECT * FROM sct_fid_private.proofs");
+    await aclDenied("SELECT * FROM sct_fid_private.proofs","SET LOCAL ROLE sct_fid_proof_fixture; ");
+    await aclDenied("UPDATE sct_fid_private.control SET enabled=true","SET LOCAL ROLE sct_fid_proof_fixture; ");
+    await aclDenied("SELECT sct_fid_private.read_scope("+quote(envA)+")");
+    console.log("PASS: R3.6-F4 independent restricted login, no privilege escalation, direct table and control denial");
     await sql("INSERT INTO public.profiles(id,email,full_name) SELECT id,email,'F4 fixture' FROM auth.users WHERE id IN ("+quote(ia.userId)+","+quote(ib.userId)+") ON CONFLICT(id) DO NOTHING; INSERT INTO public.congregations(id,name,city,state) VALUES ("+quote(envA)+",'F4 A','Salvador','BA'),("+quote(envB)+",'F4 B','Salvador','BA'); INSERT INTO public.congregation_members(congregation_id,user_id,role,status) VALUES ("+quote(envA)+","+quote(ia.userId)+",'ADMIN','ACTIVE'),("+quote(envB)+","+quote(ib.userId)+",'ADMIN','ACTIVE')");
     await context(ia,envA);await context(ia2,envA);await context(ib,envB);
     await sql("INSERT INTO sct_fid_private.allowlist(user_id,congregation_id,project,app,installation_id,key_hash,enabled) VALUES ("+[quote(ia.userId),quote(envA),lit(project),lit(app),quote(install),lit(kh),'true'].join(',')+"); UPDATE sct_fid_private.control SET enabled=true WHERE singleton");
@@ -107,5 +131,5 @@ Deno.test('R3.6-F4 actual local Auth token, restricted fixture DB and gateway re
     ok(await sql('SELECT count(*) FROM sct_fid_private.scopes WHERE id='+quote(scopeId))==='0','revoked scope remained');
     ok(await sql('SELECT count(*) FROM sct_fid_private.real_destinations')==='0'&&deliveries===0,'unexpected delivery');
     console.log('PASS: R3.6-F4 authoritative session deletion, original token denial, scope retirement and zero real destinations');
-  }finally{await sql('UPDATE sct_fid_private.control SET enabled=false WHERE singleton');}
+  }finally{await sql('UPDATE sct_fid_private.control SET enabled=false WHERE singleton; DROP ROLE IF EXISTS '+login);}
 });

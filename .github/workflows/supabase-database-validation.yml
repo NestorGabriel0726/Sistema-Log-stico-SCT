@@ -445,6 +445,7 @@ jobs:
           deno test --no-prompt --allow-net=127.0.0.1 --allow-run=psql,supabase supabase/tests/integration/r36f4_auth_live_test.mjs | tee "$RUNNER_TEMP/r36f4-auth.log"
           grep -Fq 'PASS: R3.6-F4 actual Auth token, tamper denial and cross-account/session PostgreSQL scope isolation' "$RUNNER_TEMP/r36f4-auth.log"
           grep -Fq 'PASS: R3.6-F4 authoritative session deletion, original token denial, scope retirement and zero real destinations' "$RUNNER_TEMP/r36f4-auth.log"
+          grep -Fq 'PASS: R3.6-F4 independent restricted login, no privilege escalation, direct table and control denial' "$RUNNER_TEMP/r36f4-auth.log"
           echo 'PASS: R3.6-F4 mandatory live Auth fixture markers verified'
 
       - name: Run hardened SECURITY DEFINER, RLS, policies & ACL audit
