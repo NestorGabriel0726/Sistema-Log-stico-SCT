@@ -2,6 +2,12 @@
 // 1.3.6.1.4.1.11129.2.1.17 (KeyDescription). Fail closed on ambiguity.
 const ATTESTATION_OID = '1.3.6.1.4.1.11129.2.1.17';
 const SECURITY_LEVEL = Object.freeze({Software: 0, TrustedEnvironment: 1, StrongBox: 2});
+const VERIFIED_BOOT_STATE = Object.freeze({
+  Verified: 0,
+  SelfSigned: 1,
+  Unverified: 2,
+  Failed: 3,
+});
 
 function fail(msg) {
   throw new Error(`ATTESTATION_ASN1_DENIED: ${msg}`);
@@ -52,6 +58,56 @@ function octetString(bytes) {
   return tlv(0x04, Buffer.from(bytes));
 }
 
+function boolean(value) {
+  return tlv(0x01, Buffer.from([value ? 0xff : 0x00]));
+}
+
+function encodeRootOfTrust({
+  verifiedBootKey = Buffer.alloc(32, 0x11),
+  deviceLocked = true,
+  verifiedBootState = VERIFIED_BOOT_STATE.Verified,
+  verifiedBootHash,
+} = {}) {
+  if (!Buffer.isBuffer(verifiedBootKey) && !(verifiedBootKey instanceof Uint8Array)) {
+    fail('verifiedBootKey');
+  }
+  if (![0, 1, 2, 3].includes(verifiedBootState)) fail('verifiedBootState');
+  const parts = [
+    octetString(verifiedBootKey),
+    boolean(Boolean(deviceLocked)),
+    integer(verifiedBootState),
+  ];
+  if (verifiedBootHash != null) parts.push(octetString(verifiedBootHash));
+  return sequence(parts);
+}
+
+function parseRootOfTrust(body) {
+  const seq = readSequence(body, 0);
+  if (seq.next !== body.length) fail('rootOfTrust trailing');
+  let i = 0;
+  const key = readOctet(seq.body, i); i = key.next;
+  const locked = readTlv(seq.body, i);
+  if (locked.cls !== 0 || locked.tagNumber !== 1 || locked.value.length !== 1) {
+    fail('deviceLocked');
+  }
+  i = locked.next;
+  const state = readInteger(seq.body, i); i = state.next;
+  let verifiedBootHash = null;
+  if (i < seq.body.length) {
+    const hash = readOctet(seq.body, i);
+    i = hash.next;
+    verifiedBootHash = hash.bytes;
+  }
+  if (i !== seq.body.length) fail('rootOfTrust extra');
+  if (![0, 1, 2, 3].includes(state.n)) fail('verifiedBootState');
+  return {
+    verifiedBootKey: key.bytes,
+    deviceLocked: locked.value[0] !== 0x00,
+    verifiedBootState: state.n,
+    verifiedBootHash,
+  };
+}
+
 function sequence(parts) {
   return tlv(0x30, Buffer.concat(parts.map((p) => Buffer.from(p))));
 }
@@ -71,15 +127,18 @@ function encodeAttestationApplicationId({packageName, version = 1, signatureDige
 }
 
 function encodeAuthorizationList({
-  purposes = [2],
-  algorithm = 3,
-  keySize = 256,
-  digests = [4],
-  ecCurve = 1,
-  origin = 0,
+  purposes,
+  algorithm,
+  keySize,
+  digests,
+  ecCurve,
+  origin,
   packageName,
   signatureDigest,
+  rootOfTrust,
 } = {}) {
+  // No implicit defaults: callers must pass fields explicitly so tests can
+  // encode sparse teeEnforced lists (C7).
   const out = [];
   if (purposes) out.push(context(1, true, setOf(purposes.map(integer))));
   if (algorithm != null) out.push(context(2, true, integer(algorithm)));
@@ -87,6 +146,9 @@ function encodeAuthorizationList({
   if (digests) out.push(context(5, true, setOf(digests.map(integer))));
   if (ecCurve != null) out.push(context(10, true, integer(ecCurve)));
   if (origin != null) out.push(context(702, true, integer(origin)));
+  if (rootOfTrust) {
+    out.push(context(704, true, encodeRootOfTrust(rootOfTrust)));
+  }
   if (packageName && signatureDigest) {
     out.push(
       context(
@@ -218,6 +280,7 @@ function parseAuthorizationList(body) {
     digests: [],
     ecCurve: null,
     origin: null,
+    rootOfTrust: null,
     attestationApplicationId: null,
   };
   let i = 0;
@@ -262,11 +325,14 @@ function parseAuthorizationList(body) {
       const v = readInteger(t.value, 0);
       if (v.next !== t.value.length) fail('origin trailing');
       out.origin = v.n;
+    } else if (num === 704) {
+      out.rootOfTrust = parseRootOfTrust(t.value);
     } else if (num === 709) {
       const oct = readOctet(t.value, 0);
       if (oct.next !== t.value.length) fail('appId trailing');
       out.attestationApplicationId = parseAttestationApplicationId(oct.bytes);
     } else {
+      // Unknown authorization tags fail closed (C12).
       fail(`unsupported auth tag ${num}`);
     }
     i = t.next;
@@ -346,9 +412,12 @@ function unwrapExtensionOctet(extValue) {
 export {
   ATTESTATION_OID,
   SECURITY_LEVEL,
+  VERIFIED_BOOT_STATE,
   encodeKeyDescription,
   encodeAuthorizationList,
   encodeAttestationApplicationId,
+  encodeRootOfTrust,
+  parseRootOfTrust,
   parseKeyDescription,
   unwrapExtensionOctet,
 };

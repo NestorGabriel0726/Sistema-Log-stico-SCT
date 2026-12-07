@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {createHash, randomBytes, X509Certificate} from 'node:crypto';
+// X509Certificate used by C1/C9 extension-location assertions.
 import {mkdtempSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -9,9 +10,13 @@ import {
   GOOGLE_HARDWARE_ATTESTATION_ROOTS_PEM,
   GOOGLE_HARDWARE_ATTESTATION_ROOT_META,
   I6_PRODUCTION_ACCEPTANCE,
+  I6_ATTESTATION_EXTENSION_POLICY,
   SECURITY_LEVEL,
+  VERIFIED_BOOT_STATE,
   mergeAuth,
+  assertRootOfTrustPolicy,
   AttestationChallengeStore,
+  CHALLENGE_STORE_PERSISTENCE,
   fingerprintSha256,
   certFromPem,
   serialNumberHex,
@@ -25,12 +30,19 @@ import {
   encodeKeyDescription,
   parseKeyDescription,
   unwrapExtensionOctet,
+  encodeRootOfTrust,
 } from '../../functions/fid-proof/attestation_asn1.mjs';
 import {
   extractExtensionValue,
   findFirstAttestationExtension,
   normalizeSerialHex,
+  assertSinglePemCertificate,
+  validateCertificateChain,
 } from '../../functions/fid-proof/attestation_x509.mjs';
+import {
+  canonicalBindingIdentity,
+  bindingKeyFrom,
+} from '../../functions/fid-proof/attestation_challenge_store.mjs';
 
 const digest = createHash('sha256').update('sct-fixture-signer').digest();
 
@@ -118,7 +130,7 @@ test('positive experimental chain verifies', () => {
   assert.equal(out.extensionCertIndexFromLeaf, 0);
 });
 
-test('production mode rejects experimental trust anchor', () => {
+test('production mode requires revocation before trust evaluation', () => {
   const challenge = randomBytes(32);
   const fx = createExperimentalAttestationFixture({challenge, signingCertDigest: digest});
   assert.throws(
@@ -126,7 +138,7 @@ test('production mode rejects experimental trust anchor', () => {
       verifyAndroidKeyAttestation(
         basePolicy(fx, challenge, {mode: 'production', trustAnchorsPem: undefined}),
       ),
-    /unknown trust anchor|ATTESTATION_DENIED/,
+    /revocation required/,
   );
 });
 
@@ -647,10 +659,35 @@ test('C5: production without revocation data denied; stale/unavailable denied', 
       verifyAndroidKeyAttestation(
         basePolicy(fx, challenge, {mode: 'production', trustAnchorsPem: undefined}),
       ),
-    /revocation required|unknown trust anchor/,
+    /revocation required/,
   );
-  // Experimental path: stale marker still checked only in production.
-  // Ambiguous revoked serial rejected.
+  assert.throws(
+    () =>
+      verifyAndroidKeyAttestation(
+        basePolicy(fx, challenge, {
+          mode: 'production',
+          trustAnchorsPem: undefined,
+          revocation: {available: false, fresh: true, fetchedAt: new Date()},
+        }),
+      ),
+    /revocation unavailable/,
+  );
+  assert.throws(
+    () =>
+      verifyAndroidKeyAttestation(
+        basePolicy(fx, challenge, {
+          mode: 'production',
+          trustAnchorsPem: undefined,
+          revocation: {
+            available: true,
+            fresh: true,
+            fetchedAt: new Date(Date.now() - 48 * 3600 * 1000),
+            maxAgeMs: 3600 * 1000,
+          },
+        }),
+      ),
+    /revocation stale/,
+  );
   assert.throws(
     () =>
       verifyAndroidKeyAttestation(
@@ -713,7 +750,14 @@ test('C7: hardware-required props cannot be satisfied by SoftwareEnforced alone'
     signingCertDigest: digest,
     attestationSecurityLevel: SECURITY_LEVEL.TrustedEnvironment,
     keymasterSecurityLevel: SECURITY_LEVEL.TrustedEnvironment,
-    teeEnforced: null, // crypto props only in software
+    // RoT present so C12 passes; crypto props absent from tee → C7 mergeAuth denial.
+    teeEnforced: {
+      rootOfTrust: {
+        verifiedBootKey: Buffer.alloc(32, 9),
+        deviceLocked: true,
+        verifiedBootState: VERIFIED_BOOT_STATE.Verified,
+      },
+    },
     softwareEnforced: {
       purposes: [2],
       algorithm: 3,
@@ -746,4 +790,304 @@ test('C8: fixtures embed signed attestation extension in leaf certificate', () =
 
 test('PASS marker for I6 C1-C8 corrective regressions', () => {
   console.log('PASS: R3.6-F4 I6 C1-C8 corrective attestation regressions verified');
+});
+
+// --- C9–C12 complementary audit regressions ---
+
+test('C9: intermediate attestation extension does not approve unattested leaf key', () => {
+  assert.equal(I6_ATTESTATION_EXTENSION_POLICY.requireLeafExtension, true);
+  const challenge = randomBytes(32);
+  const fx = createExperimentalAttestationFixture({
+    challenge,
+    signingCertDigest: digest,
+    placeExtensionOn: 'intermediate',
+  });
+  // Extension is on intermediate (index 1), not leaf.
+  const certs = fx.chainPem.map((p) => new X509Certificate(p));
+  const found = findFirstAttestationExtension(certs, ATTESTATION_OID);
+  assert.ok(found);
+  assert.equal(found.certIndexFromLeaf, 1);
+  assert.throws(
+    () => verifyAndroidKeyAttestation(basePolicy(fx, challenge)),
+    /attestation extension not on leaf/,
+  );
+});
+
+test('C9: leaf-only policy still verifies honest leaf extension chains', () => {
+  const challenge = randomBytes(32);
+  const fx = createExperimentalAttestationFixture({
+    challenge,
+    signingCertDigest: digest,
+    placeExtensionOn: 'leaf',
+  });
+  const out = verifyAndroidKeyAttestation(basePolicy(fx, challenge));
+  assert.equal(out.extensionCertIndexFromLeaf, 0);
+});
+
+test('C10: binding identity is unambiguous JSON (not pipe concatenation)', () => {
+  const a = bindingKeyFrom({
+    accountId: 'acct|x',
+    environmentId: 'env',
+    installationId: '11111111-1111-4111-8111-111111111111',
+    sessionId: 'sess',
+    publicKeyHex: '04' + '11'.repeat(64),
+  });
+  const b = bindingKeyFrom({
+    accountId: 'acct',
+    environmentId: 'x|env',
+    installationId: '11111111-1111-4111-8111-111111111111',
+    sessionId: 'sess',
+    publicKeyHex: '04' + '11'.repeat(64),
+  });
+  assert.notEqual(a.key, b.key);
+  assert.equal(
+    a.key,
+    canonicalBindingIdentity({
+      accountId: 'acct|x',
+      environmentId: 'env',
+      installationId: '11111111-1111-4111-8111-111111111111',
+      sessionId: 'sess',
+      publicKeyHex: '04' + '11'.repeat(64),
+    }),
+  );
+  assert.throws(
+    () =>
+      bindingKeyFrom({
+        accountId: 'a',
+        environmentId: 'e',
+        installationId: 'not-a-uuid',
+        sessionId: 's',
+        publicKeyHex: '04' + '11'.repeat(64),
+      }),
+    /installationId format/,
+  );
+});
+
+test('C10: JSON durable store is process-local, not transactional', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sct-chal-'));
+  try {
+    const path = join(dir, 'challenges.json');
+    const store = new AttestationChallengeStore({path});
+    assert.equal(store.durable, true);
+    assert.equal(store.persistenceClass, CHALLENGE_STORE_PERSISTENCE.PROCESS_LOCAL_JSON);
+    assert.notEqual(store.persistenceClass, CHALLENGE_STORE_PERSISTENCE.TRANSACTIONAL);
+    const mem = new AttestationChallengeStore();
+    assert.equal(mem.persistenceClass, CHALLENGE_STORE_PERSISTENCE.MEMORY);
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('C10: production reaches transactional persistence control', () => {
+  const challenge = randomBytes(32);
+  const fx = createExperimentalAttestationFixture({challenge, signingCertDigest: digest});
+  const dir = mkdtempSync(join(tmpdir(), 'sct-chal-'));
+  try {
+    const store = new AttestationChallengeStore({path: join(dir, 'c.json')});
+    store.issue({challenge, binding: defaultBinding(fx.publicKeyRaw)});
+    assert.throws(
+      () =>
+        verifyAndroidKeyAttestation(
+          basePolicy(fx, challenge, {
+            mode: 'production',
+            challengeStore: store,
+            trustAnchorsPem: undefined,
+            revocation: {
+              available: true,
+              fresh: true,
+              fetchedAt: new Date(),
+              revokedSerialHex: [],
+            },
+          }),
+        ),
+      /production challenge store not transactional/,
+    );
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('C11: multiple certificates in one PEM entry denied', () => {
+  const challenge = randomBytes(32);
+  const fx = createExperimentalAttestationFixture({challenge, signingCertDigest: digest});
+  assert.throws(() => assertSinglePemCertificate(fx.chainPem[0] + fx.chainPem[1]), /multiple/);
+  assert.throws(
+    () =>
+      verifyAndroidKeyAttestation(
+        basePolicy(fx, challenge, {
+          chainPem: [fx.chainPem[0] + fx.chainPem[1], fx.chainPem[1], fx.chainPem[2]],
+        }),
+      ),
+    /multiple certificates in pem entry/,
+  );
+});
+
+test('C11: DER-identical duplicate denied; openssl uses configured tip only', () => {
+  const challenge = randomBytes(32);
+  const fx = createExperimentalAttestationFixture({challenge, signingCertDigest: digest});
+  // Same DER twice (whitespace-different PEM still same cert.raw).
+  const leafSpaced = fx.chainPem[0].replace(/\n/g, '\n\n');
+  assert.throws(
+    () => validateCertificateChain([fx.chainPem[0], leafSpaced, fx.chainPem[2]]),
+    /duplicate certificate|issuer subject|ATTESTATION_X509/,
+  );
+  // Honest chain still validates with system CA stores disabled.
+  validateCertificateChain(fx.chainPem);
+});
+
+test('C12: RootOfTrust ASN.1 round-trip and hardware policy', () => {
+  const rot = encodeRootOfTrust({
+    verifiedBootKey: Buffer.alloc(32, 7),
+    deviceLocked: true,
+    verifiedBootState: VERIFIED_BOOT_STATE.Verified,
+  });
+  assert.ok(rot.length > 8);
+  const challenge = randomBytes(32);
+  const der = encodeKeyDescription({
+    attestationChallenge: challenge,
+    attestationSecurityLevel: SECURITY_LEVEL.TrustedEnvironment,
+    keymasterSecurityLevel: SECURITY_LEVEL.TrustedEnvironment,
+    softwareEnforced: {
+      packageName: 'com.sct.fixture',
+      signatureDigest: digest,
+    },
+    teeEnforced: {
+      purposes: [2],
+      algorithm: 3,
+      keySize: 256,
+      digests: [4],
+      ecCurve: 1,
+      origin: 0,
+      rootOfTrust: {
+        verifiedBootKey: Buffer.alloc(32, 7),
+        deviceLocked: true,
+        verifiedBootState: VERIFIED_BOOT_STATE.Verified,
+      },
+    },
+  });
+  const parsed = parseKeyDescription(der);
+  assert.equal(parsed.teeEnforced.rootOfTrust.deviceLocked, true);
+  assert.equal(parsed.teeEnforced.rootOfTrust.verifiedBootState, VERIFIED_BOOT_STATE.Verified);
+  assertRootOfTrustPolicy(parsed, {requireHardware: true, mode: 'experimental'});
+  assert.throws(
+    () =>
+      assertRootOfTrustPolicy(
+        {
+          softwareEnforced: {},
+          teeEnforced: {
+            rootOfTrust: {
+              verifiedBootKey: Buffer.alloc(32, 1),
+              deviceLocked: false,
+              verifiedBootState: VERIFIED_BOOT_STATE.Verified,
+            },
+          },
+        },
+        {requireHardware: true, mode: 'experimental'},
+      ),
+    /deviceUnlocked/,
+  );
+  assert.throws(
+    () =>
+      assertRootOfTrustPolicy(
+        {
+          softwareEnforced: {},
+          teeEnforced: {
+            rootOfTrust: {
+              verifiedBootKey: Buffer.alloc(32, 1),
+              deviceLocked: true,
+              verifiedBootState: VERIFIED_BOOT_STATE.Unverified,
+            },
+          },
+        },
+        {requireHardware: true, mode: 'experimental'},
+      ),
+    /verifiedBootState/,
+  );
+  assert.throws(
+    () =>
+      assertRootOfTrustPolicy(
+        {softwareEnforced: {}, teeEnforced: {}},
+        {requireHardware: true, mode: 'experimental'},
+      ),
+    /rootOfTrust required/,
+  );
+});
+
+test('C12: hardware path rejects missing RootOfTrust in teeEnforced', () => {
+  const challenge = randomBytes(32);
+  const fx = createExperimentalAttestationFixture({
+    challenge,
+    signingCertDigest: digest,
+    attestationSecurityLevel: SECURITY_LEVEL.TrustedEnvironment,
+    keymasterSecurityLevel: SECURITY_LEVEL.TrustedEnvironment,
+    teeEnforced: {
+      purposes: [2],
+      algorithm: 3,
+      keySize: 256,
+      digests: [4],
+      ecCurve: 1,
+      origin: 0,
+      // rootOfTrust intentionally omitted
+    },
+  });
+  assert.throws(
+    () =>
+      verifyAndroidKeyAttestation(
+        basePolicy(fx, challenge, {allowElevatedExperimental: true}),
+      ),
+    /rootOfTrust required/,
+  );
+});
+
+test('C12: unknown authorization tag denied', () => {
+  const challenge = randomBytes(32);
+  const encLen = (n) => {
+    if (n < 128) return Buffer.from([n]);
+    if (n < 256) return Buffer.from([0x81, n]);
+    return Buffer.from([0x82, (n >> 8) & 255, n & 255]);
+  };
+  const tlv = (tag, body) => {
+    const b = Buffer.from(body);
+    return Buffer.concat([Buffer.from([tag]), encLen(b.length), b]);
+  };
+  const seq = (parts) => tlv(0x30, Buffer.concat(parts));
+  const int = (n) => {
+    let hex = n.toString(16);
+    if (hex.length % 2) hex = `0${hex}`;
+    let buf = Buffer.from(hex, 'hex');
+    if (buf[0] & 0x80) buf = Buffer.concat([Buffer.from([0]), buf]);
+    return tlv(0x02, buf);
+  };
+  const oct = (b) => tlv(0x04, b);
+  // Constructed context-specific tag 123 with INTEGER 1 — not in allow-list.
+  const unknownBody = int(1);
+  const unknown = Buffer.concat([
+    Buffer.from([0xbf, 0x7b]),
+    encLen(unknownBody.length),
+    unknownBody,
+  ]);
+  const crafted = seq([
+    int(200),
+    int(0),
+    int(41),
+    int(0),
+    oct(challenge),
+    oct(Buffer.alloc(0)),
+    seq([unknown]),
+    seq([]),
+  ]);
+  assert.throws(() => parseKeyDescription(crafted), /unsupported auth tag 123/);
+  const fx = createExperimentalAttestationFixture({
+    challenge,
+    signingCertDigest: digest,
+    mutateExtension: () => crafted,
+  });
+  assert.throws(
+    () => verifyAndroidKeyAttestation(basePolicy(fx, challenge)),
+    /unsupported auth tag|malformed extension|ATTESTATION_DENIED/,
+  );
+});
+
+test('PASS marker for I6 C9-C12 complementary regressions', () => {
+  console.log('PASS: R3.6-F4 I6 C9-C12 complementary attestation regressions verified');
 });

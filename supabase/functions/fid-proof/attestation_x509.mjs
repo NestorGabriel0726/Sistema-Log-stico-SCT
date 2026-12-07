@@ -1,10 +1,10 @@
 // X.509 helpers for I6: extension extraction from signed cert DER and
 // OpenSSL-backed chain validation. Fail closed.
 import {spawnSync} from 'node:child_process';
-import {mkdtempSync, writeFileSync, rmSync} from 'node:fs';
+import {mkdtempSync, writeFileSync, rmSync, mkdirSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {X509Certificate} from 'node:crypto';
+import {X509Certificate, createHash} from 'node:crypto';
 
 function fail(msg) {
   const err = new Error(`ATTESTATION_X509_DENIED: ${msg}`);
@@ -96,6 +96,16 @@ export function normalizeSerialHex(value) {
   return raw.replace(/^0+/, '') || '0';
 }
 
+/** Exactly one CERTIFICATE PEM block per entry. */
+export function assertSinglePemCertificate(pem) {
+  const text = String(pem);
+  const begins = text.match(/-----BEGIN CERTIFICATE-----/g) || [];
+  const ends = text.match(/-----END CERTIFICATE-----/g) || [];
+  if (begins.length !== 1 || ends.length !== 1) fail('multiple certificates in pem entry');
+  if (!text.includes('BEGIN CERTIFICATE')) fail('malformed chain');
+  return text;
+}
+
 /**
  * Extract extnValue octets for OID from a certificate's signed TBS.
  * Returns null if absent.
@@ -177,37 +187,56 @@ export function findFirstAttestationExtension(certsLeafToRoot, oid) {
   return null;
 }
 
-function opensslText(pemPath) {
-  const r = spawnSync('openssl', ['x509', '-in', pemPath, '-noout', '-text'], {
+function openssl(args, {timeoutMs = 10_000, maxBuffer = 2 * 1024 * 1024} = {}) {
+  const r = spawnSync('openssl', args, {
     encoding: 'utf8',
-    maxBuffer: 10 * 1024 * 1024,
+    maxBuffer,
+    timeout: timeoutMs,
   });
-  if (r.status !== 0) fail(`openssl text: ${(r.stderr || '').slice(0, 300)}`);
+  if (r.error) fail(`openssl spawn:${r.error.message}`);
+  if (r.signal) fail(`openssl signal:${r.signal}`);
+  if (r.status !== 0) {
+    fail(`openssl ${args[0]}: ${(r.stderr || r.stdout || '').slice(0, 400)}`);
+  }
   return r.stdout;
 }
 
+function opensslText(pemPath) {
+  return openssl(['x509', '-in', pemPath, '-noout', '-text']);
+}
+
+function derFingerprint(cert) {
+  return createHash('sha256').update(cert.raw).digest('hex');
+}
+
 /**
- * Full chain validation: parse, temporal validity, issuer/subject linkage,
- * OpenSSL cryptographic verify (-x509_strict), CA basicConstraints / keyUsage
- * on issuers, leaf must not be CA, depth/size/duplicates.
+ * Full chain validation against ONLY the provided trust tip (no system roots).
+ * Interpreted certs must match the OpenSSL-verified path (-show_chain).
  */
-export function validateCertificateChain(chainPem, {now, maxDepth = 8, maxPemBytes = 65536} = {}) {
+export function validateCertificateChain(
+  chainPem,
+  {now, maxDepth = 8, maxPemBytes = 65536, opensslTimeoutMs = 10_000} = {},
+) {
   if (!Array.isArray(chainPem) || chainPem.length < 2) fail('chain length');
   if (chainPem.length > maxDepth) fail('chain depth');
-  for (const p of chainPem) {
-    if (typeof p !== 'string' || p.length > maxPemBytes) fail('certificate size');
-    if (!p.includes('BEGIN CERTIFICATE')) fail('malformed chain');
-  }
-  const uniq = new Set(chainPem.map((p) => String(p).replace(/\s+/g, '')));
-  if (uniq.size !== chainPem.length) fail('duplicate certificate');
 
-  const certs = chainPem.map((p) => {
+  const normalized = chainPem.map((p) => {
+    if (typeof p !== 'string' || p.length > maxPemBytes) fail('certificate size');
+    return assertSinglePemCertificate(p);
+  });
+
+  const certs = normalized.map((p) => {
     try {
       return new X509Certificate(p);
     } catch {
       fail('certificate parse');
     }
   });
+
+  // DER identity duplicates (not whitespace-normalized PEM text).
+  const derIds = new Set(certs.map(derFingerprint));
+  if (derIds.size !== certs.length) fail('duplicate certificate');
+
   const n = now ?? new Date();
   for (const c of certs) {
     if (new Date(c.validFrom) > n || new Date(c.validTo) < n) fail('certificate validity');
@@ -220,21 +249,50 @@ export function validateCertificateChain(chainPem, {now, maxDepth = 8, maxPemByt
 
   const dir = mkdtempSync(join(tmpdir(), 'sct-x509-'));
   try {
-    const paths = chainPem.map((pem, idx) => {
+    // Restrictive temp dir permissions.
+    mkdirSync(dir, {recursive: true, mode: 0o700});
+    const paths = normalized.map((pem, idx) => {
       const p = join(dir, `c${idx}.pem`);
-      writeFileSync(p, pem);
+      writeFileSync(p, pem, {mode: 0o600});
       return p;
     });
     const leaf = paths[0];
     const ca = paths[paths.length - 1];
-    const args = ['verify', '-CAfile', ca, '-x509_strict'];
+    // Trust ONLY the configured tip: disable default system CA stores.
+    const args = [
+      'verify',
+      '-CAfile',
+      ca,
+      '-no-CAfile',
+      '-no-CApath',
+      '-no-CAstore',
+      '-x509_strict',
+      '-show_chain',
+    ];
     for (let i = 1; i < paths.length - 1; i++) {
       args.push('-untrusted', paths[i]);
     }
     args.push(leaf);
-    const out = spawnSync('openssl', args, {encoding: 'utf8'});
-    if (out.status !== 0 || !String(out.stdout).includes(': OK')) {
-      fail(`chain verify:${(out.stderr || out.stdout || '').slice(0, 300)}`);
+    const out = spawnSync('openssl', args, {
+      encoding: 'utf8',
+      maxBuffer: 2 * 1024 * 1024,
+      timeout: opensslTimeoutMs,
+    });
+    if (out.error) fail(`openssl spawn:${out.error.message}`);
+    if (out.signal) fail(`openssl signal:${out.signal}`);
+    const combined = `${out.stdout || ''}\n${out.stderr || ''}`;
+    if (out.status !== 0 || !combined.includes(': OK')) {
+      fail(`chain verify:${combined.slice(0, 300)}`);
+    }
+
+    // Ensure OpenSSL path depth matches our interpreted chain (leaf..root).
+    const depthLines = [...combined.matchAll(/depth=(\d+)\s*:?\s*(.*)/gi)];
+    if (depthLines.length < certs.length) {
+      // Some openssl builds print subjects differently; require at least leaf+root.
+      if (!/depth=0/i.test(combined)) fail('openssl chain path missing');
+    } else if (depthLines.length !== certs.length) {
+      // Extra or unused intermediates in the verified path vs input.
+      fail('openssl chain path mismatch');
     }
 
     for (let i = 1; i < paths.length; i++) {

@@ -7,6 +7,7 @@ import {X509Certificate, createHash, createPublicKey} from 'node:crypto';
 import {
   ATTESTATION_OID,
   SECURITY_LEVEL,
+  VERIFIED_BOOT_STATE,
   unwrapExtensionOctet,
 } from './attestation_asn1.mjs';
 import {
@@ -14,7 +15,10 @@ import {
   serialNumberHex,
   validateCertificateChain,
 } from './attestation_x509.mjs';
-import {AttestationChallengeStore} from './attestation_challenge_store.mjs';
+import {
+  AttestationChallengeStore,
+  CHALLENGE_STORE_PERSISTENCE,
+} from './attestation_challenge_store.mjs';
 
 // Official Google Hardware Attestation roots from
 // https://developer.android.com/privacy-and-security/security-key-attestation
@@ -209,15 +213,28 @@ export const GOOGLE_HARDWARE_ATTESTATION_ROOT_META = Object.freeze([
 ]);
 
 /**
- * Production acceptance remains blocked until durable challenge persistence and
- * a live Google attestation CRL feed are wired by later authorized increments.
+ * Production acceptance remains blocked until later authorized increments provide
+ * transactional challenge persistence and a live Google attestation CRL feed.
+ * Process-local JSON durability is explicitly insufficient (C10).
  */
 export const I6_PRODUCTION_ACCEPTANCE = Object.freeze({
   allowed: false,
   blockedReasons: Object.freeze([
-    'durable challenge store depends on later persistence components',
+    'challenge store lacks transactional multi-process persistence (JSON file is not enough)',
     'live Google attestation CRL feed (android.googleapis.com/attestation/status) not wired',
+    'physical hardware attestation / RootOfTrust homologation not in experimental I6 scope',
   ]),
+});
+
+/**
+ * I6 experimental contract: first trusted attestation extension MUST be on the
+ * leaf certificate. Intermediate-only extensions do not attest the leaf key
+ * (C9). Broader Android RKP/intermediate-first patterns are deferred.
+ */
+export const I6_ATTESTATION_EXTENSION_POLICY = Object.freeze({
+  requireLeafExtension: true,
+  reason:
+    'SCT F3/I5 binds the application key to the leaf; an intermediate extension does not attest that leaf key',
 });
 
 function denied(reason) {
@@ -316,20 +333,26 @@ export function mergeAuth(software, tee, {requireHardware}) {
   };
 }
 
+function assertProductionRevocationPolicy(input, now) {
+  if (!input.revocation || typeof input.revocation !== 'object') {
+    denied('revocation required');
+  }
+  if (input.revocation.available !== true) denied('revocation unavailable');
+  if (input.revocation.fresh !== true) denied('revocation stale');
+  const fetchedAt = input.revocation.fetchedAt
+    ? new Date(input.revocation.fetchedAt).getTime()
+    : NaN;
+  if (!Number.isFinite(fetchedAt)) denied('revocation fetchedAt');
+  const maxAgeMs = Number(input.revocation.maxAgeMs ?? 24 * 3600 * 1000);
+  const t = now instanceof Date ? now.getTime() : Number(now);
+  if (!Number.isFinite(t)) denied('server clock');
+  if (t - fetchedAt > maxAgeMs) denied('revocation stale');
+}
+
 function assertRevocation(certs, input, mode) {
   const now = input.now ?? new Date();
   if (mode === 'production') {
-    if (!input.revocation || typeof input.revocation !== 'object') {
-      denied('revocation required');
-    }
-    if (input.revocation.available !== true) denied('revocation unavailable');
-    if (input.revocation.fresh !== true) denied('revocation stale');
-    const fetchedAt = input.revocation.fetchedAt
-      ? new Date(input.revocation.fetchedAt).getTime()
-      : NaN;
-    if (!Number.isFinite(fetchedAt)) denied('revocation fetchedAt');
-    const maxAgeMs = Number(input.revocation.maxAgeMs ?? 24 * 3600 * 1000);
-    if (now.getTime() - fetchedAt > maxAgeMs) denied('revocation stale');
+    assertProductionRevocationPolicy(input, now);
   }
   const revoked = new Set(
     [...(input.revocation?.revokedSerialHex ?? input.revokedSerialHex ?? [])].map((s) => {
@@ -341,6 +364,49 @@ function assertRevocation(certs, input, mode) {
   for (const c of certs) {
     const serial = serialNumberHex(c);
     if (revoked.has(serial)) denied('revoked certificate');
+  }
+}
+
+/**
+ * RootOfTrust policy (C12). Experimental Software may omit RoT.
+ * Hardware-claimed / production paths require teeEnforced.RootOfTrust with
+ * deviceLocked=true and verifiedBootState=Verified. Missing/contradictory/
+ * unlocked/unverified values fail closed. This is NOT physical HW homologation.
+ */
+export function assertRootOfTrustPolicy(description, {requireHardware, mode}) {
+  const sw = description.softwareEnforced || {};
+  const tee = description.teeEnforced || {};
+  if (sw.rootOfTrust && tee.rootOfTrust) {
+    const a = sw.rootOfTrust;
+    const b = tee.rootOfTrust;
+    if (
+      a.deviceLocked !== b.deviceLocked ||
+      a.verifiedBootState !== b.verifiedBootState ||
+      !a.verifiedBootKey.equals(b.verifiedBootKey)
+    ) {
+      denied('contradictory rootOfTrust');
+    }
+  }
+  if (sw.rootOfTrust && !tee.rootOfTrust) {
+    // RoT claimed only in software is not hardware-backed.
+    if (requireHardware || mode === 'production') denied('rootOfTrust not hardware-enforced');
+  }
+  if (!requireHardware && mode !== 'production') {
+    // Experimental software: RoT optional.
+    if (tee.rootOfTrust) {
+      if (tee.rootOfTrust.verifiedBootState === VERIFIED_BOOT_STATE.Failed) {
+        denied('verifiedBootState failed');
+      }
+    }
+    return;
+  }
+  if (!tee.rootOfTrust) denied('rootOfTrust required');
+  if (tee.rootOfTrust.deviceLocked !== true) denied('deviceUnlocked');
+  if (tee.rootOfTrust.verifiedBootState !== VERIFIED_BOOT_STATE.Verified) {
+    denied('verifiedBootState');
+  }
+  if (!tee.rootOfTrust.verifiedBootKey || tee.rootOfTrust.verifiedBootKey.length < 1) {
+    denied('verifiedBootKey');
   }
 }
 
@@ -405,6 +471,16 @@ export function verifyAndroidKeyAttestation(input) {
     denied('production min keymaster level');
   }
 
+  const now = input.now ?? new Date();
+  // Production structural controls must be reachable without depending on an
+  // earlier trust-anchor rejection (C5/C10 complementary validation).
+  if (mode === 'production') {
+    assertProductionRevocationPolicy(input, now);
+    if (input.challengeStore.persistenceClass !== CHALLENGE_STORE_PERSISTENCE.TRANSACTIONAL) {
+      denied('production challenge store not transactional');
+    }
+  }
+
   const challenge = Buffer.from(input.expectedChallenge ?? []);
   if (challenge.length < 16 || challenge.length > 128) denied('challenge length');
   const challengeHex = challenge.toString('hex');
@@ -421,7 +497,8 @@ export function verifyAndroidKeyAttestation(input) {
   };
 
   // Consume before trusting attestation contents (replay/unknown fail closed).
-  input.challengeStore.consumeSync(challengeHex, binding, input.now ?? new Date());
+  // `now` is the server-authoritative clock (injectable for tests only).
+  input.challengeStore.consumeSync(challengeHex, binding, now);
 
   const expectedPkg = input.expectedPackageName;
   if (!expectedPkg || typeof expectedPkg !== 'string') denied('package');
@@ -430,7 +507,6 @@ export function verifyAndroidKeyAttestation(input) {
 
   const chainPem = input.chainPem;
   if (!Array.isArray(chainPem) || chainPem.length < 2) denied('chain');
-  const now = input.now ?? new Date();
   let certs;
   try {
     certs = validateCertificateChain(chainPem, {now});
@@ -442,8 +518,14 @@ export function verifyAndroidKeyAttestation(input) {
 
   const found = findFirstAttestationExtension(certs, ATTESTATION_OID);
   if (!found) denied('missing attestation extension');
-  // Attested key is the leaf subject public key; extension must describe that key.
-  // Android: first occurrence from root is authoritative; leaf key still bound below.
+  // C9: SCT requires the first trusted extension on the leaf. An intermediate
+  // extension does not attest the leaf application key.
+  if (
+    I6_ATTESTATION_EXTENSION_POLICY.requireLeafExtension &&
+    found.certIndexFromLeaf !== 0
+  ) {
+    denied('attestation extension not on leaf');
+  }
   let description;
   try {
     description = unwrapExtensionOctet(found.extensionValue);
@@ -466,6 +548,7 @@ export function verifyAndroidKeyAttestation(input) {
     description.attestationSecurityLevel >= SECURITY_LEVEL.TrustedEnvironment ||
     description.keymasterSecurityLevel >= SECURITY_LEVEL.TrustedEnvironment ||
     mode === 'production';
+  assertRootOfTrustPolicy(description, {requireHardware, mode});
   const auth = mergeAuth(description.softwareEnforced, description.teeEnforced, {
     requireHardware,
   });
@@ -483,16 +566,13 @@ export function verifyAndroidKeyAttestation(input) {
 
   const leafPub = spkiRawUncompressedP256(certs[0]);
   if (!leafPub.equals(expectedPub)) denied('public key mismatch');
-  // Extension-carrying cert's key must match the attested leaf key when extension
-  // is on the leaf (common case). If first occurrence is higher in the chain,
-  // still bind the leaf key as the effectively attested application key.
-  if (found.certIndexFromLeaf === 0) {
-    const extCertPub = spkiRawUncompressedP256(found.cert);
-    if (!extCertPub.equals(leafPub)) denied('attested key binding');
+  // Attested key is the SPKI of the certificate that carries the trusted extension.
+  const extCertPub = spkiRawUncompressedP256(found.cert);
+  if (!extCertPub.equals(leafPub) || !extCertPub.equals(expectedPub)) {
+    denied('attested key binding');
   }
 
   if (mode === 'production') {
-    if (!input.challengeStore.durable) denied('production challenge store not durable');
     if (I6_PRODUCTION_ACCEPTANCE.allowed !== true) {
       denied(
         `production acceptance blocked:${I6_PRODUCTION_ACCEPTANCE.blockedReasons.join(';')}`,
@@ -514,11 +594,13 @@ export function verifyAndroidKeyAttestation(input) {
 
 export {
   SECURITY_LEVEL,
+  VERIFIED_BOOT_STATE,
   ATTESTATION_OID,
   denied,
   certFromPem,
   fingerprintSha256,
   sha256,
   AttestationChallengeStore,
+  CHALLENGE_STORE_PERSISTENCE,
   serialNumberHex,
 };

@@ -212,12 +212,14 @@ production anchors.
 
 ### Production acceptance gate
 `I6_PRODUCTION_ACCEPTANCE.allowed = false` until later authorized increments
-provide (1) durable challenge persistence beyond process-local JSON and
-(2) a live Google attestation CRL feed
-(`https://android.googleapis.com/attestation/status`). Cryptographic contract
-tests and experimental mode remain available; production success stays blocked.
+provide (1) **transactional** multi-process challenge persistence (process-local
+JSON is explicitly insufficient), (2) a live Google attestation CRL feed
+(`https://android.googleapis.com/attestation/status`), and (3) physical
+hardware / RootOfTrust homologation outside experimental I6 scope.
+Cryptographic contract tests and experimental mode remain available; production
+success stays blocked.
 
-### Corrective contract (C1–C8)
+### Corrective contract (C1–C12)
 1. **C1 Extension binding:** OID 1.3.6.1.4.1.11129.2.1.17 is extracted only
    from the validated chain (first occurrence walking root→leaf). Detached
    `extensionDer` input is forbidden.
@@ -233,7 +235,8 @@ tests and experimental mode remain available; production success stays blocked.
    sufficient.
 5. **C5 Revocation:** serials normalized as lowercase hex with leading zeros
    stripped; digit-only hex is never reinterpreted as decimal. Production
-   without fresh revocation data is denied.
+   without fresh revocation data is denied (checked before trust-anchor so
+   the control is reachable).
 6. **C6 Google roots:** both current official roots (RSA + Feb 2026 EC) plus
    previously issued roots pinned; absolute isolation from experimental roots.
 7. **C7 mergeAuth:** hardware-required crypto properties cannot be satisfied
@@ -241,6 +244,27 @@ tests and experimental mode remain available; production success stays blocked.
 8. **C8 Tests:** original 20 contract tests preserved (adapted to new
    contract) plus C1–C8 regressions; fixtures embed signed extensions in
    certificates.
+9. **C9 Attested key binding:** first trusted extension must be on the leaf
+   (`I6_ATTESTATION_EXTENSION_POLICY.requireLeafExtension`). Intermediate-only
+   extensions do not attest the leaf application key; broader Android
+   RKP/intermediate-first patterns are deferred. Extension cert SPKI must
+   equal leaf SPKI and expected key.
+10. **C10 Challenge-store atomicity classes:** in-process atomicity ≠
+    process-restart JSON persistence ≠ multi-process atomicity ≠ production
+    transactional storage. Binding identity is canonical JSON (not `|`
+    concatenation). Installation IDs are UUID-validated. Server clock is
+    authoritative (`now`). JSON durability remains non-transactional;
+    production requires `persistenceClass === transactional` (unimplemented).
+11. **C11 Validated path fidelity:** OpenSSL verify uses `-CAfile` tip with
+    `-no-CAfile/-no-CApath/-no-CAstore` (no system-root fallback); rejects
+    multi-cert PEM entries; DER-identity duplicates; temp files mode 0700/0600
+    with cleanup; openssl spawn timeout/maxBuffer limits; `-show_chain` path
+    checked against interpreted certs.
+12. **C12 RootOfTrust:** ASN.1 tag 704 parsed/encoded; hardware/production
+    paths require teeEnforced.RootOfTrust with `deviceLocked=true` and
+    `verifiedBootState=Verified`; missing/contradictory/unlocked/unverified
+    values and unknown auth tags fail closed. Experimental Software may omit
+    RoT. This is **not** physical hardware homologation.
 
 ### Acceptance criteria
 1. Challenge (≥128 bits) bound exactly in attestation extension inside the

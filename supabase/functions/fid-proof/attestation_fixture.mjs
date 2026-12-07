@@ -5,7 +5,11 @@ import {mkdtempSync, readFileSync, writeFileSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createHash, generateKeyPairSync} from 'node:crypto';
-import {encodeKeyDescription, SECURITY_LEVEL} from './attestation_asn1.mjs';
+import {
+  encodeKeyDescription,
+  SECURITY_LEVEL,
+  VERIFIED_BOOT_STATE,
+} from './attestation_asn1.mjs';
 
 function run(cmd, args, opts = {}) {
   const r = spawnSync(cmd, args, {encoding: 'utf8', ...opts});
@@ -35,6 +39,8 @@ export function createExperimentalAttestationFixture({
   softwareEnforced: softwareEnforcedOverride,
   teeEnforced: teeEnforcedOverride,
   leafSerial = '2',
+  /** @type {'leaf'|'intermediate'} */
+  placeExtensionOn = 'leaf',
 } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'sct-attest-'));
   try {
@@ -49,19 +55,24 @@ export function createExperimentalAttestationFixture({
       packageName,
       signatureDigest: signingCertDigest,
     };
+    const defaultTee =
+      attestationSecurityLevel >= SECURITY_LEVEL.TrustedEnvironment
+        ? {
+            purposes: [2],
+            algorithm: 3,
+            keySize: 256,
+            digests: [4],
+            ecCurve: 1,
+            origin: 0,
+            rootOfTrust: {
+              verifiedBootKey: Buffer.alloc(32, 0x42),
+              deviceLocked: true,
+              verifiedBootState: VERIFIED_BOOT_STATE.Verified,
+            },
+          }
+        : null;
     const teeEnforced =
-      teeEnforcedOverride !== undefined
-        ? teeEnforcedOverride
-        : attestationSecurityLevel >= SECURITY_LEVEL.TrustedEnvironment
-          ? {
-              purposes: [2],
-              algorithm: 3,
-              keySize: 256,
-              digests: [4],
-              ecCurve: 1,
-              origin: 0,
-            }
-          : null;
+      teeEnforcedOverride !== undefined ? teeEnforcedOverride : defaultTee;
     let extensionDer = encodeKeyDescription({
       attestationSecurityLevel,
       keymasterSecurityLevel,
@@ -84,17 +95,21 @@ export function createExperimentalAttestationFixture({
       'req', '-new', '-key', join(dir, 'int.key'), '-out', join(dir, 'int.csr'),
       '-subj', '/CN=SCT Experimental Attestation Intermediate',
     ]);
-    writeFileSync(
-      join(dir, 'int.ext'),
-      'basicConstraints=critical,CA:TRUE,pathlen:0\nkeyUsage=critical,keyCertSign,cRLSign\n',
-    );
+    const intExtLines = [
+      'basicConstraints=critical,CA:TRUE,pathlen:0',
+      'keyUsage=critical,keyCertSign,cRLSign',
+    ];
+    if (placeExtensionOn === 'intermediate' && !skipLeafExtension) {
+      intExtLines.push(`1.3.6.1.4.1.11129.2.1.17=DER:${extensionDer.toString('hex')}`);
+    }
+    writeFileSync(join(dir, 'int.ext'), `${intExtLines.join('\n')}\n`);
     run('openssl', [
       'x509', '-req', '-in', join(dir, 'int.csr'), '-CA', join(dir, 'root.pem'),
       '-CAkey', join(dir, 'root.key'), '-CAcreateserial', '-out', join(dir, 'int.pem'),
       '-days', '1825', '-extfile', join(dir, 'int.ext'),
     ]);
 
-    // Leaf key = attested key.
+    // Leaf key = application key under SCT F3/I5 binding.
     const {privateKey, publicKey} = generateKeyPairSync('ec', {namedCurve: 'P-256'});
     writeFileSync(join(dir, 'leaf.key'), privateKey.export({type: 'pkcs8', format: 'pem'}));
     const jwk = publicKey.export({format: 'jwk'});
@@ -113,7 +128,7 @@ export function createExperimentalAttestationFixture({
       'keyUsage=digitalSignature',
       'extendedKeyUsage=clientAuth',
     ];
-    if (!skipLeafExtension) {
+    if (!skipLeafExtension && placeExtensionOn === 'leaf') {
       extLines.push(`1.3.6.1.4.1.11129.2.1.17=DER:${extensionDer.toString('hex')}`);
     }
     writeFileSync(join(dir, 'leaf.ext'), `${extLines.join('\n')}\n`);
