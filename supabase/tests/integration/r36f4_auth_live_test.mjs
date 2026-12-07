@@ -2,6 +2,7 @@
 import {createFixtureGateway} from '../../functions/fid-proof/gateway_preflight.mjs';
 import {createFixtureRepository} from '../../functions/fid-proof/repository.mjs';
 import {createProofFixture,digest,hex,unhex} from '../../functions/fid-proof/contract.mjs';
+import {createUnifiedKillSwitch} from '../../functions/fid-proof/kill_switch.mjs';
 import {fakeKms} from './r36f3_fake_kms.mjs';
 const BASE='http://127.0.0.1:54321', envA='e36f4000-0000-4000-8000-000000000001', envB='e36f4000-0000-4000-8000-000000000002';
 const install='e36f4000-0000-4000-8000-000000000003', project='sct-f4-fixture', app='com.sct.fixture';
@@ -92,7 +93,7 @@ Deno.test('R3.6-F4 actual local Auth token, restricted fixture DB and gateway re
   const pub=hex(await crypto.subtle.exportKey('raw',kp.publicKey)),kh=await digest(unhex(pub,65));
   const kms=fakeKms();await kms.add('f4-fixture-key');
   let factories=0,deliveries=0;
-  const gateway=createFixtureGateway({sessionGate:gate,ipDigestForTransport:async peer=>{ok(peer==='fixture-loopback','unexpected transport');return 'c'.repeat(64);},
+  const gateway=createFixtureGateway({sessionGate:gate,killSwitch:createUnifiedKillSwitch({enabled:true}),ipDigestForTransport:async peer=>{ok(peer==='fixture-loopback','unexpected transport');return 'c'.repeat(64);},
     proofForIdentity:async id=>{
       factories++;
       const repo=createFixtureRepository(async(statement,args)=>JSON.parse(await sql(statement.replace(/\$(\d+)/g,(_,i)=>lit(args[Number(i)-1])),claims(id,'sct_fid_proof_fixture'),true)));

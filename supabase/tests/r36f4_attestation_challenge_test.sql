@@ -23,7 +23,7 @@ SELECT throws_ok($$SELECT sct_attestation_private.issue_challenge(
   'acct-a','env-a','11111111-1111-4111-8111-111111111111'::uuid,'sess-a',
   '04'||repeat('ab',64),
   '{"accountId":"acct-a","environmentId":"env-a","installationId":"11111111-1111-4111-8111-111111111111","sessionId":"sess-a","publicKeyHex":"04'||repeat('ab',64)||'"}',
-  60000)$$,'42501','collision denied');
+  60000)$$,'42501','ATTESTATION_DENIED','collision denied');
 
 SELECT lives_ok($$SELECT sct_attestation_private.consume_challenge(
   'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
@@ -33,12 +33,12 @@ SELECT lives_ok($$SELECT sct_attestation_private.consume_challenge(
 SELECT throws_ok($$SELECT sct_attestation_private.consume_challenge(
   'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
   '{"accountId":"acct-a","environmentId":"env-a","installationId":"11111111-1111-4111-8111-111111111111","sessionId":"sess-a","publicKeyHex":"04'||repeat('ab',64)||'"}',
-  clock_timestamp())$$,'42501','replay denied');
+  clock_timestamp())$$,'42501','ATTESTATION_DENIED','replay denied');
 
 SELECT throws_ok($$SELECT sct_attestation_private.consume_challenge(
   'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
   '{"accountId":"acct-a","environmentId":"env-a","installationId":"11111111-1111-4111-8111-111111111111","sessionId":"sess-a","publicKeyHex":"04'||repeat('ab',64)||'"}',
-  clock_timestamp())$$,'42501','unknown denied');
+  clock_timestamp())$$,'42501','ATTESTATION_DENIED','unknown denied');
 
 SELECT * FROM finish();
 ROLLBACK;

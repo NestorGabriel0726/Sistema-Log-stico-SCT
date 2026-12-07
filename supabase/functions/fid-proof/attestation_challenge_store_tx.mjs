@@ -33,16 +33,25 @@ function mapConsumeError(e) {
 }
 
 /**
- * @param {{ query: (sql: string) => string|Promise<string|null> }} opts
- *   Sync query enables consumeSync/issue (unit fixtures). Async query requires
- *   issueAsync/consumeAsync (live Postgres).
+ * @param {{
+ *   query: (sql: string) => string|Promise<string|null>,
+ *   asyncQuery?: boolean,
+ * }} opts
+ *   Sync query enables consumeSync/issue (unit fixtures).
+ *   Live Postgres must set asyncQuery:true so sync methods fail closed
+ *   without starting the SQL (avoids thenable race / accidental consume).
  */
 export class TransactionalAttestationChallengeStore extends AttestationChallengeStore {
   constructor(opts = {}) {
     super({});
     if (typeof opts.query !== 'function') denied('transactional query required');
     this._query = opts.query;
+    this._asyncQuery = opts.asyncQuery === true;
     this._entries = null;
+  }
+
+  _requireAsync() {
+    if (this._asyncQuery) denied('use async issueAsync/consumeAsync for async query');
   }
 
   get durable() {
@@ -103,6 +112,7 @@ export class TransactionalAttestationChallengeStore extends AttestationChallenge
   }
 
   issue({challenge, binding, ttlMs = 5 * 60 * 1000, now = new Date()} = {}) {
+    this._requireAsync();
     const bound = bindingKeyFrom(binding);
     const ch = Buffer.from(challenge ?? randomBytes(32));
     if (ch.length < 16 || ch.length > 128) denied('challenge length');
@@ -145,6 +155,7 @@ export class TransactionalAttestationChallengeStore extends AttestationChallenge
   }
 
   consumeSync(challengeHex, binding, now = new Date()) {
+    this._requireAsync();
     const hex = String(challengeHex || '').toLowerCase();
     if (!/^[0-9a-f]{32,256}$/.test(hex)) denied('challenge hex');
     const bound = bindingKeyFrom(binding);

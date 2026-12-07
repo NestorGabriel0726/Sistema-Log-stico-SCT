@@ -1,6 +1,7 @@
 // I12: "real" worker path skeleton — permanently disabled for external ops.
 // Preserves D contracts via the simulated worker, but never arms real egress.
 // Only LOOPBACK_SIMULATED / FAKE_CONTROLLED adapters; kill switch required; HMAC scheduler.
+// I11: mid-stage kill controls via withKillSwitchWorker (claim/begin/dispatch/retry).
 
 import {
   classify,
@@ -8,6 +9,9 @@ import {
   fakeControlledAdapter,
   runWorker,
   SCT_ADAPTER_KIND,
+  isRegisteredControlledAdapter,
+  controlledAdapterKind,
+  markControlledAdapter,
 } from './worker.mjs';
 import {
   authenticateScheduler,
@@ -17,6 +21,7 @@ import {
   fixtureSchedulerSecretKey,
   I12_SCHEDULER_AUTH,
 } from './scheduler_auth.mjs';
+import { withKillSwitchWorker } from '../fid-proof/kill_switch.mjs';
 
 export const I12_REAL_WORKER = Object.freeze({
   kind: 'REAL_WORKER_SKELETON',
@@ -27,6 +32,7 @@ export const I12_REAL_WORKER = Object.freeze({
   scheduler: I12_SCHEDULER_AUTH,
   requireKillSwitch: true,
   requireControlledAdapter: true,
+  adapterTrust: 'WeakSet+factory',
 });
 
 const emptyMetrics = () => ({
@@ -45,15 +51,17 @@ const emptyMetrics = () => ({
 });
 
 function isControlledAdapter(adapter) {
-  if (typeof adapter !== 'function') return false;
-  const kind = adapter[SCT_ADAPTER_KIND];
+  // I12: Symbol/property tags are forgeable — only WeakSet registration counts.
+  if (!isRegisteredControlledAdapter(adapter)) return false;
+  const kind = controlledAdapterKind(adapter);
   return kind === 'LOOPBACK_SIMULATED' || kind === 'FAKE_CONTROLLED';
 }
 
 /**
  * Real-path entry. Always refuses external dispatch.
  * Fixture simulation requires: armed kill switch, HMAC scheduler auth,
- * mandatory replay store, and a tagged controlled adapter (not arbitrary fetch).
+ * mandatory replay store, and a factory-registered controlled adapter.
+ * Kill-switch stages are enforced through withKillSwitchWorker, not entry alone.
  */
 export async function runRealWorker(opts = {}) {
   const {
@@ -137,7 +145,7 @@ export async function runRealWorker(opts = {}) {
     };
   }
 
-  // Arbitrary functions cannot bypass destination controls.
+  // Arbitrary / Symbol-forged functions cannot bypass destination controls.
   if (!isControlledAdapter(adapter)) {
     return {
       status: 'denied',
@@ -147,7 +155,9 @@ export async function runRealWorker(opts = {}) {
     };
   }
 
-  const result = await runWorker({
+  // I11: preserve mid-stage controls (claim/begin/dispatch/retry), not entry-only.
+  const guarded = withKillSwitchWorker(runWorker, killSwitch);
+  const result = await guarded({
     repo,
     adapter,
     enabled: true,
@@ -161,6 +171,7 @@ export async function runRealWorker(opts = {}) {
   return Object.freeze({
     ...result,
     worker: I12_REAL_WORKER,
+    killSwitchStages: 'withKillSwitchWorker',
     scheduler: Object.freeze({
       audience: auth.audience,
       purpose: auth.purpose,
@@ -175,10 +186,14 @@ export {
   loopbackAdapter,
   fakeControlledAdapter,
   SCT_ADAPTER_KIND,
+  isRegisteredControlledAdapter,
+  controlledAdapterKind,
+  markControlledAdapter,
   authenticateScheduler,
   fixtureSchedulerProof,
   createSchedulerReplayStore,
   schedulerSecretDigest,
   fixtureSchedulerSecretKey,
   I12_SCHEDULER_AUTH,
+  withKillSwitchWorker,
 };

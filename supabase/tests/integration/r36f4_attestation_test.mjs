@@ -7,6 +7,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {
   verifyAndroidKeyAttestation,
+  verifyAndroidKeyAttestationAsync,
   GOOGLE_HARDWARE_ATTESTATION_ROOTS_PEM,
   GOOGLE_HARDWARE_ATTESTATION_ROOT_META,
   I6_PRODUCTION_ACCEPTANCE,
@@ -1344,6 +1345,68 @@ test('I8: production still blocked even with transactional store', () => {
         }),
       ),
     /production acceptance blocked|ATTESTATION_DENIED/,
+  );
+});
+
+test('I8: verifyAndroidKeyAttestationAsync consumes via consumeAsync on transactional store', async () => {
+  const syncQuery = createFixtureTransactionalQuery();
+  const store = new TransactionalAttestationChallengeStore({
+    query: (sql) => Promise.resolve().then(() => syncQuery(sql)),
+    asyncQuery: true,
+  });
+  assert.equal(store.persistenceClass, CHALLENGE_STORE_PERSISTENCE.TRANSACTIONAL);
+
+  const challenge = randomBytes(32);
+  const fx = createExperimentalAttestationFixture({ challenge, signingCertDigest: digest });
+  const binding = defaultBinding(fx.publicKeyRaw);
+  await store.issueAsync({ challenge, binding, ttlMs: 60_000 });
+
+  // Sync verify must refuse async query bridge without starting consume.
+  assert.throws(
+    () =>
+      verifyAndroidKeyAttestation(
+        basePolicy(fx, challenge, { challengeStore: store, binding }),
+      ),
+    /async|ATTESTATION_DENIED/,
+  );
+
+  const out = await verifyAndroidKeyAttestationAsync(
+    basePolicy(fx, challenge, { challengeStore: store, binding }),
+  );
+  assert.equal(out.mode, 'experimental');
+  assert.equal(out.packageName, 'com.sct.fixture');
+
+  await assert.rejects(
+    () =>
+      verifyAndroidKeyAttestationAsync(
+        basePolicy(fx, challenge, { challengeStore: store, binding }),
+      ),
+    /replay|challenge unknown|ATTESTATION_DENIED/,
+  );
+});
+
+test('I8: async verify preserves binding isolation and single-use on transactional store', async () => {
+  const syncQuery = createFixtureTransactionalQuery();
+  const store = new TransactionalAttestationChallengeStore({
+    query: (sql) => Promise.resolve().then(() => syncQuery(sql)),
+    asyncQuery: true,
+  });
+  const challenge = randomBytes(32);
+  const fx = createExperimentalAttestationFixture({ challenge, signingCertDigest: digest });
+  await store.issueAsync({
+    challenge,
+    binding: defaultBinding(fx.publicKeyRaw),
+    ttlMs: 60_000,
+  });
+  await assert.rejects(
+    () =>
+      verifyAndroidKeyAttestationAsync(
+        basePolicy(fx, challenge, {
+          challengeStore: store,
+          bindingOverrides: { sessionId: 'sess-other' },
+        }),
+      ),
+    /binding mismatch|ATTESTATION_DENIED/,
   );
 });
 

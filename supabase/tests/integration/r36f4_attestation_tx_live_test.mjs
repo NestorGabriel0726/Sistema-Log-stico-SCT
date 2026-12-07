@@ -3,11 +3,14 @@
 // Not a SQL-only fixture — exercises the Node/Deno adapter against real psql.
 
 import { Buffer } from 'node:buffer';
+import { createHash } from 'node:crypto';
 import { TransactionalAttestationChallengeStore } from '../../functions/fid-proof/attestation_challenge_store_tx.mjs';
 import {
   bindingKeyFrom,
   CHALLENGE_STORE_PERSISTENCE,
 } from '../../functions/fid-proof/attestation_challenge_store.mjs';
+import { verifyAndroidKeyAttestationAsync } from '../../functions/fid-proof/attestation.mjs';
+import { createExperimentalAttestationFixture } from '../../functions/fid-proof/attestation_fixture.mjs';
 
 const decoder = new TextDecoder();
 
@@ -72,7 +75,10 @@ function binding(overrides = {}) {
 }
 
 Deno.test('I8 live: issue/consume via TransactionalAttestationChallengeStore on Postgres', async () => {
-  const store = new TransactionalAttestationChallengeStore({ query: pgQuery() });
+  const store = new TransactionalAttestationChallengeStore({
+    query: pgQuery(),
+    asyncQuery: true,
+  });
   if (store.persistenceClass !== CHALLENGE_STORE_PERSISTENCE.TRANSACTIONAL) {
     throw new Error('persistenceClass');
   }
@@ -131,8 +137,14 @@ Deno.test('I8 live: concurrent consume across independent psql connections', asy
     { role: 'sct_attestation_fixture' },
   );
 
-  const storeA = new TransactionalAttestationChallengeStore({ query: pgQuery() });
-  const storeB = new TransactionalAttestationChallengeStore({ query: pgQuery() });
+  const storeA = new TransactionalAttestationChallengeStore({
+    query: pgQuery(),
+    asyncQuery: true,
+  });
+  const storeB = new TransactionalAttestationChallengeStore({
+    query: pgQuery(),
+    asyncQuery: true,
+  });
   const results = await Promise.allSettled([
     storeA.consumeAsync(hex, b),
     storeB.consumeAsync(hex, b),
@@ -146,7 +158,10 @@ Deno.test('I8 live: concurrent consume across independent psql connections', asy
 });
 
 Deno.test('I8 live: expiry uses server clock; sync interface rejects async query', async () => {
-  const store = new TransactionalAttestationChallengeStore({ query: pgQuery() });
+  const store = new TransactionalAttestationChallengeStore({
+    query: pgQuery(),
+    asyncQuery: true,
+  });
   const b = binding({ sessionId: 'sess-exp' });
   const issued = await store.issueAsync({
     challenge: crypto.getRandomValues(new Uint8Array(32)),
@@ -163,7 +178,7 @@ Deno.test('I8 live: expiry uses server clock; sync interface rejects async query
   }
   if (!expired) throw new Error('expected expiry denial');
 
-  // Sync methods must refuse async query bridge.
+  // Sync methods must refuse async query bridge without starting SQL.
   let syncDenied = false;
   try {
     store.issue({ challenge: crypto.getRandomValues(new Uint8Array(32)), binding: b, ttlMs: 1000 });
@@ -203,7 +218,10 @@ Deno.test('I8 live: rollback leaves no durable challenge', async () => {
   }).output();
   if (!result.success) throw new Error('rollback fixture failed');
 
-  const store = new TransactionalAttestationChallengeStore({ query: pgQuery() });
+  const store = new TransactionalAttestationChallengeStore({
+    query: pgQuery(),
+    asyncQuery: true,
+  });
   let unknown = false;
   try {
     await store.consumeAsync(hex, b);
@@ -212,4 +230,59 @@ Deno.test('I8 live: rollback leaves no durable challenge', async () => {
   }
   if (!unknown) throw new Error('rolled-back challenge must be unknown');
   console.log('PASS: R3.6-F4 I8 live rollback isolation');
+});
+
+Deno.test('I8 live: verifyAndroidKeyAttestationAsync ↔ Postgres transactional consume', async () => {
+  const digest = createHash('sha256').update('sct-fixture-signer').digest();
+  const challenge = crypto.getRandomValues(new Uint8Array(32));
+  const fx = createExperimentalAttestationFixture({
+    challenge: Buffer.from(challenge),
+    signingCertDigest: digest,
+  });
+  const b = {
+    accountId: 'acct-verify-live',
+    environmentId: 'env-verify-live',
+    installationId: '11111111-1111-4111-8111-111111111111',
+    sessionId: 'sess-verify-live',
+    publicKeyHex: Buffer.from(fx.publicKeyRaw).toString('hex'),
+  };
+  const store = new TransactionalAttestationChallengeStore({
+    query: pgQuery(),
+    asyncQuery: true,
+  });
+  await store.issueAsync({ challenge: Buffer.from(challenge), binding: b, ttlMs: 60_000 });
+
+  const out = await verifyAndroidKeyAttestationAsync({
+    mode: 'experimental',
+    chainPem: fx.chainPem,
+    expectedChallenge: Buffer.from(challenge),
+    expectedPublicKeyRaw: fx.publicKeyRaw,
+    expectedPackageName: fx.packageName,
+    expectedSigningCertDigest: fx.signingCertDigest,
+    trustAnchorsPem: [fx.rootPem],
+    challengeStore: store,
+    binding: b,
+  });
+  if (out.mode !== 'experimental' || out.packageName !== 'com.sct.fixture') {
+    throw new Error('async verify output mismatch');
+  }
+
+  let replay = false;
+  try {
+    await verifyAndroidKeyAttestationAsync({
+      mode: 'experimental',
+      chainPem: fx.chainPem,
+      expectedChallenge: Buffer.from(challenge),
+      expectedPublicKeyRaw: fx.publicKeyRaw,
+      expectedPackageName: fx.packageName,
+      expectedSigningCertDigest: fx.signingCertDigest,
+      trustAnchorsPem: [fx.rootPem],
+      challengeStore: store,
+      binding: b,
+    });
+  } catch (e) {
+    replay = /replay|unknown|ATTESTATION_DENIED/i.test(String(e?.reason || e?.message || ''));
+  }
+  if (!replay) throw new Error('expected single-use denial after async verify');
+  console.log('PASS: R3.6-F4 I8 live async cryptographic verify ↔ Postgres');
 });

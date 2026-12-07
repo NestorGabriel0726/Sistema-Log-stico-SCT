@@ -51,6 +51,38 @@ typedef ConditionedProofArgsFactory = Map<String, Object?> Function(
   String endpoint,
 );
 
+/// Immutable binding between challenge, nonce, signature, installation and session.
+///
+/// I10: proofs must not be rebound via mutable "last signature" fields. Callers
+/// that need the cryptographic association must use [FidProofBundle] as a whole.
+@immutable
+class FidProofBundle {
+  const FidProofBundle({
+    required this.challengeId,
+    required this.nonce,
+    required this.signatureHex,
+    required this.installationId,
+    required this.sessionId,
+    required this.endpoint,
+  });
+
+  final String challengeId;
+  final String nonce;
+  final String signatureHex;
+  final String installationId;
+  final String sessionId;
+  final String endpoint;
+
+  Map<String, String> toBindingMap() => {
+        'challengeId': challengeId,
+        'nonce': nonce,
+        'signatureHex': signatureHex,
+        'installationId': installationId,
+        'sessionId': sessionId,
+        'endpoint': endpoint,
+      };
+}
+
 /// Conditioned Android push/FID adapter shell with functional Keystore proof hook.
 ///
 /// - Default DI remains [DisabledPushAdapter].
@@ -58,9 +90,9 @@ typedef ConditionedProofArgsFactory = Map<String, Object?> Function(
 /// - [permission] never requests OS / FCM notification permission. When
 ///   [localPilotConsent] is true it returns [PushPermission.granted] meaning
 ///   **local Keystore pilot consent only** — not OS notification rights.
-/// - [receiveProof] is functional when [proofArgsFactory] supplies Keystore
-///   signProof fields; returns a 64-hex nonce compatible with E complete shape
-///   and stores [lastSignatureHex] (128-hex) for experimental gateway paths.
+/// - [receiveProof] requires [localPilotConsent] and [proofArgsFactory]; returns
+///   a 64-hex nonce for E complete compatibility and publishes an immutable
+///   [FidProofBundle] for challenge↔nonce↔signature↔installation↔session.
 class ConditionedAndroidFidAdapter implements SimulatedPushAdapter {
   ConditionedAndroidFidAdapter({
     required this.enabledByFlag,
@@ -86,11 +118,16 @@ class ConditionedAndroidFidAdapter implements SimulatedPushAdapter {
 
   final Random _random;
 
-  /// Last ECDSA P-256 raw signature (128 hex) from [receiveProof], if any.
-  String? lastSignatureHex;
+  FidProofBundle? _authorizedProof;
 
-  /// Last nonce (64 hex) returned from [receiveProof].
-  String? lastNonceHex;
+  /// Last authorized immutable proof binding, if any.
+  FidProofBundle? get lastAuthorizedProof => _authorizedProof;
+
+  /// Convenience getter over [lastAuthorizedProof]; not a mutable rebinding surface.
+  String? get lastSignatureHex => _authorizedProof?.signatureHex;
+
+  /// Convenience getter over [lastAuthorizedProof].
+  String? get lastNonceHex => _authorizedProof?.nonce;
 
   @override
   NotificationDevicePlatform? get platform =>
@@ -127,7 +164,22 @@ class ConditionedAndroidFidAdapter implements SimulatedPushAdapter {
 
   @override
   Future<String> receiveProof(String challengeId, String endpoint) async {
+    final bundle = await receiveAuthorizedProof(challengeId, endpoint);
+    return bundle.nonce;
+  }
+
+  /// Produces an immutable proof binding only when local pilot consent is set.
+  Future<FidProofBundle> receiveAuthorizedProof(
+    String challengeId,
+    String endpoint,
+  ) async {
     if (!available) throw StateError('Adaptador indisponível.');
+    if (!localPilotConsent) {
+      throw StateError(
+        'I10: localPilotConsent required — receiveProof cannot mint proofs '
+        'without authorized consent.',
+      );
+    }
     if (endpoint != fixtureEndpoint) throw StateError('Adaptador indisponível.');
     if (!RegExp(
       r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$',
@@ -142,20 +194,44 @@ class ConditionedAndroidFidAdapter implements SimulatedPushAdapter {
       );
     }
     final args = Map<String, Object?>.from(factory(challengeId, endpoint));
+    final installationId = args['installationId'] as String?;
+    final sessionId = args['sessionId'] as String?;
+    if (installationId == null ||
+        !RegExp(
+          r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$',
+        ).hasMatch(installationId)) {
+      throw StateError('I10: installationId required in proofArgsFactory.');
+    }
+    if (sessionId == null ||
+        !RegExp(
+          r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$',
+        ).hasMatch(sessionId)) {
+      throw StateError('I10: sessionId required in proofArgsFactory.');
+    }
     final nonce = (args['nonce'] as String?) ?? _nonce64();
     if (!RegExp(r'^[0-9a-f]{64}$').hasMatch(nonce)) {
       throw StateError('Prova inválida.');
     }
     args['challengeId'] = challengeId;
     args['nonce'] = nonce;
+    args['installationId'] = installationId;
+    args['sessionId'] = sessionId;
     final signature = await bridge.signProof(args);
     if (!RegExp(r'^[0-9a-f]{128}$').hasMatch(signature)) {
       throw StateError('Assinatura inválida.');
     }
-    lastNonceHex = nonce;
-    lastSignatureHex = signature;
+    final bundle = FidProofBundle(
+      challengeId: challengeId,
+      nonce: nonce,
+      signatureHex: signature,
+      installationId: installationId,
+      sessionId: sessionId,
+      endpoint: endpoint,
+    );
+    // Replace the whole binding atomically — never mutate fields in place.
+    _authorizedProof = bundle;
     // DeviceProofRepository.complete (E) still consumes nonce-only today.
-    return nonce;
+    return bundle;
   }
 
   @override

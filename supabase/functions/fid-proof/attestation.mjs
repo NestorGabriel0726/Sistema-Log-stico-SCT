@@ -508,8 +508,104 @@ export function verifyAndroidKeyAttestation(input) {
   };
 
   // Consume before trusting attestation contents (replay/unknown fail closed).
-  // `now` is the server-authoritative clock (injectable for tests only).
+  // Sync path: memory / process-local / fixture transactional query.
+  // Live Postgres (async query) must use verifyAndroidKeyAttestationAsync.
   input.challengeStore.consumeSync(challengeHex, binding, now);
+
+  return finalizeAndroidKeyAttestation(input, {
+    mode,
+    challenge,
+    challengeHex,
+    expectedPub,
+    binding,
+    minAtt,
+    minKm,
+    trustAnchors,
+    now,
+  });
+}
+
+/**
+ * Async verifier for transactional (Postgres) challenge stores.
+ * Preserves I6 contracts: single-use consume, binding isolation, fail-closed crypto.
+ */
+export async function verifyAndroidKeyAttestationAsync(input) {
+  const mode = input.mode;
+  if (mode !== 'production' && mode !== 'experimental') denied('mode');
+  if (input.extensionDer != null) denied('detached extensionDer forbidden');
+  if (input.consumedChallengeHex != null) denied('consumedChallengeHex forbidden');
+  if (input.bindingIndex != null) denied('bindingIndex forbidden');
+  if (!(input.challengeStore instanceof AttestationChallengeStore)) {
+    denied('challenge store required');
+  }
+
+  const trustAnchors =
+    mode === 'production'
+      ? GOOGLE_HARDWARE_ATTESTATION_ROOTS_PEM
+      : input.trustAnchorsPem;
+  if (mode === 'experimental') {
+    if (!trustAnchors?.length) denied('experimental trust anchors required');
+    const googleFps = new Set(
+      GOOGLE_HARDWARE_ATTESTATION_ROOTS_PEM.map((p) => fingerprintSha256(certFromPem(p))),
+    );
+    for (const p of trustAnchors) {
+      if (googleFps.has(fingerprintSha256(certFromPem(p)))) {
+        denied('google root forbidden in experimental mode');
+      }
+    }
+  }
+
+  const minAtt =
+    input.minAttestationSecurityLevel ??
+    (mode === 'production' ? SECURITY_LEVEL.TrustedEnvironment : SECURITY_LEVEL.Software);
+  const minKm =
+    input.minKeymasterSecurityLevel ??
+    (mode === 'production' ? SECURITY_LEVEL.TrustedEnvironment : SECURITY_LEVEL.Software);
+  if (mode === 'production' && minAtt < SECURITY_LEVEL.TrustedEnvironment) {
+    denied('production min attestation level');
+  }
+  if (mode === 'production' && minKm < SECURITY_LEVEL.TrustedEnvironment) {
+    denied('production min keymaster level');
+  }
+
+  const now = input.now ?? new Date();
+  if (mode === 'production') {
+    assertProductionRevocationPolicy(input, now);
+    if (input.challengeStore.persistenceClass !== CHALLENGE_STORE_PERSISTENCE.TRANSACTIONAL) {
+      denied('production challenge store not transactional');
+    }
+  }
+
+  const challenge = Buffer.from(input.expectedChallenge ?? []);
+  if (challenge.length < 16 || challenge.length > 128) denied('challenge length');
+  const challengeHex = challenge.toString('hex');
+  const expectedPub = Buffer.from(input.expectedPublicKeyRaw ?? []);
+  if (expectedPub.length !== 65 || expectedPub[0] !== 0x04) denied('expected public key');
+  const binding = {
+    accountId: input.binding?.accountId ?? input.accountId,
+    environmentId: input.binding?.environmentId ?? input.environmentId,
+    installationId: input.binding?.installationId ?? input.installationId,
+    sessionId: input.binding?.sessionId ?? input.sessionId,
+    publicKeyHex: expectedPub.toString('hex'),
+  };
+
+  await input.challengeStore.consumeAsync(challengeHex, binding, now);
+
+  return finalizeAndroidKeyAttestation(input, {
+    mode,
+    challenge,
+    challengeHex,
+    expectedPub,
+    binding,
+    minAtt,
+    minKm,
+    trustAnchors,
+    now,
+  });
+}
+
+function finalizeAndroidKeyAttestation(input, ctx) {
+  const {mode, challenge, expectedPub, minAtt, minKm, trustAnchors, now} = ctx;
 
   const expectedPkg = input.expectedPackageName;
   if (!expectedPkg || typeof expectedPkg !== 'string') denied('package');
@@ -529,8 +625,6 @@ export function verifyAndroidKeyAttestation(input) {
 
   const found = findFirstAttestationExtension(certs, ATTESTATION_OID);
   if (!found) denied('missing attestation extension');
-  // C9: SCT requires the first trusted extension on the leaf. An intermediate
-  // extension does not attest the leaf application key.
   if (
     I6_ATTESTATION_EXTENSION_POLICY.requireLeafExtension &&
     found.certIndexFromLeaf !== 0
@@ -577,7 +671,6 @@ export function verifyAndroidKeyAttestation(input) {
 
   const leafPub = spkiRawUncompressedP256(certs[0]);
   if (!leafPub.equals(expectedPub)) denied('public key mismatch');
-  // Attested key is the SPKI of the certificate that carries the trusted extension.
   const extCertPub = spkiRawUncompressedP256(found.cert);
   if (!extCertPub.equals(leafPub) || !extCertPub.equals(expectedPub)) {
     denied('attested key binding');

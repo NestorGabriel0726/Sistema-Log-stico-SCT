@@ -22,14 +22,34 @@ export function classify(reply, attempt, now = Date.now(), random = Math.random)
   return { kind: 'ambiguous', delay: null };
 }
 
-/** Adapter capability tag — arbitrary functions are not accepted by runRealWorker. */
+/** Diagnostic tag only — NOT a trust boundary. Trust is WeakSet registration. */
 export const SCT_ADAPTER_KIND = Symbol.for('sct.push.adapter.kind');
 
+/** Opaque registry: only factory-minted adapters are trusted for egress. */
+const CONTROLLED_ADAPTERS = new WeakSet();
+const ADAPTER_KINDS = new WeakMap();
+
+/**
+ * Register a controlled adapter. Symbol tags alone are forgeable and insufficient.
+ * Only objects that pass through this factory enter the WeakSet trust set.
+ */
 export function markControlledAdapter(fn, kind) {
   if (typeof fn !== 'function') throw new Error('INVALID_ADAPTER');
   if (kind !== 'LOOPBACK_SIMULATED' && kind !== 'FAKE_CONTROLLED') throw new Error('INVALID_ADAPTER_KIND');
+  CONTROLLED_ADAPTERS.add(fn);
+  ADAPTER_KINDS.set(fn, kind);
   Object.defineProperty(fn, SCT_ADAPTER_KIND, { value: kind, enumerable: false, configurable: false });
   return fn;
+}
+
+/** True only for adapters registered via markControlledAdapter (WeakSet). */
+export function isRegisteredControlledAdapter(adapter) {
+  return typeof adapter === 'function' && CONTROLLED_ADAPTERS.has(adapter);
+}
+
+export function controlledAdapterKind(adapter) {
+  if (!isRegisteredControlledAdapter(adapter)) return null;
+  return ADAPTER_KINDS.get(adapter) ?? null;
 }
 
 export function loopbackAdapter(endpoint) {

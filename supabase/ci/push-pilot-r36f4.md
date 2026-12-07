@@ -433,16 +433,17 @@ In-flight adapter work that ignores abort may still mutate backend state; client
 
 ### I8 live Postgres adapter
 `r36f4_attestation_tx_live_test.mjs` drives `TransactionalAttestationChallengeStore` through real `psql` against disposable CI Postgres (issue/consume/replay/isolation/concurrency/expiry/rollback/sync-async guard). pgTAP SQL remains complementary, not sole evidence.
+`verifyAndroidKeyAttestationAsync` + `asyncQuery:true` binds full cryptographic verify to `consumeAsync` (single-use / isolation / I6 contracts). Sync verify remains for fixture sync query; live PG refuses sync without starting SQL. Challenge hex validators use length+charset (PostgreSQL `{m,n}` upper bound ≤255).
 
 ### I10 experimental contract boundary
-Conditioned adapter: local pilot consent ≠ OS notification permission; `receiveProof` functional only with `proofArgsFactory` + Keystore `signProof`.
-**Remaining external deps:** real FID/FCM issuance, Flutter `DeviceProofRepository` signature submit path, server complete wiring for ECDSA from the Flutter client. Default DI stays disabled / non-operational.
+Conditioned adapter: `receiveProof` / `receiveAuthorizedProof` require `localPilotConsent` + `proofArgsFactory` + Keystore `signProof`. Binding is an immutable `FidProofBundle` (challenge↔nonce↔signature↔installation↔session); mutable `lastSignatureHex` is a read-through getter only.
+**Remaining external deps:** real FID/FCM issuance, Flutter `DeviceProofRepository` signature submit path, server complete wiring for ECDSA from the Flutter client. Default DI stays disabled / non-operational. FCM flows remain off.
 
 ### I11 kill switch mandatory
-Omitting `killSwitch` on the fixture gateway defaults to **OFF** (no implicit allow). `runRealWorker` requires an armed kill switch.
+Omitting `killSwitch` on the fixture gateway defaults to **OFF** (no implicit allow). `runRealWorker` requires an armed kill switch and routes claim/begin/dispatch/retry through `withKillSwitchWorker` (entry allow alone is insufficient).
 
 ### I12 controlled adapters + HMAC scheduler
-Only `LOOPBACK_SIMULATED` / `FAKE_CONTROLLED` tagged adapters accepted. Scheduler uses HMAC-SHA256 bound to audience/purpose/operationId/iat/jti with mandatory replay store.
+Adapter trust is a WeakSet factory registry (`markControlledAdapter`); Symbol/property tags are diagnostic only and forgeable tags do not grant egress. Only synthetic LOOPBACK_SIMULATED / FAKE_CONTROLLED destinations. Scheduler uses HMAC-SHA256 bound to audience/purpose/operationId/iat/jti with mandatory replay store.
 
 ### I16 coverage
 Tip tree walk includes code, `.github` workflows/configs, docs, and tool/ci; history scan on branch range; findings metadata-only.
