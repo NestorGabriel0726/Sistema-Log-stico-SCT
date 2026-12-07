@@ -13,7 +13,7 @@ Do not import it into production, deploy it, expose it as an API or use it to au
 Run from repository root with Node.js 22, OpenSSL 3 and a JDK:
     find prototypes -name '*test.mjs' -print0 | sort -z | xargs -0 node --test
 
-The 66 prototype tests are a subset of the 115-test local regression, not the complete project CI.
+The 78 prototype tests (including 12 shared strict JSON checks) are a subset of the 127-test local regression, not the complete project CI.
 Production acceptance and operational authorization remain false. The 49 other local tests and the complete official gates are separate.
 
-Remaining prerequisites: PostgreSQL transactional state and fencing, real session and environment authorization, Android Keystore generation with signed attestation challenge bound to the operational key, physical hardware and RootOfTrust verification, real authorized CRL/JWKS transport and bounded streaming/strict JSON, distributed controls, all mandatory workflows green on the same SHA. No F5, deployment or branch promotion.
+Remaining prerequisites: PostgreSQL transactional state and fencing, real session and environment authorization, Android Keystore generation with signed attestation challenge bound to the operational key, physical hardware and RootOfTrust verification, real authorized CRL/JWKS transport, bounded streaming and deployment of strict JSON validation, distributed controls, all mandatory workflows green on the same SHA. No F5, deployment or branch promotion.
