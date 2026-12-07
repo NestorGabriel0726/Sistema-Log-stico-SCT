@@ -42,6 +42,10 @@ jobs:
           node --test supabase/tests/integration/r36f4_real_worker_test.mjs | tee "$RUNNER_TEMP/r36f4-real-worker.log"
           grep -Fq 'PASS: R3.6-F4 I12 real-worker-disabled and scheduler auth verified' "$RUNNER_TEMP/r36f4-real-worker.log"
           echo 'PASS: R3.6-F4 I12 real-worker-disabled and scheduler auth verified'
+          node tool/ci/r36f4_secret_scan.mjs --self-test
+          node tool/ci/r36f4_secret_scan.mjs | tee "$RUNNER_TEMP/r36f4-secret-scan.log"
+          grep -Fq 'PASS: R3.6-F4 I16 secret scan clean (no high-confidence credentials reported)' "$RUNNER_TEMP/r36f4-secret-scan.log"
+          echo 'PASS: R3.6-F4 I16 secret scan clean (no high-confidence credentials reported)'
 
   android-keystore:
     runs-on: ubuntu-24.04

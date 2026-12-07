@@ -406,3 +406,20 @@ compare, fail-closed, not deployed.
 
 ### Tests
 - `r36f4_real_worker_test.mjs`
+
+## Increment 16 — secret scan consolidation (I16)
+
+Fail-closed credential scan over the tip tree and pertinent branch history.
+Findings report **rule / path / line / fingerprint only** — never secret values.
+
+### Coverage
+- PEM private keys, AWS AKIA, GitHub PAT, Slack, Stripe live, Google API keys
+- Assigned high-entropy `api_key` / `secret_key` / `private_key` / `access_token` literals
+- Service-role JWT assignment shapes
+- `--self-test` proves detectors fire on synthetic samples without echoing them
+- Workflow `r36f4-secret-scan.yml` + session-gate gate
+
+### Non-goals
+- Does not unlock production attestation, F5, or real send
+- Does not mutate hosted Supabase
+- 5-build / R8 release mapping remains enforced by Flutter + F2 probe workflows
