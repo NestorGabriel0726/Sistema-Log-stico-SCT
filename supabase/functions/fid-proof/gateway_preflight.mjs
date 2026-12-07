@@ -110,6 +110,7 @@ function validate(x) {
  *   ipDigestForTransport: Function,
  *   ingress?: ReturnType<typeof createIngressController>,
  *   preDispatchRevalidate?: (ctx: object) => Promise<boolean>|boolean,
+ *   killSwitch?: { allow: (stage: string) => boolean, preDispatchRevalidate?: Function },
  * }} deps
  */
 export function createFixtureGateway({
@@ -118,6 +119,7 @@ export function createFixtureGateway({
   ipDigestForTransport,
   ingress,
   preDispatchRevalidate,
+  killSwitch,
 }) {
   if (
     typeof sessionGate?.authenticate !== 'function' ||
@@ -126,6 +128,11 @@ export function createFixtureGateway({
   )
     throw deny();
   if (preDispatchRevalidate != null && typeof preDispatchRevalidate !== 'function') throw deny();
+  if (killSwitch != null) {
+    if (typeof killSwitch.allow !== 'function') throw deny();
+    // I11: a provided kill switch that is OFF blocks the entire gateway surface.
+    // Callers that omit killSwitch preserve prior I2–I7 fixture behavior.
+  }
   const limiter = ingress ?? createIngressController();
   if (
     limiter.persistence?.distributed === true ||
@@ -175,6 +182,21 @@ export function createFixtureGateway({
         if (body.op === 'begin') {
           // Same trusted transport digest as pre-auth; never client headers.
           beginIp = transportDigest;
+        }
+
+        // I11 unified kill switch (optional). OFF denies open/begin/complete/revoke.
+        if (killSwitch) {
+          const stage =
+            body.op === 'open'
+              ? 'open'
+              : body.op === 'begin'
+                ? 'begin'
+                : body.op === 'complete'
+                  ? 'complete'
+                  : body.op === 'revoke'
+                    ? 'revoke'
+                    : null;
+          if (stage == null || killSwitch.allow(stage) !== true) throw deny();
         }
 
         // Post-custody / pre-dispatch revalidation hook (still no real provider).

@@ -36,6 +36,9 @@ jobs:
           node --test supabase/tests/integration/r36f4_revocation_test.mjs | tee "$RUNNER_TEMP/r36f4-revocation.log"
           grep -Fq 'PASS: R3.6-F4 I9 fixture attestation revocation contracts verified' "$RUNNER_TEMP/r36f4-revocation.log"
           echo 'PASS: R3.6-F4 I9 fixture attestation revocation contracts verified'
+          node --test supabase/tests/integration/r36f4_kill_switch_test.mjs | tee "$RUNNER_TEMP/r36f4-kill-switch.log"
+          grep -Fq 'PASS: R3.6-F4 I11 unified kill switch contracts verified' "$RUNNER_TEMP/r36f4-kill-switch.log"
+          echo 'PASS: R3.6-F4 I11 unified kill switch contracts verified'
 
   android-keystore:
     runs-on: ubuntu-24.04

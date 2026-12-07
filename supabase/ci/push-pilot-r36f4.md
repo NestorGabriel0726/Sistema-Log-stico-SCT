@@ -373,3 +373,19 @@ Default DI remains `DisabledPushAdapter`. Opt-in only via
 - Endpoint is a local fixture FID shape only
 - OS notification permission never requested by this shell
 - Multiplatform: non-Android and default builds stay disabled
+
+## Increment 11 — unified kill switch (I11)
+
+Single process-local control spanning claim / begin / dispatch / proof / retry
+(plus acquire, open, complete, revoke, worker). Default **OFF**.
+
+### Guarantees
+- `allowRealHttp` permanently false — cannot re-enable `PUSH_DISABLED` HTTP entry
+- Flutter/client preference cannot override server OFF
+- Production attestation remains blocked
+- Optional `killSwitch` on fixture gateway; OFF denies open/begin/complete/revoke
+- `withKillSwitchWorker` wraps simulated worker; OFF returns disabled even if `enabled:true`
+- Persistence: process-local (`distributed: false`)
+
+### Tests
+- `r36f4_kill_switch_test.mjs` + Flutter `push_kill_switch_test.dart`
