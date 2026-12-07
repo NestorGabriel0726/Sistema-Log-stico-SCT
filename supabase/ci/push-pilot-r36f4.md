@@ -294,3 +294,36 @@ Attestation roots / TEE/StrongBox guarantees. I6 validates contracts with
 isolated OpenSSL-backed experimental fixtures. An on-device probe may record
 chain depth hints but never upgrades Software/emulator material to production
 trust. Physical hardware attestation remains a later authorized gate.
+
+## Increment 7 — gateway ingress controls (I7)
+
+Baseline I6 homologated at `3f7dcb7`. I7 adds fail-closed ingress protection to
+the fixture FID gateway without deploying a public listener or enabling real
+dispatch.
+
+### Controls
+1. **Pre-auth** sliding window keyed only by trusted transport digest from
+   `ipDigestForTransport(transport)`. Never `X-Forwarded-For`, `X-Real-IP`,
+   JSON `ip` / `userId` / `sessionId` fields.
+2. **Post-auth** sliding window keyed by verified `userId|sessionId` from the
+   session gate only.
+3. **Concurrency** slots: process-global and per verified identity.
+4. **Request timeout** wall-clock budget around the handler.
+5. **preDispatchRevalidate** optional hook after auth / before proof mutation
+   (still no real FCM / provider). Must return exactly `true`.
+
+### Persistence honesty
+`I7_INGRESS_PERSISTENCE.class = process-local-memory`, `distributed: false`.
+Counters do **not** span Edge isolates or hosts. Do not claim cluster-wide
+protection until an authorized shared store exists (out of I7).
+
+### Defaults (fixture)
+See `I7_INGRESS_DEFAULTS` in `gateway_ingress.mjs` (pre-auth 30/60s, post-auth
+20/60s, global concurrency 4, identity concurrency 2, timeout 5s).
+
+### Acceptance
+- Existing I2 opaque denial / allowlist / body cap preserved.
+- Positive + negative + concurrent + timeout + XFF isolation tests green.
+- I6 attestation suite and I5 contracts unchanged.
+- Zero real destinations; production attestation remains blocked.
+- Five workflows green on the I7 tip for homologation.
