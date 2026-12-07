@@ -347,3 +347,17 @@ challenges without enabling production acceptance.
 ### Tests
 - Node fixture transactional query (session-gate / attestation suite)
 - pgTAP `r36f4_attestation_challenge_test.sql` in Database Validation
+
+## Increment 9 — fixture attestation revocation (I9)
+
+I9 adds an isolated Google Key Attestation **status JSON** parser and
+fail-closed freshness/serial contracts. Live fetch of
+`android.googleapis.com/attestation/status` remains **out of scope** (I13).
+
+### Contracts
+- `parseAttestationStatusDocument` / `revocationFromFixtureStatus`
+- `available`, `fresh`, `fetchedAt`, `maxAgeMs`, hex serial normalization
+- Unknown statuses, malformed docs, ambiguous serials → deny
+- SUSPENDED treated as deny for SCT
+- `I9_REVOCATION_SOURCE.liveFeedWired = false`
+- Production acceptance gate remains closed

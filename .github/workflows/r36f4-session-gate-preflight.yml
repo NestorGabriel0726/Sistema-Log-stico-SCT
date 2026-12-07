@@ -33,6 +33,9 @@ jobs:
           echo 'PASS: R3.6-F4 I6 attestation cryptographic contracts verified'
           grep -Fq 'PASS: R3.6-F4 I8 transactional attestation challenge store verified' "$RUNNER_TEMP/r36f4-attestation.log"
           echo 'PASS: R3.6-F4 I8 transactional attestation challenge store verified'
+          node --test supabase/tests/integration/r36f4_revocation_test.mjs | tee "$RUNNER_TEMP/r36f4-revocation.log"
+          grep -Fq 'PASS: R3.6-F4 I9 fixture attestation revocation contracts verified' "$RUNNER_TEMP/r36f4-revocation.log"
+          echo 'PASS: R3.6-F4 I9 fixture attestation revocation contracts verified'
 
   android-keystore:
     runs-on: ubuntu-24.04
