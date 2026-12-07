@@ -70,10 +70,19 @@ public final class FidKeyStoreInstrumentation extends Instrumentation {
             try(FileOutputStream f=ctx.openFileOutput("f4-keystore-vector.json",Context.MODE_PRIVATE)) {
                 f.write(vector.toString().getBytes(StandardCharsets.UTF_8));
             }
-            result.putString("stream","\nPASS: R3.6-F4 AndroidKeyStore non-exportable key, loss, revoke, no silent regeneration\n");
+            // Avoid the special "stream" result key: on API 35 it can surface the
+            // PASS text without a durable INSTRUMENTATION_CODE line. Use normal
+            // bundle fields so am instrument -w -r reports RESULT + CODE.
+            result.putString("sct_keystore","PASS");
+            result.putString(
+                "sct_pass_marker",
+                "PASS: R3.6-F4 AndroidKeyStore non-exportable key, loss, revoke, no silent regeneration");
             finish(Activity.RESULT_OK,result);
         }catch(Throwable e){
-            result.putString("stream","\nF4_KEYSTORE_FAILED stage="+stage+" type="+e.getClass().getSimpleName()+"\n");
+            result.putString("sct_keystore","FAIL");
+            result.putString(
+                "sct_fail_marker",
+                "F4_KEYSTORE_FAILED stage="+stage+" type="+e.getClass().getSimpleName());
             finish(Activity.RESULT_CANCELED,result);
         }
     }

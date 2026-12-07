@@ -1,7 +1,4 @@
-INSTRUMENTATION_STATUS: class=com.projeto_nestor.transport_logistics.FidKeyStoreInstrumentation
-INSTRUMENTATION_STATUS: current=1
-
-PASS: R3.6-F4 AndroidKeyStore non-exportable key, loss, revoke, no silent regeneration
-
+INSTRUMENTATION_RESULT: sct_keystore=PASS
+INSTRUMENTATION_RESULT: sct_pass_marker=PASS: R3.6-F4 AndroidKeyStore non-exportable key, loss, revoke, no silent regeneration
 INSTRUMENTATION_CODE: -1
 SCT_AM_EXIT:255

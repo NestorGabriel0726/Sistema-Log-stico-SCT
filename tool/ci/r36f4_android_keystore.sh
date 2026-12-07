@@ -111,11 +111,11 @@ timeout 120 "$ADB" -s "$SERIAL" install "$SIGN_DIR/app.apk"
 timeout 120 "$ADB" -s "$SERIAL" install "$SIGN_DIR/test.apk"
 PACKAGE=com.projeto_nestor.transport_logistics
 INSTR_LOG="$RUNNER_TEMP/f4-instrumentation.log"
-# Capture stdout+stderr. Wrap am so RESULT_OK (-1 → shell 255) cannot truncate
-# protocol lines under adb/pipefail before INSTRUMENTATION_CODE is observed.
+# Raw mode (-r) keeps INSTRUMENTATION_RESULT/CODE parseable. Wrap am so a
+# RESULT_OK (-1 → 255) exit cannot truncate protocol lines under adb/pipefail.
 set +e
 timeout 120 "$ADB" -s "$SERIAL" shell \
-  "am instrument -w ${PACKAGE}.test/${PACKAGE}.FidKeyStoreInstrumentation; echo SCT_AM_EXIT:\$?" \
+  "am instrument -w -r ${PACKAGE}.test/${PACKAGE}.FidKeyStoreInstrumentation; echo SCT_AM_EXIT:\$?" \
   >"$INSTR_LOG" 2>&1
 ADB_WRAP_RC=$?
 set -e

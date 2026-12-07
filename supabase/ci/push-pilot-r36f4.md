@@ -150,3 +150,18 @@ wrapper exit 0 or 255 only when those markers are present; then extract the
 vector with `run-as` and run the unchanged F3 verifier. Fixture regressions for
 success, missing code and failed instrumentation run in the session-gate job.
 All five workflows must pass on the correction commit.
+
+## I5 correction 7 — raw instrumentation protocol without stream key
+Commit dc4f1ba, android-keystore job 146799861500: disposable emulator boot,
+matching APK signatures and the Keystore PASS text succeeded; `SCT_AM_EXIT:0`
+appeared exactly once; assert still failed with
+`Missing INSTRUMENTATION_CODE: -1`. The special Instrumentation result key
+`stream` surfaced the PASS marker without a durable `INSTRUMENTATION_CODE`
+line on API 35.
+
+Fix without weakening acceptance: drop the `stream` key; publish normal
+`sct_keystore` / `sct_pass_marker` bundle fields; run `am instrument -w -r`;
+require unique `INSTRUMENTATION_CODE: -1`, unique `SCT_AM_EXIT` (0|255), the
+PASS marker, and `INSTRUMENTATION_RESULT: sct_keystore=PASS`; reject duplicates,
+unexpected codes and contradiction markers; then `run-as` extract + F3 verifier
++ final I5 marker remain mandatory. All five workflows must pass.
