@@ -389,3 +389,20 @@ Single process-local control spanning claim / begin / dispatch / proof / retry
 
 ### Tests
 - `r36f4_kill_switch_test.mjs` + Flutter `push_kill_switch_test.dart`
+
+## Increment 12 — real worker disabled + scheduler auth (I12)
+
+Skeleton `runRealWorker` for the F1-row “worker real DESABILITADO” path.
+External dispatch cannot be armed. Scheduler auth is fixture HMAC-digest
+compare, fail-closed, not deployed.
+
+### Guarantees
+- `I12_REAL_WORKER.enabled=false`, `externalDispatch=false`, `kms=FAKE_ONLY`
+- `allowExternal:true` always denied
+- Scheduler proof: `Authorization: Scheduler <hex64>`; rejects XFF / Bearer / replay / skew
+- Optional kill-switch integration (I11)
+- Simulated D contracts reused for fixture-only runs after auth
+- Loopback adapter restrictions preserved; no real destinations
+
+### Tests
+- `r36f4_real_worker_test.mjs`

@@ -39,6 +39,9 @@ jobs:
           node --test supabase/tests/integration/r36f4_kill_switch_test.mjs | tee "$RUNNER_TEMP/r36f4-kill-switch.log"
           grep -Fq 'PASS: R3.6-F4 I11 unified kill switch contracts verified' "$RUNNER_TEMP/r36f4-kill-switch.log"
           echo 'PASS: R3.6-F4 I11 unified kill switch contracts verified'
+          node --test supabase/tests/integration/r36f4_real_worker_test.mjs | tee "$RUNNER_TEMP/r36f4-real-worker.log"
+          grep -Fq 'PASS: R3.6-F4 I12 real-worker-disabled and scheduler auth verified' "$RUNNER_TEMP/r36f4-real-worker.log"
+          echo 'PASS: R3.6-F4 I12 real-worker-disabled and scheduler auth verified'
 
   android-keystore:
     runs-on: ubuntu-24.04
