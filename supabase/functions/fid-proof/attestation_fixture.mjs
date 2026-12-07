@@ -32,11 +32,14 @@ export function createExperimentalAttestationFixture({
   leafSubject = '/CN=Android Keystore Key',
   mutateExtension,
   skipLeafExtension = false,
+  softwareEnforced: softwareEnforcedOverride,
+  teeEnforced: teeEnforcedOverride,
+  leafSerial = '2',
 } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'sct-attest-'));
   try {
     const challengeBuf = Buffer.from(challenge);
-    const softwareEnforced = {
+    const softwareEnforced = softwareEnforcedOverride ?? {
       purposes: [2],
       algorithm: 3,
       keySize: 256,
@@ -47,16 +50,18 @@ export function createExperimentalAttestationFixture({
       signatureDigest: signingCertDigest,
     };
     const teeEnforced =
-      attestationSecurityLevel >= SECURITY_LEVEL.TrustedEnvironment
-        ? {
-            purposes: [2],
-            algorithm: 3,
-            keySize: 256,
-            digests: [4],
-            ecCurve: 1,
-            origin: 0,
-          }
-        : null;
+      teeEnforcedOverride !== undefined
+        ? teeEnforcedOverride
+        : attestationSecurityLevel >= SECURITY_LEVEL.TrustedEnvironment
+          ? {
+              purposes: [2],
+              algorithm: 3,
+              keySize: 256,
+              digests: [4],
+              ecCurve: 1,
+              origin: 0,
+            }
+          : null;
     let extensionDer = encodeKeyDescription({
       attestationSecurityLevel,
       keymasterSecurityLevel,
@@ -67,16 +72,22 @@ export function createExperimentalAttestationFixture({
     if (mutateExtension) extensionDer = mutateExtension(Buffer.from(extensionDer));
 
     run('openssl', ['ecparam', '-name', 'prime256v1', '-genkey', '-noout', '-out', join(dir, 'root.key')]);
+    // Root must satisfy openssl -x509_strict: critical CA basicConstraints + keyUsage.
     run('openssl', [
       'req', '-new', '-x509', '-key', join(dir, 'root.key'), '-out', join(dir, 'root.pem'),
       '-days', '3650', '-subj', '/CN=SCT Experimental Attestation Root',
+      '-addext', 'basicConstraints=critical,CA:TRUE',
+      '-addext', 'keyUsage=critical,keyCertSign,cRLSign',
     ]);
     run('openssl', ['ecparam', '-name', 'prime256v1', '-genkey', '-noout', '-out', join(dir, 'int.key')]);
     run('openssl', [
       'req', '-new', '-key', join(dir, 'int.key'), '-out', join(dir, 'int.csr'),
       '-subj', '/CN=SCT Experimental Attestation Intermediate',
     ]);
-    writeFileSync(join(dir, 'int.ext'), 'basicConstraints=CA:TRUE,pathlen:0\nkeyUsage=keyCertSign,cRLSign\n');
+    writeFileSync(
+      join(dir, 'int.ext'),
+      'basicConstraints=critical,CA:TRUE,pathlen:0\nkeyUsage=critical,keyCertSign,cRLSign\n',
+    );
     run('openssl', [
       'x509', '-req', '-in', join(dir, 'int.csr'), '-CA', join(dir, 'root.pem'),
       '-CAkey', join(dir, 'root.key'), '-CAcreateserial', '-out', join(dir, 'int.pem'),
@@ -111,7 +122,7 @@ export function createExperimentalAttestationFixture({
       'x509', '-req', '-in', join(dir, 'leaf.csr'), '-CA', join(dir, 'int.pem'),
       '-CAkey', join(dir, 'int.key'), '-CAcreateserial', '-out', join(dir, 'leaf.pem'),
       '-extfile', join(dir, 'leaf.ext'),
-      '-set_serial', '2',
+      '-set_serial', String(leafSerial),
       '-days', String(Math.max(1, validityDays)),
     ]);
 
@@ -128,10 +139,14 @@ export function createExperimentalAttestationFixture({
       packageName,
       signingCertDigest: Buffer.from(signingCertDigest),
       leafDer: pemToDer(leafPem),
-      leafSerialHex: BigInt(
-        // parse via openssl
-        run('openssl', ['x509', '-in', join(dir, 'leaf.pem'), '-noout', '-serial']).trim().split('=')[1],
-      ).toString(16),
+      // openssl -serial is hex; never reinterpret digit-only values as decimal.
+      leafSerialHex: (() => {
+        const serial = run('openssl', [
+          'x509', '-in', join(dir, 'leaf.pem'), '-noout', '-serial',
+        ]).trim().split('=')[1].toLowerCase();
+        if (!/^[0-9a-f]+$/.test(serial)) throw new Error('ambiguous leaf serial');
+        return serial.replace(/^0+/, '') || '0';
+      })(),
       attestationSecurityLevel,
       keymasterSecurityLevel,
     };

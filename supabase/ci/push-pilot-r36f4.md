@@ -167,9 +167,13 @@ unexpected codes and contradiction markers; then `run-as` extract + F3 verifier
 + final I5 marker remain mandatory. All five workflows must pass.
 
 ## Increment 6 — cryptographic device attestation (I6)
-Baseline I5 homologated at `4811e3a`. I6 adds server-side Android Key
-Attestation verification. Non-exportable Keystore keys (I5) are necessary but
-**not sufficient** as hardware attestation.
+Baseline I5 homologated at `4811e3a`. First I6 implementation tip `8ba780f`
+is retained as evidence only and is **not homologated** (independent audit
+findings C1–C8). Corrective I6 must clear C1–C8 and the five workflows on the
+same commit before any homologation.
+
+I6 adds server-side Android Key Attestation verification. Non-exportable
+Keystore keys (I5) are necessary but **not sufficient** as hardware attestation.
 
 ### Trust boundaries
 | Concept | Role in SCT |
@@ -183,27 +187,78 @@ Validation **must** run on a trusted server. The client must never declare an
 installation attested. Client-supplied roots are never trusted. Experimental
 fixture roots are isolated from Google Hardware Attestation roots.
 
+### Official Google Hardware Attestation roots
+Source: https://developer.android.com/privacy-and-security/security-key-attestation  
+Update policy: pin both current roots from that page; refresh when Google
+publishes replacements; never mix experimental SCT fixture roots into
+production anchors.
+
+| id | role | SHA-256 (DER) |
+|---|---|---|
+| google-rsa-current | current | `cedb1cb6dc896ae5ec797348bce9286753c2b38ee71ce0fbe34a9a1248800dfc` |
+| google-ec-2026-02 | current (signs chains from 2026-02-01) | `6d9db4ce6c5c0b293166d08986e05774a8776ceb525d9e4329520de12ba4bcc0` |
+| google-rsa-prev-2016 | previously issued | `c1984a3ef45c1e2a918551de10603c86f7051b2249c4891cae3230eabd0c97d5` |
+| google-rsa-prev-2019 | previously issued | `1ef1a04b8ba58ab94589ac498c8982a783f24ea7307e0159a0c3a73b377d87cc` |
+| google-rsa-prev-2021 | previously issued | `ab6641178a36e179aa0c1cdddf9a16eb45fa20943e2b8cd7c7c05c26cf8b487a` |
+
 ### Modes
 - `production`: Google Hardware Attestation roots only; require
   `TrustedEnvironment` or `StrongBox` for attestation and keymaster levels;
-  refuse Software; refuse experimental roots; refuse weakened minima.
+  refuse Software; refuse experimental roots; refuse weakened minima;
+  require fresh revocation data; require durable challenge store.
 - `experimental`: pinned SCT experimental root only; Software allowed for
   fixtures; Google roots forbidden as experimental anchors; fake TEE/StrongBox
   elevation denied by default.
 
+### Production acceptance gate
+`I6_PRODUCTION_ACCEPTANCE.allowed = false` until later authorized increments
+provide (1) durable challenge persistence beyond process-local JSON and
+(2) a live Google attestation CRL feed
+(`https://android.googleapis.com/attestation/status`). Cryptographic contract
+tests and experimental mode remain available; production success stays blocked.
+
+### Corrective contract (C1–C8)
+1. **C1 Extension binding:** OID 1.3.6.1.4.1.11129.2.1.17 is extracted only
+   from the validated chain (first occurrence walking root→leaf). Detached
+   `extensionDer` input is forbidden.
+2. **C2 Challenge store:** `AttestationChallengeStore` is mandatory (issue
+   before verify; expiry; single-use; atomic consume; durable path for
+   restart). Silent empty `consumedChallengeHex` Sets are forbidden.
+3. **C3 Identity binding:** account/environment/installation/session/publicKey
+   must be non-empty and pre-bound at issue time by server authority. Late
+   `bindingIndex` association is forbidden.
+4. **C4 X.509 chain:** OpenSSL `-x509_strict` verify plus BasicConstraints,
+   KeyUsage, issuer/subject linkage, critical CA flags, depth/size/duplicate
+   limits, signatures, and temporal validity. Signature-only checks are not
+   sufficient.
+5. **C5 Revocation:** serials normalized as lowercase hex with leading zeros
+   stripped; digit-only hex is never reinterpreted as decimal. Production
+   without fresh revocation data is denied.
+6. **C6 Google roots:** both current official roots (RSA + Feb 2026 EC) plus
+   previously issued roots pinned; absolute isolation from experimental roots.
+7. **C7 mergeAuth:** hardware-required crypto properties cannot be satisfied
+   by SoftwareEnforced alone; contradictory software/tee fields denied.
+8. **C8 Tests:** original 20 contract tests preserved (adapted to new
+   contract) plus C1–C8 regressions; fixtures embed signed extensions in
+   certificates.
+
 ### Acceptance criteria
-1. Challenge (≥128 bits) bound exactly in attestation extension.
+1. Challenge (≥128 bits) bound exactly in attestation extension inside the
+   validated certificate (not a detached blob).
 2. Leaf public key matches expected SEC1 P-256 key.
-3. Chain signatures, validity windows, and pinned trust anchors verified.
-4. First trusted KeyDescription parsed strictly (fail closed on unknown/duplicate tags).
+3. Full X.509 chain validation (C4) and pinned trust anchors verified.
+4. First trusted KeyDescription from root→leaf parsed strictly (fail closed).
 5. Package name + app signing-cert SHA-256 digest match policy.
-6. Key properties: EC P-256, SHA-256, PURPOSE SIGN, origin generated.
-7. Replay: challenge consumed once.
-8. Revocation: serial denylist fail closed.
-9. Isolation: challenge binding to account/environment/installation/key.
+6. Key properties: EC P-256, SHA-256, PURPOSE SIGN, origin generated;
+   hardware props from teeEnforced when TEE/StrongBox claimed.
+7. Replay: challenge pre-issued, consumed once, expiry enforced.
+8. Revocation: hex serial denylist; production requires fresh status.
+9. Isolation: pre-bound account/environment/installation/session/key.
 10. Emulator/AVD limitation documented: no production hardware attestation claim.
 11. I5 markers + F3 interop remain mandatory; five workflows green on same commit.
 12. Zero real destinations; no external credentials; no F5/promotion.
+13. Homologation requires C1–C8 closed; five green workflows alone are not
+    sufficient while known security gaps remain.
 
 ### Emulator limitation
 Disposable CI AVD (`sdk_phone64_x86_64`) does not provide Google Hardware
