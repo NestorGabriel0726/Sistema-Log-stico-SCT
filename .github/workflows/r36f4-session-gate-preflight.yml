@@ -1,0 +1,112 @@
+name: R3.6-F4 Session Gate Preflight
+on:
+  push:
+    branches:
+      - sct/r36f4-preflight
+      - sct/supabase-integracao-final
+permissions:
+  contents: read
+jobs:
+  session-gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Verify isolated session gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          node --version
+          node --test supabase/tests/integration/r36f4_session_gate_test.mjs supabase/tests/integration/r36f4_gateway_test.mjs
+          bash -n tool/ci/r36f4_android_keystore.sh
+          bash -n tool/ci/r36f4_assert_instrumentation_log.sh
+          bash tool/ci/r36f4_assert_instrumentation_log.sh tool/ci/fixtures/r36f4_instrumentation_success.txt
+          if bash tool/ci/r36f4_assert_instrumentation_log.sh tool/ci/fixtures/r36f4_instrumentation_missing_code.txt; then
+            echo "::error::missing INSTRUMENTATION_CODE fixture must fail"; exit 1
+          fi
+          if bash tool/ci/r36f4_assert_instrumentation_log.sh tool/ci/fixtures/r36f4_instrumentation_failed.txt; then
+            echo "::error::failed instrumentation fixture must fail"; exit 1
+          fi
+          echo 'PASS: R3.6-F4 instrumentation log contract fixtures verified'
+          node --test supabase/tests/integration/r36f4_attestation_test.mjs | tee "$RUNNER_TEMP/r36f4-attestation.log"
+          grep -Fq 'PASS: R3.6-F4 I6 attestation cryptographic contracts verified' "$RUNNER_TEMP/r36f4-attestation.log"
+          echo 'PASS: R3.6-F4 I6 attestation cryptographic contracts verified'
+          grep -Fq 'PASS: R3.6-F4 I8 transactional attestation challenge store verified' "$RUNNER_TEMP/r36f4-attestation.log"
+          echo 'PASS: R3.6-F4 I8 transactional attestation challenge store verified'
+          node --test supabase/tests/integration/r36f4_revocation_test.mjs | tee "$RUNNER_TEMP/r36f4-revocation.log"
+          grep -Fq 'PASS: R3.6-F4 I9 fixture attestation revocation contracts verified' "$RUNNER_TEMP/r36f4-revocation.log"
+          echo 'PASS: R3.6-F4 I9 fixture attestation revocation contracts verified'
+          node --test supabase/tests/integration/r36f4_kill_switch_test.mjs | tee "$RUNNER_TEMP/r36f4-kill-switch.log"
+          grep -Fq 'PASS: R3.6-F4 I11 unified kill switch contracts verified' "$RUNNER_TEMP/r36f4-kill-switch.log"
+          echo 'PASS: R3.6-F4 I11 unified kill switch contracts verified'
+          node --test supabase/tests/integration/r36f4_real_worker_test.mjs | tee "$RUNNER_TEMP/r36f4-real-worker.log"
+          grep -Fq 'PASS: R3.6-F4 I12 real-worker-disabled and scheduler auth verified' "$RUNNER_TEMP/r36f4-real-worker.log"
+          echo 'PASS: R3.6-F4 I12 real-worker-disabled and scheduler auth verified'
+          node tool/ci/r36f4_secret_scan.mjs --self-test
+          node tool/ci/r36f4_secret_scan.mjs | tee "$RUNNER_TEMP/r36f4-secret-scan.log"
+          grep -Fq 'PASS: R3.6-F4 I16 secret scan clean (no high-confidence credentials reported)' "$RUNNER_TEMP/r36f4-secret-scan.log"
+          echo 'PASS: R3.6-F4 I16 secret scan clean (no high-confidence credentials reported)'
+
+
+  prototype-contracts:
+    # Experimental diagnostics only; never an authorization or deployment gate.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Verify offline I13 I14 I15 prototype contracts
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          node --version
+          java -version
+          javac -version
+          openssl version
+          node --test --test-reporter=tap \
+            prototypes/i13/revocation_cache.test.mjs \
+            prototypes/i14/enrollment.test.mjs \
+            prototypes/i14/enrollment_interop.test.mjs \
+            prototypes/i15/jwks_cache.test.mjs \
+            prototypes/consolidated/diagnostic.test.mjs \
+            | tee "$RUNNER_TEMP/r36f4-prototype-contracts.tap"
+          for expected in '# tests 66' '# pass 66' '# fail 0' '# cancelled 0' '# skipped 0' '# todo 0'; do
+            test "$(grep -Fxc "$expected" "$RUNNER_TEMP/r36f4-prototype-contracts.tap")" = 1
+          done
+          echo 'PASS: R3.6-F4 I13 I14 I15 offline prototype contracts (66 tests; no production authorization)'
+
+  android-keystore:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Validate emulator script syntax before builds
+        run: bash -n tool/ci/r36f4_android_keystore.sh
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.50.1'
+          cache: true
+      - name: Build application and instrumentation APK
+        run: |
+          set -euo pipefail
+          flutter pub get
+          flutter build apk --debug --no-pub
+          (cd android && bash ./gradlew :app:assembleDebugAndroidTest)
+          test -s build/app/outputs/flutter-apk/app-debug.apk
+      - name: Install native emulator runtime dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libpulse0 libnss3 libx11-6 libxcb1 libxcomposite1 libxcursor1 libxi6 libxrandr2 libxrender1 libxtst6 libgl1 libgbm1 libxkbcommon0 libdbus-1-3
+          dpkg-query -W libpulse0
+          ldconfig -p | grep -F 'libpulse.so.0'
+      - name: Disposable Android emulator and F3 interop
+        run: bash tool/ci/r36f4_android_keystore.sh

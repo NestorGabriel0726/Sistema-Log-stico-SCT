@@ -1,0 +1,14 @@
+{
+  "entries": {
+    "00abcdef": {
+      "status": "REVOKED",
+      "reason": "KEY_COMPROMISE"
+    },
+    "1234567890": {
+      "status": "SUSPENDED"
+    },
+    "00aa": {
+      "status": "UNREVOKED"
+    }
+  }
+}

@@ -1,0 +1,23 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {createFixtureRevocationCache,I13_PROTOTYPE} from './revocation_cache.mjs';
+const fixture=readFileSync(new URL('../../supabase/tests/integration/fixtures/attestation_status_ok.json',import.meta.url),'utf8');
+const url=I13_PROTOTYPE.officialUrl;
+const good={status:200,url,redirected:false,contentType:'application/json',body:fixture};
+const certs=[{serialNumber:'ABC123'}];
+function setup(){let t=1000000, response=good, calls=0;const cache=createFixtureRevocationCache({now:()=>t,maxAgeMs:1000,timeoutMs:100,simulateResponse:async req=>{calls++;assert.equal(req.url,url);assert.equal(req.redirect,'error');return response;}});return {cache,time:n=>t=n,set:r=>response=r,calls:()=>calls};}
+test('default unavailable and no production path',()=>{const {cache}=setup();assert.equal(I13_PROTOTYPE.productionAllowed,false);assert.equal(I13_PROTOTYPE.liveFeedWired,false);assert.throws(()=>cache.assertAllowed(certs));assert.equal(cache.status().available,false);});
+test('valid fixture and nonrevoked certificate',async()=>{const {cache}=setup();await cache.refresh();assert.equal(cache.assertAllowed(certs),true);assert.equal(cache.status().available,true);});
+test('revoked and suspended serials reject the entire chain',async()=>{const {cache}=setup();await cache.refresh();for(const serialNumber of ['00ABCDEF','1234567890'])assert.throws(()=>cache.assertAllowed([...certs,{serialNumber}]),/revoked certificate/);});
+test('empty certificate chain denied',async()=>{const {cache}=setup();await cache.refresh();assert.throws(()=>cache.assertAllowed([]));});
+test('rechecks freshness at every use including exact expiry',async()=>{const s=setup();await s.cache.refresh();s.time(1000999);assert.equal(s.cache.assertAllowed(certs),true);s.time(1001000);assert.throws(()=>s.cache.assertAllowed(certs));assert.equal(s.cache.status().available,false);});
+test('clock rollback invalidates cache',async()=>{const s=setup();await s.cache.refresh();s.time(999999);assert.throws(()=>s.cache.assertAllowed(certs));assert.equal(s.cache.status().available,false);});
+test('rejects redirects and untrusted origin',async()=>{const s=setup();for(const r of [{...good,redirected:true},{...good,url:'https://fixture.invalid/status'}]){s.set(r);await assert.rejects(s.cache.refresh());assert.equal(s.cache.status().available,false);}});
+test('HTTP errors, 304 and incorrect content type fail closed',async()=>{const s=setup();for(const r of [{...good,status:503},{...good,status:304},{...good,contentType:'text/html'}]){s.set(r);await assert.rejects(s.cache.refresh());}});
+test('oversized response rejected',async()=>{const c=createFixtureRevocationCache({maxBytes:32,simulateResponse:async()=>good});await assert.rejects(c.refresh());});
+test('malformed and unknown statuses rejected',async()=>{const s=setup();for(const body of ['{','{"entries":{"123":{"status":"UNKNOWN"}}}']){s.set({...good,body});await assert.rejects(s.cache.refresh());}});
+test('failed refresh invalidates even previously fresh cache',async()=>{const s=setup();await s.cache.refresh();s.set({...good,status:503});await assert.rejects(s.cache.refresh());assert.throws(()=>s.cache.assertAllowed(certs));});
+test('concurrent refresh shares one simulated request',async()=>{const s=setup();await Promise.all(Array.from({length:32},()=>s.cache.refresh()));assert.equal(s.calls(),1);assert.equal(s.cache.assertAllowed(certs),true);});
+test('timeout aborts and late result cannot repopulate cache',async()=>{let signal,finish;const c=createFixtureRevocationCache({timeoutMs:15,simulateResponse:req=>{signal=req.signal;return new Promise(r=>{finish=r;});}});await assert.rejects(c.refresh());assert.equal(signal.aborted,true);finish(good);await new Promise(r=>setTimeout(r,5));assert.equal(c.status().available,false);});
+test('refresh can recover after a rejected response',async()=>{const s=setup();s.set({...good,status:503});await assert.rejects(s.cache.refresh());s.set(good);await s.cache.refresh();assert.equal(s.cache.assertAllowed(certs),true);});

@@ -2,7 +2,7 @@ name: Flutter CI
 
 on:
   push:
-    branches: [main, master, cursor/etapa-1-7-pgtap-5923, sct/supabase-integracao-final, sct/r36f2-preflight, sct/r36f3-preflight]
+    branches: [main, master, cursor/etapa-1-7-pgtap-5923, sct/supabase-integracao-final, sct/r36f2-preflight, sct/r36f3-preflight, sct/r36f4-preflight]
   pull_request:
     branches: [main, master]
 
@@ -23,7 +23,7 @@ jobs:
 
       - name: Analyze
         run: |
-          if [ "$GITHUB_REF" = "refs/heads/cursor/etapa-1-7-pgtap-5923" ] || [ "$GITHUB_REF" = "refs/heads/sct/supabase-integracao-final" ] || [ "$GITHUB_REF" = "refs/heads/sct/r36f2-preflight" ] || [ "$GITHUB_REF" = "refs/heads/sct/r36f3-preflight" ]; then
+          if [ "$GITHUB_REF" = "refs/heads/cursor/etapa-1-7-pgtap-5923" ] || [ "$GITHUB_REF" = "refs/heads/sct/supabase-integracao-final" ] || [ "$GITHUB_REF" = "refs/heads/sct/r36f2-preflight" ] || [ "$GITHUB_REF" = "refs/heads/sct/r36f3-preflight" ] || [ "$GITHUB_REF" = "refs/heads/sct/r36f4-preflight" ]; then
             # Flutter 3.47 reports existing framework deprecations as info.
             # Keep warnings and errors fatal, and keep informational diagnostics visible.
             flutter analyze --no-fatal-infos
@@ -35,11 +35,11 @@ jobs:
         run: flutter test
 
       - name: R3.6-E Web simulation contract
-        if: github.ref == 'refs/heads/sct/supabase-integracao-final' || github.ref == 'refs/heads/sct/r36f2-preflight' || github.ref == 'refs/heads/sct/r36f3-preflight'
+        if: github.ref == 'refs/heads/sct/supabase-integracao-final' || github.ref == 'refs/heads/sct/r36f2-preflight' || github.ref == 'refs/heads/sct/r36f3-preflight' || github.ref == 'refs/heads/sct/r36f4-preflight'
         run: node --test tool/ci/r36e_web_simulation_test.mjs
 
   r36e-platform-build:
-    if: github.ref == 'refs/heads/sct/supabase-integracao-final' || github.ref == 'refs/heads/sct/r36f2-preflight' || github.ref == 'refs/heads/sct/r36f3-preflight'
+    if: github.ref == 'refs/heads/sct/supabase-integracao-final' || github.ref == 'refs/heads/sct/r36f2-preflight' || github.ref == 'refs/heads/sct/r36f3-preflight' || github.ref == 'refs/heads/sct/r36f4-preflight'
     strategy:
       fail-fast: false
       matrix:

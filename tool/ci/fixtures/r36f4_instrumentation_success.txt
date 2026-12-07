@@ -1,0 +1,4 @@
+INSTRUMENTATION_RESULT: sct_keystore=PASS
+INSTRUMENTATION_RESULT: sct_pass_marker=PASS: R3.6-F4 AndroidKeyStore non-exportable key, loss, revoke, no silent regeneration
+INSTRUMENTATION_CODE: -1
+SCT_AM_EXIT:255

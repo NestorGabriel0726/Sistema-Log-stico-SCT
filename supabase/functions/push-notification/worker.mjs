@@ -22,19 +22,75 @@ export function classify(reply, attempt, now = Date.now(), random = Math.random)
   return { kind: 'ambiguous', delay: null };
 }
 
+/** Diagnostic tag only — NOT a trust boundary. Trust is WeakSet registration. */
+export const SCT_ADAPTER_KIND = Symbol.for('sct.push.adapter.kind');
+
+/** Opaque registry: only factory-minted adapters are trusted for egress. */
+const CONTROLLED_ADAPTERS = new WeakSet();
+const ADAPTER_KINDS = new WeakMap();
+
+/**
+ * Internal registration only — NOT exported.
+ * Exporting this would let callers mint WeakSet trust for arbitrary functions
+ * (including real-network handlers). Public factories: loopbackAdapter /
+ * fakeControlledAdapter.
+ */
+function markControlledAdapter(fn, kind) {
+  if (typeof fn !== 'function') throw new Error('INVALID_ADAPTER');
+  if (kind !== 'LOOPBACK_SIMULATED' && kind !== 'FAKE_CONTROLLED') throw new Error('INVALID_ADAPTER_KIND');
+  CONTROLLED_ADAPTERS.add(fn);
+  ADAPTER_KINDS.set(fn, kind);
+  Object.defineProperty(fn, SCT_ADAPTER_KIND, { value: kind, enumerable: false, configurable: false });
+  return fn;
+}
+
+/** True only for adapters registered via markControlledAdapter (WeakSet). */
+export function isRegisteredControlledAdapter(adapter) {
+  return typeof adapter === 'function' && CONTROLLED_ADAPTERS.has(adapter);
+}
+
+export function controlledAdapterKind(adapter) {
+  if (!isRegisteredControlledAdapter(adapter)) return null;
+  return ADAPTER_KINDS.get(adapter) ?? null;
+}
+
 export function loopbackAdapter(endpoint) {
   const url = new URL(endpoint);
   if (url.protocol !== 'http:' || url.hostname !== '127.0.0.1' || !url.port || url.username || url.password || url.pathname !== '/simulate' || url.search || url.hash) {
     throw new Error('SIMULATION_ENDPOINT_DENIED');
   }
-  return async (signal) => {
+  return markControlledAdapter(async (signal) => {
     const response = await fetch(url, { method: 'POST', redirect: 'error', signal,
       headers: { 'content-type': 'application/json' }, body: '{"kind":"SCT_WAKEUP_SIMULATED"}' });
     // Only fixed synthetic headers are consulted. Never parse/log the body.
     const result = { status: response.status, code: response.headers.get('x-simulated-code'), retryAfter: response.headers.get('retry-after') };
     await response.body?.cancel();
     return result;
+  }, 'LOOPBACK_SIMULATED');
+}
+
+/**
+ * Test-only synthetic adapter factory. Registers a wrapper — never the caller's
+ * raw function — so arbitrary handlers cannot self-enter the WeakSet by identity.
+ * Destinations remain synthetic: the wrapper only forwards to `handler` and does
+ * not perform network I/O itself. Real egress stays denied by runRealWorker.
+ */
+export function fakeControlledAdapter(handler) {
+  if (typeof handler !== 'function') throw new Error('INVALID_ADAPTER');
+  const wrapper = async (signal) => {
+    const reply = await handler(signal);
+    if (reply == null || typeof reply !== 'object') throw new Error('INVALID_ADAPTER_REPLY');
+    const status = reply.status;
+    if (![200, 202, 204, 400, 401, 403, 404, 410, 429, 503].includes(status)) {
+      throw new Error('INVALID_ADAPTER_REPLY');
+    }
+    return {
+      status,
+      code: typeof reply.code === 'string' ? reply.code : undefined,
+      retryAfter: typeof reply.retryAfter === 'string' ? reply.retryAfter : undefined,
+    };
   };
+  return markControlledAdapter(wrapper, 'FAKE_CONTROLLED');
 }
 
 async function withTimeout(adapter, timeoutMs) {
