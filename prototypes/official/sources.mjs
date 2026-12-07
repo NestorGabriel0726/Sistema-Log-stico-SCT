@@ -58,22 +58,36 @@ async function gateFrom(doc,issuer,checkLiveSession,clock){
   for(const k of doc.keys){if(!k||typeof k!=='object'||Array.isArray(k)||Object.keys(k).some(x=>!['kty','crv','alg','kid','use','x','y','key_ops','ext'].includes(x))||(k.key_ops!==undefined&&(!Array.isArray(k.key_ops)||k.key_ops.length!==1||k.key_ops[0]!=='verify'))||(k.ext!==undefined&&typeof k.ext!=='boolean'))throw deny();}
   return createSessionGate({issuer,jwks:doc.keys,checkLiveSession,now:clock});
 }
-function build({projectRef,checkLiveSession,now=Date.now,timeoutMs=3000,maxAgeMs=60000},fetcher){
+function build({projectRef,checkLiveSession,now=Date.now,timeoutMs=3000,maxAgeMs=60000,fence=null},fetcher){
   const {issuer,url}=endpoint(projectRef);
   if(typeof checkLiveSession!=='function'||typeof now!=='function'||!Number.isSafeInteger(timeoutMs)||timeoutMs<1||timeoutMs>10000||!Number.isSafeInteger(maxAgeMs)||maxAgeMs<1||maxAgeMs>3600000)throw deny();
+  if(fence!==null&&(!fence||typeof fence.environmentId!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(fence.environmentId)||typeof fence.begin!=='function'||typeof fence.publish!=='function'))throw deny();
+  const fenceEnvironment=fence===null?null:fence.environmentId;
+  const revisionOk=r=>typeof r==='string'&&/^[1-9][0-9]{0,18}$/.test(r);
   let last=-1;const slots={crl:{current:null,pending:null},jwks:{current:null,pending:null}};
   function clock(){const t=now();if(!Number.isSafeInteger(t)||t<0||t<last){for(const s of Object.values(slots))s.current=null;throw deny();}last=t;return t;}
   function current(name){const s=slots[name],t=clock();if(!s.current||t>=s.current.deadline){s.current=null;throw deny();}return s.current;}
   function refresh(name){const s=slots[name];if(s.pending)return s.pending;s.current=null;
     s.pending=(async()=>{try{
+      const revision=fence===null?null:await fence.begin(name);
+      if(fence!==null&&!revisionOk(revision))throw deny();
       const {doc,deadline}=await boundedJson({url:name==='crl'?CRL:url,fetcher,now:clock,timeoutMs,maxAgeMs,maxBytes:name==='crl'?4194304:32768});
       const t=clock();if(t>=deadline)throw deny();
       const value=name==='crl'?revocations(doc,t,deadline-t):await gateFrom(doc,issuer,checkLiveSession,clock);
-      if(clock()>=deadline)throw deny();s.current=Object.freeze({value,deadline});
+      if(clock()>=deadline)throw deny();
+      if(fence!==null&&await fence.publish(name,revision,deadline)!==true)throw deny();
+      if(clock()>=deadline)throw deny();
+      s.current=Object.freeze({value,deadline,revision});
     }catch{s.current=null;throw deny();}finally{s.pending=null;}})();return s.pending;
   }
   return Object.freeze({mode:'OFFICIAL_DIAGNOSTIC',productionAcceptance:false,operationalAuthorization:false,
     refreshRevocation:()=>refresh('crl'),refreshJwks:()=>refresh('jwks'),
+    captureFence(){
+      if(fence===null)throw deny();
+      const c=current('crl'),j=current('jwks');
+      if(!revisionOk(c.revision)||!revisionOk(j.revision))throw deny();
+      return Object.freeze({environmentId:fenceEnvironment,crl:c.revision,jwks:j.revision});
+    },
     assertNotRevoked(certs){if(!Array.isArray(certs)||!certs.length)throw deny();assertCertificatesNotRevoked(certs,current('crl').value);return true;},
     async authenticate(token){
       try{const slot=current('jwks');if(typeof token!=='string'||token.length>8192||!/^Bearer [A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(token))throw deny();

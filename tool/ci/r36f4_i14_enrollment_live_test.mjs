@@ -36,6 +36,15 @@ function key(){
   return {...pair,hex:'04'+Buffer.from(j.x,'base64url').toString('hex')+Buffer.from(j.y,'base64url').toString('hex')};
 }
 const reserve=(s,n,ttl=60000,opts)=>fn('reserve',[...ids(s),q(digest(n)),String(ttl)],opts);
+const reserveFenced=(s,n,ttl=60000)=>fn('reserve_fenced',[...ids(s),q(digest(n)),String(ttl)]);
+const numberSql=n=>{if(n==null)return 'NULL';const v=String(n);assert.match(v,/^[1-9][0-9]{0,18}$/);return v;};
+const finishFenced=(s,k,a,valid,stamp,exp)=>fn('finish_fenced',[...ids(s),q(a),q(k.hex),valid?'true':'false',numberSql(stamp?.crl),numberSql(stamp?.jwks),numberSql(exp)]);
+function sourceKind(k){assert.ok(['crl','jwks'].includes(k));return "'"+k+"'";}
+const fenceFor=s=>({
+  environmentId:s.environmentId,
+  begin:k=>fn('begin_trust_refresh',[q(s.environmentId),sourceKind(k)]),
+  publish:async(k,r,deadline)=>await fn('publish_trust_refresh',[q(s.environmentId),sourceKind(k),numberSql(r),numberSql(deadline)])==='t',
+});
 const claim=(s,n,k,a)=>fn('claim',[...ids(s),q(digest(n)),q(k.hex),q(a)]);
 const finish=(s,k,a,valid)=>fn('finish',[...ids(s),q(a),q(k.hex),valid?'true':'false']);
 const revoke=s=>fn('revoke',ids(s));
@@ -153,8 +162,9 @@ function jwt(s,k=jwtA){
   return 'Bearer '+h+'.'+p+'.'+sign('sha256',Buffer.from(h+'.'+p),{key:k.privateKey,dsaEncoding:'ieee-p1363'}).toString('base64url');
 }
 async function integrated(){
-  const s=await scope();let keys=[jwtA.jwk],entries={},calls=0,hook=null;
-  const sources=createOfficialSourcesFixture({projectRef,checkLiveSession:async id=>{
+  const s=await scope();let keys=[jwtA.jwk],entries={},calls=0,hook=null,beforeFinish=null;
+  const fence=fenceFor(s);
+  const sources=createOfficialSourcesFixture({projectRef,fence,checkLiveSession:async id=>{
     calls++;if(hook)await hook(calls);
     return await psql('SELECT EXISTS(SELECT 1 FROM sct_i14_ci.scopes WHERE active AND account_id='+q(id.userId)+' AND session_id='+q(id.sessionId)+')',{as:null})==='t';
   }},async(url,opts)=>{
@@ -163,9 +173,9 @@ async function integrated(){
     Object.defineProperties(r,{url:{value:url},redirected:{value:false}});return r;
   });
   await sources.refreshJwks();await sources.refreshRevocation();
-  const flow=createTransactionalDiagnostic({store:{reserve,claim,finish},sources,trustAnchorPem:rootPem,expectedPackageName:packageName,expectedSigningCertDigest:signerDigest});
+  const flow=createTransactionalDiagnostic({store:{reserveFenced,claim,finishFenced:async(...args)=>{if(beforeFinish)await beforeFinish(...args);return finishFenced(...args);}},sources,trustAnchorPem:rootPem,expectedPackageName:packageName,expectedSigningCertDigest:signerDigest});
   const token=jwt(s);
-  return {s,token,flow,sources,setEntries:v=>entries=v,setKeys:v=>keys=v,setHook:v=>hook=v,
+  return {s,token,flow,sources,setEntries:v=>entries=v,setKeys:v=>keys=v,setHook:v=>hook=v,setBeforeFinish:v=>beforeFinish=v,fence,
     async reserve(){return flow.reserve(token,s.environmentId,s.installationId);},
     async complete(p,t=token){return flow.complete(t,s.environmentId,s.installationId,p);}};
 }
@@ -214,4 +224,67 @@ test('integrated concurrent completion has a single durable winner',async()=>{
   assert.equal(out.filter(v=>v.status==='fulfilled').length,1);
   assert.equal(out.filter(v=>v.status==='rejected'&&v.reason.message==='I14_DIAGNOSTIC_DENIED').length,7);
   assert.equal((await row(x.s)).state,'DIAGNOSTIC_VERIFIED');
+});
+
+test('fenced reservation cannot bypass the new gate through the original finalizer',async()=>{
+  const x=await integrated(),r=await x.reserve(),k=key(),a=randomUUID();
+  assert.equal(await claim(x.s,r.nonce,k,a),'t');
+  assert.equal(await finish(x.s,k,a,true),'DENIED');
+  assert.equal((await row(x.s)).state,'VERIFYING');
+  assert.equal(await finishFenced(x.s,k,a,true,x.sources.captureFence(),Math.floor(Date.now()/1000)+60),'DIAGNOSTIC_VERIFIED');
+  const done=await row(x.s);assert.equal(String(done.crl_revision),x.sources.captureFence().crl);assert.equal(String(done.jwks_revision),x.sources.captureFence().jwks);
+});
+test('superseded publisher cannot resurrect an older generation or extend a published generation',async()=>{
+  const s=await scope(),f=fenceFor(s),a=await f.begin('crl'),b=await f.begin('crl');
+  assert.notEqual(a,b);assert.equal(await f.publish('crl',a,Date.now()+60000),false);
+  assert.equal(await f.publish('crl',b,Date.now()+60000),true);
+  assert.equal(await f.publish('crl',b,Date.now()+120000),false);
+});
+test('independent CRL refresh after the last local verification rejects at SQL commit',async()=>{
+  const x=await integrated(),r=await x.reserve(),p=certProof(x.s,r.nonce);
+  x.setBeforeFinish(async(_s,_k,_a,verified,stamp)=>{
+    assert.equal(verified,true);const rev=await x.fence.begin('crl');assert.notEqual(rev,stamp.crl);
+    assert.equal(await x.fence.publish('crl',rev,Date.now()+60000),true);
+  });
+  await denyIntegrated(x.complete(p));assert.equal((await row(x.s)).state,'REJECTED');
+});
+test('independent JWKS refresh left in progress after the last local verification denies',async()=>{
+  const x=await integrated(),r=await x.reserve(),p=certProof(x.s,r.nonce);
+  x.setBeforeFinish(async(_s,_k,_a,verified,stamp)=>{assert.equal(verified,true);assert.notEqual(await x.fence.begin('jwks'),stamp.jwks);});
+  await denyIntegrated(x.complete(p));assert.equal((await row(x.s)).state,'REJECTED');
+});
+test('SQL uses the source deadline at finalization independently of local cache',async()=>{
+  const x=await integrated(),r=await x.reserve(),p=certProof(x.s,r.nonce);
+  x.setBeforeFinish(async(_s,_k,_a,verified)=>{
+    assert.equal(verified,true);await psql("UPDATE sct_i14_ci.trust_sources SET expires_at=clock_timestamp()-interval '1 second' WHERE environment_id="+q(x.s.environmentId)+" AND kind='crl'",{as:null});
+  });
+  await denyIntegrated(x.complete(p));assert.equal((await row(x.s)).state,'REJECTED');
+});
+test('SQL rejects expired authenticated JWT deadline despite current source epochs',async()=>{
+  const x=await integrated(),r=await x.reserve(),k=key(),a=randomUUID();
+  assert.equal(await claim(x.s,r.nonce,k,a),'t');
+  assert.equal(await finishFenced(x.s,k,a,true,x.sources.captureFence(),Math.floor(Date.now()/1000)-1),'REJECTED');
+  assert.equal((await row(x.s)).state,'REJECTED');
+});
+test('source revision change in another environment does not invalidate rightful finalization',async()=>{
+  const x=await integrated(),y=await integrated(),r=await x.reserve(),p=certProof(x.s,r.nonce);
+  x.setBeforeFinish(async()=>{await y.fence.begin('crl');await y.fence.begin('jwks');});
+  // Equal numeric epochs in two environments are not interchangeable.
+  assert.equal(x.sources.captureFence().crl,'1');
+  assert.equal(x.sources.captureFence().environmentId,x.s.environmentId);
+  const foreign={...x.s,environmentId:y.s.environmentId,installationId:randomUUID()};
+  await psql('INSERT INTO sct_i14_ci.scopes(account_id,environment_id,session_id) VALUES('+ids(foreign).slice(0,3).join(',')+')',{as:null});
+  await denyIntegrated(x.flow.reserve(x.token,foreign.environmentId,foreign.installationId));
+  assert.equal(await row(foreign),null);
+  assert.equal((await x.complete(p)).status,'DIAGNOSTIC_VERIFIED');
+  assert.equal((await row(x.s)).state,'DIAGNOSTIC_VERIFIED');
+});
+test('fence table and refresh/finalization functions remain unavailable to client and service roles',async()=>{
+  for(const r of ['anon','authenticated','service_role','authenticator']){
+    assert.equal(await psql("SELECT has_table_privilege('"+r+"','sct_i14_ci.trust_sources','SELECT')",{as:null}),'f');
+    assert.equal(await psql("SELECT has_function_privilege('"+r+"','sct_i14_ci.begin_trust_refresh(uuid,text)','EXECUTE')",{as:null}),'f');
+    assert.equal(await psql("SELECT has_function_privilege('"+r+"','sct_i14_ci.finish_fenced(uuid,uuid,uuid,uuid,uuid,text,boolean,bigint,bigint,bigint)','EXECUTE')",{as:null}),'f');
+  }
+  assert.equal(await psql("SELECT has_table_privilege('sct_attestation_fixture','sct_i14_ci.trust_sources','UPDATE')",{as:null}),'f');
+  await assert.rejects(psql('SELECT * FROM sct_i14_ci.trust_sources'),e=>/42501/.test(e.stderr));
 });
