@@ -18,6 +18,16 @@ jobs:
         run: |
           node --version
           node --test supabase/tests/integration/r36f4_session_gate_test.mjs supabase/tests/integration/r36f4_gateway_test.mjs
+          bash -n tool/ci/r36f4_android_keystore.sh
+          bash -n tool/ci/r36f4_assert_instrumentation_log.sh
+          bash tool/ci/r36f4_assert_instrumentation_log.sh tool/ci/fixtures/r36f4_instrumentation_success.txt
+          if bash tool/ci/r36f4_assert_instrumentation_log.sh tool/ci/fixtures/r36f4_instrumentation_missing_code.txt; then
+            echo "::error::missing INSTRUMENTATION_CODE fixture must fail"; exit 1
+          fi
+          if bash tool/ci/r36f4_assert_instrumentation_log.sh tool/ci/fixtures/r36f4_instrumentation_failed.txt; then
+            echo "::error::failed instrumentation fixture must fail"; exit 1
+          fi
+          echo 'PASS: R3.6-F4 instrumentation log contract fixtures verified'
 
   android-keystore:
     runs-on: ubuntu-24.04

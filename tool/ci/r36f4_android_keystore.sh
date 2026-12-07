@@ -110,9 +110,26 @@ echo 'PASS: R3.6-F4 disposable target and instrumentation APK signatures match'
 timeout 120 "$ADB" -s "$SERIAL" install "$SIGN_DIR/app.apk"
 timeout 120 "$ADB" -s "$SERIAL" install "$SIGN_DIR/test.apk"
 PACKAGE=com.projeto_nestor.transport_logistics
-timeout 120 "$ADB" -s "$SERIAL" shell am instrument -w "$PACKAGE.test/$PACKAGE.FidKeyStoreInstrumentation" | tee "$RUNNER_TEMP/f4-instrumentation.log"
-grep -Fq 'PASS: R3.6-F4 AndroidKeyStore non-exportable key, loss, revoke, no silent regeneration' "$RUNNER_TEMP/f4-instrumentation.log"
-grep -Fq 'INSTRUMENTATION_CODE: -1' "$RUNNER_TEMP/f4-instrumentation.log"
-"$ADB" -s "$SERIAL" exec-out run-as "$PACKAGE" cat files/f4-keystore-vector.json > "$RUNNER_TEMP/f4-keystore-vector.json"
+INSTR_LOG="$RUNNER_TEMP/f4-instrumentation.log"
+# Capture stdout+stderr. Wrap am so RESULT_OK (-1 → shell 255) cannot truncate
+# protocol lines under adb/pipefail before INSTRUMENTATION_CODE is observed.
+set +e
+timeout 120 "$ADB" -s "$SERIAL" shell \
+  "am instrument -w ${PACKAGE}.test/${PACKAGE}.FidKeyStoreInstrumentation; echo SCT_AM_EXIT:\$?" \
+  >"$INSTR_LOG" 2>&1
+ADB_WRAP_RC=$?
+set -e
+cat "$INSTR_LOG"
+if [ "$ADB_WRAP_RC" -ne 0 ]; then
+  echo "::error::adb/timeout wrapper failed while running instrumentation (rc=$ADB_WRAP_RC)"
+  exit 1
+fi
+bash tool/ci/r36f4_assert_instrumentation_log.sh "$INSTR_LOG"
+echo 'PASS: R3.6-F4 AndroidKeyStore non-exportable key, loss, revoke, no silent regeneration'
+if ! "$ADB" -s "$SERIAL" exec-out run-as "$PACKAGE" cat files/f4-keystore-vector.json > "$RUNNER_TEMP/f4-keystore-vector.json"; then
+  echo "::error::Failed to extract f4-keystore-vector.json via run-as"
+  exit 1
+fi
+test -s "$RUNNER_TEMP/f4-keystore-vector.json"
 node tool/ci/r36f4_android_interop.mjs "$RUNNER_TEMP/f4-keystore-vector.json"
 echo 'PASS: R3.6-F4 mandatory Android Keystore and F3 interop gates verified'

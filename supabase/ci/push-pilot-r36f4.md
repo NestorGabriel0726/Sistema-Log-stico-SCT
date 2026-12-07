@@ -130,3 +130,23 @@ its SHA-256 against the DER certificate exported from the fresh fixture keystore
 and compare both digests. Emit only public signer metadata and stage-specific errors.
 Realtime #93 separately failed during local tenant administration; no Realtime
 code or policy was modified. All five workflows must pass on the new commit.
+
+## I5 correction 6 — instrumentation exit capture and log contract
+Commit e7953e0, F4 Session Gate Preflight #15 attempt 2 (job android-keystore
+145510172350): emulator boot, matching disposable APK signatures and the
+AndroidKeyStore PASS stream marker all succeeded. The step then exited 1 before
+`PASS: R3.6-F4 mandatory Android Keystore and F3 interop gates verified`. The
+captured log showed only the Instrumentation `stream` payload and no visible
+`INSTRUMENTATION_CODE: -1`; with `set -euo pipefail` and
+`am instrument | tee`, Android `Activity.RESULT_OK` (-1) commonly surfaces as
+shell status 255 and aborts before the mandatory greps, `run-as` vector extract
+and F3 interop. Not HTTP 429.
+
+Fix without weakening acceptance: capture stdout+stderr to a durable log; wrap
+`am instrument` so the remote shell always prints `SCT_AM_EXIT:$?` after am;
+require both the Keystore PASS marker and `INSTRUMENTATION_CODE: -1` via
+`tool/ci/r36f4_assert_instrumentation_log.sh`; reject failure markers; accept
+wrapper exit 0 or 255 only when those markers are present; then extract the
+vector with `run-as` and run the unchanged F3 verifier. Fixture regressions for
+success, missing code and failed instrumentation run in the session-gate job.
+All five workflows must pass on the correction commit.

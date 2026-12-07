@@ -1,0 +1,3 @@
+F4_KEYSTORE_FAILED stage=sign type=AssertionError
+INSTRUMENTATION_CODE: 0
+SCT_AM_EXIT:0
