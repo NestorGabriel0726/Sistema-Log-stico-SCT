@@ -70,6 +70,12 @@ public final class FidKeyStoreInstrumentation extends Instrumentation {
             try(FileOutputStream f=ctx.openFileOutput("f4-keystore-vector.json",Context.MODE_PRIVATE)) {
                 f.write(vector.toString().getBytes(StandardCharsets.UTF_8));
             }
+            stage="attestation-probe";
+            // I6: probe only. Emulator attestation is never production trust.
+            byte[] challenge=new byte[32];
+            for(int n=0;n<challenge.length;n++)challenge[n]=(byte)(n+1);
+            String probe=FidProofKeyStore.probeAttestation(challenge);
+            result.putString("sct_attestation_probe",probe);
             // Avoid the special "stream" result key: on API 35 it can surface the
             // PASS text without a durable INSTRUMENTATION_CODE line. Use normal
             // bundle fields so am instrument -w -r reports RESULT + CODE.

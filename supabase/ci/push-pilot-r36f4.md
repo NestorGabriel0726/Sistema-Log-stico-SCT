@@ -165,3 +165,49 @@ require unique `INSTRUMENTATION_CODE: -1`, unique `SCT_AM_EXIT` (0|255), the
 PASS marker, and `INSTRUMENTATION_RESULT: sct_keystore=PASS`; reject duplicates,
 unexpected codes and contradiction markers; then `run-as` extract + F3 verifier
 + final I5 marker remain mandatory. All five workflows must pass.
+
+## Increment 6 — cryptographic device attestation (I6)
+Baseline I5 homologated at `4811e3a`. I6 adds server-side Android Key
+Attestation verification. Non-exportable Keystore keys (I5) are necessary but
+**not sufficient** as hardware attestation.
+
+### Trust boundaries
+| Concept | Role in SCT |
+|---|---|
+| Android Keystore | Local non-exportable key custody (I5) |
+| Android Key Attestation | X.509 chain + OID 1.3.6.1.4.1.11129.2.1.17 describing key/app/challenge |
+| Play Integrity | Separate Google integrity signal; **out of I6 scope** |
+| Possession proof (F3) | ECDSA over canonical transcript; attestation does not replace it |
+
+Validation **must** run on a trusted server. The client must never declare an
+installation attested. Client-supplied roots are never trusted. Experimental
+fixture roots are isolated from Google Hardware Attestation roots.
+
+### Modes
+- `production`: Google Hardware Attestation roots only; require
+  `TrustedEnvironment` or `StrongBox` for attestation and keymaster levels;
+  refuse Software; refuse experimental roots; refuse weakened minima.
+- `experimental`: pinned SCT experimental root only; Software allowed for
+  fixtures; Google roots forbidden as experimental anchors; fake TEE/StrongBox
+  elevation denied by default.
+
+### Acceptance criteria
+1. Challenge (≥128 bits) bound exactly in attestation extension.
+2. Leaf public key matches expected SEC1 P-256 key.
+3. Chain signatures, validity windows, and pinned trust anchors verified.
+4. First trusted KeyDescription parsed strictly (fail closed on unknown/duplicate tags).
+5. Package name + app signing-cert SHA-256 digest match policy.
+6. Key properties: EC P-256, SHA-256, PURPOSE SIGN, origin generated.
+7. Replay: challenge consumed once.
+8. Revocation: serial denylist fail closed.
+9. Isolation: challenge binding to account/environment/installation/key.
+10. Emulator/AVD limitation documented: no production hardware attestation claim.
+11. I5 markers + F3 interop remain mandatory; five workflows green on same commit.
+12. Zero real destinations; no external credentials; no F5/promotion.
+
+### Emulator limitation
+Disposable CI AVD (`sdk_phone64_x86_64`) does not provide Google Hardware
+Attestation roots / TEE/StrongBox guarantees. I6 validates contracts with
+isolated OpenSSL-backed experimental fixtures. An on-device probe may record
+chain depth hints but never upgrades Software/emulator material to production
+trust. Physical hardware attestation remains a later authorized gate.

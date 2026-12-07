@@ -15,6 +15,7 @@ import java.security.Signature;
 import java.security.interfaces.ECPublicKey;
 import java.security.spec.ECGenParameterSpec;
 import java.util.Arrays;
+import java.util.UUID;
 import org.json.JSONArray;
 
 // F4 preflight only. No Flutter channel, networking, provider, or automatic enrollment.
@@ -87,6 +88,35 @@ final class FidProofKeyStore {
                 require(ledger.edit().putString(a,hash(pub)).commit());
                 return hex(pub);
             } catch(Exception e) { throw denied(); }
+        }
+    }
+
+    // I6 probe only: disposable attested key. Never promotes emulator/Software
+    // chains to production trust. Caller must still verify on a trusted server.
+    static String probeAttestation(byte[] challenge) {
+        require(challenge != null && challenge.length >= 16 && challenge.length <= 128);
+        require(Build.VERSION.SDK_INT >= 24);
+        String a = PREFIX + "attest.probe." + UUID.randomUUID();
+        try {
+            KeyStore ks = store();
+            KeyPairGenerator gen = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, "AndroidKeyStore");
+            KeyGenParameterSpec.Builder b = new KeyGenParameterSpec.Builder(a, KeyProperties.PURPOSE_SIGN)
+                .setAlgorithmParameterSpec(new ECGenParameterSpec("secp256r1"))
+                .setDigests(KeyProperties.DIGEST_SHA256)
+                .setAttestationChallenge(challenge);
+            gen.initialize(b.build());
+            gen.generateKeyPair();
+            java.security.cert.Certificate[] chain = ks.getCertificateChain(a);
+            require(chain != null && chain.length >= 1);
+            // Emulator/AVD chains are typically software-rooted and are NOT Google
+            // Hardware Attestation roots. Report chain depth only; server policy decides.
+            String subject = String.valueOf(chain[chain.length - 1].toString());
+            boolean looksGoogle = subject.contains("f92009e853b6b045") || subject.contains("Google");
+            ks.deleteEntry(a);
+            return "chain=" + chain.length + ";google_root_hint=" + looksGoogle;
+        } catch (Exception e) {
+            try { store().deleteEntry(a); } catch (Exception ignored) {}
+            return "unavailable:" + e.getClass().getSimpleName();
         }
     }
     // Revocation is local and irreversible for this installation ID while app

@@ -126,6 +126,10 @@ if [ "$ADB_WRAP_RC" -ne 0 ]; then
 fi
 bash tool/ci/r36f4_assert_instrumentation_log.sh "$INSTR_LOG"
 echo 'PASS: R3.6-F4 AndroidKeyStore non-exportable key, loss, revoke, no silent regeneration'
+# I6 probe is informational: emulator/Software chains are not production trust.
+if grep -qE 'INSTRUMENTATION_RESULT: sct_attestation_probe=' "$INSTR_LOG"; then
+  echo "NOTE: R3.6-F4 I6 emulator attestation probe recorded (not production hardware attestation)"
+fi
 if ! "$ADB" -s "$SERIAL" exec-out run-as "$PACKAGE" cat files/f4-keystore-vector.json > "$RUNNER_TEMP/f4-keystore-vector.json"; then
   echo "::error::Failed to extract f4-keystore-vector.json via run-as"
   exit 1
