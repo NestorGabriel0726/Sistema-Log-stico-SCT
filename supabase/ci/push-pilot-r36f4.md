@@ -423,3 +423,26 @@ Findings report **rule / path / line / fingerprint only** — never secret value
 - Does not unlock production attestation, F5, or real send
 - Does not mutate hosted Supabase
 - 5-build / R8 release mapping remains enforced by Flutter + F2 probe workflows
+
+## Consolidation audit (post I7–I16 complementary)
+
+### I7 process-local honesty
+Ingress counters/slots are **process-local memory only** (`I7_INGRESS_PERSISTENCE.distributed=false`).
+Timeouts abort an `AbortSignal` and `abortRace` prevents late proof results from becoming HTTP 200.
+In-flight adapter work that ignores abort may still mutate backend state; clients never observe success after timeout.
+
+### I8 live Postgres adapter
+`r36f4_attestation_tx_live_test.mjs` drives `TransactionalAttestationChallengeStore` through real `psql` against disposable CI Postgres (issue/consume/replay/isolation/concurrency/expiry/rollback/sync-async guard). pgTAP SQL remains complementary, not sole evidence.
+
+### I10 experimental contract boundary
+Conditioned adapter: local pilot consent ≠ OS notification permission; `receiveProof` functional only with `proofArgsFactory` + Keystore `signProof`.
+**Remaining external deps:** real FID/FCM issuance, Flutter `DeviceProofRepository` signature submit path, server complete wiring for ECDSA from the Flutter client. Default DI stays disabled / non-operational.
+
+### I11 kill switch mandatory
+Omitting `killSwitch` on the fixture gateway defaults to **OFF** (no implicit allow). `runRealWorker` requires an armed kill switch.
+
+### I12 controlled adapters + HMAC scheduler
+Only `LOOPBACK_SIMULATED` / `FAKE_CONTROLLED` tagged adapters accepted. Scheduler uses HMAC-SHA256 bound to audience/purpose/operationId/iat/jti with mandatory replay store.
+
+### I16 coverage
+Tip tree walk includes code, `.github` workflows/configs, docs, and tool/ci; history scan on branch range; findings metadata-only.

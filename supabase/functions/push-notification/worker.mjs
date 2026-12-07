@@ -22,19 +22,35 @@ export function classify(reply, attempt, now = Date.now(), random = Math.random)
   return { kind: 'ambiguous', delay: null };
 }
 
+/** Adapter capability tag — arbitrary functions are not accepted by runRealWorker. */
+export const SCT_ADAPTER_KIND = Symbol.for('sct.push.adapter.kind');
+
+export function markControlledAdapter(fn, kind) {
+  if (typeof fn !== 'function') throw new Error('INVALID_ADAPTER');
+  if (kind !== 'LOOPBACK_SIMULATED' && kind !== 'FAKE_CONTROLLED') throw new Error('INVALID_ADAPTER_KIND');
+  Object.defineProperty(fn, SCT_ADAPTER_KIND, { value: kind, enumerable: false, configurable: false });
+  return fn;
+}
+
 export function loopbackAdapter(endpoint) {
   const url = new URL(endpoint);
   if (url.protocol !== 'http:' || url.hostname !== '127.0.0.1' || !url.port || url.username || url.password || url.pathname !== '/simulate' || url.search || url.hash) {
     throw new Error('SIMULATION_ENDPOINT_DENIED');
   }
-  return async (signal) => {
+  return markControlledAdapter(async (signal) => {
     const response = await fetch(url, { method: 'POST', redirect: 'error', signal,
       headers: { 'content-type': 'application/json' }, body: '{"kind":"SCT_WAKEUP_SIMULATED"}' });
     // Only fixed synthetic headers are consulted. Never parse/log the body.
     const result = { status: response.status, code: response.headers.get('x-simulated-code'), retryAfter: response.headers.get('retry-after') };
     await response.body?.cancel();
     return result;
-  };
+  }, 'LOOPBACK_SIMULATED');
+}
+
+/** Test-only fake that never performs network I/O. */
+export function fakeControlledAdapter(handler) {
+  if (typeof handler !== 'function') throw new Error('INVALID_ADAPTER');
+  return markControlledAdapter(async (signal) => handler(signal), 'FAKE_CONTROLLED');
 }
 
 async function withTimeout(adapter, timeoutMs) {

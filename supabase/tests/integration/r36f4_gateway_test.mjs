@@ -7,6 +7,9 @@ import {
   I7_INGRESS_PERSISTENCE,
 } from '../../functions/fid-proof/gateway_preflight.mjs';
 import {createSessionGate} from '../../functions/fid-proof/session_gate.mjs';
+import {createUnifiedKillSwitch} from '../../functions/fid-proof/kill_switch.mjs';
+
+const armedKill = () => createUnifiedKillSwitch({enabled: true});
 
 const U='00000000-0000-4000-8000-000000000001', S='00000000-0000-4000-8000-000000000002', C='00000000-0000-4000-8000-000000000003';
 const issuer='https://fixture.invalid/auth/v1', t=1800000000;
@@ -33,6 +36,7 @@ async function setup({
   ingress,
   preDispatchRevalidate,
   transportDigest=ip,
+  killSwitch=armedKill(),
 }={}){
   const calls=[],transport={trusted:true};
   let lookups=0,factories=0,ips=0;
@@ -41,6 +45,7 @@ async function setup({
     sessionGate,
     ingress,
     preDispatchRevalidate,
+    killSwitch,
     ipDigestForTransport:async x=>{ips++;assert.equal(x,transport);return badIp?'invalid':transportDigest;},
     proofForIdentity:async x=>{factories++;assert.deepEqual(x,{userId:U,sessionId:S});assert.ok(Object.isFrozen(x));return {kind,
       open:async(...v)=>{calls.push(['open',...v]);return S;},
@@ -144,6 +149,7 @@ test('I7: global concurrency isolates overlapping handlers',async()=>{
   const gateway=createFixtureGateway({
     sessionGate,
     ingress,
+    killSwitch:armedKill(),
     ipDigestForTransport:async()=>{ips++;return ip;},
     proofForIdentity:async()=>{factories++;return {kind:'FIXTURE_ONLY',
       open:async()=>S,
@@ -160,21 +166,40 @@ test('I7: global concurrency isolates overlapping handlers',async()=>{
   assert.ok(lookups>=1);assert.ok(factories>=1);assert.ok(ips>=2);
 });
 
-test('I7: request timeout fails closed without leaking internals',async()=>{
+test('I7: request timeout fails closed and never returns success after abort',async()=>{
   const ingress=createIngressController({requestTimeoutMs:30,preAuthMax:100,postAuthMax:100,maxConcurrentGlobal:4});
   const transport={trusted:true};
   const sessionGate=await createSessionGate({issuer,jwks:[jwk],now:()=>t*1000,checkLiveSession:async()=>true});
+  let beginSettled=false;
   const gateway=createFixtureGateway({
     sessionGate,
     ingress,
+    killSwitch:armedKill(),
     ipDigestForTransport:async()=>ip,
     proofForIdentity:async()=>({kind:'FIXTURE_ONLY',
       open:async()=>S,
-      begin:async()=>{await new Promise(r=>setTimeout(r,200));return C;},
+      begin:async()=>{
+        await new Promise(r=>setTimeout(r,200));
+        beginSettled=true;
+        return C;
+      },
       complete:async()=>C,
       revoke:async()=>true}),
   });
-  await denied(await gateway(req(begin),transport));
+  const timedOut=await gateway(req(begin),transport);
+  await denied(timedOut);
+  await new Promise(r=>setTimeout(r,250));
+  assert.equal(beginSettled,true);
+  // Late settlement cannot upgrade the already-denied client response.
+  assert.equal(timedOut.status,403);
+  // Regression: omitted kill switch defaults OFF (no implicit allow).
+  const blocked=createFixtureGateway({
+    sessionGate,
+    ingress:createIngressController({preAuthMax:100,postAuthMax:100}),
+    ipDigestForTransport:async()=>ip,
+    proofForIdentity:async()=>({kind:'FIXTURE_ONLY',open:async()=>S,begin:async()=>C,complete:async()=>C,revoke:async()=>true}),
+  });
+  await denied(await blocked(req(begin),transport));
 });
 
 test('I7: preDispatchRevalidate hook can deny before proof mutation',async()=>{

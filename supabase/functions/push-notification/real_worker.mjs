@@ -1,12 +1,20 @@
 // I12: "real" worker path skeleton — permanently disabled for external ops.
-// Preserves D contracts (queue/leases/fencing/retries/backoff/circuit/timeout/
-// budgets/isolation/dedup) via the simulated worker, but never arms real egress.
-// Fake KMS / loopback adapters only. No Firebase credentials.
+// Preserves D contracts via the simulated worker, but never arms real egress.
+// Only LOOPBACK_SIMULATED / FAKE_CONTROLLED adapters; kill switch required; HMAC scheduler.
 
-import { classify, loopbackAdapter, runWorker } from './worker.mjs';
+import {
+  classify,
+  loopbackAdapter,
+  fakeControlledAdapter,
+  runWorker,
+  SCT_ADAPTER_KIND,
+} from './worker.mjs';
 import {
   authenticateScheduler,
   fixtureSchedulerProof,
+  createSchedulerReplayStore,
+  schedulerSecretDigest,
+  fixtureSchedulerSecretKey,
   I12_SCHEDULER_AUTH,
 } from './scheduler_auth.mjs';
 
@@ -17,6 +25,8 @@ export const I12_REAL_WORKER = Object.freeze({
   destinations: Object.freeze({ real: false, loopbackOnly: true }),
   kms: 'FAKE_ONLY',
   scheduler: I12_SCHEDULER_AUTH,
+  requireKillSwitch: true,
+  requireControlledAdapter: true,
 });
 
 const emptyMetrics = () => ({
@@ -34,15 +44,16 @@ const emptyMetrics = () => ({
   permanent_failure: 0,
 });
 
+function isControlledAdapter(adapter) {
+  if (typeof adapter !== 'function') return false;
+  const kind = adapter[SCT_ADAPTER_KIND];
+  return kind === 'LOOPBACK_SIMULATED' || kind === 'FAKE_CONTROLLED';
+}
+
 /**
  * Real-path entry. Always refuses external dispatch.
- * Even if a caller passes `enabled: true` + `allowExternal: true`, returns denied.
- *
- * Simulated/fixture runs may proceed only when:
- * - killSwitch (if provided) is armed
- * - scheduler auth succeeds (required)
- * - adapter is the loopback/fake adapter (not arbitrary fetch)
- * - `allowExternal` is not true
+ * Fixture simulation requires: armed kill switch, HMAC scheduler auth,
+ * mandatory replay store, and a tagged controlled adapter (not arbitrary fetch).
  */
 export async function runRealWorker(opts = {}) {
   const {
@@ -61,7 +72,6 @@ export async function runRealWorker(opts = {}) {
     random,
   } = opts;
 
-  // Hard bans — cannot be overridden by flags.
   if (allowExternal === true || I12_REAL_WORKER.externalDispatch === true) {
     return {
       status: 'denied',
@@ -70,16 +80,7 @@ export async function runRealWorker(opts = {}) {
       worker: I12_REAL_WORKER,
     };
   }
-  if (enabled === true && allowExternal === true) {
-    return {
-      status: 'denied',
-      reason: 'REAL_WORKER_DISABLED',
-      metrics: emptyMetrics(),
-      worker: I12_REAL_WORKER,
-    };
-  }
 
-  // Default path: disabled skeleton (matches F1 "Worker real DESABILITADO").
   if (enabled !== true) {
     return {
       status: 'disabled',
@@ -89,7 +90,24 @@ export async function runRealWorker(opts = {}) {
     };
   }
 
-  // Fixture simulation arming still requires scheduler auth + non-external adapter.
+  // Kill switch is mandatory — absence is OFF, never implicit allow.
+  if (!killSwitch || typeof killSwitch.allow !== 'function') {
+    return {
+      status: 'disabled',
+      reason: 'KILL_SWITCH_REQUIRED',
+      metrics: emptyMetrics(),
+      worker: I12_REAL_WORKER,
+    };
+  }
+  if (killSwitch.allow('worker') !== true || killSwitch.allow('acquire') !== true) {
+    return {
+      status: 'disabled',
+      reason: 'KILL_SWITCH_OFF',
+      metrics: emptyMetrics(),
+      worker: I12_REAL_WORKER,
+    };
+  }
+
   if (!schedulerHeaders || !schedulerContext) {
     return {
       status: 'denied',
@@ -119,25 +137,16 @@ export async function runRealWorker(opts = {}) {
     };
   }
 
-  if (killSwitch && killSwitch.allow('worker') !== true) {
+  // Arbitrary functions cannot bypass destination controls.
+  if (!isControlledAdapter(adapter)) {
     return {
-      status: 'disabled',
-      reason: 'KILL_SWITCH_OFF',
+      status: 'denied',
+      reason: 'ADAPTER_NOT_CONTROLLED',
       metrics: emptyMetrics(),
       worker: I12_REAL_WORKER,
     };
   }
 
-  if (typeof adapter !== 'function') {
-    return {
-      status: 'disabled',
-      reason: 'ADAPTER_REQUIRED',
-      metrics: emptyMetrics(),
-      worker: I12_REAL_WORKER,
-    };
-  }
-
-  // Delegate to simulated worker contracts — still loopback/fake only.
   const result = await runWorker({
     repo,
     adapter,
@@ -152,14 +161,24 @@ export async function runRealWorker(opts = {}) {
   return Object.freeze({
     ...result,
     worker: I12_REAL_WORKER,
-    scheduler: Object.freeze({ audience: auth.audience, jti: auth.jti }),
+    scheduler: Object.freeze({
+      audience: auth.audience,
+      purpose: auth.purpose,
+      operationId: auth.operationId,
+      jti: auth.jti,
+    }),
   });
 }
 
 export {
   classify,
   loopbackAdapter,
+  fakeControlledAdapter,
+  SCT_ADAPTER_KIND,
   authenticateScheduler,
   fixtureSchedulerProof,
+  createSchedulerReplayStore,
+  schedulerSecretDigest,
+  fixtureSchedulerSecretKey,
   I12_SCHEDULER_AUTH,
 };

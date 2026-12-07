@@ -1,5 +1,10 @@
 #!/usr/bin/env node
 // I16: consolidated secret/credential scan for R3.6-F4 tip.
+// Coverage: application/source, supabase/, lib/, android/, tool/ci/,
+// .github/workflows & configs, docs, and other text files in the tip tree.
+// Companion workflow also scans pertinent branch history patch (+) lines.
+// Artifacts/logs generated only on runners are not in-tree; CI logs must not
+// echo secrets (scanner findings never print matched values).
 // Reports rule id + path + line number only — never prints matched secret values.
 
 import { createHash } from 'node:crypto';

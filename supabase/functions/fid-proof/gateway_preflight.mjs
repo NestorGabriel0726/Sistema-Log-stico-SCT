@@ -1,11 +1,13 @@
 // F4 preflight only: a request boundary, not a deployed listener.
 // No network, provider dispatch, DB credentials or public route registration.
 // I7 adds process-local ingress rate/concurrency/timeout. Not distributed.
+// I11: kill switch defaults OFF when omitted — absence never implies allow.
 import {
   createIngressController,
   I7_INGRESS_DEFAULTS,
   I7_INGRESS_PERSISTENCE,
 } from './gateway_ingress.mjs';
+import { createUnifiedKillSwitch } from './kill_switch.mjs';
 
 const MAX = 2048;
 const deny = () => new Error('FID_GATEWAY_DENIED');
@@ -128,11 +130,12 @@ export function createFixtureGateway({
   )
     throw deny();
   if (preDispatchRevalidate != null && typeof preDispatchRevalidate !== 'function') throw deny();
-  if (killSwitch != null) {
-    if (typeof killSwitch.allow !== 'function') throw deny();
-    // I11: a provided kill switch that is OFF blocks the entire gateway surface.
-    // Callers that omit killSwitch preserve prior I2–I7 fixture behavior.
-  }
+  // I11: omitting killSwitch no longer implies allow — default OFF blocks all stages.
+  const gate =
+    killSwitch == null
+      ? createUnifiedKillSwitch({ enabled: false })
+      : killSwitch;
+  if (typeof gate.allow !== 'function') throw deny();
   const limiter = ingress ?? createIngressController();
   if (
     limiter.persistence?.distributed === true ||
@@ -142,10 +145,34 @@ export function createFixtureGateway({
     throw deny();
   }
 
+  const assertAlive = (signal) => {
+    if (signal?.aborted) throw deny();
+  };
+
+  /** Reject when aborted so a late proof result cannot become an HTTP 200. */
+  const abortRace = (signal, promise) => {
+    if (signal?.aborted) return Promise.reject(deny());
+    return new Promise((resolve, reject) => {
+      const onAbort = () => reject(deny());
+      signal.addEventListener('abort', onAbort, { once: true });
+      Promise.resolve(promise).then(
+        (v) => {
+          signal.removeEventListener('abort', onAbort);
+          if (signal.aborted) reject(deny());
+          else resolve(v);
+        },
+        (e) => {
+          signal.removeEventListener('abort', onAbort);
+          reject(e);
+        },
+      );
+    });
+  };
+
   return async (req, transport) => {
     let release = null;
     try {
-      return await limiter.withTimeout(async () => {
+      return await limiter.withTimeout(async (signal) => {
         const url = new URL(req.url);
         if (
           req.method !== 'POST' ||
@@ -160,6 +187,7 @@ export function createFixtureGateway({
         // Pre-auth: transport digest from trusted server injection only.
         // Never read X-Forwarded-For, X-Real-IP, JSON ip fields, or client identity.
         const transportDigest = await ipDigestForTransport(transport);
+        assertAlive(signal);
         if (!hex(transportDigest, 64)) throw deny();
         limiter.assertPreAuth(transportDigest);
 
@@ -167,9 +195,11 @@ export function createFixtureGateway({
         release = limiter.acquire(null);
 
         const body = await read(req);
+        assertAlive(signal);
         validate(body);
 
         const identity = await sessionGate.authenticate(req.headers.get('authorization'));
+        assertAlive(signal);
         if (!shape(identity, 'userId,sessionId') || !uuid(identity.userId) || !uuid(identity.sessionId))
           throw deny();
 
@@ -184,20 +214,18 @@ export function createFixtureGateway({
           beginIp = transportDigest;
         }
 
-        // I11 unified kill switch (optional). OFF denies open/begin/complete/revoke.
-        if (killSwitch) {
-          const stage =
-            body.op === 'open'
-              ? 'open'
-              : body.op === 'begin'
-                ? 'begin'
-                : body.op === 'complete'
-                  ? 'complete'
-                  : body.op === 'revoke'
-                    ? 'revoke'
-                    : null;
-          if (stage == null || killSwitch.allow(stage) !== true) throw deny();
-        }
+        // I11 unified kill switch — required (default OFF). Precedence over proof work.
+        const stage =
+          body.op === 'open'
+            ? 'open'
+            : body.op === 'begin'
+              ? 'begin'
+              : body.op === 'complete'
+                ? 'complete'
+                : body.op === 'revoke'
+                  ? 'revoke'
+                  : null;
+        if (stage == null || gate.allow(stage) !== true) throw deny();
 
         // Post-custody / pre-dispatch revalidation hook (still no real provider).
         if (typeof preDispatchRevalidate === 'function') {
@@ -209,46 +237,57 @@ export function createFixtureGateway({
               transportDigest,
             }),
           );
+          assertAlive(signal);
           if (ok !== true) throw deny();
         }
 
         const proof = await proofForIdentity(
           Object.freeze({ userId: identity.userId, sessionId: identity.sessionId }),
         );
+        assertAlive(signal);
         if (proof?.kind !== 'FIXTURE_ONLY') throw deny();
 
         switch (body.op) {
           case 'open': {
-            const id = await proof.open(
-              body.environmentId,
-              body.generation,
-              body.revision,
-              body.project,
-              body.app,
-              body.installationId,
-              body.publicKey,
-              true,
+            assertAlive(signal);
+            const id = await abortRace(
+              signal,
+              proof.open(
+                body.environmentId,
+                body.generation,
+                body.revision,
+                body.project,
+                body.app,
+                body.installationId,
+                body.publicKey,
+                true,
+              ),
             );
+            assertAlive(signal);
             if (!uuid(id)) throw deny();
             return response(200, { scopeId: id });
           }
           case 'begin': {
-            const id = await proof.begin(body.scopeId, body.fid, beginIp);
+            assertAlive(signal);
+            const id = await abortRace(signal, proof.begin(body.scopeId, body.fid, beginIp));
+            assertAlive(signal);
             if (!uuid(id)) throw deny();
             return response(200, { challengeId: id });
           }
           case 'complete': {
-            const id = await proof.complete(
-              body.scopeId,
-              body.challengeId,
-              body.nonce,
-              body.signature,
+            assertAlive(signal);
+            const id = await abortRace(
+              signal,
+              proof.complete(body.scopeId, body.challengeId, body.nonce, body.signature),
             );
+            assertAlive(signal);
             if (id !== body.challengeId) throw deny();
             return response(200, { challengeId: id });
           }
           case 'revoke': {
-            if ((await proof.revoke(body.scopeId)) !== true) throw deny();
+            assertAlive(signal);
+            if ((await abortRace(signal, proof.revoke(body.scopeId))) !== true) throw deny();
+            assertAlive(signal);
             return response(200, { revoked: true });
           }
         }

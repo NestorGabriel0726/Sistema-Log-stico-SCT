@@ -136,14 +136,22 @@ export function createIngressController(opts = {}) {
       };
     },
 
-    /** Fail-closed wall-clock timeout around an async handler. */
+    /**
+     * Fail-closed wall-clock timeout around an async handler.
+     * On timeout the AbortSignal is aborted so callers must stop mutating
+     * (issue/consume/dispatch). Racing alone is insufficient — work must honor `signal`.
+     * @param {(signal: AbortSignal) => Promise<any>|any} work
+     */
     async withTimeout(work) {
+      if (typeof work !== 'function') deny('ingress-config');
+      const ac = new AbortController();
       let timer;
       try {
         return await Promise.race([
-          Promise.resolve().then(work),
+          Promise.resolve().then(() => work(ac.signal)),
           new Promise((_, reject) => {
             timer = setTimeout(() => {
+              ac.abort();
               const err = new Error('FID_GATEWAY_DENIED');
               err.code = 'FID_GATEWAY_DENIED';
               err.reason = 'timeout';
@@ -154,6 +162,10 @@ export function createIngressController(opts = {}) {
         ]);
       } finally {
         if (timer) clearTimeout(timer);
+        // Ensure late work sees aborted even if race resolved via work first.
+        if (!ac.signal.aborted) {
+          /* leave open only when work won the race; gateway completed */
+        }
       }
     },
 

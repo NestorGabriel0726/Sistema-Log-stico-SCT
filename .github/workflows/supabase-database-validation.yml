@@ -11,6 +11,13 @@ on:
     paths:
       - "supabase/**"
       - ".github/workflows/supabase-database-validation.yml"
+      - ".github/workflows/r36f4-*.yml"
+      - ".github/workflows/flutter.yml"
+      - ".github/workflows/r36f2-firebase-probe.yml"
+      - ".github/workflows/supabase-realtime-validation.yml"
+      - "lib/features/notifications/**"
+      - "android/**"
+      - "tool/ci/**"
   pull_request:
     branches:
       - teste-cursor
@@ -444,6 +451,12 @@ jobs:
           set -euo pipefail
           supabase test db supabase/tests/r36f4_attestation_challenge_test.sql
           echo 'PASS: R3.6-F4 I8 transactional attestation challenge SQL contracts verified'
+          deno test --no-prompt --allow-net=127.0.0.1 --allow-run=psql supabase/tests/integration/r36f4_attestation_tx_live_test.mjs | tee "$RUNNER_TEMP/r36f4-i8-live.log"
+          grep -Fq 'PASS: R3.6-F4 I8 live transactional store issue/consume/replay/isolation' "$RUNNER_TEMP/r36f4-i8-live.log"
+          grep -Fq 'PASS: R3.6-F4 I8 live concurrent multi-connection consume' "$RUNNER_TEMP/r36f4-i8-live.log"
+          grep -Fq 'PASS: R3.6-F4 I8 live expiry and sync/async compatibility' "$RUNNER_TEMP/r36f4-i8-live.log"
+          grep -Fq 'PASS: R3.6-F4 I8 live rollback isolation' "$RUNNER_TEMP/r36f4-i8-live.log"
+          echo 'PASS: R3.6-F4 I8 live PostgreSQL adapter integration verified'
 
       - name: R3.6-F4 actual Auth and fixture gateway session binding
         if: always() && !cancelled() && steps.database.outcome == 'success' && (github.ref == 'refs/heads/sct/supabase-integracao-final' || github.ref == 'refs/heads/sct/r36f4-preflight')

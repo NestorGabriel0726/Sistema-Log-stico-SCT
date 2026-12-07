@@ -8,11 +8,16 @@ on:
       - sct/r36f4-preflight
     paths:
       - 'supabase/**'
-      - 'tool/ci/r36f2/**'
+      - 'tool/ci/**'
       - '.github/workflows/r36f2-firebase-probe.yml'
+      - '.github/workflows/r36f4-*.yml'
+      - '.github/workflows/flutter.yml'
+      - '.github/workflows/supabase-database-validation.yml'
+      - '.github/workflows/supabase-realtime-validation.yml'
       - 'pubspec.yaml'
       - 'pubspec.lock'
       - 'android/**'
+      - 'lib/features/notifications/**'
   workflow_dispatch:
 permissions:
   contents: read

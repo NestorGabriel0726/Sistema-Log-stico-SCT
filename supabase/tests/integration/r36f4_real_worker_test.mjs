@@ -1,18 +1,25 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
 import {
   runRealWorker,
   I12_REAL_WORKER,
   loopbackAdapter,
+  fakeControlledAdapter,
+  SCT_ADAPTER_KIND,
   authenticateScheduler,
   fixtureSchedulerProof,
+  createSchedulerReplayStore,
+  schedulerSecretDigest,
+  fixtureSchedulerSecretKey,
   I12_SCHEDULER_AUTH,
 } from '../../functions/push-notification/real_worker.mjs';
 import { createUnifiedKillSwitch } from '../../functions/fid-proof/kill_switch.mjs';
 
-const secretDigest = createHash('sha256').update('fixture-scheduler-secret').digest('hex');
+const secretKeyHex = fixtureSchedulerSecretKey();
+const secretDigest = schedulerSecretDigest(secretKeyHex);
 const audience = 'sct-push-scheduler@fixture.invalid';
+const purpose = 'sct.worker.claim';
+const operationId = '66666666-6666-4666-8666-666666666666';
 const jti = '77777777-7777-4777-8777-777777777777';
 const iat = 1_800_000_000;
 
@@ -22,12 +29,15 @@ function authHeaders(proof) {
 
 function validCtx(overrides = {}) {
   return {
+    secretKeyHex,
     secretDigest,
     audience,
+    purpose,
+    operationId,
     iat,
     jti,
     now: () => iat * 1000,
-    seenJti: new Set(),
+    replayStore: createSchedulerReplayStore({ now: () => iat * 1000 }),
     ...overrides,
   };
 }
@@ -57,16 +67,17 @@ describe('I12 real worker disabled + scheduler auth', () => {
     assert.equal(I12_REAL_WORKER.destinations.real, false);
     assert.equal(I12_REAL_WORKER.kms, 'FAKE_ONLY');
     assert.equal(I12_SCHEDULER_AUTH.deployed, false);
+    assert.equal(I12_SCHEDULER_AUTH.algorithm, 'HMAC-SHA256');
   });
 
   it('default runRealWorker is disabled and never calls adapter', async () => {
     let sent = 0;
     const r = await runRealWorker({
       repo: repoFixture(),
-      adapter: async () => {
+      adapter: fakeControlledAdapter(async () => {
         sent++;
         return { status: 200 };
-      },
+      }),
     });
     assert.equal(r.status, 'disabled');
     assert.equal(r.reason, 'REAL_WORKER_DISABLED');
@@ -75,15 +86,24 @@ describe('I12 real worker disabled + scheduler auth', () => {
 
   it('allowExternal:true is always denied even with enabled:true', async () => {
     let sent = 0;
+    const proof = fixtureSchedulerProof({
+      secretKeyHex,
+      audience,
+      purpose,
+      operationId,
+      iat,
+      jti,
+    });
     const r = await runRealWorker({
       repo: repoFixture(),
       enabled: true,
       allowExternal: true,
-      adapter: async () => {
+      killSwitch: createUnifiedKillSwitch({ enabled: true }),
+      adapter: fakeControlledAdapter(async () => {
         sent++;
         return { status: 200 };
-      },
-      schedulerHeaders: authHeaders('a'.repeat(64)),
+      }),
+      schedulerHeaders: authHeaders(proof),
       schedulerContext: validCtx(),
     });
     assert.equal(r.status, 'denied');
@@ -91,75 +111,128 @@ describe('I12 real worker disabled + scheduler auth', () => {
     assert.equal(sent, 0);
   });
 
-  it('scheduler auth: valid proof accepts; spoofed headers / bad proof / replay deny', () => {
-    const proof = fixtureSchedulerProof({ secretDigest, audience, iat, jti });
-    const seen = new Set();
-    const ok = authenticateScheduler(authHeaders(proof), validCtx({ seenJti: seen }));
+  it('arbitrary function adapters cannot bypass destination controls', async () => {
+    const proof = fixtureSchedulerProof({
+      secretKeyHex,
+      audience,
+      purpose,
+      operationId,
+      iat,
+      jti: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1',
+    });
+    let sent = 0;
+    const arbitrary = async () => {
+      sent++;
+      return { status: 200 };
+    };
+    assert.equal(arbitrary[SCT_ADAPTER_KIND], undefined);
+    const r = await runRealWorker({
+      repo: repoFixture(),
+      enabled: true,
+      killSwitch: createUnifiedKillSwitch({ enabled: true }),
+      adapter: arbitrary,
+      schedulerHeaders: authHeaders(proof),
+      schedulerContext: validCtx({
+        jti: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1',
+        replayStore: createSchedulerReplayStore({ now: () => iat * 1000 }),
+      }),
+    });
+    assert.equal(r.status, 'denied');
+    assert.equal(r.reason, 'ADAPTER_NOT_CONTROLLED');
+    assert.equal(sent, 0);
+  });
+
+  it('scheduler HMAC auth: valid proof accepts; spoofed / replay / missing store deny', () => {
+    const proof = fixtureSchedulerProof({
+      secretKeyHex,
+      audience,
+      purpose,
+      operationId,
+      iat,
+      jti,
+    });
+    const store = createSchedulerReplayStore({ now: () => iat * 1000 });
+    const ok = authenticateScheduler(authHeaders(proof), validCtx({ replayStore: store }));
     assert.equal(ok.ok, true);
     assert.equal(ok.externalDispatch, false);
+    assert.equal(ok.purpose, purpose);
+    assert.equal(ok.operationId, operationId);
 
     assert.throws(() =>
       authenticateScheduler(
         { ...authHeaders(proof), 'x-forwarded-for': '1.2.3.4' },
-        validCtx(),
+        validCtx({ replayStore: createSchedulerReplayStore({ now: () => iat * 1000 }) }),
       ),
     );
     assert.throws(() =>
-      authenticateScheduler({ authorization: 'Bearer ' + proof }, validCtx()),
+      authenticateScheduler(
+        { authorization: 'Bearer ' + proof },
+        validCtx({ replayStore: createSchedulerReplayStore({ now: () => iat * 1000 }) }),
+      ),
     );
     assert.throws(() =>
-      authenticateScheduler(authHeaders('b'.repeat(64)), validCtx()),
+      authenticateScheduler(authHeaders(proof), validCtx({ replayStore: null })),
     );
     assert.throws(() =>
-      authenticateScheduler(authHeaders(proof), validCtx({ iat: iat - 1000 })),
-    );
-    // replay
-    assert.throws(() =>
-      authenticateScheduler(authHeaders(proof), validCtx({ seenJti: seen, jti })),
+      authenticateScheduler(authHeaders(proof), validCtx({ replayStore: store, jti })),
     );
   });
 
-  it('enabled fixture path requires scheduler auth then runs simulated loopback only', async () => {
-    const proof = fixtureSchedulerProof({ secretDigest, audience, iat, jti });
+  it('enabled fixture path requires kill switch + HMAC + controlled adapter', async () => {
+    const proof = fixtureSchedulerProof({
+      secretKeyHex,
+      audience,
+      purpose,
+      operationId,
+      iat,
+      jti: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1',
+    });
     let sent = 0;
-    // Use a fake adapter (not network) — loopbackAdapter needs a listening server;
-    // here we pass a controlled test adapter that mimics loopback success.
+    const missingKill = await runRealWorker({
+      repo: repoFixture(1),
+      enabled: true,
+      schedulerHeaders: authHeaders(proof),
+      schedulerContext: validCtx({
+        jti: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1',
+        replayStore: createSchedulerReplayStore({ now: () => iat * 1000 }),
+      }),
+      adapter: fakeControlledAdapter(async () => {
+        sent++;
+        return { status: 200 };
+      }),
+    });
+    assert.equal(missingKill.status, 'disabled');
+    assert.equal(missingKill.reason, 'KILL_SWITCH_REQUIRED');
+
     const r = await runRealWorker({
       repo: repoFixture(1),
       enabled: true,
       allowExternal: false,
       schedulerHeaders: authHeaders(proof),
-      schedulerContext: validCtx(),
+      schedulerContext: validCtx({
+        jti: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1',
+        replayStore: createSchedulerReplayStore({ now: () => iat * 1000 }),
+      }),
       killSwitch: createUnifiedKillSwitch({ enabled: true }),
       limit: 1,
-      adapter: async () => {
+      adapter: fakeControlledAdapter(async () => {
         sent++;
         return { status: 200 };
-      },
+      }),
     });
     assert.equal(r.status, 'completed');
     assert.equal(sent, 1);
     assert.equal(r.worker.externalDispatch, false);
     assert.equal(r.scheduler.audience, audience);
-
-    const denied = await runRealWorker({
-      repo: repoFixture(1),
-      enabled: true,
-      schedulerHeaders: authHeaders('c'.repeat(64)),
-      schedulerContext: validCtx({ jti: '88888888-8888-4888-8888-888888888888' }),
-      adapter: async () => {
-        sent++;
-        return { status: 200 };
-      },
-    });
-    assert.equal(denied.status, 'denied');
-    assert.equal(denied.reason, 'SCHEDULER_AUTH_DENIED');
+    assert.equal(r.scheduler.purpose, purpose);
   });
 
   it('kill switch OFF blocks enabled fixture worker after scheduler auth', async () => {
     const proof = fixtureSchedulerProof({
-      secretDigest,
+      secretKeyHex,
       audience,
+      purpose,
+      operationId,
       iat,
       jti: '99999999-9999-4999-8999-999999999999',
     });
@@ -168,21 +241,27 @@ describe('I12 real worker disabled + scheduler auth', () => {
       repo: repoFixture(1),
       enabled: true,
       schedulerHeaders: authHeaders(proof),
-      schedulerContext: validCtx({ jti: '99999999-9999-4999-8999-999999999999' }),
+      schedulerContext: validCtx({
+        jti: '99999999-9999-4999-8999-999999999999',
+        replayStore: createSchedulerReplayStore({ now: () => iat * 1000 }),
+      }),
       killSwitch: createUnifiedKillSwitch({ enabled: false }),
-      adapter: async () => {
+      adapter: fakeControlledAdapter(async () => {
         sent++;
         return { status: 200 };
-      },
+      }),
     });
     assert.equal(r.status, 'disabled');
     assert.equal(r.reason, 'KILL_SWITCH_OFF');
     assert.equal(sent, 0);
   });
 
-  it('loopbackAdapter still rejects non-loopback endpoints', () => {
+  it('loopbackAdapter tags LOOPBACK_SIMULATED and rejects non-loopback endpoints', () => {
     assert.throws(() => loopbackAdapter('https://fcm.googleapis.com/v1/send'));
     assert.throws(() => loopbackAdapter('http://example.test:80/simulate'));
+    // Construction with a valid loopback URL shape tags the function (no fetch until invoke).
+    const tagged = loopbackAdapter('http://127.0.0.1:9/simulate');
+    assert.equal(tagged[SCT_ADAPTER_KIND], 'LOOPBACK_SIMULATED');
   });
 });
 

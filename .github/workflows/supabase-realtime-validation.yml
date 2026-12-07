@@ -8,6 +8,13 @@ on:
       - sct/r36f4-preflight
     paths:
       - 'supabase/**'
+      - '.github/workflows/r36f4-*.yml'
+      - '.github/workflows/flutter.yml'
+      - '.github/workflows/r36f2-firebase-probe.yml'
+      - '.github/workflows/supabase-database-validation.yml'
+      - '.github/workflows/supabase-realtime-validation.yml'
+      - 'tool/ci/**'
+      - 'android/**'
       - 'lib/data/repositories/supabase_realtime.dart'
       - 'lib/data/repositories/supabase_notifications_repository.dart'
       - 'lib/data/notification_providers.dart'
