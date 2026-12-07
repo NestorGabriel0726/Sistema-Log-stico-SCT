@@ -513,6 +513,29 @@ jobs:
           done
           echo 'PASS: R3.6-F4 I14 checked-in migration and owner-only diagnostic persistence verified'
 
+      - name: R3.6-F4 restricted diagnostic service identities candidate
+        if: always() && !cancelled() && steps.database.outcome == 'success' && github.ref == 'refs/heads/sct/r36f4-preflight'
+        env:
+          SCT_I14_DISPOSABLE_CI: "1"
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          supabase migration new r36f4_enrollment_service_identities
+          mapfile -t candidates < <(find supabase/migrations -maxdepth 1 -type f -name '*_r36f4_enrollment_service_identities.sql')
+          test "${#candidates[@]}" = 1
+          candidate="${candidates[0]}"
+          cp tool/ci/r36f4_enrollment_service_identities_candidate.sql "$candidate"
+          echo "I14_SERVICE_MIGRATION_CANDIDATE=$candidate"
+          sha256sum "$candidate"
+          supabase migration up --local
+          supabase migration list --local
+          node --test --test-reporter=tap tool/ci/r36f4_i14_service_identities_test.mjs | tee "$RUNNER_TEMP/r36f4-i14-identities.log"
+          for expected in '# tests 8' '# pass 8' '# fail 0' '# cancelled 0' '# skipped 0' '# todo 0'; do
+            test "$(grep -Fxc "$expected" "$RUNNER_TEMP/r36f4-i14-identities.log")" = 1
+          done
+          echo 'PASS: R3.6-F4 independent restricted enrollment publisher and verifier diagnostics'
+
       - name: Run hardened SECURITY DEFINER, RLS, policies & ACL audit
         if: always() && !cancelled() && steps.database.outcome == 'success'
         env:
