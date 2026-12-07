@@ -98,7 +98,7 @@ class ConditionedAndroidFidAdapter implements SimulatedPushAdapter {
     required this.enabledByFlag,
     required this.isAndroid,
     FidKeystoreBridge? bridge,
-    this.fixtureEndpoint = 'cLocalFixtureFidToken01',
+    this.fixtureEndpoint = 'cLocalFixtureFidToken1',
     this.localPilotConsent = false,
     this.proofArgsFactory,
     Random? random,
@@ -180,7 +180,8 @@ class ConditionedAndroidFidAdapter implements SimulatedPushAdapter {
         'without authorized consent.',
       );
     }
-    if (endpoint != fixtureEndpoint) throw StateError('Adaptador indisponível.');
+    final validatedEndpoint = await this.endpoint();
+    if (endpoint != validatedEndpoint) throw StateError('Adaptador indisponível.');
     if (!RegExp(
       r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$',
     ).hasMatch(challengeId)) {

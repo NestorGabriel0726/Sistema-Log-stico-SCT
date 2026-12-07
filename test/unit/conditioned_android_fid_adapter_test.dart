@@ -63,7 +63,36 @@ void main() {
     );
     expect(await consented.permission(request: false), PushPermission.granted);
     expect(await consented.permission(request: true), PushPermission.granted);
-    expect(await consented.endpoint(), 'cLocalFixtureFidToken01');
+    expect(await consented.endpoint(), 'cLocalFixtureFidToken1');
+  });
+
+  test('I10: fixture FID format is enforced before endpoint or proof', () async {
+    final bridge = _FakeBridge();
+    for (final invalid in [
+      'cLocalFixtureFidToken01', // 23 characters
+      'cLocalFixtureFidToken', // 21 characters
+      'aLocalFixtureFidToken1', // invalid first character
+      'cLocalFixtureFidToken!', // invalid alphabet
+    ]) {
+      final adapter = ConditionedAndroidFidAdapter(
+        enabledByFlag: true,
+        isAndroid: true,
+        bridge: bridge,
+        fixtureEndpoint: invalid,
+        localPilotConsent: true,
+        proofArgsFactory: _proofArgs,
+      );
+      await expectLater(adapter.endpoint(), throwsA(isA<StateError>()));
+      await expectLater(
+        adapter.receiveAuthorizedProof(
+          '11111111-1111-4111-8111-111111111111',
+          invalid,
+        ),
+        throwsA(isA<StateError>()),
+      );
+      expect(adapter.lastAuthorizedProof, isNull);
+      expect(bridge.lastArgs, isNull);
+    }
   });
 
   test('I10: receiveProof refuses without localPilotConsent even with factory', () async {
@@ -78,7 +107,7 @@ void main() {
     expect(
       () => adapter.receiveProof(
         '11111111-1111-4111-8111-111111111111',
-        'cLocalFixtureFidToken01',
+        'cLocalFixtureFidToken1',
       ),
       throwsA(
         isA<StateError>().having(
@@ -103,7 +132,7 @@ void main() {
     expect(
       () => missing.receiveProof(
         '11111111-1111-4111-8111-111111111111',
-        'cLocalFixtureFidToken01',
+        'cLocalFixtureFidToken1',
       ),
       throwsA(isA<StateError>()),
     );
@@ -117,7 +146,7 @@ void main() {
     );
     final nonce = await adapter.receiveProof(
       '11111111-1111-4111-8111-111111111111',
-      'cLocalFixtureFidToken01',
+      'cLocalFixtureFidToken1',
     );
     expect(nonce, matches(RegExp(r'^[0-9a-f]{64}$')));
     final bundle = adapter.lastAuthorizedProof!;
@@ -126,7 +155,7 @@ void main() {
     expect(bundle.challengeId, '11111111-1111-4111-8111-111111111111');
     expect(bundle.installationId, '66666666-6666-4666-8666-666666666666');
     expect(bundle.sessionId, '22222222-2222-4222-8222-222222222222');
-    expect(bundle.endpoint, 'cLocalFixtureFidToken01');
+    expect(bundle.endpoint, 'cLocalFixtureFidToken1');
     expect(adapter.lastSignatureHex, bundle.signatureHex);
     expect(bridge.lastArgs?['challengeId'], bundle.challengeId);
     expect(bridge.lastArgs?['nonce'], nonce);
@@ -145,14 +174,14 @@ void main() {
     );
     final first = await adapter.receiveAuthorizedProof(
       '11111111-1111-4111-8111-111111111111',
-      'cLocalFixtureFidToken01',
+      'cLocalFixtureFidToken1',
     );
     expect(identical(adapter.lastAuthorizedProof, first), isTrue);
     expect(adapter.lastSignatureHex, first.signatureHex);
 
     final second = await adapter.receiveAuthorizedProof(
       'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
-      'cLocalFixtureFidToken01',
+      'cLocalFixtureFidToken1',
     );
     expect(identical(adapter.lastAuthorizedProof, second), isTrue);
     expect(identical(first, second), isFalse);
