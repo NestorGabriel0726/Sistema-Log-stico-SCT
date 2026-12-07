@@ -361,3 +361,15 @@ fail-closed freshness/serial contracts. Live fetch of
 - SUSPENDED treated as deny for SCT
 - `I9_REVOCATION_SOURCE.liveFeedWired = false`
 - Production acceptance gate remains closed
+
+## Increment 10 — conditioned Android FID adapter shell (I10)
+
+Flutter MethodChannel bridge to `FidProofKeyStore` (`sct.fid.keystore/v1`).
+Default DI remains `DisabledPushAdapter`. Opt-in only via
+`--dart-define=SCT_F4_CONDITIONED_ANDROID=true` on Android.
+
+### Guarantees
+- No Firebase / FCM / auto-init / real send
+- Endpoint is a local fixture FID shape only
+- OS notification permission never requested by this shell
+- Multiplatform: non-Android and default builds stay disabled

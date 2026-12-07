@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../features/notifications/conditioned_android_fid_adapter.dart';
 import '../features/notifications/push_client_controller.dart';
 import 'device_proof_providers.dart';
 import 'device_revocation_journal.dart';
@@ -10,8 +11,10 @@ import 'operational_read_context.dart';
 
 /// Explicit dependency injection for tests only. All normal builds remain
 /// disabled, including Android/iOS/Web/Windows/macOS. No platform SDK installed.
+/// I10: only `SCT_F4_CONDITIONED_ANDROID=true` on Android may select the
+/// conditioned shell; default path stays [DisabledPushAdapter].
 final simulatedPushAdapterProvider = Provider<SimulatedPushAdapter>((ref) =>
-    DisabledPushAdapter(pushPlatform(web: kIsWeb, target: defaultTargetPlatform)));
+    resolveSimulatedPushAdapter(web: kIsWeb, target: defaultTargetPlatform));
 
 final pushClientControllerProvider = Provider.autoDispose<PushClientController?>((ref) {
   final scope = ref.watch(operationalReadScopeProvider);
