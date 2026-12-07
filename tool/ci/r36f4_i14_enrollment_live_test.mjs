@@ -111,3 +111,107 @@ test('rolled back reservation absent; abandoned verifying attempt cannot be take
   assert.equal(await claim(s,n,key(),randomUUID()),'f');assert.equal((await row(s)).state,'VERIFYING');
   assert.equal(await revoke(s),'t');assert.equal(await finish(s,k,a,true),'DENIED');
 });
+
+
+import {createTransactionalDiagnostic} from './r36f4_i14_transactional_diagnostic.mjs';
+import {createOfficialSourcesFixture} from '../../prototypes/official/sources.mjs';
+import {encodeKeyDescription} from '../../supabase/functions/fid-proof/attestation_asn1.mjs';
+import {mkdtempSync,readFileSync,writeFileSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {execFileSync} from 'node:child_process';
+import {X509Certificate} from 'node:crypto';
+
+const projectRef='abcdefghijklmnopqrst',issuer='https://'+projectRef+'.supabase.co/auth/v1';
+const jwksUrl=issuer+'/.well-known/jwks.json',crlUrl='https://android.googleapis.com/attestation/status';
+const signerDigest=createHash('sha256').update('sct-fixture-signer').digest(),packageName='com.sct.fixture';
+let certDir,rootPem,leafCounter=0;
+const openssl=(...args)=>execFileSync('openssl',args,{cwd:certDir,stdio:['ignore','pipe','pipe'],timeout:10000});
+before(()=>{
+  certDir=mkdtempSync(join(tmpdir(),'sct-i14-tx-'));
+  openssl('req','-x509','-newkey','ec','-pkeyopt','ec_paramgen_curve:P-256','-nodes','-keyout','root.key','-out','root.pem','-days','1','-subj','/CN=SCT I14 Transaction Fixture CA','-addext','basicConstraints=critical,CA:TRUE','-addext','keyUsage=critical,keyCertSign,cRLSign','-addext','subjectKeyIdentifier=hash');
+  rootPem=readFileSync(join(certDir,'root.pem'),'utf8');
+});
+after(()=>{if(certDir)rmSync(certDir,{recursive:true,force:true});});
+function certProof(s,n,{signedNonce=n,signScope=s}={}){
+  // Leaf generated only after the caller has persisted a pre-key reservation.
+  const k=key(),i=String(++leafCounter),p='leaf'+i;
+  writeFileSync(join(certDir,p+'.key'),k.privateKey.export({type:'pkcs8',format:'pem'}),{mode:0o600});
+  openssl('req','-new','-key',p+'.key','-out',p+'.csr','-subj','/CN=SCT I14 Transaction Leaf '+i);
+  const ext=encodeKeyDescription({attestationChallenge:Buffer.from(signedNonce,'hex'),
+    softwareEnforced:{purposes:[2],algorithm:3,keySize:256,digests:[4],ecCurve:1,origin:0,packageName,signatureDigest:signerDigest}});
+  writeFileSync(join(certDir,p+'.ext'),'basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=clientAuth\nsubjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid\n1.3.6.1.4.1.11129.2.1.17=DER:'+ext.toString('hex').match(/../g).join(':')+'\n');
+  openssl('x509','-req','-in',p+'.csr','-CA','root.pem','-CAkey','root.key','-set_serial',i,'-days','1','-extfile',p+'.ext','-out',p+'.pem');
+  const leaf=readFileSync(join(certDir,p+'.pem'),'utf8');
+  return {nonce:n,keyHex:k.hex,signatureHex:sign('sha256',transcript(signScope,n,k.hex),{key:k.privateKey,dsaEncoding:'ieee-p1363'}).toString('hex'),chainPem:[leaf,rootPem]};
+}
+function jwtKey(kid){const k=key();return {...k,jwk:{...k.publicKey.export({format:'jwk'}),kid,alg:'ES256',use:'sig'}};}
+const jwtA=jwtKey('a'),jwtB=jwtKey('b');
+function jwt(s,k=jwtA){
+  const t=Math.floor(Date.now()/1000),enc=x=>Buffer.from(JSON.stringify(x)).toString('base64url');
+  const h=enc({alg:'ES256',kid:k.jwk.kid,typ:'JWT'}),p=enc({iss:issuer,aud:'authenticated',role:'authenticated',sub:s.accountId,session_id:s.sessionId,iat:t-1,exp:t+3600});
+  return 'Bearer '+h+'.'+p+'.'+sign('sha256',Buffer.from(h+'.'+p),{key:k.privateKey,dsaEncoding:'ieee-p1363'}).toString('base64url');
+}
+async function integrated(){
+  const s=await scope();let keys=[jwtA.jwk],entries={},calls=0,hook=null;
+  const sources=createOfficialSourcesFixture({projectRef,checkLiveSession:async id=>{
+    calls++;if(hook)await hook(calls);
+    return await psql('SELECT EXISTS(SELECT 1 FROM sct_i14_ci.scopes WHERE active AND account_id='+q(id.userId)+' AND session_id='+q(id.sessionId)+')',{as:null})==='t';
+  }},async(url,opts)=>{
+    assert.ok([crlUrl,jwksUrl].includes(url));assert.equal(opts.credentials,'omit');assert.equal(opts.redirect,'error');
+    const r=new Response(JSON.stringify(url===crlUrl?{entries}:{keys}),{headers:{'content-type':'application/json','cache-control':'max-age=60',date:new Date().toUTCString()}});
+    Object.defineProperties(r,{url:{value:url},redirected:{value:false}});return r;
+  });
+  await sources.refreshJwks();await sources.refreshRevocation();
+  const flow=createTransactionalDiagnostic({store:{reserve,claim,finish},sources,trustAnchorPem:rootPem,expectedPackageName:packageName,expectedSigningCertDigest:signerDigest});
+  const token=jwt(s);
+  return {s,token,flow,sources,setEntries:v=>entries=v,setKeys:v=>keys=v,setHook:v=>hook=v,
+    async reserve(){return flow.reserve(token,s.environmentId,s.installationId);},
+    async complete(p,t=token){return flow.complete(t,s.environmentId,s.installationId,p);}};
+}
+const denyIntegrated=p=>assert.rejects(p,{message:'I14_DIAGNOSTIC_DENIED'});
+test('integrated JWT, pre-key transaction, full I6 certificate and proof of possession yield diagnostic only',async()=>{
+  const x=await integrated(),r=await x.reserve();assert.equal((await row(x.s)).public_key_hex,null);
+  const p=certProof(x.s,r.nonce),out=await x.complete(p);
+  assert.deepEqual(out,{status:'DIAGNOSTIC_VERIFIED',productionAcceptance:false,operationalAuthorization:false});
+  assert.equal((await row(x.s)).public_key_hex,p.keyHex);await denyIntegrated(x.complete(p));
+});
+test('integrated foreign session and environment do not consume the rightful reservation',async()=>{
+  const x=await integrated(),r=await x.reserve(),p=certProof(x.s,r.nonce),other=await scope();
+  await denyIntegrated(x.complete(p,jwt(other)));
+  await denyIntegrated(x.flow.complete(x.token,other.environmentId,x.s.installationId,p));
+  assert.equal((await row(x.s)).state,'RESERVED');await x.complete(p);
+});
+test('integrated signed challenge mismatch burns the claimed attempt',async()=>{
+  const x=await integrated(),r=await x.reserve(),p=certProof(x.s,r.nonce,{signedNonce:nonce()});
+  await denyIntegrated(x.complete(p));assert.equal((await row(x.s)).state,'REJECTED');
+  await denyIntegrated(x.complete(certProof(x.s,r.nonce)));
+});
+test('integrated invalid proof signature cannot authorize a valid attestation',async()=>{
+  const x=await integrated(),r=await x.reserve(),p=certProof(x.s,r.nonce);
+  await denyIntegrated(x.complete({...p,signatureHex:'00'.repeat(64)}));assert.equal((await row(x.s)).state,'REJECTED');
+});
+test('integrated revoked leaf arriving during final session verification rejects durably',async()=>{
+  const x=await integrated(),r=await x.reserve(),p=certProof(x.s,r.nonce);
+  const serial=new X509Certificate(p.chainPem[0]).serialNumber.toLowerCase().replace(/^0+/,'')||'0';
+  x.setHook(async calls=>{if(calls===3){x.setEntries({[serial]:{status:'REVOKED'}});await x.sources.refreshRevocation();}});
+  await denyIntegrated(x.complete(p));assert.equal((await row(x.s)).state,'REJECTED');
+});
+test('integrated JWT key rotation during final session verification denies retired token',async()=>{
+  const x=await integrated(),r=await x.reserve(),p=certProof(x.s,r.nonce);
+  x.setHook(async calls=>{if(calls===3){x.setKeys([jwtB.jwk]);await x.sources.refreshJwks();}});
+  await denyIntegrated(x.complete(p));assert.equal((await row(x.s)).state,'REJECTED');
+  await denyIntegrated(x.complete(p,jwt(x.s,jwtB)));
+});
+test('integrated logout during final session verification denies and retires attempt',async()=>{
+  const x=await integrated(),r=await x.reserve(),p=certProof(x.s,r.nonce);
+  x.setHook(async calls=>{if(calls===3)await logout(x.s);});
+  await denyIntegrated(x.complete(p));assert.equal((await row(x.s)).state,'REJECTED');
+});
+test('integrated concurrent completion has a single durable winner',async()=>{
+  const x=await integrated(),r=await x.reserve(),p=certProof(x.s,r.nonce);
+  const out=await Promise.allSettled(Array.from({length:8},()=>x.complete(p)));
+  assert.equal(out.filter(v=>v.status==='fulfilled').length,1);
+  assert.equal(out.filter(v=>v.status==='rejected'&&v.reason.message==='I14_DIAGNOSTIC_DENIED').length,7);
+  assert.equal((await row(x.s)).state,'DIAGNOSTIC_VERIFIED');
+});

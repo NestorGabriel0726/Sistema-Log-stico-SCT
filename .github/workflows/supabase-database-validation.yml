@@ -475,10 +475,10 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           node --test --test-reporter=tap tool/ci/r36f4_i14_enrollment_live_test.mjs | tee "$RUNNER_TEMP/r36f4-i14-enrollment.log"
-          for expected in '# tests 10' '# pass 10' '# fail 0' '# cancelled 0' '# skipped 0' '# todo 0'; do
+          for expected in '# tests 18' '# pass 18' '# fail 0' '# cancelled 0' '# skipped 0' '# todo 0'; do
             test "$(grep -Fxc "$expected" "$RUNNER_TEMP/r36f4-i14-enrollment.log")" = 1
           done
-          echo 'PASS: R3.6-F4 I14 disposable PostgreSQL enrollment reservation contracts (diagnostic only)'
+          echo 'PASS: R3.6-F4 I14 disposable PostgreSQL enrollment reservation and integrated cryptographic contracts (diagnostic only)'
 
       - name: R3.6-F4 actual Auth and fixture gateway session binding
         if: always() && !cancelled() && steps.database.outcome == 'success' && (github.ref == 'refs/heads/sct/supabase-integracao-final' || github.ref == 'refs/heads/sct/r36f4-preflight')
