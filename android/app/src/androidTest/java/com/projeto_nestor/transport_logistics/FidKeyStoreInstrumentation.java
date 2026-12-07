@@ -30,7 +30,12 @@ public final class FidKeyStoreInstrumentation extends Instrumentation {
     private static String sign(FidProofKeyStore k,String install,String hash,String fidHash) {
         return k.signProof(S,SESSION,U,E,D,1,0,PROJECT,APP,install,hash,C,fidHash,NONCE);
     }
-    @Override public void onCreate(Bundle args) { super.onCreate(args);start(); }
+    private String i14Nonce;
+    @Override public void onCreate(Bundle args) {
+        super.onCreate(args);
+        i14Nonce = args == null ? null : args.getString("sct_i14_nonce");
+        start();
+    }
     @Override public void onStart() {
         Bundle result=new Bundle();
         String stage="setup";
@@ -64,6 +69,31 @@ public final class FidKeyStoreInstrumentation extends Instrumentation {
             stage="der";
             check(FidProofKeyStore.derToRaw(decode("3006020101020101")).length==64);
             for(String bad:new String[]{"3006020100020101","3006020180020101","300702020001020101","300602010102010100","30060201010201"})rejected(()->FidProofKeyStore.derToRaw(decode(bad)));
+            stage="i14-pending-attested-key";
+            check(i14Nonce != null && i14Nonce.matches("[0-9a-f]{64}"));
+            byte[] issued = decode(i14Nonce);
+            String pending = UUID.randomUUID().toString();
+            rejected(()->k.createAttestedPending(U,E,SESSION,pending,new byte[31]));
+            JSONObject attested = k.createAttestedPending(U,E,SESSION,pending,issued);
+            String pendingPub = attested.getString("keyHex");
+            String pendingHash = FidProofKeyStore.hash(decode(pendingPub));
+            check(attested.getString("nonce").equals(i14Nonce));
+            check(!attested.getBoolean("productionAcceptance") && !attested.getBoolean("operationalAuthorization"));
+            ks.load(null);
+            check(ks.getKey(FidProofKeyStore.alias(pending),null).getEncoded()==null);
+            check(ks.getKey(FidProofKeyStore.alias(pending),null).getFormat()==null);
+            rejected(()->k.create(pending));
+            rejected(()->k.createAttestedPending(U,E,SESSION,pending,issued));
+            rejected(()->sign(new FidProofKeyStore(ctx),pending,pendingHash,h));
+            check(ks.containsAlias(FidProofKeyStore.alias(pending)));
+            k.revoke(pending);
+            check(!ks.containsAlias(FidProofKeyStore.alias(pending)));
+            rejected(()->k.createAttestedPending(U,E,SESSION,pending,issued));
+            rejected(()->sign(k,pending,pendingHash,h));
+            try(FileOutputStream file=ctx.openFileOutput("f4-i14-pending-vector.json",Context.MODE_PRIVATE)) {
+                file.write(attested.toString().getBytes(StandardCharsets.UTF_8));
+            }
+            result.putString("sct_i14_pending","PASS");
             stage="fixture";
             JSONObject vector=new JSONObject().put("installation",i).put("publicKey",pub).put("signature",sig)
                 .put("replacement",j).put("replacementPublicKey",pub2).put("replacementSignature",sig2);

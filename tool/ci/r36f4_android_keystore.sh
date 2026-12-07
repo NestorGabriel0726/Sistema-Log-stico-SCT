@@ -35,7 +35,7 @@ cleanup() {
   fi
   if [ -n "$EMU" ]; then kill "$EMU" 2>/dev/null || true; wait "$EMU" 2>/dev/null || true; fi
   if [ -n "$SIGN_DIR" ]; then rm -rf -- "$SIGN_DIR"; fi
-  rm -f "$RUNNER_TEMP/f4-keystore-vector.json"
+  rm -f "$RUNNER_TEMP/f4-keystore-vector.json" "$RUNNER_TEMP/f4-i14-pending-vector.json"
   exit "$rc"
 }
 trap cleanup EXIT
@@ -111,11 +111,14 @@ timeout 120 "$ADB" -s "$SERIAL" install "$SIGN_DIR/app.apk"
 timeout 120 "$ADB" -s "$SERIAL" install "$SIGN_DIR/test.apk"
 PACKAGE=com.projeto_nestor.transport_logistics
 INSTR_LOG="$RUNNER_TEMP/f4-instrumentation.log"
+# A fresh, independently generated diagnostic challenge precedes native key generation.
+I14_NONCE="$(openssl rand -hex 32)"
+[[ "$I14_NONCE" =~ ^[0-9a-f]{64}$ ]]
 # Raw mode (-r) keeps INSTRUMENTATION_RESULT/CODE parseable. Wrap am so a
 # RESULT_OK (-1 → 255) exit cannot truncate protocol lines under adb/pipefail.
 set +e
 timeout 120 "$ADB" -s "$SERIAL" shell \
-  "am instrument -w -r ${PACKAGE}.test/${PACKAGE}.FidKeyStoreInstrumentation; echo SCT_AM_EXIT:\$?" \
+  "am instrument -w -r -e sct_i14_nonce ${I14_NONCE} ${PACKAGE}.test/${PACKAGE}.FidKeyStoreInstrumentation; echo SCT_AM_EXIT:\$?" \
   >"$INSTR_LOG" 2>&1
 ADB_WRAP_RC=$?
 set -e
@@ -136,4 +139,12 @@ if ! "$ADB" -s "$SERIAL" exec-out run-as "$PACKAGE" cat files/f4-keystore-vector
 fi
 test -s "$RUNNER_TEMP/f4-keystore-vector.json"
 node tool/ci/r36f4_android_interop.mjs "$RUNNER_TEMP/f4-keystore-vector.json"
+# Require the additional I14 diagnostic independently of the existing I5 gate.
+test "$(grep -Fxc 'INSTRUMENTATION_RESULT: sct_i14_pending=PASS' "$INSTR_LOG" | tr -d '\r')" = 1 || {
+  # Some adb builds append CR to result lines.
+  test "$(tr -d '\r' < "$INSTR_LOG" | grep -Fxc 'INSTRUMENTATION_RESULT: sct_i14_pending=PASS')" = 1
+}
+"$ADB" -s "$SERIAL" exec-out run-as "$PACKAGE" cat files/f4-i14-pending-vector.json > "$RUNNER_TEMP/f4-i14-pending-vector.json"
+test -s "$RUNNER_TEMP/f4-i14-pending-vector.json"
+node tool/ci/r36f4_i14_native_binding.mjs "$RUNNER_TEMP/f4-i14-pending-vector.json" "$I14_NONCE"
 echo 'PASS: R3.6-F4 mandatory Android Keystore and F3 interop gates verified'

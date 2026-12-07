@@ -17,6 +17,9 @@ import java.security.spec.ECGenParameterSpec;
 import java.util.Arrays;
 import java.util.UUID;
 import org.json.JSONArray;
+import org.json.JSONObject;
+import android.util.Base64;
+import java.security.cert.Certificate;
 
 // F4 preflight only. No Flutter channel, networking, provider, or automatic enrollment.
 final class FidProofKeyStore {
@@ -88,6 +91,72 @@ final class FidProofKeyStore {
                 require(ledger.edit().putString(a,hash(pub)).commit());
                 return hex(pub);
             } catch(Exception e) { throw denied(); }
+        }
+    }
+
+    // I14 preflight: reserve the actual installation alias before generation.
+    // The key remains pending; signProof deliberately refuses its ledger value.
+    // No channel, operational activation, provider or network is attached here.
+    JSONObject createAttestedPending(String account, String environment, String session,
+                                     String installation, byte[] issuedChallenge) {
+        synchronized (LOCK) {
+            String a = null;
+            boolean reserved = false;
+            try {
+                require(Build.VERSION.SDK_INT >= 24);
+                uuid(account); uuid(environment); uuid(session); uuid(installation);
+                require(issuedChallenge != null && issuedChallenge.length == 32);
+                byte[] challenge = issuedChallenge.clone();
+                a = alias(installation);
+                KeyStore ks = store();
+                require(!ledger.contains(a) && !ks.containsAlias(a));
+                require(ledger.edit().putString(a,"reserved").commit());
+                reserved = true;
+                KeyPairGenerator gen = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC,"AndroidKeyStore");
+                gen.initialize(new KeyGenParameterSpec.Builder(a,KeyProperties.PURPOSE_SIGN)
+                    .setAlgorithmParameterSpec(new ECGenParameterSpec("secp256r1"))
+                    .setDigests(KeyProperties.DIGEST_SHA256)
+                    .setAttestationChallenge(challenge).build());
+                gen.generateKeyPair();
+                byte[] pub = publicBytes(ks,a);
+                String keyHex = hex(pub), nonce = hex(challenge);
+                Certificate[] chain = ks.getCertificateChain(a);
+                require(chain != null && chain.length >= 2 && chain.length <= 8);
+                require(Arrays.equals(chain[0].getEncoded(),ks.getCertificate(a).getEncoded()));
+                JSONArray chainDer = new JSONArray();
+                for(Certificate cert : chain) {
+                    byte[] der = cert.getEncoded();
+                    require(der.length > 0 && der.length <= 16384);
+                    chainDer.put(Base64.encodeToString(der,Base64.NO_WRAP));
+                }
+                require(ks.getKey(a,null) instanceof PrivateKey);
+                PrivateKey key = (PrivateKey)ks.getKey(a,null);
+                require(key.getEncoded() == null && key.getFormat() == null);
+                // Canonical fixture transcript shared with the existing I14 server model.
+                String message = "[\"SCT-I14-ENROLLMENT-FIXTURE-V1\",{\"accountId\":\"" + account
+                    + "\",\"environmentId\":\"" + environment + "\",\"sessionId\":\"" + session
+                    + "\",\"installationId\":\"" + installation + "\"},\"" + nonce + "\",\"" + keyHex + "\"]";
+                Signature signer = Signature.getInstance("SHA256withECDSA");
+                signer.initSign(key);
+                signer.update(message.getBytes(StandardCharsets.UTF_8));
+                String signatureHex = hex(derToRaw(signer.sign()));
+                JSONObject out = new JSONObject()
+                    .put("scope",new JSONObject().put("accountId",account).put("environmentId",environment)
+                        .put("sessionId",session).put("installationId",installation))
+                    .put("nonce",nonce).put("keyHex",keyHex).put("signatureHex",signatureHex)
+                    .put("chainDer",chainDer).put("productionAcceptance",false)
+                    .put("operationalAuthorization",false);
+                require(ledger.edit().putString(a,"attested-pending:"+hash(pub)).commit());
+                return out;
+            } catch(Exception e) {
+                // Never remove or replace an existing alias after a duplicate request.
+                // A reserved ID remains burned even when generation or encoding fails.
+                if(reserved && a != null) {
+                    try { ledger.edit().putString(a,"revoked").commit(); } catch(Exception ignored) {}
+                    try { store().deleteEntry(a); } catch(Exception ignored) {}
+                }
+                throw denied();
+            }
         }
     }
 

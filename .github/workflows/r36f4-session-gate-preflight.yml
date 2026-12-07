@@ -75,11 +75,13 @@ jobs:
             prototypes/i15/jwks_cache.test.mjs \
             prototypes/consolidated/diagnostic.test.mjs \
             prototypes/shared/strict_json.test.mjs \
+            prototypes/official/sources.test.mjs \
+            tool/ci/r36f4_i14_native_binding.test.mjs \
             | tee "$RUNNER_TEMP/r36f4-prototype-contracts.tap"
-          for expected in '# tests 78' '# pass 78' '# fail 0' '# cancelled 0' '# skipped 0' '# todo 0'; do
+          for expected in '# tests 98' '# pass 98' '# fail 0' '# cancelled 0' '# skipped 0' '# todo 0'; do
             test "$(grep -Fxc "$expected" "$RUNNER_TEMP/r36f4-prototype-contracts.tap")" = 1
           done
-          echo 'PASS: R3.6-F4 I13 I14 I15 offline prototype contracts (78 tests; no production authorization)'
+          echo 'PASS: R3.6-F4 I13 I14 I15 offline prototype contracts (98 tests; no production authorization)'
 
   android-keystore:
     runs-on: ubuntu-24.04

@@ -17,3 +17,11 @@ The 78 prototype tests (including 12 shared strict JSON checks) are a subset of 
 Production acceptance and operational authorization remain false. The 49 other local tests and the complete official gates are separate.
 
 Remaining prerequisites: PostgreSQL transactional state and fencing, real session and environment authorization, Android Keystore generation with signed attestation challenge bound to the operational key, physical hardware and RootOfTrust verification, real authorized CRL/JWKS transport, bounded streaming and deployment of strict JSON validation, distributed controls, all mandatory workflows green on the same SHA. No F5, deployment or branch promotion.
+
+## Native and official transport preflight
+
+Baseline: 2c3f893 (six official workflows approved). The additional native path creates an attested pending installation key with an independently issued 32-byte challenge. No channel or activation is exposed. The emulator diagnostic validates the signed nonce and leaf key proof, not hardware trust or Google root policy. The full I6 verifier and previous I5 checks remain unchanged. The native diagnostic must pass in CI before further integration.
+
+The official transport implementation in official/sources.mjs has explicit trusted-bootstrap opt-in, fixed HTTPS endpoints, bounded streamed UTF-8 decoding, strict JSON, HTTP freshness, fail-closed caches and original ES256 verification with a session callback. Its 13 tests use only injected responses; no hosted source is contacted. Real CRL/JWKS response compatibility, cache behavior, authoritative session integration and Deno/runtime validation remain pending. The current conservative freshness policy can deny valid but CDN-aged responses. No production authorization.
+
+The 98-test CI job comprises the previous 78 tests, 13 official transport fixture tests and 7 synthetic native binding verifier tests. Native instrumentation is a separate mandatory job. No physical device, no durable pre-key reservation, no hosted changes and no F5.
