@@ -31,6 +31,9 @@ import {
   parseKeyDescription,
   unwrapExtensionOctet,
   encodeRootOfTrust,
+  parseRootOfTrust,
+  rootOfTrustRequiresHash,
+  enumerated,
 } from '../../functions/fid-proof/attestation_asn1.mjs';
 import {
   extractExtensionValue,
@@ -38,6 +41,8 @@ import {
   normalizeSerialHex,
   assertSinglePemCertificate,
   validateCertificateChain,
+  assertOpensslVerifiedPath,
+  normalizeDn,
 } from '../../functions/fid-proof/attestation_x509.mjs';
 import {
   canonicalBindingIdentity,
@@ -756,6 +761,7 @@ test('C7: hardware-required props cannot be satisfied by SoftwareEnforced alone'
         verifiedBootKey: Buffer.alloc(32, 9),
         deviceLocked: true,
         verifiedBootState: VERIFIED_BOOT_STATE.Verified,
+        verifiedBootHash: Buffer.alloc(32, 8),
       },
     },
     softwareEnforced: {
@@ -940,6 +946,8 @@ test('C12: RootOfTrust ASN.1 round-trip and hardware policy', () => {
     verifiedBootKey: Buffer.alloc(32, 7),
     deviceLocked: true,
     verifiedBootState: VERIFIED_BOOT_STATE.Verified,
+    verifiedBootHash: Buffer.alloc(32, 6),
+    attestationVersion: 200,
   });
   assert.ok(rot.length > 8);
   const challenge = randomBytes(32);
@@ -962,12 +970,14 @@ test('C12: RootOfTrust ASN.1 round-trip and hardware policy', () => {
         verifiedBootKey: Buffer.alloc(32, 7),
         deviceLocked: true,
         verifiedBootState: VERIFIED_BOOT_STATE.Verified,
+        verifiedBootHash: Buffer.alloc(32, 6),
       },
     },
   });
   const parsed = parseKeyDescription(der);
   assert.equal(parsed.teeEnforced.rootOfTrust.deviceLocked, true);
   assert.equal(parsed.teeEnforced.rootOfTrust.verifiedBootState, VERIFIED_BOOT_STATE.Verified);
+  assert.ok(parsed.teeEnforced.rootOfTrust.verifiedBootHash);
   assertRootOfTrustPolicy(parsed, {requireHardware: true, mode: 'experimental'});
   assert.throws(
     () =>
@@ -979,6 +989,7 @@ test('C12: RootOfTrust ASN.1 round-trip and hardware policy', () => {
               verifiedBootKey: Buffer.alloc(32, 1),
               deviceLocked: false,
               verifiedBootState: VERIFIED_BOOT_STATE.Verified,
+              verifiedBootHash: Buffer.alloc(32, 1),
             },
           },
         },
@@ -996,6 +1007,7 @@ test('C12: RootOfTrust ASN.1 round-trip and hardware policy', () => {
               verifiedBootKey: Buffer.alloc(32, 1),
               deviceLocked: true,
               verifiedBootState: VERIFIED_BOOT_STATE.Unverified,
+              verifiedBootHash: Buffer.alloc(32, 1),
             },
           },
         },
@@ -1068,9 +1080,9 @@ test('C12: unknown authorization tag denied', () => {
   ]);
   const crafted = seq([
     int(200),
-    int(0),
+    enumerated(0),
     int(41),
-    int(0),
+    enumerated(0),
     oct(challenge),
     oct(Buffer.alloc(0)),
     seq([unknown]),
@@ -1090,4 +1102,169 @@ test('C12: unknown authorization tag denied', () => {
 
 test('PASS marker for I6 C9-C12 complementary regressions', () => {
   console.log('PASS: R3.6-F4 I6 C9-C12 complementary attestation regressions verified');
+});
+
+// --- C11/C12 residual reservation regressions (independent DER / path fixtures) ---
+
+test('C11 residual: openssl path must match interpreted chain exactly (no depth=0 fallback)', () => {
+  const challenge = randomBytes(32);
+  const fx = createExperimentalAttestationFixture({challenge, signingCertDigest: digest});
+  const certs = fx.chainPem.map((p) => new X509Certificate(p));
+  // Permissive short path (old bug): only depth=0 present.
+  const shortPath = `${fx.chainPem[0].split('\n')[0] || 'leaf'}: OK\nChain:\ndepth=0: CN = Android Keystore Key (untrusted)\n`;
+  assert.throws(
+    () => assertOpensslVerifiedPath(shortPath, certs),
+    /openssl chain path mismatch/,
+  );
+  // Extra depth line also denied.
+  const longPath = [
+    'leaf.pem: OK',
+    'Chain:',
+    `depth=0: ${certs[0].subject.replace(/=/g, ' = ')} (untrusted)`,
+    `depth=1: ${certs[1].subject.replace(/=/g, ' = ')} (untrusted)`,
+    `depth=2: ${certs[2].subject.replace(/=/g, ' = ')}`,
+    `depth=3: CN = Unexpected Extra`,
+  ].join('\n');
+  assert.throws(
+    () => assertOpensslVerifiedPath(longPath, certs),
+    /openssl chain path mismatch/,
+  );
+  // Exact correspondence accepted.
+  const exact = [
+    'leaf.pem: OK',
+    'Chain:',
+    `depth=0: ${certs[0].subject.replace(/=/g, ' = ')} (untrusted)`,
+    `depth=1: ${certs[1].subject.replace(/=/g, ' = ')} (untrusted)`,
+    `depth=2: ${certs[2].subject.replace(/=/g, ' = ')}`,
+  ].join('\n');
+  assertOpensslVerifiedPath(exact, certs);
+  assert.equal(normalizeDn('CN = Foo (untrusted)'), normalizeDn('CN=Foo'));
+  // Live OpenSSL path still validates.
+  validateCertificateChain(fx.chainPem);
+});
+
+test('C12 residual: SecurityLevel and VerifiedBootState must be ENUMERATED not INTEGER', () => {
+  const challenge = randomBytes(32);
+  // Independent DER: INTEGER-encoded SecurityLevel (tag 0x02) — must be rejected.
+  const encLen = (n) => (n < 128 ? Buffer.from([n]) : Buffer.from([0x81, n]));
+  const tlv = (tag, body) => {
+    const b = Buffer.from(body);
+    return Buffer.concat([Buffer.from([tag]), encLen(b.length), b]);
+  };
+  const seq = (parts) => tlv(0x30, Buffer.concat(parts));
+  const int = (n) => {
+    let hex = n.toString(16);
+    if (hex.length % 2) hex = `0${hex}`;
+    let buf = Buffer.from(hex, 'hex');
+    if (buf[0] & 0x80) buf = Buffer.concat([Buffer.from([0]), buf]);
+    return tlv(0x02, buf);
+  };
+  const oct = (b) => tlv(0x04, b);
+  const intLevelKeyDescription = seq([
+    int(200),
+    int(0), // INTEGER SecurityLevel — wrong per official schema
+    int(41),
+    int(0),
+    oct(challenge),
+    oct(Buffer.alloc(0)),
+    seq([]),
+    seq([]),
+  ]);
+  assert.throws(
+    () => parseKeyDescription(intLevelKeyDescription),
+    /expected enumerated/,
+  );
+
+  // Independent DER: ENUMERATED SecurityLevel accepted.
+  const enumOk = seq([
+    int(200),
+    enumerated(0),
+    int(41),
+    enumerated(0),
+    oct(challenge),
+    oct(Buffer.alloc(0)),
+    seq([]),
+    seq([]),
+  ]);
+  const parsed = parseKeyDescription(enumOk);
+  assert.equal(parsed.attestationSecurityLevel, 0);
+
+  // VerifiedBootState as INTEGER rejected; ENUMERATED accepted.
+  const rotIntState = seq([
+    oct(Buffer.alloc(32, 1)),
+    tlv(0x01, Buffer.from([0xff])),
+    int(0), // INTEGER boot state — wrong
+    oct(Buffer.alloc(32, 2)),
+  ]);
+  assert.throws(
+    () => parseRootOfTrust(rotIntState, {attestationVersion: 200}),
+    /expected enumerated/,
+  );
+  const rotEnum = seq([
+    oct(Buffer.alloc(32, 1)),
+    tlv(0x01, Buffer.from([0xff])),
+    enumerated(0),
+    oct(Buffer.alloc(32, 2)),
+  ]);
+  const rot = parseRootOfTrust(rotEnum, {attestationVersion: 200});
+  assert.equal(rot.verifiedBootState, 0);
+  assert.ok(rot.verifiedBootHash);
+});
+
+test('C12 residual: verifiedBootHash required for attestationVersion>=3, absent for v2', () => {
+  assert.equal(rootOfTrustRequiresHash(2), false);
+  assert.equal(rootOfTrustRequiresHash(3), true);
+  assert.equal(rootOfTrustRequiresHash(200), true);
+  assert.throws(
+    () =>
+      encodeRootOfTrust({
+        verifiedBootKey: Buffer.alloc(32, 1),
+        deviceLocked: true,
+        verifiedBootState: 0,
+        attestationVersion: 200,
+        // hash missing
+      }),
+    /verifiedBootHash required/,
+  );
+  // v2 schema has no verifiedBootHash field.
+  const v2 = encodeRootOfTrust({
+    verifiedBootKey: Buffer.alloc(32, 1),
+    deviceLocked: true,
+    verifiedBootState: 0,
+    attestationVersion: 2,
+  });
+  const parsedV2 = parseRootOfTrust(v2, {attestationVersion: 2});
+  assert.equal(parsedV2.verifiedBootHash, null);
+  assert.throws(
+    () =>
+      encodeRootOfTrust({
+        verifiedBootKey: Buffer.alloc(32, 1),
+        deviceLocked: true,
+        verifiedBootState: 0,
+        verifiedBootHash: Buffer.alloc(32, 2),
+        attestationVersion: 2,
+      }),
+    /verifiedBootHash unexpected/,
+  );
+  // Independent DER missing hash for v200.
+  const encLen = (n) => (n < 128 ? Buffer.from([n]) : Buffer.from([0x81, n]));
+  const tlv = (tag, body) => {
+    const b = Buffer.from(body);
+    return Buffer.concat([Buffer.from([tag]), encLen(b.length), b]);
+  };
+  const seq = (parts) => tlv(0x30, Buffer.concat(parts));
+  const oct = (b) => tlv(0x04, b);
+  const missingHash = seq([
+    oct(Buffer.alloc(32, 1)),
+    tlv(0x01, Buffer.from([0xff])),
+    enumerated(0),
+  ]);
+  assert.throws(
+    () => parseRootOfTrust(missingHash, {attestationVersion: 200}),
+    /verifiedBootHash required/,
+  );
+});
+
+test('PASS marker for I6 C11-C12 residual reservations', () => {
+  console.log('PASS: R3.6-F4 I6 C11-C12 residual reservations verified');
 });

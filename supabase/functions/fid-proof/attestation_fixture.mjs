@@ -68,6 +68,8 @@ export function createExperimentalAttestationFixture({
               verifiedBootKey: Buffer.alloc(32, 0x42),
               deviceLocked: true,
               verifiedBootState: VERIFIED_BOOT_STATE.Verified,
+              // attestationVersion default 200 (≥3) requires verifiedBootHash.
+              verifiedBootHash: Buffer.alloc(32, 0x43),
             },
           }
         : null;

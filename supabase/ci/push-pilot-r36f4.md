@@ -258,13 +258,17 @@ success stays blocked.
 11. **C11 Validated path fidelity:** OpenSSL verify uses `-CAfile` tip with
     `-no-CAfile/-no-CApath/-no-CAstore` (no system-root fallback); rejects
     multi-cert PEM entries; DER-identity duplicates; temp files mode 0700/0600
-    with cleanup; openssl spawn timeout/maxBuffer limits; `-show_chain` path
-    checked against interpreted certs.
-12. **C12 RootOfTrust:** ASN.1 tag 704 parsed/encoded; hardware/production
-    paths require teeEnforced.RootOfTrust with `deviceLocked=true` and
-    `verifiedBootState=Verified`; missing/contradictory/unlocked/unverified
-    values and unknown auth tags fail closed. Experimental Software may omit
-    RoT. This is **not** physical hardware homologation.
+    with cleanup; openssl spawn timeout/maxBuffer limits; `-show_chain` must
+    list **exactly** the interpreted leaf→root certs (subject match per depth;
+    no permissive `depth=0`-only fallback).
+12. **C12 RootOfTrust / schema fidelity:** ASN.1 tag 704; `SecurityLevel` and
+    `VerifiedBootState` are **ENUMERATED** (INTEGER encodings rejected);
+    `verifiedBootHash` required for `attestationVersion >= 3`, absent for v1/v2
+    per https://source.android.com/docs/security/features/keystore/attestation#schema.
+    Hardware/production paths require teeEnforced.RootOfTrust with
+    `deviceLocked=true` and `verifiedBootState=Verified`; unknown auth tags fail
+    closed. Experimental Software may omit RoT. This is **not** physical
+    hardware homologation.
 
 ### Acceptance criteria
 1. Challenge (≥128 bits) bound exactly in attestation extension inside the

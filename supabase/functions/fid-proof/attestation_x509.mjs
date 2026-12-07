@@ -209,6 +209,37 @@ function derFingerprint(cert) {
   return createHash('sha256').update(cert.raw).digest('hex');
 }
 
+/** Normalize DNs for OpenSSL vs Node subject comparison. */
+export function normalizeDn(value) {
+  return String(value || '')
+    .replace(/\(untrusted\)/gi, '')
+    .replace(/\s+/g, '')
+    .toLowerCase();
+}
+
+/**
+ * Require exact correspondence between OpenSSL -show_chain depths and the
+ * interpreted leaf→root certificate array. No permissive short-path fallback.
+ */
+export function assertOpensslVerifiedPath(combinedOutput, certsLeafToRoot) {
+  if (!Array.isArray(certsLeafToRoot) || certsLeafToRoot.length < 2) fail('chain');
+  const depthLines = [...String(combinedOutput).matchAll(/^depth=(\d+)\s*:\s*(.+)$/gim)];
+  if (depthLines.length !== certsLeafToRoot.length) {
+    fail(
+      `openssl chain path mismatch: got ${depthLines.length} depth lines, expected ${certsLeafToRoot.length}`,
+    );
+  }
+  for (let i = 0; i < depthLines.length; i++) {
+    const depth = Number(depthLines[i][1]);
+    if (depth !== i) fail(`openssl chain depth order:${depth}!=${i}`);
+    const opensslDn = normalizeDn(depthLines[i][2]);
+    const expectedDn = normalizeDn(certsLeafToRoot[i].subject);
+    if (!opensslDn || !expectedDn || opensslDn !== expectedDn) {
+      fail(`openssl chain subject mismatch at depth ${i}`);
+    }
+  }
+}
+
 /**
  * Full chain validation against ONLY the provided trust tip (no system roots).
  * Interpreted certs must match the OpenSSL-verified path (-show_chain).
@@ -285,15 +316,7 @@ export function validateCertificateChain(
       fail(`chain verify:${combined.slice(0, 300)}`);
     }
 
-    // Ensure OpenSSL path depth matches our interpreted chain (leaf..root).
-    const depthLines = [...combined.matchAll(/depth=(\d+)\s*:?\s*(.*)/gi)];
-    if (depthLines.length < certs.length) {
-      // Some openssl builds print subjects differently; require at least leaf+root.
-      if (!/depth=0/i.test(combined)) fail('openssl chain path missing');
-    } else if (depthLines.length !== certs.length) {
-      // Extra or unused intermediates in the verified path vs input.
-      fail('openssl chain path mismatch');
-    }
+    assertOpensslVerifiedPath(combined, certs);
 
     for (let i = 1; i < paths.length; i++) {
       const text = opensslText(paths[i]);

@@ -408,6 +408,13 @@ export function assertRootOfTrustPolicy(description, {requireHardware, mode}) {
   if (!tee.rootOfTrust.verifiedBootKey || tee.rootOfTrust.verifiedBootKey.length < 1) {
     denied('verifiedBootKey');
   }
+  // Schema: verifiedBootHash required for attestationVersion >= 3.
+  if (
+    description.attestationVersion >= 3 &&
+    (!tee.rootOfTrust.verifiedBootHash || tee.rootOfTrust.verifiedBootHash.length < 1)
+  ) {
+    denied('verifiedBootHash required');
+  }
 }
 
 /**

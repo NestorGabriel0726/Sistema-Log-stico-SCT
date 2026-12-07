@@ -54,6 +54,16 @@ function integer(n) {
   return tlv(0x02, buf);
 }
 
+/** ASN.1 ENUMERATED (universal tag 10). Used for SecurityLevel / VerifiedBootState. */
+function enumerated(n) {
+  if (!Number.isInteger(n) || n < 0 || n > 0xffffffff) fail('enumerated');
+  let hex = n.toString(16);
+  if (hex.length % 2) hex = `0${hex}`;
+  let buf = Buffer.from(hex, 'hex');
+  if (buf[0] & 0x80) buf = Buffer.concat([Buffer.from([0]), buf]);
+  return tlv(0x0a, buf);
+}
+
 function octetString(bytes) {
   return tlv(0x04, Buffer.from(bytes));
 }
@@ -62,11 +72,17 @@ function boolean(value) {
   return tlv(0x01, Buffer.from([value ? 0xff : 0x00]));
 }
 
+/** Android schema: verifiedBootHash required for attestationVersion >= 3. */
+function rootOfTrustRequiresHash(attestationVersion) {
+  return Number(attestationVersion) >= 3;
+}
+
 function encodeRootOfTrust({
   verifiedBootKey = Buffer.alloc(32, 0x11),
   deviceLocked = true,
   verifiedBootState = VERIFIED_BOOT_STATE.Verified,
   verifiedBootHash,
+  attestationVersion = 200,
 } = {}) {
   if (!Buffer.isBuffer(verifiedBootKey) && !(verifiedBootKey instanceof Uint8Array)) {
     fail('verifiedBootKey');
@@ -75,13 +91,20 @@ function encodeRootOfTrust({
   const parts = [
     octetString(verifiedBootKey),
     boolean(Boolean(deviceLocked)),
-    integer(verifiedBootState),
+    // Official schema: VerifiedBootState ::= ENUMERATED
+    enumerated(verifiedBootState),
   ];
-  if (verifiedBootHash != null) parts.push(octetString(verifiedBootHash));
+  const requireHash = rootOfTrustRequiresHash(attestationVersion);
+  if (requireHash) {
+    if (verifiedBootHash == null) fail('verifiedBootHash required');
+    parts.push(octetString(verifiedBootHash));
+  } else if (verifiedBootHash != null) {
+    fail('verifiedBootHash unexpected');
+  }
   return sequence(parts);
 }
 
-function parseRootOfTrust(body) {
+function parseRootOfTrust(body, {attestationVersion} = {}) {
   const seq = readSequence(body, 0);
   if (seq.next !== body.length) fail('rootOfTrust trailing');
   let i = 0;
@@ -91,7 +114,8 @@ function parseRootOfTrust(body) {
     fail('deviceLocked');
   }
   i = locked.next;
-  const state = readInteger(seq.body, i); i = state.next;
+  // ENUMERATED only — INTEGER encoding of VerifiedBootState is rejected (C12).
+  const state = readEnumerated(seq.body, i); i = state.next;
   let verifiedBootHash = null;
   if (i < seq.body.length) {
     const hash = readOctet(seq.body, i);
@@ -100,6 +124,11 @@ function parseRootOfTrust(body) {
   }
   if (i !== seq.body.length) fail('rootOfTrust extra');
   if (![0, 1, 2, 3].includes(state.n)) fail('verifiedBootState');
+  if (attestationVersion != null) {
+    const requireHash = rootOfTrustRequiresHash(attestationVersion);
+    if (requireHash && !verifiedBootHash) fail('verifiedBootHash required');
+    if (!requireHash && verifiedBootHash) fail('verifiedBootHash unexpected');
+  }
   return {
     verifiedBootKey: key.bytes,
     deviceLocked: locked.value[0] !== 0x00,
@@ -126,17 +155,20 @@ function encodeAttestationApplicationId({packageName, version = 1, signatureDige
   return sequence([setOf([pkg]), setOf([dig])]);
 }
 
-function encodeAuthorizationList({
-  purposes,
-  algorithm,
-  keySize,
-  digests,
-  ecCurve,
-  origin,
-  packageName,
-  signatureDigest,
-  rootOfTrust,
-} = {}) {
+function encodeAuthorizationList(
+  {
+    purposes,
+    algorithm,
+    keySize,
+    digests,
+    ecCurve,
+    origin,
+    packageName,
+    signatureDigest,
+    rootOfTrust,
+  } = {},
+  {attestationVersion = 200} = {},
+) {
   // No implicit defaults: callers must pass fields explicitly so tests can
   // encode sparse teeEnforced lists (C7).
   const out = [];
@@ -147,7 +179,13 @@ function encodeAuthorizationList({
   if (ecCurve != null) out.push(context(10, true, integer(ecCurve)));
   if (origin != null) out.push(context(702, true, integer(origin)));
   if (rootOfTrust) {
-    out.push(context(704, true, encodeRootOfTrust(rootOfTrust)));
+    out.push(
+      context(
+        704,
+        true,
+        encodeRootOfTrust({...rootOfTrust, attestationVersion}),
+      ),
+    );
   }
   if (packageName && signatureDigest) {
     out.push(
@@ -180,15 +218,19 @@ function encodeKeyDescription({
   }
   const challenge = Buffer.from(attestationChallenge);
   if (challenge.length < 16 || challenge.length > 128) fail('challenge length');
+  const authOpts = {attestationVersion};
   return sequence([
     integer(attestationVersion),
-    integer(attestationSecurityLevel),
+    // Official schema: SecurityLevel ::= ENUMERATED
+    enumerated(attestationSecurityLevel),
     integer(keymasterVersion),
-    integer(keymasterSecurityLevel),
+    enumerated(keymasterSecurityLevel),
     octetString(challenge),
     octetString(uniqueId),
-    encodeAuthorizationList(softwareEnforced),
-    teeEnforced == null ? encodeEmptyAuthorizationList() : encodeAuthorizationList(teeEnforced),
+    encodeAuthorizationList(softwareEnforced, authOpts),
+    teeEnforced == null
+      ? encodeEmptyAuthorizationList()
+      : encodeAuthorizationList(teeEnforced, authOpts),
   ]);
 }
 
@@ -251,6 +293,18 @@ function readInteger(buf, i) {
   return {n, next: t.next};
 }
 
+function readEnumerated(buf, i) {
+  const t = readTlv(buf, i);
+  // Universal ENUMERATED tag number is 10 — do not accept INTEGER (tag 2).
+  if (t.cls !== 0 || t.tagNumber !== 10) fail('expected enumerated');
+  if (t.value.length < 1 || t.value.length > 5) fail('enumerated size');
+  if (t.value[0] & 0x80) fail('negative enumerated');
+  if (t.value.length > 1 && t.value[0] === 0 && !(t.value[1] & 0x80)) fail('redundant enumerated');
+  let n = 0;
+  for (const b of t.value) n = (n << 8) | b;
+  return {n, next: t.next};
+}
+
 function readOctet(buf, i) {
   const t = readTlv(buf, i);
   // Universal OCTET STRING tag number is 4.
@@ -272,7 +326,7 @@ function readSet(buf, i) {
   return {body: t.value, next: t.next};
 }
 
-function parseAuthorizationList(body) {
+function parseAuthorizationList(body, {attestationVersion} = {}) {
   const out = {
     purposes: [],
     algorithm: null,
@@ -326,7 +380,7 @@ function parseAuthorizationList(body) {
       if (v.next !== t.value.length) fail('origin trailing');
       out.origin = v.n;
     } else if (num === 704) {
-      out.rootOfTrust = parseRootOfTrust(t.value);
+      out.rootOfTrust = parseRootOfTrust(t.value, {attestationVersion});
     } else if (num === 709) {
       const oct = readOctet(t.value, 0);
       if (oct.next !== t.value.length) fail('appId trailing');
@@ -375,9 +429,10 @@ function parseKeyDescription(der) {
   if (seq.next !== buf.length) fail('keyDescription trailing');
   let i = 0;
   const attestationVersion = readInteger(seq.body, i); i = attestationVersion.next;
-  const attestationSecurityLevel = readInteger(seq.body, i); i = attestationSecurityLevel.next;
+  // SecurityLevel must be ENUMERATED (reject INTEGER-encoded levels).
+  const attestationSecurityLevel = readEnumerated(seq.body, i); i = attestationSecurityLevel.next;
   const keymasterVersion = readInteger(seq.body, i); i = keymasterVersion.next;
-  const keymasterSecurityLevel = readInteger(seq.body, i); i = keymasterSecurityLevel.next;
+  const keymasterSecurityLevel = readEnumerated(seq.body, i); i = keymasterSecurityLevel.next;
   const attestationChallenge = readOctet(seq.body, i); i = attestationChallenge.next;
   const uniqueId = readOctet(seq.body, i); i = uniqueId.next;
   const software = readSequence(seq.body, i); i = software.next;
@@ -386,6 +441,7 @@ function parseKeyDescription(der) {
   for (const lvl of [attestationSecurityLevel.n, keymasterSecurityLevel.n]) {
     if (![0, 1, 2].includes(lvl)) fail('security level');
   }
+  const authOpts = {attestationVersion: attestationVersion.n};
   return {
     attestationVersion: attestationVersion.n,
     attestationSecurityLevel: attestationSecurityLevel.n,
@@ -393,8 +449,8 @@ function parseKeyDescription(der) {
     keymasterSecurityLevel: keymasterSecurityLevel.n,
     attestationChallenge: attestationChallenge.bytes,
     uniqueId: uniqueId.bytes,
-    softwareEnforced: parseAuthorizationList(software.body),
-    teeEnforced: parseAuthorizationList(tee.body),
+    softwareEnforced: parseAuthorizationList(software.body, authOpts),
+    teeEnforced: parseAuthorizationList(tee.body, authOpts),
   };
 }
 
@@ -420,4 +476,7 @@ export {
   parseRootOfTrust,
   parseKeyDescription,
   unwrapExtensionOctet,
+  rootOfTrustRequiresHash,
+  enumerated,
+  integer,
 };
