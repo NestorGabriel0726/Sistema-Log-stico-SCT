@@ -10,6 +10,7 @@ on:
       - sct/r36f4-preflight
     paths:
       - "supabase/**"
+      - "prototypes/**"
       - ".github/workflows/supabase-database-validation.yml"
       - ".github/workflows/r36f4-*.yml"
       - ".github/workflows/flutter.yml"

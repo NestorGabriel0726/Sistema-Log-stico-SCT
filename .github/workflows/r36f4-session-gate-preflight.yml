@@ -15,7 +15,10 @@ jobs:
         with:
           persist-credentials: false
       - name: Verify isolated session gate
+        shell: bash
         run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           node --version
           node --test supabase/tests/integration/r36f4_session_gate_test.mjs supabase/tests/integration/r36f4_gateway_test.mjs
           bash -n tool/ci/r36f4_android_keystore.sh
@@ -46,6 +49,36 @@ jobs:
           node tool/ci/r36f4_secret_scan.mjs | tee "$RUNNER_TEMP/r36f4-secret-scan.log"
           grep -Fq 'PASS: R3.6-F4 I16 secret scan clean (no high-confidence credentials reported)' "$RUNNER_TEMP/r36f4-secret-scan.log"
           echo 'PASS: R3.6-F4 I16 secret scan clean (no high-confidence credentials reported)'
+
+
+  prototype-contracts:
+    # Experimental diagnostics only; never an authorization or deployment gate.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Verify offline I13 I14 I15 prototype contracts
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          node --version
+          java -version
+          javac -version
+          openssl version
+          node --test --test-reporter=tap \
+            prototypes/i13/revocation_cache.test.mjs \
+            prototypes/i14/enrollment.test.mjs \
+            prototypes/i14/enrollment_interop.test.mjs \
+            prototypes/i15/jwks_cache.test.mjs \
+            prototypes/consolidated/diagnostic.test.mjs \
+            | tee "$RUNNER_TEMP/r36f4-prototype-contracts.tap"
+          for expected in '# tests 66' '# pass 66' '# fail 0' '# cancelled 0' '# skipped 0' '# todo 0'; do
+            test "$(grep -Fxc "$expected" "$RUNNER_TEMP/r36f4-prototype-contracts.tap")" = 1
+          done
+          echo 'PASS: R3.6-F4 I13 I14 I15 offline prototype contracts (66 tests; no production authorization)'
 
   android-keystore:
     runs-on: ubuntu-24.04

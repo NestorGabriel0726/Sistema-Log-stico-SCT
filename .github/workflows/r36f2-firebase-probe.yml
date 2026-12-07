@@ -8,6 +8,7 @@ on:
       - sct/r36f4-preflight
     paths:
       - 'supabase/**'
+      - 'prototypes/**'
       - 'tool/ci/**'
       - '.github/workflows/r36f2-firebase-probe.yml'
       - '.github/workflows/r36f4-*.yml'
