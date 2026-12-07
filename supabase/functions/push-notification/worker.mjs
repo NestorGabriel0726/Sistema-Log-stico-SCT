@@ -30,10 +30,12 @@ const CONTROLLED_ADAPTERS = new WeakSet();
 const ADAPTER_KINDS = new WeakMap();
 
 /**
- * Register a controlled adapter. Symbol tags alone are forgeable and insufficient.
- * Only objects that pass through this factory enter the WeakSet trust set.
+ * Internal registration only — NOT exported.
+ * Exporting this would let callers mint WeakSet trust for arbitrary functions
+ * (including real-network handlers). Public factories: loopbackAdapter /
+ * fakeControlledAdapter.
  */
-export function markControlledAdapter(fn, kind) {
+function markControlledAdapter(fn, kind) {
   if (typeof fn !== 'function') throw new Error('INVALID_ADAPTER');
   if (kind !== 'LOOPBACK_SIMULATED' && kind !== 'FAKE_CONTROLLED') throw new Error('INVALID_ADAPTER_KIND');
   CONTROLLED_ADAPTERS.add(fn);
@@ -67,10 +69,28 @@ export function loopbackAdapter(endpoint) {
   }, 'LOOPBACK_SIMULATED');
 }
 
-/** Test-only fake that never performs network I/O. */
+/**
+ * Test-only synthetic adapter factory. Registers a wrapper — never the caller's
+ * raw function — so arbitrary handlers cannot self-enter the WeakSet by identity.
+ * Destinations remain synthetic: the wrapper only forwards to `handler` and does
+ * not perform network I/O itself. Real egress stays denied by runRealWorker.
+ */
 export function fakeControlledAdapter(handler) {
   if (typeof handler !== 'function') throw new Error('INVALID_ADAPTER');
-  return markControlledAdapter(async (signal) => handler(signal), 'FAKE_CONTROLLED');
+  const wrapper = async (signal) => {
+    const reply = await handler(signal);
+    if (reply == null || typeof reply !== 'object') throw new Error('INVALID_ADAPTER_REPLY');
+    const status = reply.status;
+    if (![200, 202, 204, 400, 401, 403, 404, 410, 429, 503].includes(status)) {
+      throw new Error('INVALID_ADAPTER_REPLY');
+    }
+    return {
+      status,
+      code: typeof reply.code === 'string' ? reply.code : undefined,
+      retryAfter: typeof reply.retryAfter === 'string' ? reply.retryAfter : undefined,
+    };
+  };
+  return markControlledAdapter(wrapper, 'FAKE_CONTROLLED');
 }
 
 async function withTimeout(adapter, timeoutMs) {

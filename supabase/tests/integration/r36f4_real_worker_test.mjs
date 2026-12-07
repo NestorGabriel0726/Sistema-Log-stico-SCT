@@ -143,6 +143,19 @@ describe('I12 real worker disabled + scheduler auth', () => {
     assert.equal(sent, 0);
   });
 
+  it('I12: markControlledAdapter is not part of the real_worker public surface', async () => {
+    const mod = await import('../../functions/push-notification/real_worker.mjs');
+    assert.equal('markControlledAdapter' in mod, false);
+    assert.equal(typeof mod.markControlledAdapter, 'undefined');
+    assert.equal(typeof mod.fakeControlledAdapter, 'function');
+    assert.equal(typeof mod.loopbackAdapter, 'function');
+    // Raw handler identity must not enter the WeakSet — only the factory wrapper.
+    const raw = async () => ({ status: 200 });
+    const wrapped = fakeControlledAdapter(raw);
+    assert.equal(isRegisteredControlledAdapter(raw), false);
+    assert.equal(isRegisteredControlledAdapter(wrapped), true);
+  });
+
   it('I12: forging Symbol/property adapter tags does not grant egress', async () => {
     const proof = fixtureSchedulerProof({
       secretKeyHex,

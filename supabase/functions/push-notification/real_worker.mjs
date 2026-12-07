@@ -11,7 +11,6 @@ import {
   SCT_ADAPTER_KIND,
   isRegisteredControlledAdapter,
   controlledAdapterKind,
-  markControlledAdapter,
 } from './worker.mjs';
 import {
   authenticateScheduler,
@@ -188,7 +187,8 @@ export {
   SCT_ADAPTER_KIND,
   isRegisteredControlledAdapter,
   controlledAdapterKind,
-  markControlledAdapter,
+  // markControlledAdapter intentionally NOT exported — WeakSet minting is
+  // restricted to loopbackAdapter / fakeControlledAdapter factories.
   authenticateScheduler,
   fixtureSchedulerProof,
   createSchedulerReplayStore,

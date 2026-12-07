@@ -443,7 +443,7 @@ Conditioned adapter: `receiveProof` / `receiveAuthorizedProof` require `localPil
 Omitting `killSwitch` on the fixture gateway defaults to **OFF** (no implicit allow). `runRealWorker` requires an armed kill switch and routes claim/begin/dispatch/retry through `withKillSwitchWorker` (entry allow alone is insufficient).
 
 ### I12 controlled adapters + HMAC scheduler
-Adapter trust is a WeakSet factory registry (`markControlledAdapter`); Symbol/property tags are diagnostic only and forgeable tags do not grant egress. Only synthetic LOOPBACK_SIMULATED / FAKE_CONTROLLED destinations. Scheduler uses HMAC-SHA256 bound to audience/purpose/operationId/iat/jti with mandatory replay store.
+Adapter trust is a WeakSet factory registry; `markControlledAdapter` is module-private (not exported). Only `loopbackAdapter` / `fakeControlledAdapter` mint trust; raw handler identity stays unregistered. Symbol/property tags are diagnostic only. Only synthetic LOOPBACK_SIMULATED / FAKE_CONTROLLED destinations. Scheduler uses HMAC-SHA256 bound to audience/purpose/operationId/iat/jti with mandatory replay store.
 
 ### I16 coverage
 Tip tree walk includes code, `.github` workflows/configs, docs, and tool/ci; history scan on branch range; findings metadata-only.

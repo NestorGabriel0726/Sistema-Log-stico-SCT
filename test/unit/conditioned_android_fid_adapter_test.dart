@@ -1,7 +1,5 @@
-import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:transport_logistics/domain/repositories/notification_devices_repository.dart';
 import 'package:transport_logistics/features/notifications/conditioned_android_fid_adapter.dart';
 import 'package:transport_logistics/features/notifications/push_client_controller.dart';
 
