@@ -438,6 +438,13 @@ jobs:
           grep -Fq 'PASS: R3.6-F3 consent, account/session/environment, allowlist, kill switch, logout and revocation; zero real destinations' "$RUNNER_TEMP/r36f3-fid.log"
           echo 'PASS: R3.6-F3 mandatory private proof markers verified'
 
+      - name: R3.6-F4 I8 transactional attestation challenge store
+        if: always() && !cancelled() && steps.database.outcome == 'success' && (github.ref == 'refs/heads/sct/supabase-integracao-final' || github.ref == 'refs/heads/sct/r36f4-preflight')
+        run: |
+          set -euo pipefail
+          supabase test db supabase/tests/r36f4_attestation_challenge_test.sql
+          echo 'PASS: R3.6-F4 I8 transactional attestation challenge SQL contracts verified'
+
       - name: R3.6-F4 actual Auth and fixture gateway session binding
         if: always() && !cancelled() && steps.database.outcome == 'success' && (github.ref == 'refs/heads/sct/supabase-integracao-final' || github.ref == 'refs/heads/sct/r36f4-preflight')
         run: |

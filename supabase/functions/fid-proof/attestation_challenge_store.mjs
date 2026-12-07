@@ -4,7 +4,8 @@
 // 1. in-process atomicity: single Node event-loop Map + promise chain
 // 2. process-restart persistence: optional JSON file (rename replace)
 // 3. multi-process atomicity: NOT provided by JSON file I/O
-// 4. production transactional persistence: NOT implemented (blocked)
+// 4. production transactional persistence: see TransactionalAttestationChallengeStore (I8)
+//    Production acceptance remains blocked by I6_PRODUCTION_ACCEPTANCE (CRL + HW + gate).
 //
 // process-local JSON is never equivalent to a distributed transactional store.
 import {randomBytes} from 'node:crypto';

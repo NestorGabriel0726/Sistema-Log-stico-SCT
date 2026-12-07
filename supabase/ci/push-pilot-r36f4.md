@@ -327,3 +327,23 @@ See `I7_INGRESS_DEFAULTS` in `gateway_ingress.mjs` (pre-auth 30/60s, post-auth
 - I6 attestation suite and I5 contracts unchanged.
 - Zero real destinations; production attestation remains blocked.
 - Five workflows green on the I7 tip for homologation.
+
+## Increment 8 — transactional attestation challenge store (I8)
+
+I8 adds Postgres-backed transactional persistence for Android Key Attestation
+challenges without enabling production acceptance.
+
+### Schema
+- `sct_attestation_private.challenges` + `issue_challenge` / `consume_challenge`
+- Role `sct_attestation_fixture` NOLOGIN, EXECUTE-only, no direct table DML
+- New migration only (`20261207190000_…`); prior F3 migrations untouched
+
+### Contracts preserved
+- Pre-issue, single-use consume, expiry, canonical JSON binding (C1–C12)
+- Environment isolation via binding_key / environment_id
+- `TransactionalAttestationChallengeStore.persistenceClass === transactional`
+- `I6_PRODUCTION_ACCEPTANCE.allowed` remains **false** (CRL + HW + gate)
+
+### Tests
+- Node fixture transactional query (session-gate / attestation suite)
+- pgTAP `r36f4_attestation_challenge_test.sql` in Database Validation

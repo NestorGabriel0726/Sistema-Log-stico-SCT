@@ -16,11 +16,15 @@ import {
   mergeAuth,
   assertRootOfTrustPolicy,
   AttestationChallengeStore,
+  TransactionalAttestationChallengeStore,
   CHALLENGE_STORE_PERSISTENCE,
   fingerprintSha256,
   certFromPem,
   serialNumberHex,
 } from '../../functions/fid-proof/attestation.mjs';
+import {
+  createFixtureTransactionalQuery,
+} from '../../functions/fid-proof/attestation_challenge_store_tx.mjs';
 import {
   createExperimentalAttestationFixture,
   corruptSignature,
@@ -1267,4 +1271,82 @@ test('C12 residual: verifiedBootHash required for attestationVersion>=3, absent 
 
 test('PASS marker for I6 C11-C12 residual reservations', () => {
   console.log('PASS: R3.6-F4 I6 C11-C12 residual reservations verified');
+});
+
+test('I8: transactional store class, issue/consume, replay and binding isolation', () => {
+  const query = createFixtureTransactionalQuery();
+  const store = new TransactionalAttestationChallengeStore({query});
+  assert.equal(store.persistenceClass, CHALLENGE_STORE_PERSISTENCE.TRANSACTIONAL);
+  assert.ok(store instanceof AttestationChallengeStore);
+
+  const challenge = randomBytes(32);
+  const fx = createExperimentalAttestationFixture({challenge, signingCertDigest: digest});
+  const binding = defaultBinding(fx.publicKeyRaw);
+  store.issue({challenge, binding, ttlMs: 60_000});
+  const out = verifyAndroidKeyAttestation(
+    basePolicy(fx, challenge, {challengeStore: store, binding}),
+  );
+  assert.equal(out.mode, 'experimental');
+  assert.equal(out.packageName, 'com.sct.fixture');
+  assert.throws(
+    () => verifyAndroidKeyAttestation(basePolicy(fx, challenge, {challengeStore: store, binding})),
+    /replay|challenge unknown|ATTESTATION_DENIED/,
+  );
+
+  const challenge2 = randomBytes(32);
+  const fx2 = createExperimentalAttestationFixture({challenge: challenge2, signingCertDigest: digest});
+  const store2 = new TransactionalAttestationChallengeStore({query: createFixtureTransactionalQuery()});
+  store2.issue({challenge: challenge2, binding: defaultBinding(fx2.publicKeyRaw)});
+  assert.throws(
+    () =>
+      verifyAndroidKeyAttestation(
+        basePolicy(fx2, challenge2, {
+          challengeStore: store2,
+          bindingOverrides: {environmentId: 'env-other'},
+        }),
+      ),
+    /binding mismatch/,
+  );
+});
+
+test('I8: transactional store survives process-local restart semantics via shared query', () => {
+  const query = createFixtureTransactionalQuery();
+  const challenge = randomBytes(32);
+  const fx = createExperimentalAttestationFixture({challenge, signingCertDigest: digest});
+  const binding = defaultBinding(fx.publicKeyRaw);
+  const a = new TransactionalAttestationChallengeStore({query});
+  a.issue({challenge, binding, ttlMs: 60_000});
+  const b = new TransactionalAttestationChallengeStore({query});
+  const out = verifyAndroidKeyAttestation(basePolicy(fx, challenge, {challengeStore: b, binding}));
+  assert.equal(out.mode, 'experimental');
+});
+
+test('I8: production still blocked even with transactional store', () => {
+  const query = createFixtureTransactionalQuery();
+  const store = new TransactionalAttestationChallengeStore({query});
+  const challenge = randomBytes(32);
+  const fx = createExperimentalAttestationFixture({challenge, signingCertDigest: digest});
+  store.issue({challenge, binding: defaultBinding(fx.publicKeyRaw)});
+  assert.equal(I6_PRODUCTION_ACCEPTANCE.allowed, false);
+  assert.throws(
+    () =>
+      verifyAndroidKeyAttestation(
+        basePolicy(fx, challenge, {
+          mode: 'production',
+          challengeStore: store,
+          trustAnchorsPem: undefined,
+          revocation: {
+            available: true,
+            fresh: true,
+            fetchedAt: new Date(),
+            revokedSerialHex: [],
+          },
+        }),
+      ),
+    /production acceptance blocked|ATTESTATION_DENIED/,
+  );
+});
+
+test('PASS marker for I8 transactional attestation challenge store', () => {
+  console.log('PASS: R3.6-F4 I8 transactional attestation challenge store verified');
 });

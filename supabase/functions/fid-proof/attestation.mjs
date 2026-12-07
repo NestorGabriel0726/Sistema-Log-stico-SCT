@@ -19,6 +19,9 @@ import {
   AttestationChallengeStore,
   CHALLENGE_STORE_PERSISTENCE,
 } from './attestation_challenge_store.mjs';
+import {
+  TransactionalAttestationChallengeStore,
+} from './attestation_challenge_store_tx.mjs';
 
 // Official Google Hardware Attestation roots from
 // https://developer.android.com/privacy-and-security/security-key-attestation
@@ -220,9 +223,10 @@ export const GOOGLE_HARDWARE_ATTESTATION_ROOT_META = Object.freeze([
 export const I6_PRODUCTION_ACCEPTANCE = Object.freeze({
   allowed: false,
   blockedReasons: Object.freeze([
-    'challenge store lacks transactional multi-process persistence (JSON file is not enough)',
+    'I6_PRODUCTION_ACCEPTANCE gate closed until authorized production unlock',
     'live Google attestation CRL feed (android.googleapis.com/attestation/status) not wired',
     'physical hardware attestation / RootOfTrust homologation not in experimental I6 scope',
+    // I8 provides transactional store APIs; production still requires this gate + CRL + HW.
   ]),
 });
 
@@ -608,6 +612,7 @@ export {
   fingerprintSha256,
   sha256,
   AttestationChallengeStore,
+  TransactionalAttestationChallengeStore,
   CHALLENGE_STORE_PERSISTENCE,
   serialNumberHex,
 };

@@ -31,6 +31,8 @@ jobs:
           node --test supabase/tests/integration/r36f4_attestation_test.mjs | tee "$RUNNER_TEMP/r36f4-attestation.log"
           grep -Fq 'PASS: R3.6-F4 I6 attestation cryptographic contracts verified' "$RUNNER_TEMP/r36f4-attestation.log"
           echo 'PASS: R3.6-F4 I6 attestation cryptographic contracts verified'
+          grep -Fq 'PASS: R3.6-F4 I8 transactional attestation challenge store verified' "$RUNNER_TEMP/r36f4-attestation.log"
+          echo 'PASS: R3.6-F4 I8 transactional attestation challenge store verified'
 
   android-keystore:
     runs-on: ubuntu-24.04
