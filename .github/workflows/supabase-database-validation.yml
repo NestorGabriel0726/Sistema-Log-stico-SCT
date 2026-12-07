@@ -490,6 +490,33 @@ jobs:
           grep -Fq 'PASS: R3.6-F4 independent restricted login, no privilege escalation, direct table and control denial' "$RUNNER_TEMP/r36f4-auth.log"
           echo 'PASS: R3.6-F4 mandatory live Auth fixture markers verified'
 
+      - name: R3.6-F4 I14 versioned enrollment persistence candidate
+        if: always() && !cancelled() && steps.database.outcome == 'success' && github.ref == 'refs/heads/sct/r36f4-preflight'
+        env:
+          SCT_I14_DISPOSABLE_CI: "1"
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          supabase migration new --help
+          supabase migration up --help
+          supabase migration new r36f4_enrollment_persistence
+          mapfile -t candidates < <(find supabase/migrations -maxdepth 1 -type f -name '*_r36f4_enrollment_persistence.sql')
+          test "${#candidates[@]}" = 1
+          candidate="${candidates[0]}"
+          test "$candidate" != ""
+          test -f "$candidate"
+          cp tool/ci/r36f4_enrollment_persistence_candidate.sql "$candidate"
+          echo "I14_MIGRATION_CANDIDATE=$candidate"
+          sha256sum "$candidate"
+          supabase migration up --local
+          supabase migration list --local
+          node --test --test-reporter=tap tool/ci/r36f4_i14_persistence_candidate_test.mjs | tee "$RUNNER_TEMP/r36f4-i14-persistence.log"
+          for expected in '# tests 7' '# pass 7' '# fail 0' '# cancelled 0' '# skipped 0' '# todo 0'; do
+            test "$(grep -Fxc "$expected" "$RUNNER_TEMP/r36f4-i14-persistence.log")" = 1
+          done
+          echo 'PASS: R3.6-F4 I14 candidate migration applied in disposable local database; owner-only diagnostic persistence'
+
       - name: Run hardened SECURITY DEFINER, RLS, policies & ACL audit
         if: always() && !cancelled() && steps.database.outcome == 'success'
         env:
