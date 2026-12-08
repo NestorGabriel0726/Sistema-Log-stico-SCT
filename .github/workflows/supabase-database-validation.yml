@@ -816,6 +816,9 @@ jobs:
           # npm rejects loading the same path as both user and global config.
           : > "$tmp/user.npmrc"
           : > "$tmp/global.npmrc"
+          repo_root="$(pwd -P)"
+          test "$repo_root" = "$(realpath "$GITHUB_WORKSPACE")"
+          test -f "$repo_root/supabase/config.toml"
           cp tool/ci/r36f4-driver-candidate/{package.json,package-lock.json,probe.mjs,harness.mjs} "$tmp/"
           cd "$tmp"
           # Verify checked-in lock and public archive before any installation.
@@ -891,8 +894,11 @@ jobs:
           deno --version | grep -E '^deno 2\.5\.6([[:space:]]|$)'
           mkdir -m 700 "$tmp/deno-cache"
           SCT_I14_DISPOSABLE_CI=1 SCT_F4_DRIVER_CA_DIR="$RUNNER_TEMP/sct-f4-driver-ca" \
-            HOME="$tmp/home" DENO_DIR="$tmp/deno-cache" \
+            SCT_F4_DRIVER_REPO_ROOT="$repo_root" HOME="$tmp/home" DENO_DIR="$tmp/deno-cache" \
             node harness.mjs | tee "$RUNNER_TEMP/sct-f4-driver.log"
+          for marker in "local stack status" "independent logins"; do
+            test "$(grep -Fxc "PASS: R3.6-F4 Deno driver fixture $marker" "$RUNNER_TEMP/sct-f4-driver.log")" = 1
+          done
           for n in 1 2 3 4 5 6 7 8 9; do
             test "$(grep -Fxc "PASS: R3.6-F4 Deno driver case $n" "$RUNNER_TEMP/sct-f4-driver.log")" = 1
           done

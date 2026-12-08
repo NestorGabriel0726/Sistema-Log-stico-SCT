@@ -1,7 +1,7 @@
 // Trusted disposable fixture setup. Owner is used only for setup and assertions.
 import {spawnSync} from 'node:child_process';
 import {randomBytes,randomUUID} from 'node:crypto';
-import {readFileSync} from 'node:fs';
+import {readFileSync,realpathSync,statSync} from 'node:fs';
 import {join} from 'node:path';
 const T='sct_enroll_trust_ci',V='sct_enroll_verify_ci',base='http://127.0.0.1:54321';
 const check=(v,reason='FIXTURE_ASSERTION')=>{if(v!==true)throw Error(reason);};
@@ -9,13 +9,22 @@ const uuid=v=>{check(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 const hex=()=>randomBytes(32).toString('hex');
 const env={PATH:process.env.PATH,LC_ALL:'C',PGCONNECT_TIMEOUT:'3'};
 const roles=[];
+let phase='BOOTSTRAP';
 function execute(cmd,args,options={}){
+ check(['supabase','psql'].includes(cmd),'FIXTURE_COMMAND_DENIED');
  const r=spawnSync(cmd,args,{env,encoding:'utf8',timeout:15000,maxBuffer:262144,...options});
- check(r.status===0,'FIXTURE_COMMAND_FAILED');return r.stdout.trim();
+ if(r.status!==0){
+  // Fixed labels only; do not emit command arguments, SQL, stdout or stderr.
+  const kind=r.error?.code==='ETIMEDOUT'?'TIMEOUT':r.error?.code==='ENOENT'?'UNAVAILABLE':r.signal?'SIGNAL':'EXIT';
+  const code=cmd==='psql'?String(r.stderr??'').match(/\b(?:42501|28P01|28000|57014|55P03|23505|23503|23514|42601|42P01)\b/)?.[0]??'UNKNOWN':'UNKNOWN';
+  console.error('FIXTURE_COMMAND_DIAGNOSTIC '+phase+' '+cmd+' '+kind+' '+code);
+  throw Error('FIXTURE_COMMAND_FAILED');
+ }
+ return r.stdout.trim();
 }
 function owner(s){
  check(process.env.GITHUB_ACTIONS==='true'&&process.env.SCT_I14_DISPOSABLE_CI==='1');
- return execute('psql',['-X','-w','-q','-t','-A','-h','127.0.0.1','-p','54322','-U','postgres','-d','postgres','-v','ON_ERROR_STOP=1'],{env:{...env,PGPASSWORD:'postgres'},input:"BEGIN; SET LOCAL statement_timeout='8s'; "+s+"; COMMIT;\n"}).split('\n').at(-1);
+ return execute('psql',['-X','-w','-q','-t','-A','-h','127.0.0.1','-p','54322','-U','postgres','-d','postgres','-v','ON_ERROR_STOP=1','-v','VERBOSITY=sqlstate'],{env:{...env,PGPASSWORD:'postgres'},input:"BEGIN; SET LOCAL statement_timeout='8s'; "+s+"; COMMIT;\n"}).split('\n').at(-1);
 }
 async function auth(key,path,options={}){
  const r=await fetch(base+path,{...options,redirect:'error',signal:AbortSignal.timeout(12000),headers:{apikey:key,'content-type':'application/json',...options.headers}});
@@ -59,24 +68,36 @@ function run(f,expected){
 }
 async function main(){
  check(process.env.GITHUB_ACTIONS==='true'&&process.env.SCT_I14_DISPOSABLE_CI==='1');
- const output=execute('supabase',['status','-o','env']);
+ // CLI must resolve the original checkout's local config, not the isolated npm directory.
+ phase='LOCAL_STACK_STATUS';
+ const root=realpathSync(process.env.SCT_F4_DRIVER_REPO_ROOT??'');
+ check(root===realpathSync(process.env.GITHUB_WORKSPACE??'')&&root!==process.cwd()&&statSync(join(root,'supabase','config.toml')).isFile(),'FIXTURE_REPO_ROOT_DENIED');
+ const output=execute('supabase',['status','-o','env'],{cwd:root});
  const vals={};for(const line of output.split('\n')){const m=line.trim().match(/^([A-Z_]+)=(?:"([^"]*)"|([^\s]+))$/);if(m)vals[m[1]]=m[2]??m[3];}
  check(vals.API_URL===base);const key=vals.ANON_KEY||vals.PUBLISHABLE_KEY;check(!!key);
- const a=await account(key),b=await account(key),publisher=make(T),verifier=make(V);
+ console.log('PASS: R3.6-F4 Deno driver fixture local stack status');
+ phase='AUTH_ACCOUNT_A';const a=await account(key);
+ phase='AUTH_ACCOUNT_B';const b=await account(key);
+ phase='PUBLISHER_LOGIN';const publisher=make(T);
+ phase='VERIFIER_LOGIN';const verifier=make(V);
+ console.log('PASS: R3.6-F4 Deno driver fixture independent logins');
+ phase='CA_FIXTURE';
  const ca=readFileSync(join(process.env.SCT_F4_DRIVER_CA_DIR,'ca.pem'),'utf8'),wrongCa=readFileSync(join(process.env.SCT_F4_DRIVER_CA_DIR,'wrong-ca.pem'),'utf8');
  const f={a,b,publisher,verifier,ca,wrongCa};
- run({...f,mode:'main'},[1,2,3,4,5,6]);
+ phase='DRIVER_MAIN';run({...f,mode:'main'},[1,2,3,4,5,6]);
+ phase='ROTATION';
  const rotated={name:verifier.name,password:hex()};
  owner("ALTER ROLE "+verifier.name+" PASSWORD '"+rotated.password+"'");
  run({...f,mode:'rotation',verifier:rotated,oldVerifier:verifier},[7]);
- owner('REVOKE '+V+' FROM '+verifier.name);
+ phase='MEMBERSHIP_REVOCATION';owner('REVOKE '+V+' FROM '+verifier.name);
  run({...f,mode:'revoke',verifier:rotated},[8]);
- owner('ALTER ROLE '+verifier.name+' NOLOGIN');
+ phase='LOGIN_REVOCATION';owner('ALTER ROLE '+verifier.name+' NOLOGIN');
  run({...f,mode:'nologin',verifier:rotated},[9]);
- check(owner('SELECT count(*) FROM sct_fid_private.real_destinations')==='0');
+ phase='DESTINATION_ASSERTION';check(owner('SELECT count(*) FROM sct_fid_private.real_destinations')==='0');
 }
 try{await main();}catch(e){const msg=String(e?.message??'');console.error(/^(?:FIXTURE_[A-Z_]+|LOCAL_AUTH_FAILED|DENO_DRIVER_PROBE_FAILED|FAIL: R3\.6-F4 Deno driver case (?:INPUT|[1-9]) [A-Z0-9_]+)$/.test(msg)?msg:'DRIVER_FIXTURE_FAILED');process.exitCode=1;}
 finally{
+ phase='CLEANUP';
  try{for(const n of roles)owner('DROP ROLE IF EXISTS '+n);if(roles.length)owner("UPDATE sct_enrollment_private.trust_sources SET ready=false,document_hash=NULL,expires_at=NULL,source_url=CASE WHEN kind='jwks' THEN NULL ELSE source_url END");}
  catch{console.error('FIXTURE_CLEANUP_FAILED');process.exitCode=1;}
 }
