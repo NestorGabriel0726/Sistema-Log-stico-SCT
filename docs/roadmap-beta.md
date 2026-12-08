@@ -1,0 +1,55 @@
+# SCT — Roadmap oficial até o Beta Test
+
+Status: aprovado pelo responsável pelo SCT em conversa, após revisão do planejamento original. Este registro não autoriza implantação, mudanças em ambientes hospedados, promoção de branches ou início da F5.
+
+## Objetivo
+
+Entregar um Beta Test funcional, seguro e multiusuário (R7), seguido de simulação com dados fictícios (R8), piloto real na congregação inicial (R9) e estabilização (R10). Referência do piloto: até cinco usuários incluindo o administrador, aproximadamente 100 passageiros; não é limite de capacidade do produto. Android e Web são prioridades propostas para distribuição inicial; Windows, macOS e iOS mantêm os gates de compilação e a distribuição depende dos dispositivos efetivamente usados.
+
+## Missões
+
+| Missão | Escopo | Situação no marco c7ad063 | Condição de encerramento |
+|---|---|---|---|
+| R0 | Consolidação da integração final | Encerrada | Homologação anterior preservada |
+| R1 | Permissões e segurança | Encerrada | Homologação anterior preservada |
+| R2 | Homologação Realtime | Encerrada | Homologação anterior preservada |
+| R3 | Sistema de Notificações | Em execução: R3.6-F4 | Notificações internas e Push integradas e homologadas no escopo do beta; regressões aprovadas |
+| R4 | Paginação, desempenho e escalabilidade | Pendente | Consultas e históricos auditados, volume de piloto e margem testados, consumo e gargalos documentados |
+| R5 | Homologação integrada do sistema | Pendente | Fluxos operacionais, financeiros, permissões, notificações, sincronização e recuperação aprovados de ponta a ponta |
+| R6 | Preparação do Supabase São Paulo | Pendente | Autorização expressa, revisão de migrations, backup/recuperação, configuração segura e testes remotos aprovados |
+| R7 | Publicação da versão Beta Test | Pendente | Revisão homologada, distribuição controlada, instalação/atualização e instruções verificadas |
+| R8 | Simulação completa do evento | Pendente | Simulação fictícia multiusuário de toda a operação, inclusive falhas de conexão, encerramento e conciliação |
+| R9 | Evento piloto real | Pendente | Aceite operacional, registro de problemas e avaliação do piloto |
+| R10 | Estabilização pós-piloto | Pendente | Correções prioritárias, segurança, desempenho, experiência e custos reavaliados |
+
+A antiga R3 (paginação e desempenho) passa a ser R4. As antigas R4–R9 passam a ser R5–R10. A numeração interna R3.1–R3.7 e R3.6-A–F não muda. R3.1–R3.5, R3.6-A–E e F1–F3 preservam homologações anteriores; F4 permanece aberta; F5 não iniciada. Os marcos posteriores de provisionamento, dispositivo físico e homologação final ficam sujeitos aos gates e autorizações previamente definidos. Não confundir R5 do roadmap com R3.6-F5.
+
+## Escopo e segurança
+
+- Preservar regras de negócio, matriz de permissões, isolamento entre ambientes e contas, integridade financeira, operação local e reconciliação.
+- Não ampliar funcionalidades além das necessidades do beta ou de deficiências comprovadas. Registrar motivo, requisito e critério de encerramento de cada mudança.
+- Toda mudança de código exige testes de regressão e todos os gates obrigatórios verdes no mesmo SHA. Não contar teste simulado como evidência de operação real.
+- Não promover branches, aplicar migrations hospedadas, configurar credenciais reais, contactar fontes oficiais para diagnóstico real ou enviar notificações reais durante a F4 sob as restrições vigentes.
+- Não iniciar F5 sem homologação e autorização conforme as restrições anteriores.
+- Comercialização, assinaturas e expansão ficam para depois do piloto e estabilização.
+
+## Marco auditado da F4
+
+Commit c7ad06308156b69b4f6c4e73ae0d4bb60162408b, branch sct/r36f4-preflight: seis workflows e treze jobs aprovados; 68 migrations; 1158 pgTAP da suíte principal; 1423 testes Flutter; 103 contratos offline; 25 casos integrados; cinco builds; 185 apontamentos estáticos não bloqueantes. Zero destinos reais observados nos testes. Nenhuma dessas evidências representa autorização de produção.
+
+## Critérios de encerramento da F4 (controle de escopo)
+
+| Frente | Evidência atual | Pendência objetiva |
+|---|---|---|
+| Identidade e chave Android | Instrumentação de emulador, interoperabilidade F3 e contratos criptográficos | Hardware físico e RootOfTrust real não demonstrados |
+| Reserva, sessão e isolamento | PostgreSQL descartável, migrations versionadas, ACL, sessão real local, fencing | Revisar limites e retenção sem comprometer anti-replay; identidade definitiva de serviço ainda não provisionada |
+| Transporte PostgreSQL e custódia | TLS verify-full e descritor descartável, 25 casos integrados | Driver/endpoint e custódia definitivos, sem usar credencial real na F4 |
+| CRL/JWKS | 103 contratos offline incluindo cinco de ciclo de resposta | Compatibilidade Deno local; compatibilidade com respostas oficiais reais permanece bloqueada pela restrição |
+| Operação e segurança | Kill switch, worker real desabilitado, auditoria SQL e secret scan | Revisão final independente e matriz de evidências; nenhuma ativação ou envio |
+| Encerramento | Baseline c7ad063 aprovada | Todos os requisitos F4 comprovados ou impedimentos registrados; não declarar F4 integralmente homologada enquanto houver requisito obrigatório sem evidência. Qualquer transferência de requisito para F5/F6 exige decisão expressa, não é uma flexibilização automática. |
+
+A próxima validação reutiliza os 18 testes existentes de fontes oficiais no Deno fixado pelo CI, sem rede ou permissões adicionais. Não é novo conjunto funcional, não altera os 103 contratos Node nem os 25 testes de integração. Não equivale a testar o Edge Runtime hospedado.
+
+## Critério de aceite do beta
+
+Operação completa de transporte, finanças e listas; multiusuário e permissões; sincronização resiliente; notificações homologadas no escopo acordado; privacidade e segurança; desempenho medido; distribuição acessível à equipe. Dados reais somente em ambiente autorizado, depois da simulação. Não há estimativa percentual de esforço baseada na contagem de missões.
