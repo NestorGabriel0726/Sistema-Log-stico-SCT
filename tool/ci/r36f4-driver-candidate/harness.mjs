@@ -1,5 +1,6 @@
 // Trusted disposable fixture setup. Owner is used only for setup and assertions.
 import {spawn,spawnSync} from 'node:child_process';
+import {getEventListeners} from 'node:events';
 import {createDisposableBridge} from './transport-bridge.mjs';
 import {RESTRICTED_SQL as SQL} from './repo/tool/ci/r36f4_restricted_official_diagnostic.mjs';
 import {randomBytes,randomUUID} from 'node:crypto';
@@ -105,7 +106,8 @@ async function cancelAndClose(f){
  // A pre-aborted operation must not create a connection or mutate.
  const pre=new AbortController();pre.abort();
  const denied=async(p,code)=>{let e;try{await p;}catch(x){e=x;}check(e?.message==='RESTRICTED_PG_DENIED'&&e.code===code,'FIXTURE_CANCEL_RESULT');};
- await denied(c.verifierQuery(SQL.reserve,args,id,pre.signal),'CANCELLED');noRow();await waitNoConnections();
+ await denied(c.verifierQuery(SQL.reserve,args,id,pre.signal),'CANCELLED');
+ check(getEventListeners(pre.signal,'abort').length===0,'FIXTURE_CANCEL_LISTENER_LEAK');noRow();await waitNoConnections();
  console.log('PASS: R3.6-F4 Deno pre-aborted operation denied');
  // Real server lock timeout, independent of bridge abort.
  let unlock=await lockAuth();
@@ -113,7 +115,10 @@ async function cancelAndClose(f){
   await denied(c.verifierQuery(SQL.reserve,args,id),'55P03');
   noRow();await waitNoConnections();
  }finally{await unlock();}
- check(await c.verifierQuery(SQL.session,scope,id)==='t','FIXTURE_CANCEL_RECOVERY');
+ const normal=new AbortController();
+ check(await c.verifierQuery(SQL.session,scope,id,normal.signal)==='t','FIXTURE_CANCEL_RECOVERY');
+ check(getEventListeners(normal.signal,'abort').length===0,'FIXTURE_CANCEL_LISTENER_LEAK');normal.abort();
+ await waitNoConnections();
  console.log('PASS: R3.6-F4 Deno real lock timeout and connection closure');
  // Observe a blocked backend, then explicitly cancel its child. Keep the lock
  // held until all service backends disappear so the blocked write cannot proceed.
@@ -130,6 +135,7 @@ async function cancelAndClose(f){
   ac.abort();
   const result=await pending;
   check(result.e?.message==='RESTRICTED_PG_DENIED'&&result.e.code==='CANCELLED','FIXTURE_CANCEL_RESULT');
+  check(getEventListeners(ac.signal,'abort').length===0,'FIXTURE_CANCEL_LISTENER_LEAK');
   await waitNoConnections();noRow();
  }finally{ac.abort();await pending;await unlock();}
  check(await c.verifierQuery(SQL.session,scope,id)==='t','FIXTURE_CANCEL_RECOVERY');

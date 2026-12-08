@@ -8,9 +8,9 @@ const resultValid=v=>typeof v==='string'&&(/^[1-9][0-9]{0,18}$/.test(v)||['t','f
 export function createDisposableBridge({publisher,verifier,ca}){
  const config=Object.freeze({publisher:Object.freeze({...publisher}),verifier:Object.freeze({...verifier}),ca});
  const active={publisher:0,verifier:0};
- async function query(kind,statement,args,id,signal){
-  if(signal!==undefined&&!(signal instanceof AbortSignal))throw deny('PARAMETER');
-  if(signal?.aborted)throw deny('CANCELLED');
+ async function query(kind,statement,args,id,abortSignal){
+  if(abortSignal!==undefined&&!(abortSignal instanceof AbortSignal))throw deny('PARAMETER');
+  if(abortSignal?.aborted)throw deny('CANCELLED');
   if(!allowed[kind].has(statement))throw deny('QUERY');
   if(!Array.isArray(args))throw deny('PARAMETER');
   const input=JSON.stringify({...config,kind,statement,args,id});
@@ -23,14 +23,14 @@ export function createDisposableBridge({publisher,verifier,ca}){
      env:{PATH:process.env.PATH,HOME:process.env.HOME,DENO_DIR:process.env.DENO_DIR,LC_ALL:'C',NO_COLOR:'1'},stdio:['pipe','pipe','pipe']});
     function stop(code){if(!failed)failed=code;c.kill('SIGKILL');}
     const onAbort=()=>stop('CANCELLED');
-    signal?.addEventListener('abort',onAbort,{once:true});
+    abortSignal?.addEventListener('abort',onAbort,{once:true});
     c.stdout.on('data',b=>{size+=b.length;if(size>4096){stop('RESULT');return;}stdout+=b.toString('utf8');});
     c.stderr.on('data',b=>{size+=b.length;if(size>4096)stop('RESULT');});
     c.stdin.on('error',()=>stop('DATABASE'));
-    c.on('error',()=>{failed='DATABASE';});
-    c.once('close',(code,signal)=>{
-     clearTimeout(timer);signal?.removeEventListener('abort',onAbort);
-     if(failed||code!==0||signal){reject(deny(failed??'DATABASE'));return;}
+    c.on('error',()=>{failed??='DATABASE';});
+    c.once('close',(code,exitSignal)=>{
+     clearTimeout(timer);abortSignal?.removeEventListener('abort',onAbort);
+     if(failed||code!==0||exitSignal){reject(deny(failed??'DATABASE'));return;}
      try{
       const v=JSON.parse(stdout);
       if(v?.ok===true&&Object.keys(v).length===2&&resultValid(v.result)){resolve(v.result);return;}
@@ -39,7 +39,7 @@ export function createDisposableBridge({publisher,verifier,ca}){
      }catch{reject(deny('RESULT'));}
     });
     timer=setTimeout(()=>stop('TIMEOUT'),4800);
-    if(signal?.aborted)onAbort();else c.stdin.end(input);
+    if(abortSignal?.aborted)onAbort();else c.stdin.end(input);
    });
   }finally{active[kind]--;}
  }
