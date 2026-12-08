@@ -2,6 +2,8 @@
 // shell, connection pool, arbitrary SQL, or reuse of identity across requests.
 // psql >=16 extended query protocol, with bounded independent transactions.
 import {spawn} from 'node:child_process';
+import {lstatSync,realpathSync} from 'node:fs';
+import {resolve,dirname} from 'node:path';
 import {RESTRICTED_SQL as SQL} from './r36f4_restricted_official_diagnostic.mjs';
 const reject=code=>Object.assign(new Error('RESTRICTED_PG_DENIED'),{code});
 const uuid=v=>typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(v);
@@ -21,17 +23,19 @@ function bound(s,args){
  return s.replace(/\$(\d+)::(uuid|text|bigint|integer|boolean|timestamptz)/g,(_,n,t)=>"("+decode(n)+")::"+t)+" \\bind "+args.map(bind).join(' ')+" \\g\n";
 }
 function run(l,role,statement,args,id,options){
- const {statementMs,clientMs}=options;
- let script=(statement===SQL.session?'BEGIN READ ONLY;\n':'BEGIN;\n')+'SET LOCAL ROLE '+role+';\n';
+ const {statementMs,clientMs,tls}=options;
+ let script=statement===SQL.session?'BEGIN READ ONLY;\n':'BEGIN;\n';
+ if(tls)script+="SELECT 1 / (EXISTS(SELECT 1 FROM pg_catalog.pg_stat_ssl WHERE pid=pg_catalog.pg_backend_pid() AND ssl AND version IN ('TLSv1.2','TLSv1.3'))::integer) AS sct_tls_verified \\gset\n";
+ script+='SET LOCAL ROLE '+role+';\n';
  if(id){
   const claims=JSON.stringify({sub:id.accountId,session_id:id.sessionId,role:'authenticated'});
   script+="SELECT pg_catalog.set_config('request.jwt.claim.sub',"+decode(1)+",true) AS checked_sub, pg_catalog.set_config('request.jwt.claims',"+decode(2)+",true) AS checked_claims \\bind "+[id.accountId,claims].map(bind).join(' ')+" \\gset\n";
  }
  script+=bound(statement,args)+'COMMIT;\n';
- const env={PATH:process.env.PATH,LC_ALL:'C',PGPASSWORD:l.password,PGCONNECT_TIMEOUT:'2',PGSSLMODE:'disable',PGPASSFILE:'/dev/null',PGSERVICEFILE:'/dev/null',
+ const env={PATH:process.env.PATH,LC_ALL:'C',PGPASSWORD:l.password,PGCONNECT_TIMEOUT:'2',PGSSLMODE:tls?'verify-full':'disable',PGGSSENCMODE:'disable',...(tls?{PGHOSTADDR:'127.0.0.1',PGSSLROOTCERT:tls.caFile,PGSSLMINPROTOCOLVERSION:'TLSv1.2'}:{}),PGPASSFILE:'/dev/null',PGSERVICEFILE:'/dev/null',
   PGAPPNAME:role==='sct_enroll_trust_ci'?'sct-i14-publisher':'sct-i14-verifier',
   PGOPTIONS:'-csearch_path= -cstatement_timeout='+statementMs+' -clock_timeout='+Math.floor(statementMs/2)+' -cidle_in_transaction_session_timeout='+statementMs+' -ctransaction_timeout='+(clientMs-100)};
- const argv=['-X','-w','-q','-t','-A','-h','127.0.0.1','-p','54322','-U',l.name,'-d','postgres','-v','ON_ERROR_STOP=1','-v','VERBOSITY=sqlstate','-P','null=__NULL__'];
+ const argv=['-X','-w','-q','-t','-A','-h',tls?tls.hostname:'127.0.0.1','-p','54322','-U',l.name,'-d','postgres','-v','ON_ERROR_STOP=1','-v','VERBOSITY=sqlstate','-P','null=__NULL__'];
  return new Promise((resolve,deny)=>{
   let child;try{child=spawn('psql',argv,{env,stdio:['pipe','pipe','pipe'],shell:false});}catch{deny(reject('CONNECT'));return;}
   let output='',errors='',expired=false,force,settled=false;
@@ -57,7 +61,7 @@ function run(l,role,statement,args,id,options){
   child.stdin.end(script);
  });
 }
-export function createRestrictedLocalPgExecutors({publisher,verifier,maxConcurrent=4,statementMs=1500,clientMs=2800}={}){
+function createExecutors({publisher,verifier,maxConcurrent=4,statementMs=1500,clientMs=2800}={},tls=null){
  if(process.env.SCT_I14_DISPOSABLE_CI!=='1'||!loginOk(publisher)||!loginOk(verifier)||publisher.name===verifier.name||publisher.password===verifier.password||
   !integer(maxConcurrent,1,8)||!integer(statementMs,200,2000)||!integer(clientMs,2300,2900)||clientMs<=statementMs+300)throw reject('CONFIG');
  function executor(l,role,allowed,needsIdentity){
@@ -70,9 +74,26 @@ export function createRestrictedLocalPgExecutors({publisher,verifier,maxConcurre
    const identity=needsIdentity?Object.freeze({accountId:id.accountId,sessionId:id.sessionId}):null;
    if(active>=maxConcurrent)throw reject('BUSY');
    active++;
-   try{return await run(credentials,role,statement,values,identity,{statementMs,clientMs});}
+   try{return await run(credentials,role,statement,values,identity,{statementMs,clientMs,tls});}
    finally{active--;}
   };
  }
  return Object.freeze({publisherQuery:executor(publisher,'sct_enroll_trust_ci',allowT,false),verifierQuery:executor(verifier,'sct_enroll_verify_ci',allowV,true)});
+}
+
+export function createRestrictedLocalPgExecutors(config={}){
+ return createExecutors(config,null);
+}
+// No hosted endpoint or TLS opt-out is accepted by this factory. The alternate
+// local hostname and CA exist solely for negative certificate tests.
+export function createRestrictedTlsPgExecutors(config={}){
+ if(process.env.SCT_I14_DISPOSABLE_CI!=='1'||process.env.GITHUB_ACTIONS!=='true')throw reject('CONFIG');
+ const {caFile,hostname='sct-db.test',...connection}=config;
+ const root=process.env.SCT_I14_TLS_DIR;
+ if(!root||typeof caFile!=='string'||!['sct-db.test','sct-db-mismatch.test'].includes(hostname))throw reject('TLS_CONFIG');
+ try{
+  const dir=realpathSync(root),stat=lstatSync(caFile);
+  if(dirname(resolve(caFile))!==dir||realpathSync(caFile)!==resolve(caFile)||!stat.isFile()||stat.size<1||stat.size>65536||!['ca.pem','wrong-ca.pem'].includes(caFile.split('/').at(-1)))throw reject('TLS_CONFIG');
+ }catch{throw reject('TLS_CONFIG');}
+ return createExecutors(connection,Object.freeze({caFile,hostname}));
 }

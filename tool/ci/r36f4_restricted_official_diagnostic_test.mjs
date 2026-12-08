@@ -86,7 +86,7 @@ async function fresh(){
 }
 
 import {createRestrictedDiagnosticFixture,createRestrictedOfficialDiagnostic,RESTRICTED_SQL} from './r36f4_restricted_official_diagnostic.mjs';
-import {createRestrictedLocalPgExecutors} from './r36f4_restricted_pg_connection.mjs';
+import {createRestrictedLocalPgExecutors,createRestrictedTlsPgExecutors} from './r36f4_restricted_pg_connection.mjs';
 import {transcript} from '../../prototypes/i14/enrollment.mjs';
 function key(){const pair=generateKeyPairSync('ec',{namedCurve:'prime256v1'}),j=pair.publicKey.export({format:'jwk'});return {...pair,hex:'04'+Buffer.from(j.x,'base64url').toString('hex')+Buffer.from(j.y,'base64url').toString('hex')};}
 import {encodeKeyDescription} from '../../supabase/functions/fid-proof/attestation_asn1.mjs';
@@ -126,9 +126,9 @@ function jwt(s,k=jwtA){
   return 'Bearer '+h+'.'+p+'.'+sign('sha256',Buffer.from(h+'.'+p),{key:k.privateKey,dsaEncoding:'ieee-p1363'}).toString('base64url');
 }
 
-async function restricted(s=scope()){
+async function restricted(s=scope(),transportOverride=null){
  let entries={},beforeFinish=null,lastBodies={},invalid=false,sessionHook=null,sessionCalls=0;
- const transport=createRestrictedLocalPgExecutors({publisher:logins[roleT],verifier:logins[roleV]});
+ const transport=transportOverride??createRestrictedLocalPgExecutors({publisher:logins[roleT],verifier:logins[roleV]});
  await sql('UPDATE '+priv+'.trust_sources SET source_url='+q(jwks)+" WHERE kind='jwks' AND NOT ready");
  const config={projectRef,environmentId:s.environmentId,trustAnchorPem:rootPem,expectedPackageName:packageName,expectedSigningCertDigest:signerDigest,
   publisherQuery:transport.publisherQuery,
@@ -289,6 +289,30 @@ test('real PostgreSQL lock timeout cancels blocked lookup and releases bounded c
   await noServiceConnections();
  }finally{await unlock();}
  assert.equal(await c.verifierQuery(RESTRICTED_SQL.session,transportScope(s),identityOf(s)),'t');
+});
+const makeTls=(options={})=>createRestrictedTlsPgExecutors({publisher:logins[roleT],verifier:logins[roleV],caFile:join(process.env.SCT_I14_TLS_DIR,'ca.pem'),...options});
+test('TLS verifies the real local PostgreSQL certificate and preserves the complete diagnostic flow',async()=>{
+ const c=makeTls(),x=await restricted(scope(),c),r=await x.reserve(),p=certProof(x.s,r.nonce);
+ assert.deepEqual(await x.complete(p),{status:'DIAGNOSTIC_VERIFIED',productionAcceptance:false,operationalAuthorization:false});
+ assert.equal((await row(x.s)).state,'DIAGNOSTIC_VERIFIED');
+ assert.equal(await sql('SELECT count(*) FROM sct_fid_private.real_destinations'),'0');
+ await noServiceConnections();
+});
+test('TLS fails closed on a different certificate authority without plaintext retry',async()=>{
+ const c=makeTls({caFile:join(process.env.SCT_I14_TLS_DIR,'wrong-ca.pem')}),s=scope();
+ await pgDenied(c.verifierQuery(RESTRICTED_SQL.session,transportScope(s),identityOf(s)),'DATABASE');
+ await pgDenied(c.publisherQuery(RESTRICTED_SQL.begin,['crl',crl]),'DATABASE');
+ await noServiceConnections();
+});
+test('TLS verifies hostname even when the connection address is loopback',async()=>{
+ const c=makeTls({hostname:'sct-db-mismatch.test'}),s=scope();
+ await pgDenied(c.verifierQuery(RESTRICTED_SQL.session,transportScope(s),identityOf(s)),'DATABASE');
+ await noServiceConnections();
+});
+test('TLS bootstrap cannot select a remote hostname or arbitrary trust file',()=>{
+ assert.throws(()=>makeTls({hostname:'example.invalid'}),{message:'RESTRICTED_PG_DENIED'});
+ assert.throws(()=>makeTls({caFile:'/etc/ssl/certs/ca-certificates.crt'}),{message:'RESTRICTED_PG_DENIED'});
+ assert.throws(()=>makeTls({caFile:join(process.env.SCT_I14_TLS_DIR,'missing.pem')}),{message:'RESTRICTED_PG_DENIED'});
 });
 test('session adapter rejects nonboolean output, errors and revoked sessions before reservation',async()=>{
  const x=await restricted();
