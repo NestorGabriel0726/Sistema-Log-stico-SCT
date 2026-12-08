@@ -175,6 +175,57 @@ function custodyGates(f){
  raw(v,{ok:true,result:'t'});
  console.log('PASS: R3.6-F4 swapped credential denied by PostgreSQL and recovery');
 }
+// Prove the exact integrated bridge, not only the independent driver probe.
+// Never renew a rejected operation implicitly; a fresh bridge is explicitly supplied
+// with the rotated credential by this trusted disposable owner harness.
+function lifecycleGates(f){
+ const s=f.a,scope=[s.accountId,s.environmentId,s.sessionId],id={accountId:s.accountId,sessionId:s.sessionId};
+ const options={publisher:{...f.publisher},verifier:{...f.verifier},ca:f.ca};
+ const original=createDisposableBridge(options);
+ const trustArgs=['crl','https://android.googleapis.com/attestation/status'];
+ const revision=()=>owner("SELECT revision FROM sct_enrollment_private.trust_sources WHERE kind='crl'");
+ const denied=async(p,codes)=>{let e;try{await p;}catch(x){e=x;}check(e?.message==='RESTRICTED_PG_DENIED'&&codes.includes(e.code),'FIXTURE_BRIDGE_LIFECYCLE_DENIAL');await waitNoConnections();};
+ const lookup=async c=>{check(await c.verifierQuery(SQL.session,scope,id)==='t','FIXTURE_BRIDGE_LIFECYCLE_SESSION');await waitNoConnections();};
+ const advance=async c=>{const before=BigInt(revision());check(BigInt(await c.publisherQuery(SQL.begin,trustArgs))===before+1n,'FIXTURE_BRIDGE_LIFECYCLE_REVISION');check(BigInt(revision())===before+1n,'FIXTURE_BRIDGE_LIFECYCLE_REVISION');await waitNoConnections();};
+ const rejectedReservation=async(c,codes)=>{
+  const install=randomUUID();
+  await denied(c.verifierQuery(SQL.reserve,[...scope,install,hex(),60000],id),codes);
+  check(owner('SELECT count(*) FROM sct_enrollment_private.reservations WHERE installation_id='+uuid(install))==='0','FIXTURE_BRIDGE_LIFECYCLE_MUTATION');
+ };
+ let rotatedBridge;
+ return Object.freeze({
+  async beforeRotation(){await lookup(original);},
+  async afterRotation(rotated){
+   options.verifier.password=rotated.password;
+   await rejectedReservation(original,['28P01']);
+   rotatedBridge=createDisposableBridge(options);
+   await lookup(rotatedBridge);await advance(rotatedBridge);
+   console.log('PASS: R3.6-F4 integrated bridge rotation rejects captured old credential');
+  },
+  async expirePublisher(){
+   // The expired login is only temporary; no global policy or persistent grant changes.
+   const before=revision();
+   owner("ALTER ROLE "+f.publisher.name+" VALID UNTIL '2000-01-01 00:00:00+00'");
+   try{
+    await denied(rotatedBridge.publisherQuery(SQL.begin,trustArgs),['28P01']);
+    check(revision()===before,'FIXTURE_BRIDGE_LIFECYCLE_MUTATION');
+    await lookup(rotatedBridge);
+   }finally{owner("ALTER ROLE "+f.publisher.name+" VALID UNTIL 'infinity'");}
+   await advance(rotatedBridge);
+   console.log('PASS: R3.6-F4 integrated bridge publisher expiry and independent verifier');
+  },
+  async afterRevoke(){
+   await rejectedReservation(rotatedBridge,['42501']);
+   await advance(rotatedBridge);
+   console.log('PASS: R3.6-F4 integrated bridge membership revocation and independent publisher');
+  },
+  async afterNoLogin(){
+   await rejectedReservation(rotatedBridge,['28000','28P01']);
+   await advance(rotatedBridge);
+   console.log('PASS: R3.6-F4 integrated bridge NOLOGIN denial and independent publisher');
+  }
+ });
+}
 async function main(){
  check(process.env.GITHUB_ACTIONS==='true'&&process.env.SCT_I14_DISPOSABLE_CI==='1');
  // CLI must resolve the original checkout's local config, not the isolated npm directory.
@@ -210,13 +261,18 @@ async function main(){
  console.log('PASS: R3.6-F4 Deno positive persisted exact scope and source fences');
  phase='CANCEL_AND_CLOSE';await cancelAndClose(f);
  phase='ROTATION';
+ const lifecycle=lifecycleGates(f);await lifecycle.beforeRotation();
  const rotated={name:verifier.name,password:hex()};
  owner("ALTER ROLE "+verifier.name+" PASSWORD '"+rotated.password+"'");
  run({...f,mode:'rotation',verifier:rotated,oldVerifier:verifier},[7]);
+ await lifecycle.afterRotation(rotated);
+ phase='PUBLISHER_EXPIRY';await lifecycle.expirePublisher();
  phase='MEMBERSHIP_REVOCATION';owner('REVOKE '+V+' FROM '+verifier.name);
  run({...f,mode:'revoke',verifier:rotated},[8]);
+ await lifecycle.afterRevoke();
  phase='LOGIN_REVOCATION';owner('ALTER ROLE '+verifier.name+' NOLOGIN');
  run({...f,mode:'nologin',verifier:rotated},[9]);
+ await lifecycle.afterNoLogin();
  phase='DESTINATION_ASSERTION';check(owner('SELECT count(*) FROM sct_fid_private.real_destinations')==='0');
 }
 try{await main();}catch(e){const msg=String(e?.message??'');console.error(/^(?:FIXTURE_[A-Z_]+|LOCAL_AUTH_FAILED|DENO_DRIVER_PROBE_FAILED|FAIL: R3\.6-F4 Deno (?:driver case (?:INPUT|[1-9])|integration case [0-4]|positive (?:INPUT|ROOT|JWT|REFRESH|RESERVE|CERTIFICATE|COMPLETE|REPLAY|CLEANUP)) [A-Z0-9_]+)$/.test(msg)?msg:'DRIVER_FIXTURE_FAILED');process.exitCode=1;}

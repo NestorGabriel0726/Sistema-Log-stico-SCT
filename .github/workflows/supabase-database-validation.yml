@@ -926,6 +926,10 @@ jobs:
             test "$(grep -Fxc "PASS: R3.6-F4 $marker" "$RUNNER_TEMP/sct-f4-driver.log")" = 1
           done
           echo 'PASS: R3.6-F4 disposable custody and endpoint gates (3 markers; no hosted provisioning)'
+          for marker in 'rotation rejects captured old credential' 'publisher expiry and independent verifier' 'membership revocation and independent publisher' 'NOLOGIN denial and independent publisher'; do
+            test "$(grep -Fxc "PASS: R3.6-F4 integrated bridge $marker" "$RUNNER_TEMP/sct-f4-driver.log")" = 1
+          done
+          echo 'PASS: R3.6-F4 integrated bridge lifecycle gates (4 markers; disposable credentials only)'
 
       - name: Stop local Supabase stack and clean up resources
         if: always()
