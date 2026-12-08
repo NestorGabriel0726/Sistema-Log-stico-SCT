@@ -1,6 +1,7 @@
 // Trusted disposable fixture setup. Owner is used only for setup and assertions.
 import {spawn,spawnSync} from 'node:child_process';
 import {getEventListeners} from 'node:events';
+import {captureCredentials,operationEnvelope,PROFILE} from './custody.mjs';
 import {createDisposableBridge} from './transport-bridge.mjs';
 import {RESTRICTED_SQL as SQL} from './repo/tool/ci/r36f4_restricted_official_diagnostic.mjs';
 import {randomBytes,randomUUID} from 'node:crypto';
@@ -144,6 +145,36 @@ async function cancelAndClose(f){
  await waitNoConnections();
  console.log('PASS: R3.6-F4 Deno observed blocked cancellation no mutation and recovery');
 }
+function custodyGates(f){
+ const config=captureCredentials({publisher:f.publisher,verifier:f.verifier,ca:f.ca}),s=f.a;
+ const id={accountId:s.accountId,sessionId:s.sessionId},args=[s.accountId,s.environmentId,s.sessionId];
+ const trustArgs=['crl','https://android.googleapis.com/attestation/status'];
+ const verify=operationEnvelope(config,'verifier',SQL.session,args,id),publish=operationEnvelope(config,'publisher',SQL.begin,trustArgs);
+ for(const [wire,expected,excluded] of [[verify,f.verifier,f.publisher],[publish,f.publisher,f.verifier]]){
+  const v=JSON.parse(wire);
+  check(v.profile===PROFILE.id&&v.credential.name===expected.name&&v.credential.password===expected.password&&!wire.includes(excluded.name)&&!wire.includes(excluded.password),'FIXTURE_CUSTODY_ENVELOPE');
+ }
+ console.log('PASS: R3.6-F4 single-role credential envelope');
+ const raw=(v,expected)=>{
+  const r=spawnSync('deno',['run','--no-prompt','--no-config','--no-lock','--cached-only','--node-modules-dir=manual','--allow-net='+PROFILE.host+':'+PROFILE.port,'--allow-env=PGAPPNAME,PGTARGETSESSIONATTRS','transport-child.mjs'],{
+   env:{PATH:process.env.PATH,HOME:process.env.HOME,DENO_DIR:process.env.DENO_DIR,LC_ALL:'C',NO_COLOR:'1'},input:JSON.stringify(v),encoding:'utf8',timeout:10000,maxBuffer:4096});
+  check(r.status===0&&!r.signal,'FIXTURE_CUSTODY_CHILD');
+  let result;try{result=JSON.parse(r.stdout);}catch{throw Error('FIXTURE_CUSTODY_RESULT');}
+  check(JSON.stringify(result)===JSON.stringify(expected),'FIXTURE_CUSTODY_RESULT');
+  noConnections();
+ };
+ const v=JSON.parse(verify),t=JSON.parse(publish);
+ for(const invalid of [{...v,endpoint:'example.invalid'},{...v,profile:'remote'},{...v,publisher:f.publisher},{...v,credential:{...v.credential,host:'example.invalid'}}]){
+  raw(invalid,{ok:false,code:'CONFIG'});
+ }
+ raw({...t,statement:SQL.session,args},{ok:false,code:'QUERY'});
+ raw({...v,statement:SQL.begin,args:trustArgs},{ok:false,code:'QUERY'});
+ console.log('PASS: R3.6-F4 immutable endpoint and closed IPC schema');
+ raw({...v,credential:f.publisher},{ok:false,code:'42501'});
+ raw({...t,credential:f.verifier},{ok:false,code:'42501'});
+ raw(v,{ok:true,result:'t'});
+ console.log('PASS: R3.6-F4 swapped credential denied by PostgreSQL and recovery');
+}
 async function main(){
  check(process.env.GITHUB_ACTIONS==='true'&&process.env.SCT_I14_DISPOSABLE_CI==='1');
  // CLI must resolve the original checkout's local config, not the isolated npm directory.
@@ -163,6 +194,7 @@ async function main(){
  const ca=readFileSync(join(process.env.SCT_F4_DRIVER_CA_DIR,'ca.pem'),'utf8'),wrongCa=readFileSync(join(process.env.SCT_F4_DRIVER_CA_DIR,'wrong-ca.pem'),'utf8');
  const f={a,b,publisher,verifier,ca,wrongCa};
  phase='DRIVER_MAIN';run({...f,mode:'main'},[1,2,3,4,5,6]);
+ phase='CUSTODY_GATES';custodyGates(f);
  phase='INTEGRATION';
  const installation=randomUUID(),blockedInstallation=randomUUID();
  owner("UPDATE sct_enrollment_private.trust_sources SET ready=false,document_hash=NULL,expires_at=NULL,source_url=CASE WHEN kind='jwks' THEN 'https://abcdefghijklmnopqrst.supabase.co/auth/v1/.well-known/jwks.json' ELSE source_url END");

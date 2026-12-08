@@ -1,11 +1,11 @@
 // Diagnostic candidate, only for the isolated Deno CI process.
 // The original psql transport and all nine driver proof cases remain independent.
 import postgres from './node_modules/postgres/src/index.js';
+import {PROFILE,validLogin,validCa} from './custody.mjs';
 import {RESTRICTED_SQL as SQL} from './repo/tool/ci/r36f4_restricted_official_diagnostic.mjs';
 const T='sct_enroll_trust_ci',V='sct_enroll_verify_ci';
 const deny=code=>Object.assign(Error('RESTRICTED_PG_DENIED'),{code});
 const uuid=v=>typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(v);
-const login=v=>v&&typeof v.name==='string'&&/^ci_enroll_[0-9a-f]{16}$/.test(v.name)&&typeof v.password==='string'&&/^[0-9a-f]{64}$/.test(v.password);
 const allowT=new Set([SQL.begin,SQL.publish]),allowV=new Set([SQL.session,SQL.reserve,SQL.claim,SQL.finish]);
 const types=new Map(Object.values(SQL).map(s=>[s,[...s.matchAll(/\$\d+::(uuid|text|bigint|integer|boolean|timestamptz)/g)].map(m=>m[1])]));
 const valid=(v,t,i,statement)=>{
@@ -16,10 +16,9 @@ const valid=(v,t,i,statement)=>{
  if(t==='bigint')return (typeof v==='string'&&/^[1-9][0-9]{0,18}$/.test(v)||Number.isSafeInteger(v)&&v>0)&&BigInt(v)<=9223372036854775807n;
  return typeof v==='string'&&v.length>0&&v.length<=8192;
 };
-export async function createDisposableDenoExecutors({publisher,verifier,ca,maxConcurrent=4}={}){
- if(typeof Deno==='undefined'||Deno.version.deno!=='2.5.6'||!login(publisher)||!login(verifier)||publisher.name===verifier.name||publisher.password===verifier.password||
- typeof ca!=='string'||ca.length>8192||!ca.startsWith('-----BEGIN CERTIFICATE-----')||!Number.isSafeInteger(maxConcurrent)||maxConcurrent<1||maxConcurrent>8)throw deny('CONFIG');
- if((await Deno.permissions.query({name:'net',host:'127.0.0.1:54322'})).state!=='granted'||
+export async function createDisposableDenoExecutor({kind,credential:login,ca,maxConcurrent=4}={}){
+ if(typeof Deno==='undefined'||Deno.version.deno!=='2.5.6'||!['publisher','verifier'].includes(kind)||!validLogin(login)||!validCa(ca)||!Number.isSafeInteger(maxConcurrent)||maxConcurrent<1||maxConcurrent>8)throw deny('CONFIG');
+ if((await Deno.permissions.query({name:'net',host:PROFILE.host+':'+PROFILE.port})).state!=='granted'||
  (await Deno.permissions.query({name:'net',host:'example.invalid:443'})).state==='granted'||
  (await Deno.permissions.query({name:'run'})).state==='granted'||(await Deno.permissions.query({name:'write'})).state==='granted')throw deny('CONFIG');
  function executor(l,role,allowed,needsId){
@@ -32,8 +31,8 @@ export async function createDisposableDenoExecutors({publisher,verifier,ca,maxCo
    if(active>=maxConcurrent)throw deny('BUSY');active++;
    let sql,timer;
    try{
-    sql=postgres({host:'127.0.0.1',port:54322,database:'postgres',username:credential.name,password:credential.password,
-     ssl:{ca,servername:'sct-db.test',rejectUnauthorized:true,minVersion:'TLSv1.2'},sslnegotiation:null,
+    sql=postgres({host:PROFILE.host,port:PROFILE.port,database:PROFILE.database,username:credential.name,password:credential.password,
+     ssl:{ca,servername:PROFILE.servername,rejectUnauthorized:true,minVersion:'TLSv1.2'},sslnegotiation:null,
      max:1,max_pipeline:1,prepare:false,fetch_types:false,debug:false,idle_timeout:2,max_lifetime:10,
      connect_timeout:2,keep_alive:0,backoff:0,publications:'alltables',target_session_attrs:'read-write',onnotice:()=>{},
      connection:{application_name:'sct-f4-deno-integration',search_path:'',statement_timeout:'1500',lock_timeout:'750',idle_in_transaction_session_timeout:'1500',transaction_timeout:'2700'}});
@@ -59,5 +58,5 @@ export async function createDisposableDenoExecutors({publisher,verifier,ca,maxCo
    }
   };
  }
- return Object.freeze({publisherQuery:executor(publisher,T,allowT,false),verifierQuery:executor(verifier,V,allowV,true)});
+ return kind==='publisher'?executor(login,T,allowT,false):executor(login,V,allowV,true);
 }

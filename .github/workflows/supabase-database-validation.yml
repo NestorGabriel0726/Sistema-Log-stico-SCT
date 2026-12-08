@@ -819,7 +819,7 @@ jobs:
           repo_root="$(pwd -P)"
           test "$repo_root" = "$(realpath "$GITHUB_WORKSPACE")"
           test -f "$repo_root/supabase/config.toml"
-          cp tool/ci/r36f4-driver-candidate/{package.json,package-lock.json,probe.mjs,harness.mjs,adapter.mjs,integration.mjs,transport-child.mjs,transport-bridge.mjs,positive.mjs} "$tmp/"
+          cp tool/ci/r36f4-driver-candidate/{package.json,package-lock.json,probe.mjs,harness.mjs,adapter.mjs,integration.mjs,transport-child.mjs,transport-bridge.mjs,positive.mjs,custody.mjs} "$tmp/"
           mkdir -p "$tmp/repo/tool/ci" "$tmp/repo/supabase/functions"
           cp -R prototypes "$tmp/repo/prototypes"
           cp -R supabase/functions/fid-proof "$tmp/repo/supabase/functions/"
@@ -893,6 +893,7 @@ jobs:
           node --check transport-child.mjs
           node --check transport-bridge.mjs
           node --check positive.mjs
+          node --check custody.mjs
           # npm ci verifies the exact locked integrity; no package scripts or audit uploads.
           env -i PATH="$PATH" HOME="$tmp/home" LC_ALL=C npm \
             --userconfig="$tmp/user.npmrc" --globalconfig="$tmp/global.npmrc" \
@@ -921,6 +922,10 @@ jobs:
             test "$(grep -Fxc "PASS: R3.6-F4 Deno $marker" "$RUNNER_TEMP/sct-f4-driver.log")" = 1
           done
           echo 'PASS: R3.6-F4 Deno positive and cancellation gates (5 mandatory markers; diagnostic only)'
+          for marker in 'single-role credential envelope' 'immutable endpoint and closed IPC schema' 'swapped credential denied by PostgreSQL and recovery'; do
+            test "$(grep -Fxc "PASS: R3.6-F4 $marker" "$RUNNER_TEMP/sct-f4-driver.log")" = 1
+          done
+          echo 'PASS: R3.6-F4 disposable custody and endpoint gates (3 markers; no hosted provisioning)'
 
       - name: Stop local Supabase stack and clean up resources
         if: always()
