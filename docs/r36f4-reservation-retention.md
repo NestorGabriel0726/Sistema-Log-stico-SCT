@@ -1,0 +1,30 @@
+# F4 — Revisão dos limites e retenção das reservas I14
+
+Baseline homologada: 74eb2830e5c03def742f32ddeff6982d420ebee5. Escopo: somente reservas privadas do diagnóstico I14. Não é uma política de retenção de passageiros, eventos, pagamentos ou outros dados do SCT.
+
+## Estado encontrado
+
+- `sct_enrollment_private.reserve` usa a sessão e associação ativa sob bloqueio, aceita TTL de 1 a 300000 ms e limita a oito reservas RESERVED/VERIFYING não expiradas por conta e ambiente.
+- O limite é de simultaneidade, não de emissões acumuladas. Expirar, rejeitar ou revogar uma reserva libera capacidade; não impede novas emissões sucessivas.
+- A chave primária de instalação, o hash de nonce único e o identificador único da tentativa retêm barreiras contra reutilização. Expiração impede claim; finish exige estado VERIFYING, tentativa/chave, sessão e revisões válidas. Revogação não apaga a linha.
+- A tabela mantém registros expirados e terminais, inclusive identificadores de conta/ambiente/sessão, chave pública e evidências de confiança quando existentes. Não há processo de descarte ou compactação nem limite histórico. Não há nonce em texto claro, FID, chave privada, JWT ou cadeia de certificados nessa tabela.
+- A restrição de oito reservas tem evidência de concorrência no PostgreSQL descartável com o isolamento usado pelo CI. Não estender essa conclusão a configurações de transação ainda não testadas.
+
+Fontes: migration 20261207232803_r36f4_enrollment_persistence.sql, migration 20261208000905_r36f4_enrollment_service_identities.sql, testes tool/ci/r36f4_i14_persistence_candidate_test.mjs e workflow supabase-database-validation.yml.
+
+## Decisão desta revisão
+
+Preservar os limites atuais e todas as barreiras anti-replay; não executar DELETE ou redefinir estados antigos. Não inventar período definitivo de retenção nem quota de emissão de produção sem dimensionamento. A retenção indefinida da linha completa não é solução final de minimização de dados.
+
+Adicionar quatro regressões obrigatórias no gate de persistência existente: TTL de fronteira; unicidade após expiração; unicidade de nonce/tentativa após revogação; recuperação de capacidade com isolamento entre contas e preservação do registro revogado. Total esperado: 11 casos de persistência, distintos dos 25 casos integrados da composição restrita. Resultado pendente até CI.
+
+## Próxima intervenção delimitada
+
+1. Definir e testar uma quota de emissão por janela para conta/ambiente que não possa ser contornada por expiração, revogação ou rotação de sessão; dimensionar limites de volume e de concorrência para o piloto sem confundir usuários operacionais com passageiros.
+2. Avaliar compactação de evidência terminal após prazo justificado, mantendo marcadores mínimos de instalação, nonce e tentativa que preservem as garantias atuais. Avaliar minimização de identificadores pessoais, retenção e exclusão com segurança; não apagar barreiras simplesmente porque a reserva expirou.
+3. Implementar candidato somente em PostgreSQL descartável, com índices e bloqueios apropriados, sem modificar migrations homologadas. Testar fronteiras, concorrência entre sessões, rollback, isolamento e revogação. Somente versionar nova migration conforme o procedimento já adotado, após aprovação do candidato.
+4. Exigir os seis workflows verdes no mesmo SHA, com regressões anteriores preservadas. Registrar explicitamente os limites selecionados, justificativa, custo e retenção; nenhuma aprovação de produção será inferida dos testes locais.
+
+Critérios para encerrar esta pendência: quota histórica comprovada sem contorno; tratamento de registros expirados e terminais com minimização e proteção anti-replay; comportamento concorrente comprovado; política de retenção documentada e nenhuma ampliação de acesso. Até lá, a revisão não equivale à homologação de uma política final de retenção.
+
+Sem mudanças hospedadas, credenciais reais, comunicação oficial externa, envios reais, promoção de branch ou início de F5. O roadmap R0–R10 permanece oficial.

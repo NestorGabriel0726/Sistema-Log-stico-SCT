@@ -44,7 +44,7 @@ Commit c7ad06308156b69b4f6c4e73ae0d4bb60162408b, branch sct/r36f4-preflight: sei
 | Identidade e chave Android | Instrumentação de emulador, interoperabilidade F3 e contratos criptográficos | Hardware físico e RootOfTrust real não demonstrados |
 | Reserva, sessão e isolamento | PostgreSQL descartável, migrations versionadas, ACL, sessão real local, fencing | Revisar limites e retenção sem comprometer anti-replay; identidade definitiva de serviço ainda não provisionada |
 | Transporte PostgreSQL e custódia | TLS verify-full e descritor descartável, 25 casos integrados | Driver/endpoint e custódia definitivos, sem usar credencial real na F4 |
-| CRL/JWKS | 103 contratos offline incluindo cinco de ciclo de resposta | Compatibilidade Deno local; compatibilidade com respostas oficiais reais permanece bloqueada pela restrição |
+| CRL/JWKS | 103 contratos offline e 18 casos Deno v2.5.6 aprovados em 74eb283 | Compatibilidade com respostas oficiais reais permanece bloqueada pela restrição |
 | Operação e segurança | Kill switch, worker real desabilitado, auditoria SQL e secret scan | Revisão final independente e matriz de evidências; nenhuma ativação ou envio |
 | Encerramento | Baseline c7ad063 aprovada | Todos os requisitos F4 comprovados ou impedimentos registrados; não declarar F4 integralmente homologada enquanto houver requisito obrigatório sem evidência. Qualquer transferência de requisito para F5/F6 exige decisão expressa, não é uma flexibilização automática. |
 
@@ -53,3 +53,7 @@ A próxima validação reutiliza os 18 testes existentes de fontes oficiais no D
 ## Critério de aceite do beta
 
 Operação completa de transporte, finanças e listas; multiusuário e permissões; sincronização resiliente; notificações homologadas no escopo acordado; privacidade e segurança; desempenho medido; distribuição acessível à equipe. Dados reais somente em ambiente autorizado, depois da simulação. Não há estimativa percentual de esforço baseada na contagem de missões.
+
+### Atualização do marco F4 — 74eb283
+
+Os seis workflows e 13 jobs foram aprovados no mesmo SHA, inclusive os 18 casos Deno. Baseline local: 68 migrations, 1158 pgTAP principais, 1423 Flutter, 103 protótipos, 25 integrados, cinco builds e 7/7 critérios SQL. A revisão dos limites e retenção está registrada em [r36f4-reservation-retention.md](r36f4-reservation-retention.md). Quatro regressões adicionais da persistência aguardam CI; não representam implementação de quota histórica ou política de descarte. Nenhuma missão posterior iniciada.

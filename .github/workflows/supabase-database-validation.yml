@@ -524,10 +524,11 @@ jobs:
           supabase migration list --local
           test "$(psql -X -w -q -t -A -h 127.0.0.1 -p 54322 -U postgres -d postgres -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM supabase_migrations.schema_migrations WHERE version='20261207232803'")" = 1
           node --test --test-reporter=tap tool/ci/r36f4_i14_persistence_candidate_test.mjs | tee "$RUNNER_TEMP/r36f4-i14-persistence.log"
-          for expected in '# tests 7' '# pass 7' '# fail 0' '# cancelled 0' '# skipped 0' '# todo 0'; do
+          for expected in '# tests 11' '# pass 11' '# fail 0' '# cancelled 0' '# skipped 0' '# todo 0'; do
             test "$(grep -Fxc "$expected" "$RUNNER_TEMP/r36f4-i14-persistence.log")" = 1
           done
           echo 'PASS: R3.6-F4 I14 checked-in migration and owner-only diagnostic persistence verified'
+          echo 'PASS: R3.6-F4 I14 reservation limits and retention baseline (7 preserved + 4 regression cases)'
 
       - name: R3.6-F4 restricted diagnostic service identities
         if: always() && !cancelled() && steps.database.outcome == 'success' && github.ref == 'refs/heads/sct/r36f4-preflight'

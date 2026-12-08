@@ -103,3 +103,55 @@ test('bounded active reservations and exact expiry deny further claims',async()=
   const out=await Promise.all(Array.from({length:9},()=>reserve(scope(u,otherEnv),digest())));
   assert.equal(out.filter(v=>v==='t').length,8);assert.equal(out.filter(v=>v==='f').length,1);
 });
+
+// Retention baseline: exercise the current migration without modifying its digest,
+// deleting tombstones, adding permissions or weakening its fail-closed behavior.
+async function isolatedReservationAccount(){
+ const u=await signup();
+ await sql("INSERT INTO public.profiles(id,email,full_name) SELECT id,email,'I14 retention CI' FROM auth.users WHERE id="+uuid(u.accountId)+" ON CONFLICT(id) DO NOTHING; INSERT INTO public.congregation_members(congregation_id,user_id,role,status) VALUES ("+uuid(envId)+","+uuid(u.accountId)+",'ADMIN','ACTIVE')");
+ return u;
+}
+test('reservation TTL rejects invalid boundaries and admits the existing five-minute maximum',async()=>{
+ const u=await isolatedReservationAccount(),s=scope(u),h=digest();
+ for(const ttl of [0,-1,300001]){
+  assert.equal(await reserve(s,h,ttl),'f');assert.equal(await state(s),'');
+ }
+ assert.equal(await reserve(s,h,300000),'t');
+ assert.equal(await sql('SELECT expires_at=created_at+interval \'5 minutes\' FROM '+schema+'.reservations WHERE installation_id='+uuid(s.installationId)),'t');
+ assert.equal(await call('retire',ids(s)),'t');
+});
+test('expired reservation retains installation and nonce uniqueness across new reservations',async()=>{
+ const u=await isolatedReservationAccount(),s=scope(u),h=digest();
+ assert.equal(await reserve(s,h,1),'t');await new Promise(r=>setTimeout(r,30));
+ assert.equal(await claim(s,h,key(),randomUUID()),'f');
+ assert.equal(await reserve(s,digest()),'f');
+ assert.equal(await reserve(scope(u),h),'f');
+ assert.equal(await state(s),'RESERVED');
+ const next=scope(u);assert.equal(await reserve(next,digest()),'t');
+ assert.equal(await call('retire',ids(next)),'t');
+});
+test('revocation preserves nonce and attempt replay fences without consuming a new reservation',async()=>{
+ const u=await isolatedReservationAccount(),s=scope(u),h=digest(),k=key(),a=randomUUID();
+ assert.equal(await reserve(s,h),'t');assert.equal(await claim(s,h,k,a),'t');
+ assert.equal(await call('retire',ids(s)),'t');assert.equal(await state(s),'REVOKED');
+ assert.equal(await reserve(s,digest()),'f');
+ assert.equal(await reserve(scope(u),h),'f');
+ const next=scope(u),h2=digest();
+ assert.equal(await reserve(next,h2),'t');
+ assert.equal(await claim(next,h2,k,a),'f');assert.equal(await state(next),'RESERVED');
+ assert.equal(await claim(next,h2,k,randomUUID()),'t');
+ assert.equal(await call('retire',ids(next)),'t');
+});
+test('active quota recovers after retirement without deleting replay fences or affecting another account',async()=>{
+ const u=await isolatedReservationAccount(),v=await isolatedReservationAccount();
+ const entries=Array.from({length:8},()=>({s:scope(u),h:digest()}));
+ const results=await Promise.all(entries.map(({s,h})=>reserve(s,h,300000)));
+ assert.equal(results.filter(x=>x==='t').length,8);
+ const next=scope(u),h=digest(),other=scope(v);
+ assert.equal(await reserve(next,h),'f');assert.equal(await state(next),'');
+ assert.equal(await reserve(other,digest()),'t');
+ assert.equal(await call('retire',ids(entries[0].s)),'t');
+ assert.equal(await reserve(next,h),'t');
+ assert.equal(await state(entries[0].s),'REVOKED');
+ assert.equal(await sql('SELECT count(*) FROM '+schema+'.reservations WHERE installation_id='+uuid(entries[0].s.installationId)+' AND nonce_hash='+q(entries[0].h)),'1');
+});
