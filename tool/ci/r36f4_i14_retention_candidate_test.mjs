@@ -71,8 +71,12 @@ async function fill(u,n){
  await sql('DO $fill$ BEGIN '+body+' END $fill$');return entries;
 }
 async function age(s,hours=26){
- await sql('UPDATE '+schema+'.reservations SET created_at=clock_timestamp()-interval '+q(hours+' hours')+'::interval,expires_at=clock_timestamp()-interval '+q(hours+' hours')+'::interval+interval \'1 minute\' WHERE installation_id='+uuid(s.installationId));
+ // Only disposable fixtures: a bounded integer and one server timestamp.
+ assert.ok(Number.isInteger(hours)&&hours>=1&&hours<=168);
+ const out=await sql('WITH fixture_time AS MATERIALIZED (SELECT clock_timestamp()-pg_catalog.make_interval(hours => '+String(hours)+') AS t) UPDATE '+schema+'.reservations r SET created_at=f.t,expires_at=f.t+interval \'1 minute\' FROM fixture_time f WHERE r.installation_id='+uuid(s.installationId)+' RETURNING (r.expires_at=r.created_at+interval \'1 minute\')');
+ assert.equal(out,'t','exactly one fixture aged with the expected TTL');
 }
+
 test('historical issuance cap survives retirement, expiry and real same-account session rotation',async()=>{
  const u=await account(),u2=await secondSession(u);
  const entries=await fill(u,31),expired=scope(u);
