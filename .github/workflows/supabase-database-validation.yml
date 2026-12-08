@@ -819,7 +819,7 @@ jobs:
           repo_root="$(pwd -P)"
           test "$repo_root" = "$(realpath "$GITHUB_WORKSPACE")"
           test -f "$repo_root/supabase/config.toml"
-          cp tool/ci/r36f4-driver-candidate/{package.json,package-lock.json,probe.mjs,harness.mjs,adapter.mjs,integration.mjs} "$tmp/"
+          cp tool/ci/r36f4-driver-candidate/{package.json,package-lock.json,probe.mjs,harness.mjs,adapter.mjs,integration.mjs,transport-child.mjs,transport-bridge.mjs} "$tmp/"
           mkdir -p "$tmp/repo/tool/ci" "$tmp/repo/supabase/functions"
           cp -R prototypes "$tmp/repo/prototypes"
           cp -R supabase/functions/fid-proof "$tmp/repo/supabase/functions/"
@@ -890,6 +890,8 @@ jobs:
           node --check harness.mjs
           node --check adapter.mjs
           node --check integration.mjs
+          node --check transport-child.mjs
+          node --check transport-bridge.mjs
           # npm ci verifies the exact locked integrity; no package scripts or audit uploads.
           env -i PATH="$PATH" HOME="$tmp/home" LC_ALL=C npm \
             --userconfig="$tmp/user.npmrc" --globalconfig="$tmp/global.npmrc" \

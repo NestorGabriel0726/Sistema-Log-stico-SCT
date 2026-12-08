@@ -50,13 +50,14 @@ function make(role){
  return l;
 }
 function noConnections(){
- check(owner("SELECT count(*) FROM pg_catalog.pg_stat_activity WHERE application_name='sct-f4-deno-probe' OR usename IN ("+roles.map(n=>"'"+n+"'").join(',')+")")==='0','FIXTURE_CONNECTION_LEAK');
+ check(owner("SELECT count(*) FROM pg_catalog.pg_stat_activity WHERE application_name IN ('sct-f4-deno-probe','sct-f4-deno-integration') OR usename IN ("+roles.map(n=>"'"+n+"'").join(',')+")")==='0','FIXTURE_CONNECTION_LEAK');
 }
 function run(f,expected,script='probe.mjs'){
  check(['probe.mjs','integration.mjs'].includes(script));
  const kind=script==='probe.mjs'?'driver':'integration';
- const r=spawnSync('deno',['run','--no-prompt','--no-config','--no-lock','--cached-only','--node-modules-dir=manual','--allow-net=127.0.0.1:54322','--allow-env=PGAPPNAME,PGTARGETSESSIONATTRS',script],{
-  env:{PATH:process.env.PATH,HOME:process.env.HOME,DENO_DIR:process.env.DENO_DIR,NO_COLOR:'1',LC_ALL:'C'},input:JSON.stringify(f),encoding:'utf8',timeout:45000,maxBuffer:16384});
+ const denoArgs=['run','--no-prompt','--no-config','--no-lock','--cached-only','--node-modules-dir=manual','--allow-net=127.0.0.1:54322','--allow-env=PGAPPNAME,PGTARGETSESSIONATTRS',script];
+ const r=spawnSync(kind==='driver'?'deno':process.execPath,kind==='driver'?denoArgs:[script],{
+  env:{PATH:process.env.PATH,HOME:process.env.HOME,DENO_DIR:process.env.DENO_DIR,NO_COLOR:'1',LC_ALL:'C'},input:JSON.stringify(f),encoding:'utf8',timeout:kind==='driver'?45000:90000,maxBuffer:16384});
  const out=(r.stdout??'').trim().split(/\r?\n/).filter(Boolean);
  const want=expected.map(n=>'PASS: R3.6-F4 Deno '+kind+' case '+n);
  if(r.status!==0||JSON.stringify(out)!==JSON.stringify(want)){
