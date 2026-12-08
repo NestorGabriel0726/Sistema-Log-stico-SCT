@@ -1,5 +1,6 @@
 // Preflight-only official transport: no operational authorizations or hosted writes.
 // Bootstrap configuration is trusted server input, NEVER HTTP request input.
+import {createHash} from 'node:crypto';
 import {parseStrictJson} from '../shared/strict_json.mjs';
 import {parseAttestationStatusDocument,assertCertificatesNotRevoked} from '../../supabase/functions/fid-proof/attestation_revocation.mjs';
 import {createSessionGate} from '../../supabase/functions/fid-proof/session_gate.mjs';
@@ -33,14 +34,14 @@ async function boundedJson({url,fetcher,now,timeoutMs,maxBytes,maxAgeMs}){
       const length=r.headers.get('content-length');
       if(length!==null&&(!/^\d+$/.test(length)||Number(length)>maxBytes))throw deny();
       reader=r.body?.getReader();if(!reader)throw deny();
-      let bytes=0;const decoder=new TextDecoder('utf-8',{fatal:true}),chunks=[];
+      let bytes=0;const documentHash=createHash('sha256');const decoder=new TextDecoder('utf-8',{fatal:true}),chunks=[];
       while(true){const {value,done}=await reader.read();if(ctrl.signal.aborted)throw deny();if(done)break;
-        if(!(value instanceof Uint8Array))throw deny();bytes+=value.byteLength;if(bytes>maxBytes)throw deny();chunks.push(decoder.decode(value,{stream:true}));}
+        if(!(value instanceof Uint8Array))throw deny();bytes+=value.byteLength;if(bytes>maxBytes)throw deny();documentHash.update(value);chunks.push(decoder.decode(value,{stream:true}));}
       chunks.push(decoder.decode());
       const received=now();if(received-start>=timeoutMs)throw deny();
       const deadline=received+ttl(r.headers,received,maxAgeMs);
       const doc=parseStrictJson(chunks.join(''),{maxBytes});
-      return {doc,deadline};
+      return {doc,deadline,documentHash:documentHash.digest('hex')};
     })();
     return await Promise.race([work,new Promise((_,reject)=>{timer=setTimeout(()=>{ctrl.abort();reject(deny());},timeoutMs);})]);
   }catch{throw deny();}finally{clearTimeout(timer);ctrl.abort();if(reader){try{Promise.resolve(reader.cancel()).catch(()=>{});}catch{}}}
@@ -71,13 +72,13 @@ function build({projectRef,checkLiveSession,now=Date.now,timeoutMs=3000,maxAgeMs
     s.pending=(async()=>{try{
       const revision=fence===null?null:await fence.begin(name);
       if(fence!==null&&!revisionOk(revision))throw deny();
-      const {doc,deadline}=await boundedJson({url:name==='crl'?CRL:url,fetcher,now:clock,timeoutMs,maxAgeMs,maxBytes:name==='crl'?4194304:32768});
+      const {doc,deadline,documentHash}=await boundedJson({url:name==='crl'?CRL:url,fetcher,now:clock,timeoutMs,maxAgeMs,maxBytes:name==='crl'?4194304:32768});
       const t=clock();if(t>=deadline)throw deny();
       const value=name==='crl'?revocations(doc,t,deadline-t):await gateFrom(doc,issuer,checkLiveSession,clock);
       if(clock()>=deadline)throw deny();
-      if(fence!==null&&await fence.publish(name,revision,deadline)!==true)throw deny();
+      if(fence!==null&&await fence.publish(name,revision,deadline,documentHash)!==true)throw deny();
       if(clock()>=deadline)throw deny();
-      s.current=Object.freeze({value,deadline,revision});
+      s.current=Object.freeze({value,deadline,revision,documentHash});
     }catch{s.current=null;throw deny();}finally{s.pending=null;}})();return s.pending;
   }
   return Object.freeze({mode:'OFFICIAL_DIAGNOSTIC',productionAcceptance:false,operationalAuthorization:false,
@@ -86,7 +87,7 @@ function build({projectRef,checkLiveSession,now=Date.now,timeoutMs=3000,maxAgeMs
       if(fence===null)throw deny();
       const c=current('crl'),j=current('jwks');
       if(!revisionOk(c.revision)||!revisionOk(j.revision))throw deny();
-      return Object.freeze({environmentId:fenceEnvironment,crl:c.revision,jwks:j.revision});
+      return Object.freeze({environmentId:fenceEnvironment,crl:c.revision,jwks:j.revision,...(fence.bindDocumentHash===true?{crlHash:c.documentHash,jwksHash:j.documentHash}:{})});
     },
     assertNotRevoked(certs){if(!Array.isArray(certs)||!certs.length)throw deny();assertCertificatesNotRevoked(certs,current('crl').value);return true;},
     async authenticate(token){

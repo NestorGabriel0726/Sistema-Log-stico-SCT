@@ -535,6 +535,21 @@ jobs:
           done
           echo 'PASS: R3.6-F4 independent restricted enrollment publisher and verifier diagnostics'
 
+      - name: R3.6-F4 restricted official source diagnostic integration
+        if: always() && !cancelled() && steps.database.outcome == 'success' && github.ref == 'refs/heads/sct/r36f4-preflight'
+        env:
+          SCT_I14_DISPOSABLE_CI: "1"
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          node --check tool/ci/r36f4_restricted_official_diagnostic.mjs
+          node --test --test-reporter=tap tool/ci/r36f4_restricted_official_diagnostic_test.mjs | tee "$RUNNER_TEMP/r36f4-official-restricted.log"
+          for expected in '# tests 7' '# pass 7' '# fail 0' '# cancelled 0' '# skipped 0' '# todo 0'; do
+            test "$(grep -Fxc "$expected" "$RUNNER_TEMP/r36f4-official-restricted.log")" = 1
+          done
+          echo 'PASS: R3.6-F4 official source bytes and restricted cryptographic diagnostic integration (fixture only)'
+
       - name: Run hardened SECURITY DEFINER, RLS, policies & ACL audit
         if: always() && !cancelled() && steps.database.outcome == 'success'
         env:
