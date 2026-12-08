@@ -432,7 +432,10 @@ jobs:
           deno --version
           # Reuse the 18 existing official-source tests on the pinned runtime.
           # No network, filesystem, subprocess or environment grants to test code.
-          NO_COLOR=1 deno test --no-prompt --no-config --cached-only prototypes/official/sources.test.mjs | tee "$RUNNER_TEMP/r36f4-official-deno.log"
+          # Runtime compatibility for plain .mjs files, not a TypeScript check.
+          # Deno's default test type-check resolves @types/node even for these imports.
+          # Avoid that registry lookup on a clean cache; do not change existing Deno gates.
+          NO_COLOR=1 deno test --no-prompt --no-config --cached-only --no-check prototypes/official/sources.test.mjs | tee "$RUNNER_TEMP/r36f4-official-deno.log"
           test "$(grep -Ec '^ok \| 18 passed \| 0 failed([[:space:]]|$)' "$RUNNER_TEMP/r36f4-official-deno.log")" = 1
           echo 'PASS: R3.6-F4 official source contracts on pinned Deno (18 existing cases; fixture only)'
 
