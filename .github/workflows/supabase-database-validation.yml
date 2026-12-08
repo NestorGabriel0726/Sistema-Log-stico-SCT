@@ -592,6 +592,10 @@ jobs:
           echo 'PASS: R3.6-F4 local verified TLS restricted transport (17 preserved + 4 TLS tests)'
           echo 'PASS: R3.6-F4 disposable TLS credential custody (21 preserved + 4 custody tests)'
           echo 'PASS: R3.6-F4 disposable credential lifecycle (25 preserved + 3 rotation expiry revocation tests)'
+          # Preserve only public fixture CA certificates for the later independent driver gate.
+          umask 077
+          mkdir -m 700 "$RUNNER_TEMP/sct-f4-driver-ca"
+          cp "$SCT_I14_TLS_DIR/ca.pem" "$SCT_I14_TLS_DIR/wrong-ca.pem" "$RUNNER_TEMP/sct-f4-driver-ca/"
 
       - name: Run hardened SECURITY DEFINER, RLS, policies & ACL audit
         if: always() && !cancelled() && steps.database.outcome == 'success'
@@ -795,14 +799,16 @@ jobs:
           done
           echo 'PASS: R3.6-F4 versioned historical issuance quota and retention (8 cases)'
 
-      - name: R3.6-F4 isolated driver candidate lock resolution (no install or connection)
+      - name: R3.6-F4 locked driver candidate integrity and disposable Deno proof
         if: success() && github.ref == 'refs/heads/sct/r36f4-preflight'
         shell: bash
         run: |
           set -euo pipefail
           test "$GITHUB_ACTIONS" = true
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test ! -e tool/ci/r36f4-driver-candidate/package-lock.json
+          test -f tool/ci/r36f4-driver-candidate/package-lock.json
+          test "$(wc -c < tool/ci/r36f4-driver-candidate/package-lock.json)" = 725
+          printf '%s  %s\n' e238e37b9a5af0fd1872b01c219be119aeb507983f1d85dcf0f3de27c2949a05 tool/ci/r36f4-driver-candidate/package-lock.json | sha256sum -c -
           umask 077
           tmp="$(mktemp -d "$RUNNER_TEMP/sct-f4-driver-lock.XXXXXX")"
           trap 'rm -rf -- "$tmp"' EXIT
@@ -810,14 +816,9 @@ jobs:
           # npm rejects loading the same path as both user and global config.
           : > "$tmp/user.npmrc"
           : > "$tmp/global.npmrc"
-          cp tool/ci/r36f4-driver-candidate/package.json "$tmp/package.json"
+          cp tool/ci/r36f4-driver-candidate/{package.json,package-lock.json,probe.mjs,harness.mjs} "$tmp/"
           cd "$tmp"
-          # Public package resolution: no credential inheritance, scripts,
-          # dependency installation, audit uploads, or database connection.
-          env -i PATH="$PATH" HOME="$tmp/home" LC_ALL=C npm \
-            --userconfig="$tmp/user.npmrc" --globalconfig="$tmp/global.npmrc" \
-            install --package-lock-only --lockfile-version=3 --ignore-scripts --no-audit --no-fund \
-            --registry=https://registry.npmjs.org --fetch-retries=1 --fetch-timeout=15000
+          # Verify checked-in lock and public archive before any installation.
           test ! -d node_modules
           # Fetch metadata for this exact public package and the fixed archive.
           # Do not unpack, install or execute any package content.
@@ -867,6 +868,9 @@ jobs:
           assert.ok(archive.length>0&&archive.length<=4194304);
           assert.equal('sha512-'+createHash('sha512').update(archive).digest('base64'),dep.integrity);
           console.log('R36F4_DRIVER_ARCHIVE_SHA512='+dep.integrity);
+          assert.equal(createHash('sha256').update(archive).digest('hex'),'6299c44a79964dbe22b0543a77a38d6999e083e2e2be47e117fb200a124e0f8d');
+          assert.equal(meta.gitHead,'9c97c320de1da6dd8659ca18eb146a3eefcc7288');
+          assert.equal(createHash('sha256').update(raw).digest('hex'),'e238e37b9a5af0fd1872b01c219be119aeb507983f1d85dcf0f3de27c2949a05');
           console.log('R36F4_DRIVER_ARCHIVE_SHA256='+createHash('sha256').update(archive).digest('hex'));
           console.log('R36F4_DRIVER_REGISTRY_REPO=porsager/postgres');
           console.log('R36F4_DRIVER_REGISTRY_GIT_HEAD='+(/^[0-9a-f]{40}$/.test(meta.gitHead??'')?meta.gitHead:'unavailable'));
@@ -874,10 +878,28 @@ jobs:
           console.log('R36F4_DRIVER_LOCK_SHA256='+createHash('sha256').update(raw).digest('hex'));
           console.log('R36F4_DRIVER_LOCK_BASE64='+raw.toString('base64'));
           JS
-          echo 'PASS: R3.6-F4 pinned Postgres.js candidate lock and archive verified; not installed or runtime-approved'
+          echo 'PASS: R3.6-F4 pinned Postgres.js candidate lock and archive verified'
+          node --check probe.mjs
+          node --check harness.mjs
+          # npm ci verifies the exact locked integrity; no package scripts or audit uploads.
+          env -i PATH="$PATH" HOME="$tmp/home" LC_ALL=C npm \
+            --userconfig="$tmp/user.npmrc" --globalconfig="$tmp/global.npmrc" \
+            ci --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org \
+            --fetch-retries=1 --fetch-timeout=15000
+          printf '%s  %s\n' e238e37b9a5af0fd1872b01c219be119aeb507983f1d85dcf0f3de27c2949a05 package-lock.json | sha256sum -c -
+          test "$(node -p "require('./node_modules/postgres/package.json').version")" = 3.4.10
+          deno --version | grep -E '^deno 2\.5\.6([[:space:]]|$)'
+          mkdir -m 700 "$tmp/deno-cache"
+          SCT_I14_DISPOSABLE_CI=1 SCT_F4_DRIVER_CA_DIR="$RUNNER_TEMP/sct-f4-driver-ca" \
+            HOME="$tmp/home" DENO_DIR="$tmp/deno-cache" \
+            node harness.mjs | tee "$RUNNER_TEMP/sct-f4-driver.log"
+          for n in 1 2 3 4 5 6 7 8 9; do
+            test "$(grep -Fxc "PASS: R3.6-F4 Deno driver case $n" "$RUNNER_TEMP/sct-f4-driver.log")" = 1
+          done
+          echo 'PASS: R3.6-F4 nine disposable Deno driver cases; no production authorization'
 
       - name: Stop local Supabase stack and clean up resources
         if: always()
         run: |
-          rm -rf "${RUNNER_TEMP}/sct-supabase-diagnostics"
+          rm -rf "${RUNNER_TEMP}/sct-supabase-diagnostics" "${RUNNER_TEMP}/sct-f4-driver-ca"
           supabase stop --no-backup
