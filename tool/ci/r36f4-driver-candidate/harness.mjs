@@ -226,6 +226,39 @@ function lifecycleGates(f){
   }
  });
 }
+// The independent probe already rejects wrong CA/hostname. Also exercise
+// the actual integrated bridge with a wrong CA, never disabling verification.
+async function integratedTlsGate(f){
+ const s=f.a,scope=[s.accountId,s.environmentId,s.sessionId],id={accountId:s.accountId,sessionId:s.sessionId};
+ const trustArgs=['crl','https://android.googleapis.com/attestation/status'];
+ const before=owner("SELECT revision FROM sct_enrollment_private.trust_sources WHERE kind='crl'");
+ const installation=randomUUID(),reserveArgs=[...scope,installation,hex(),60000];
+ const options={publisher:f.publisher,verifier:f.verifier,ca:f.ca};
+ const good=createDisposableBridge(options);
+ check(await good.verifierQuery(SQL.session,scope,id)==='t','FIXTURE_BRIDGE_TLS_CONTROL');
+ await waitNoConnections();
+ // Capture a syntactically valid but unrelated disposable CA.
+ const wrong=createDisposableBridge({...options,ca:f.wrongCa});
+ const denied=async(operation)=>{
+  let error;try{await operation();}catch(e){error=e;}
+  // The adapter deliberately sanitizes certificate errors as DATABASE.
+  // Never infer the exact TLS alert from the sanitized code alone.
+  check(error?.message==='RESTRICTED_PG_DENIED'&&['DATABASE','TLS'].includes(error.code),'FIXTURE_BRIDGE_TLS_DENIAL');
+  await waitNoConnections();
+ };
+ await denied(()=>wrong.verifierQuery(SQL.reserve,reserveArgs,id));
+ await denied(()=>wrong.publisherQuery(SQL.begin,trustArgs));
+ check(owner('SELECT count(*) FROM sct_enrollment_private.reservations WHERE installation_id='+uuid(installation))==='0','FIXTURE_BRIDGE_TLS_MUTATION');
+ check(owner("SELECT revision FROM sct_enrollment_private.trust_sources WHERE kind='crl'")===before,'FIXTURE_BRIDGE_TLS_MUTATION');
+ console.log('PASS: R3.6-F4 integrated bridge wrong CA denied for both roles without mutation');
+ // A successful, explicitly re-created bridge demonstrates recovery, not fallback.
+ const recovered=createDisposableBridge(options);
+ check(await recovered.verifierQuery(SQL.session,scope,id)==='t','FIXTURE_BRIDGE_TLS_RECOVERY');
+ check(BigInt(await recovered.publisherQuery(SQL.begin,trustArgs))===BigInt(before)+1n,'FIXTURE_BRIDGE_TLS_RECOVERY');
+ check(BigInt(owner("SELECT revision FROM sct_enrollment_private.trust_sources WHERE kind='crl'"))===BigInt(before)+1n,'FIXTURE_BRIDGE_TLS_RECOVERY');
+ await waitNoConnections();
+ console.log('PASS: R3.6-F4 integrated bridge explicit verified TLS recovery');
+}
 async function main(){
  check(process.env.GITHUB_ACTIONS==='true'&&process.env.SCT_I14_DISPOSABLE_CI==='1');
  // CLI must resolve the original checkout's local config, not the isolated npm directory.
@@ -246,6 +279,7 @@ async function main(){
  const f={a,b,publisher,verifier,ca,wrongCa};
  phase='DRIVER_MAIN';run({...f,mode:'main'},[1,2,3,4,5,6]);
  phase='CUSTODY_GATES';custodyGates(f);
+ phase='INTEGRATED_TLS';await integratedTlsGate(f);
  phase='INTEGRATION';
  const installation=randomUUID(),blockedInstallation=randomUUID();
  owner("UPDATE sct_enrollment_private.trust_sources SET ready=false,document_hash=NULL,expires_at=NULL,source_url=CASE WHEN kind='jwks' THEN 'https://abcdefghijklmnopqrst.supabase.co/auth/v1/.well-known/jwks.json' ELSE source_url END");

@@ -930,6 +930,10 @@ jobs:
             test "$(grep -Fxc "PASS: R3.6-F4 integrated bridge $marker" "$RUNNER_TEMP/sct-f4-driver.log")" = 1
           done
           echo 'PASS: R3.6-F4 integrated bridge lifecycle gates (4 markers; disposable credentials only)'
+          for marker in 'wrong CA denied for both roles without mutation' 'explicit verified TLS recovery'; do
+            test "$(grep -Fxc "PASS: R3.6-F4 integrated bridge $marker" "$RUNNER_TEMP/sct-f4-driver.log")" = 1
+          done
+          echo 'PASS: R3.6-F4 integrated TLS negative and recovery gates (2 markers; disposable only)'
 
       - name: Stop local Supabase stack and clean up resources
         if: always()
