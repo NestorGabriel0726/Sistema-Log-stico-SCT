@@ -1,6 +1,7 @@
 // Preflight-only official transport: no operational authorizations or hosted writes.
 // Bootstrap configuration is trusted server input, NEVER HTTP request input.
 import {createHash} from 'node:crypto';
+import {performance} from 'node:perf_hooks';
 import {parseStrictJson} from '../shared/strict_json.mjs';
 import {parseAttestationStatusDocument,assertCertificatesNotRevoked} from '../../supabase/functions/fid-proof/attestation_revocation.mjs';
 import {createSessionGate} from '../../supabase/functions/fid-proof/session_gate.mjs';
@@ -25,26 +26,38 @@ function ttl(headers,receivedAt,maxAgeMs){
   if(!Number.isSafeInteger(remaining)||remaining<=0)throw deny();
   return remaining;
 }
+// Even small or empty chunks consume processing resources. This is a hard
+// preflight ceiling, independent of the byte and elapsed-time ceilings.
+const MAX_RESPONSE_CHUNKS=8192;
+function discard(target){try{Promise.resolve(target?.cancel()).catch(()=>{});}catch{}}
 async function boundedJson({url,fetcher,now,timeoutMs,maxBytes,maxAgeMs}){
-  const start=now(),ctrl=new AbortController();let timer,reader;
+  const start=now(),started=performance.now(),ctrl=new AbortController();let timer,reader;
+  const checkTime=()=>{if(ctrl.signal.aborted||performance.now()-started>=timeoutMs||now()-start>=timeoutMs)throw deny();};
   try{
     const work=(async()=>{
       const r=await fetcher(url,{method:'GET',redirect:'error',credentials:'omit',cache:'no-store',referrerPolicy:'no-referrer',headers:{accept:'application/json'},signal:ctrl.signal});
-      if(ctrl.signal.aborted||r?.status!==200||r.redirected!==false||r.url!==url||!/^application\/json(?:\s*;\s*charset=utf-8)?$/i.test(r.headers.get('content-type')??''))throw deny();
+      // A fetch implementation may ignore AbortSignal and return after the
+      // race has ended. Discard that body here; the outer finally already ran.
+      if(ctrl.signal.aborted){discard(r?.body);throw deny();}
+      // Take ownership before checking headers so rejected bodies are canceled.
+      reader=r?.body?.getReader();if(!reader)throw deny();
+      checkTime();
+      if(r.status!==200||r.redirected!==false||r.url!==url||!/^application\/json(?:\s*;\s*charset=utf-8)?$/i.test(r.headers.get('content-type')??''))throw deny();
       const length=r.headers.get('content-length');
       if(length!==null&&(!/^\d+$/.test(length)||Number(length)>maxBytes))throw deny();
-      reader=r.body?.getReader();if(!reader)throw deny();
-      let bytes=0;const documentHash=createHash('sha256');const decoder=new TextDecoder('utf-8',{fatal:true}),chunks=[];
-      while(true){const {value,done}=await reader.read();if(ctrl.signal.aborted)throw deny();if(done)break;
-        if(!(value instanceof Uint8Array))throw deny();bytes+=value.byteLength;if(bytes>maxBytes)throw deny();documentHash.update(value);chunks.push(decoder.decode(value,{stream:true}));}
+      let bytes=0,count=0;const documentHash=createHash('sha256');const decoder=new TextDecoder('utf-8',{fatal:true}),chunks=[];
+      while(true){checkTime();const {value,done}=await reader.read();checkTime();if(done)break;
+        if(++count>MAX_RESPONSE_CHUNKS||!(value instanceof Uint8Array))throw deny();bytes+=value.byteLength;if(bytes>maxBytes)throw deny();
+        if(value.byteLength){documentHash.update(value);chunks.push(decoder.decode(value,{stream:true}));}}
       chunks.push(decoder.decode());
-      const received=now();if(received-start>=timeoutMs)throw deny();
+      checkTime();const received=now();
       const deadline=received+ttl(r.headers,received,maxAgeMs);
       const doc=parseStrictJson(chunks.join(''),{maxBytes});
+      checkTime();
       return {doc,deadline,documentHash:documentHash.digest('hex')};
     })();
     return await Promise.race([work,new Promise((_,reject)=>{timer=setTimeout(()=>{ctrl.abort();reject(deny());},timeoutMs);})]);
-  }catch{throw deny();}finally{clearTimeout(timer);ctrl.abort();if(reader){try{Promise.resolve(reader.cancel()).catch(()=>{});}catch{}}}
+  }catch{throw deny();}finally{clearTimeout(timer);ctrl.abort();discard(reader);}
 }
 function revocations(doc,t,maxAgeMs){
   if(!doc||!Object.hasOwn(doc,'entries')||!doc.entries||typeof doc.entries!=='object'||Array.isArray(doc.entries))throw deny();

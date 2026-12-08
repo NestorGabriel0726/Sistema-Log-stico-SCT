@@ -78,10 +78,11 @@ jobs:
             prototypes/official/sources.test.mjs \
             tool/ci/r36f4_i14_native_binding.test.mjs \
             | tee "$RUNNER_TEMP/r36f4-prototype-contracts.tap"
-          for expected in '# tests 98' '# pass 98' '# fail 0' '# cancelled 0' '# skipped 0' '# todo 0'; do
+          for expected in '# tests 103' '# pass 103' '# fail 0' '# cancelled 0' '# skipped 0' '# todo 0'; do
             test "$(grep -Fxc "$expected" "$RUNNER_TEMP/r36f4-prototype-contracts.tap")" = 1
           done
-          echo 'PASS: R3.6-F4 I13 I14 I15 offline prototype contracts (98 tests; no production authorization)'
+          echo 'PASS: R3.6-F4 I13 I14 I15 offline prototype contracts (103 tests; no production authorization)'
+          echo 'PASS: R3.6-F4 official transport resource bounds (98 preserved + 5 response lifecycle tests)'
 
   android-keystore:
     runs-on: ubuntu-24.04
