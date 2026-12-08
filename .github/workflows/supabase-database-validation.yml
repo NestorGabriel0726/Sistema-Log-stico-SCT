@@ -819,7 +819,11 @@ jobs:
           repo_root="$(pwd -P)"
           test "$repo_root" = "$(realpath "$GITHUB_WORKSPACE")"
           test -f "$repo_root/supabase/config.toml"
-          cp tool/ci/r36f4-driver-candidate/{package.json,package-lock.json,probe.mjs,harness.mjs} "$tmp/"
+          cp tool/ci/r36f4-driver-candidate/{package.json,package-lock.json,probe.mjs,harness.mjs,adapter.mjs,integration.mjs} "$tmp/"
+          mkdir -p "$tmp/repo/tool/ci" "$tmp/repo/supabase/functions"
+          cp -R prototypes "$tmp/repo/prototypes"
+          cp -R supabase/functions/fid-proof "$tmp/repo/supabase/functions/"
+          cp tool/ci/{r36f4_restricted_official_diagnostic.mjs,r36f4_i14_transactional_diagnostic.mjs} "$tmp/repo/tool/ci/"
           cd "$tmp"
           # Verify checked-in lock and public archive before any installation.
           test ! -d node_modules
@@ -884,6 +888,8 @@ jobs:
           echo 'PASS: R3.6-F4 pinned Postgres.js candidate lock and archive verified'
           node --check probe.mjs
           node --check harness.mjs
+          node --check adapter.mjs
+          node --check integration.mjs
           # npm ci verifies the exact locked integrity; no package scripts or audit uploads.
           env -i PATH="$PATH" HOME="$tmp/home" LC_ALL=C npm \
             --userconfig="$tmp/user.npmrc" --globalconfig="$tmp/global.npmrc" \
@@ -903,6 +909,11 @@ jobs:
             test "$(grep -Fxc "PASS: R3.6-F4 Deno driver case $n" "$RUNNER_TEMP/sct-f4-driver.log")" = 1
           done
           echo 'PASS: R3.6-F4 nine disposable Deno driver cases; no production authorization'
+          for n in 1 2 3 4; do
+            test "$(grep -Fxc "PASS: R3.6-F4 Deno integration case $n" "$RUNNER_TEMP/sct-f4-driver.log")" = 1
+          done
+          test "$(grep -Fxc 'PASS: R3.6-F4 Deno integration persisted rejection and source invalidation' "$RUNNER_TEMP/sct-f4-driver.log")" = 1
+          echo 'PASS: R3.6-F4 restricted diagnostic Deno transport integration (4 cases; fixture only)'
 
       - name: Stop local Supabase stack and clean up resources
         if: always()

@@ -52,16 +52,19 @@ function make(role){
 function noConnections(){
  check(owner("SELECT count(*) FROM pg_catalog.pg_stat_activity WHERE application_name='sct-f4-deno-probe' OR usename IN ("+roles.map(n=>"'"+n+"'").join(',')+")")==='0','FIXTURE_CONNECTION_LEAK');
 }
-function run(f,expected){
- const r=spawnSync('deno',['run','--no-prompt','--no-config','--no-lock','--cached-only','--node-modules-dir=manual','--allow-net=127.0.0.1:54322','--allow-env=PGAPPNAME,PGTARGETSESSIONATTRS','probe.mjs'],{
+function run(f,expected,script='probe.mjs'){
+ check(['probe.mjs','integration.mjs'].includes(script));
+ const kind=script==='probe.mjs'?'driver':'integration';
+ const r=spawnSync('deno',['run','--no-prompt','--no-config','--no-lock','--cached-only','--node-modules-dir=manual','--allow-net=127.0.0.1:54322','--allow-env=PGAPPNAME,PGTARGETSESSIONATTRS',script],{
   env:{PATH:process.env.PATH,HOME:process.env.HOME,DENO_DIR:process.env.DENO_DIR,NO_COLOR:'1',LC_ALL:'C'},input:JSON.stringify(f),encoding:'utf8',timeout:45000,maxBuffer:16384});
  const out=(r.stdout??'').trim().split(/\r?\n/).filter(Boolean);
- const want=expected.map(n=>'PASS: R3.6-F4 Deno driver case '+n);
+ const want=expected.map(n=>'PASS: R3.6-F4 Deno '+kind+' case '+n);
  if(r.status!==0||JSON.stringify(out)!==JSON.stringify(want)){
   // Never emit untrusted driver/loader output or credentials. Preserve only the
   // deliberately sanitized fixture marker, if one was emitted.
   const safe=(r.stderr??'').split(/\r?\n/).find(x=>/^FAIL: R3\.6-F4 Deno driver case (?:INPUT|[1-9]) (?:42501|28P01|28000|57014|55P03|CONNECT_TIMEOUT|PROBE_ASSERTION|PROBE_DEADLINE|TLS_CERTIFICATE|OTHER)$/.test(x));
-  throw Error(safe??'DENO_DRIVER_PROBE_FAILED');
+  const integrationSafe=(r.stderr??'').split(/\r?\n/).find(x=>/^FAIL: R3\.6-F4 Deno integration case [0-4] [A-Z0-9_]+$/.test(x));
+  throw Error(safe??integrationSafe??'DENO_DRIVER_PROBE_FAILED');
  }
  for(const line of want)console.log(line);
  noConnections();
@@ -85,6 +88,14 @@ async function main(){
  const ca=readFileSync(join(process.env.SCT_F4_DRIVER_CA_DIR,'ca.pem'),'utf8'),wrongCa=readFileSync(join(process.env.SCT_F4_DRIVER_CA_DIR,'wrong-ca.pem'),'utf8');
  const f={a,b,publisher,verifier,ca,wrongCa};
  phase='DRIVER_MAIN';run({...f,mode:'main'},[1,2,3,4,5,6]);
+ phase='INTEGRATION';
+ const installation=randomUUID(),blockedInstallation=randomUUID();
+ owner("UPDATE sct_enrollment_private.trust_sources SET ready=false,document_hash=NULL,expires_at=NULL,source_url=CASE WHEN kind='jwks' THEN 'https://abcdefghijklmnopqrst.supabase.co/auth/v1/.well-known/jwks.json' ELSE source_url END");
+ run({...f,installation,blockedInstallation},[1,2,3,4],'integration.mjs');
+ check(owner('SELECT state FROM sct_enrollment_private.reservations WHERE installation_id='+uuid(installation))==='REJECTED','FIXTURE_INTEGRATION_STATE');
+ check(owner('SELECT count(*) FROM sct_enrollment_private.reservations WHERE installation_id='+uuid(blockedInstallation))==='0','FIXTURE_INTEGRATION_UNEXPECTED_RESERVATION');
+ check(owner("SELECT NOT ready FROM sct_enrollment_private.trust_sources WHERE kind='jwks'")==='t','FIXTURE_INTEGRATION_SOURCE_STATE');
+ console.log('PASS: R3.6-F4 Deno integration persisted rejection and source invalidation');
  phase='ROTATION';
  const rotated={name:verifier.name,password:hex()};
  owner("ALTER ROLE "+verifier.name+" PASSWORD '"+rotated.password+"'");
@@ -95,7 +106,7 @@ async function main(){
  run({...f,mode:'nologin',verifier:rotated},[9]);
  phase='DESTINATION_ASSERTION';check(owner('SELECT count(*) FROM sct_fid_private.real_destinations')==='0');
 }
-try{await main();}catch(e){const msg=String(e?.message??'');console.error(/^(?:FIXTURE_[A-Z_]+|LOCAL_AUTH_FAILED|DENO_DRIVER_PROBE_FAILED|FAIL: R3\.6-F4 Deno driver case (?:INPUT|[1-9]) [A-Z0-9_]+)$/.test(msg)?msg:'DRIVER_FIXTURE_FAILED');process.exitCode=1;}
+try{await main();}catch(e){const msg=String(e?.message??'');console.error(/^(?:FIXTURE_[A-Z_]+|LOCAL_AUTH_FAILED|DENO_DRIVER_PROBE_FAILED|FAIL: R3\.6-F4 Deno (?:driver case (?:INPUT|[1-9])|integration case [0-4]) [A-Z0-9_]+)$/.test(msg)?msg:'DRIVER_FIXTURE_FAILED');process.exitCode=1;}
 finally{
  phase='CLEANUP';
  try{for(const n of roles)owner('DROP ROLE IF EXISTS '+n);if(roles.length)owner("UPDATE sct_enrollment_private.trust_sources SET ready=false,document_hash=NULL,expires_at=NULL,source_url=CASE WHEN kind='jwks' THEN NULL ELSE source_url END");}
