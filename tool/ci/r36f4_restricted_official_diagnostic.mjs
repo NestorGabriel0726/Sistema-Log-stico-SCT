@@ -9,7 +9,7 @@ const hex=(v,n)=>typeof v==='string'&&v.length===n&&/^[0-9a-f]+$/.test(v);
 const revision=v=>typeof v==='string'&&/^[1-9][0-9]{0,18}$/.test(v)&&BigInt(v)<=9223372036854775807n;
 const crl='https://android.googleapis.com/attestation/status';
 const prefix='SELECT sct_enrollment_gateway_private.';
-const SQL=Object.freeze({
+export const RESTRICTED_SQL=Object.freeze({
  session:prefix+'check_session($1::uuid,$2::uuid,$3::uuid)',
  begin:prefix+'begin_refresh($1::text,$2::text)',
  publish:prefix+'publish_refresh($1::text,$2::text,$3::bigint,$4::text,$5::timestamptz)',
@@ -17,6 +17,7 @@ const SQL=Object.freeze({
  claim:prefix+'claim($1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::text,$6::text,$7::uuid)',
  finish:prefix+'finish($1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::uuid,$6::text,$7::boolean,$8::bigint,$9::text,$10::bigint,$11::text,$12::bigint)'
 });
+const SQL=RESTRICTED_SQL;
 function build({projectRef,environmentId,publisherQuery,verifierQuery,checkLiveSession,trustAnchorPem,expectedPackageName,expectedSigningCertDigest,now=Date.now,timeoutMs=3000,maxAgeMs=60000},sourceFactory){
  if(!uuid(environmentId)||typeof projectRef!=='string'||!/^[a-z0-9]{20}$/.test(projectRef)||typeof publisherQuery!=='function'||typeof verifierQuery!=='function'||publisherQuery===verifierQuery||checkLiveSession!==undefined||!Number.isSafeInteger(timeoutMs)||timeoutMs<1||timeoutMs>10000)throw deny();
  const jwks='https://'+projectRef+'.supabase.co/auth/v1/.well-known/jwks.json';

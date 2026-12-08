@@ -85,7 +85,8 @@ async function fresh(){
  return {c:await refresh('crl',crl),j:await refresh('jwks',jwks)};
 }
 
-import {createRestrictedDiagnosticFixture,createRestrictedOfficialDiagnostic} from './r36f4_restricted_official_diagnostic.mjs';
+import {createRestrictedDiagnosticFixture,createRestrictedOfficialDiagnostic,RESTRICTED_SQL} from './r36f4_restricted_official_diagnostic.mjs';
+import {createRestrictedLocalPgExecutors} from './r36f4_restricted_pg_connection.mjs';
 import {transcript} from '../../prototypes/i14/enrollment.mjs';
 function key(){const pair=generateKeyPairSync('ec',{namedCurve:'prime256v1'}),j=pair.publicKey.export({format:'jwk'});return {...pair,hex:'04'+Buffer.from(j.x,'base64url').toString('hex')+Buffer.from(j.y,'base64url').toString('hex')};}
 import {encodeKeyDescription} from '../../supabase/functions/fid-proof/attestation_asn1.mjs';
@@ -125,20 +126,16 @@ function jwt(s,k=jwtA){
   return 'Bearer '+h+'.'+p+'.'+sign('sha256',Buffer.from(h+'.'+p),{key:k.privateKey,dsaEncoding:'ieee-p1363'}).toString('base64url');
 }
 
-function literal(v){if(v===null)return 'NULL';if(typeof v==='boolean')return v?'true':'false';if(Number.isSafeInteger(v))return String(v);assert.equal(typeof v,'string');return q(v);}
-function statement(s,args){
- assert.ok(/^SELECT sct_enrollment_gateway_private\.(check_session|begin_refresh|publish_refresh|reserve|claim|finish)\(/.test(s));
- return s.replace(/\$(\d+)/g,(_,n)=>{assert.ok(Number(n)<=args.length);return literal(args[Number(n)-1]);});
-}
 async function restricted(s=scope()){
  let entries={},beforeFinish=null,lastBodies={},invalid=false,sessionHook=null,sessionCalls=0;
+ const transport=createRestrictedLocalPgExecutors({publisher:logins[roleT],verifier:logins[roleV]});
  await sql('UPDATE '+priv+'.trust_sources SET source_url='+q(jwks)+" WHERE kind='jwks' AND NOT ready");
  const config={projectRef,environmentId:s.environmentId,trustAnchorPem:rootPem,expectedPackageName:packageName,expectedSigningCertDigest:signerDigest,
-  publisherQuery:(text,args)=>sql(statement(text,args),logins[roleT],tOpts),
+  publisherQuery:transport.publisherQuery,
   verifierQuery:async(text,args,id)=>{
    if(text.includes('.check_session(')){sessionCalls++;if(sessionHook)return sessionHook(text,args,id);}
    if(text.includes('.finish(')&&beforeFinish)await beforeFinish(args);
-   return sql(statement(text,args),logins[roleV],opts(id));
+   return transport.verifierQuery(text,args,id);
   }};
  const service=createRestrictedDiagnosticFixture(config,async(url,options)=>{
   assert.ok([crlUrl,jwksUrl].includes(url));assert.equal(options.credentials,'omit');assert.equal(options.redirect,'error');
@@ -231,6 +228,67 @@ test('unverified token cannot reach session adapter and injected owner callback 
  assert.equal(x.sessionCalls(),0);
  assert.throws(()=>createRestrictedDiagnosticFixture({projectRef,environmentId:envA,publisherQuery:async()=>null,verifierQuery:async()=>null,checkLiveSession:async()=>true},async()=>null),{message:'RESTRICTED_ENROLLMENT_DENIED'});
  assert.equal(await row(x.s),null);
+});
+const makeTransport=(options={})=>createRestrictedLocalPgExecutors({publisher:logins[roleT],verifier:logins[roleV],...options});
+const transportScope=s=>[s.accountId,s.environmentId,s.sessionId];
+const identityOf=s=>({accountId:s.accountId,sessionId:s.sessionId});
+const pgDenied=(p,code)=>assert.rejects(p,e=>e.message==='RESTRICTED_PG_DENIED'&&(!code||e.code===code));
+test('connection bootstrap rejects owner, repeated identity and invalid concurrency',async()=>{
+ assert.throws(()=>makeTransport({publisher:{name:'postgres',password:logins[roleT].password}}),{message:'RESTRICTED_PG_DENIED'});
+ assert.throws(()=>makeTransport({publisher:logins[roleV]}),{message:'RESTRICTED_PG_DENIED'});
+ assert.throws(()=>makeTransport({maxConcurrent:100}),{message:'RESTRICTED_PG_DENIED'});
+});
+test('bound queries reject arbitrary SQL, cross-role calls and mismatched identities',async()=>{
+ const c=makeTransport(),s=scope();
+ await pgDenied(c.publisherQuery('SELECT 1',[]),'QUERY');
+ await pgDenied(c.publisherQuery(RESTRICTED_SQL.session,transportScope(s)),'QUERY');
+ await pgDenied(c.verifierQuery(RESTRICTED_SQL.begin,['crl',crl],identityOf(s)),'QUERY');
+ await pgDenied(c.verifierQuery(RESTRICTED_SQL.session,transportScope(s),identityOf(scope(b,envB))),'IDENTITY');
+ await pgDenied(c.verifierQuery(RESTRICTED_SQL.session,transportScope(s)),'IDENTITY');
+ assert.equal(await c.verifierQuery(RESTRICTED_SQL.session,transportScope(s),identityOf(s)),'t');
+});
+test('actual bound query handles injection-shaped values as data, never executable SQL',async()=>{
+ const c=makeTransport(),s=scope(),invalid="x'\\g\nSELECT 1; --";
+ await pgDenied(c.verifierQuery(RESTRICTED_SQL.session,[s.accountId,invalid,s.sessionId],identityOf(s)),'22P02');
+ assert.equal(await c.verifierQuery(RESTRICTED_SQL.session,transportScope(s),identityOf(s)),'t');
+});
+async function noServiceConnections(){
+ for(let i=0;i<40;i++){
+  if(await sql("SELECT count(*) FROM pg_stat_activity WHERE application_name IN ('sct-i14-publisher','sct-i14-verifier')")==='0')return;
+  await new Promise(resolve=>setTimeout(resolve,50));
+ }
+ assert.fail('service backend did not close');
+}
+test('separate transactions isolate accounts and do not reuse a previous JWT context',async()=>{
+ const c=makeTransport(),s=scope(),other=scope(b,envB);
+ const results=await Promise.all([c.verifierQuery(RESTRICTED_SQL.session,transportScope(s),identityOf(s)),c.verifierQuery(RESTRICTED_SQL.session,transportScope(other),identityOf(other)),c.verifierQuery(RESTRICTED_SQL.session,[s.accountId,envB,s.sessionId],identityOf(s))]);
+ assert.deepEqual(results,['t','t','f']);
+ await noServiceConnections();
+});
+async function lockAuth(){
+ const child=spawn('psql',['-X','-w','-q','-t','-A','-h','127.0.0.1','-p','54322','-U','postgres','-d','postgres','-v','ON_ERROR_STOP=1'],{env:{...env,PGPASSWORD:'postgres'},stdio:['pipe','pipe','pipe']});
+ let out='',ready=false;const closed=new Promise(resolve=>child.once('close',resolve));child.stderr.resume();child.stdin.on('error',()=>{});
+ try{
+  await new Promise((resolve,reject)=>{
+   const timer=setTimeout(()=>reject(Error('LOCK_SETUP_TIMEOUT')),5000);
+   child.on('error',()=>{clearTimeout(timer);reject(Error('LOCK_SETUP_FAILED'));});
+   child.on('close',()=>{clearTimeout(timer);if(!ready)reject(Error('LOCK_SETUP_FAILED'));});
+   child.stdout.on('data',x=>{out+=x; if(out.includes('LOCKED\n')){ready=true;clearTimeout(timer);resolve();}});
+   child.stdin.write("BEGIN; SET LOCAL idle_in_transaction_session_timeout='10s'; LOCK TABLE auth.sessions IN ACCESS EXCLUSIVE MODE; SELECT 'LOCKED';\n");
+  });
+  return async()=>{child.stdin.end('ROLLBACK;\n');const timer=setTimeout(()=>child.kill('SIGKILL'),1500);try{await closed;}finally{clearTimeout(timer);}};
+ }catch(e){child.kill('SIGKILL');await closed;throw e;}
+}
+test('real PostgreSQL lock timeout cancels blocked lookup and releases bounded connection slot',async()=>{
+ const c=makeTransport({maxConcurrent:1,statementMs:1000,clientMs:2600}),s=scope(),unlock=await lockAuth();
+ try{
+  const blocked=c.verifierQuery(RESTRICTED_SQL.session,transportScope(s),identityOf(s));
+  const outcome=pgDenied(blocked,'55P03');
+  await pgDenied(c.verifierQuery(RESTRICTED_SQL.session,transportScope(s),identityOf(s)),'BUSY');
+  await outcome;
+  await noServiceConnections();
+ }finally{await unlock();}
+ assert.equal(await c.verifierQuery(RESTRICTED_SQL.session,transportScope(s),identityOf(s)),'t');
 });
 test('session adapter rejects nonboolean output, errors and revoked sessions before reservation',async()=>{
  const x=await restricted();
