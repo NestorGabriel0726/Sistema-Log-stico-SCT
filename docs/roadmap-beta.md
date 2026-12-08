@@ -42,8 +42,8 @@ Commit c7ad06308156b69b4f6c4e73ae0d4bb60162408b, branch sct/r36f4-preflight: sei
 | Frente | Evidência atual | Pendência objetiva |
 |---|---|---|
 | Identidade e chave Android | Instrumentação de emulador, interoperabilidade F3 e contratos criptográficos | Hardware físico e RootOfTrust real não demonstrados |
-| Reserva, sessão e isolamento | PostgreSQL descartável, migrations versionadas, ACL, sessão real local, fencing | Revisar limites e retenção sem comprometer anti-replay; identidade definitiva de serviço ainda não provisionada |
-| Transporte PostgreSQL e custódia | TLS verify-full e descritor descartável, 25 casos integrados | Driver/endpoint e custódia definitivos, sem usar credencial real na F4 |
+| Reserva, sessão e isolamento | PostgreSQL descartável, 69 migrations versionadas, ACL, sessão real local, fencing e quota/retencao homologadas em 2fc858d | Identidade definitiva de serviço ainda não provisionada; parâmetros de retenção e volume ainda devem ser revistos antes de produção |
+| Transporte PostgreSQL e custódia | TLS verify-full e descritor descartável, 25 casos integrados | Revisão do contrato definitivo e três casos de ciclo de vida descartáveis em validação; driver/endpoint e custódia reais não provisionados |
 | CRL/JWKS | 103 contratos offline e 18 casos Deno v2.5.6 aprovados em 74eb283 | Compatibilidade com respostas oficiais reais permanece bloqueada pela restrição |
 | Operação e segurança | Kill switch, worker real desabilitado, auditoria SQL e secret scan | Revisão final independente e matriz de evidências; nenhuma ativação ou envio |
 | Encerramento | Baseline c7ad063 aprovada | Todos os requisitos F4 comprovados ou impedimentos registrados; não declarar F4 integralmente homologada enquanto houver requisito obrigatório sem evidência. Qualquer transferência de requisito para F5/F6 exige decisão expressa, não é uma flexibilização automática. |
@@ -69,3 +69,9 @@ Reexecução Database Validation 176: todos os oito casos de quota/retencao apro
 ### Consolidação versionada — 1441691
 
 Database Validation 177 e demais cinco workflows, 13/13 jobs aprovados, incluindo macOS/iOS. Reset descartável com 69 migrations, 1158 pgTAP, 11 persistência e 8 retenção; 103 protótipos, 18 Deno, 25 integrados e 1423 Flutter preservados. Arquivo gerado pelo CLI: supabase/migrations/20261208171713_r36f4_enrollment_retention.sql; SHA-256 f55717b5f894feba34b759b75ccc999958f326f6062baf8f9c87d4667caf3ece. Conteúdo reconstruído pelo algoritmo exato do CI e hash conferido antes do commit. Gate verifica hash, registro da migration e oito testes sem reaplicação manual. Suíte integral do novo SHA pendente; sem alteração hospedada, credenciais, envios, F5 ou ampliação do escopo.
+
+### Homologação local — 2fc858d
+
+Commit 2fc858de7a75308de85943fa1657ccdb3bdb766c homologado: Database Validation 178 (48136164655), Flutter CI 248 (48136164630), Realtime 136 (48136164618), Firebase SDK Probe 59 (48136164723), Session Gate 59 (48136164930) e Secret Scan 35 (48136164647); 6/6 workflows, 13/13 jobs, 69/69 migrations, 1158 pgTAP principais, 1423 Flutter, 103 protótipos, 18 Deno, 25 integrados, 11 persistência, 8 retenção, 5 builds, 7/7 critérios SQL, 698 arquivos e zero detecções de credenciais de alta confiança. 185 apontamentos estáticos informativos não bloqueantes. Homologação local, não autorização de produção.
+
+Quota e retenção versionadas aprovadas. Revisão de conexão e custódia em [r36f4-connection-custody-review.md](r36f4-connection-custody-review.md), com três regressões de ciclo de vida ainda pendentes. R0–R10 inalterado, F4 aberta e F5 não iniciada.

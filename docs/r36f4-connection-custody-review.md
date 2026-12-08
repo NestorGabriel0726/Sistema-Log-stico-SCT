@@ -1,0 +1,36 @@
+# F4 — Revisão da conexão e custódia definitivas
+
+## Baseline e evidências
+
+Commit 2fc858de7a75308de85943fa1657ccdb3bdb766c homologado: Database Validation 178 (48136164655), Flutter CI 248 (48136164630), Realtime 136 (48136164618), Firebase SDK Probe 59 (48136164723), Session Gate 59 (48136164930) e Secret Scan 35 (48136164647); 6/6 workflows, 13/13 jobs, 69/69 migrations, 1158 pgTAP principais, 1423 Flutter, 103 protótipos, 18 Deno, 25 integrados, 11 persistência, 8 retenção, 5 builds, 7/7 critérios SQL, 698 arquivos e zero detecções de credenciais de alta confiança. 185 apontamentos estáticos informativos não bloqueantes. Homologação local, não autorização de produção.
+
+69ª migration: `supabase/migrations/20261208171713_r36f4_enrollment_retention.sql`.
+SHA-256: `f55717b5f894feba34b759b75ccc999958f326f6062baf8f9c87d4667caf3ece`.
+
+## Escopo auditado
+
+- `tool/ci/r36f4_restricted_pg_connection.mjs`: psql com Bind, allowlist fechada, duas identidades independentes, transações por operação, sem pool/reuso, limites de conexão, erro sanitizado, encerramento do processo, TLS verify-full e inspeção pg_stat_ssl. Destino exclusivamente loopback. Passfile Linux 0600 desvinculado antes de receber senha, descritor fechado pelo pai após spawn. Credenciais temporárias ficam na memória do processo JS; não há prova de eliminação de memória, proteção contra processo privilegiado ou de mesmo UID.
+- `tool/ci/r36f4_restricted_official_diagnostic.mjs`: composição privada sem listener; opt-in explícito, verificação de sessão por executor restrito após assinatura, vinculação da conta/sessão/ambiente, hash de fonte e finalização transacional. Nenhuma autorização operacional.
+- Migration 20261208000905: papéis NOLOGIN separados de publicador/verificador, sem grants de cliente ou acesso direto às tabelas privadas; wrappers estreitos, search_path vazio e validação de papel/identidade. Migration de sessão 20261208012131 e quota/retencao 20261208171713 preservadas.
+- O teste TLS atual usa logins temporários de CI, CA descartável e psql local. Não equivale à disponibilidade de psql, /proc, TLS ou custódia de segredos em runtime hospedado.
+
+## Contrato para implementação definitiva (candidato, não provisionamento)
+
+| Frente | Critério obrigatório | Evidência atual |
+|---|---|---|
+| Identidades | Publicador e verificador distintos, privilégio mínimo, sem owner/service_role; provisionamento separado do cliente, ACLs verificáveis | Contratos locais aprovados; identidades definitivas pendentes |
+| Endpoint/driver | Endpoint fixado por configuração confiável; driver compatível com runtime e rede escolhidos; parâmetros vinculados, TLS com hostname/CA verificados, sem fallback, sem destino vindo do usuário | psql loopback aprovado; runtime/endpoint definitivos não demonstrados |
+| Custódia | Segredo somente no processo autorizado, nunca em cliente, URL, argv, log ou repositório; acesso mínimo, rotação e revogação auditáveis, expiração e falha fechada | Descritor local aprovado; provedor definitivo e ciclo de vida hospedado pendentes |
+| Ciclo de vida | Senha anterior não autentica novas conexões após rotação; expiração, revogação de papel e NOLOGIN impedem operações posteriores; independência dos papéis | Três testes adicionais descartáveis, pendentes de CI |
+| Sessão/transação | Transação independente com SET LOCAL, limites de concorrência e prazos; sem retry automático de commit ambíguo; cancelar ou encerrar conexões e não reutilizar contexto | 25 casos aprovados; cancelamento/isolamento no runtime definitivo pendente |
+| Observabilidade | Erros sanitizados, sem logs de segredos; revisão independente dos controles e evidências negativas | CI aprovado; revisão final pendente |
+
+O contrato não escolhe provedor ou driver definitivo sem evidência do runtime e do endpoint autorizado. Avaliar conexão direta TLS como hipótese, sem assumir que a configuração de rede do ambiente final permita seu uso. Não substituir por owner, service_role ou pool que altere semântica transacional. Nenhum serviço exposto, acesso remoto, token real ou dependência nova nesta revisão.
+
+## Próxima prova local
+
+Os 25 testes integrados existentes permanecem intactos. Três casos acrescentados ao mesmo gate (28 total) criam papéis aleatórios apenas no PostgreSQL descartável: rotação de senha do verificador, expiração da senha do publicador e revogação de associação/NOLOGIN do verificador. Validam novas conexões e independência dos papéis, não revogação instantânea de conexões preexistentes nem rotação automática de um secret manager. Nenhuma mudança no transporte, nas migrations, no mecanismo de custódia ou nos grants persistentes. Cleanup remove logins temporários. Aguardar resultados reais do CI antes de homologar.
+
+## Encerramento
+
+Ainda pendentes: seleção validada do driver/runtime e endpoint definitivos, custódia e identidades provisionadas sob autorização futura, compatibilidade oficial CRL/JWKS, hardware físico, revisão independente e matriz final. As restrições impedem comprovação real desses pontos nesta intervenção. Não transferir requisito para F5/F6 automaticamente; F4 permanece aberta. R0–R10 preservado. Nenhum ambiente hospedado, credencial real, envio real, promoção de branch ou F5.

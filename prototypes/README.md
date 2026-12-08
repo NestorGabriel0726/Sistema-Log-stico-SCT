@@ -119,3 +119,9 @@ Database Validation 176 retry passed all eight retention cases and all accumulat
 ### Consolidação versionada — 1441691
 
 Database Validation 177 e demais cinco workflows, 13/13 jobs aprovados, incluindo macOS/iOS. Reset descartável com 69 migrations, 1158 pgTAP, 11 persistência e 8 retenção; 103 protótipos, 18 Deno, 25 integrados e 1423 Flutter preservados. Arquivo gerado pelo CLI: supabase/migrations/20261208171713_r36f4_enrollment_retention.sql; SHA-256 f55717b5f894feba34b759b75ccc999958f326f6062baf8f9c87d4667caf3ece. Conteúdo reconstruído pelo algoritmo exato do CI e hash conferido antes do commit. Gate verifica hash, registro da migration e oito testes sem reaplicação manual. Suíte integral do novo SHA pendente; sem alteração hospedada, credenciais, envios, F5 ou ampliação do escopo.
+
+### Baseline 2fc858d and restricted custody lifecycle review
+
+Commit 2fc858de7a75308de85943fa1657ccdb3bdb766c homologado: Database Validation 178 (48136164655), Flutter CI 248 (48136164630), Realtime 136 (48136164618), Firebase SDK Probe 59 (48136164723), Session Gate 59 (48136164930) e Secret Scan 35 (48136164647); 6/6 workflows, 13/13 jobs, 69/69 migrations, 1158 pgTAP principais, 1423 Flutter, 103 protótipos, 18 Deno, 25 integrados, 11 persistência, 8 retenção, 5 builds, 7/7 critérios SQL, 698 arquivos e zero detecções de credenciais de alta confiança. 185 apontamentos estáticos informativos não bloqueantes. Homologação local, não autorização de produção.
+
+Three disposable TLS cases now exercise temporary password rotation, password expiry, role membership revocation and NOLOGIN with independent identities. 25 previous cases remain mandatory (28 total pending CI). No runtime implementation, new dependency, migration, hosted configuration or real credential; no production authorization. See docs/r36f4-connection-custody-review.md. F4 stays open; no F5.

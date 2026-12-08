@@ -351,6 +351,59 @@ test('TLS custody denies wrong temporary password with sanitized error and prese
  assert.equal(await makeTls().verifierQuery(RESTRICTED_SQL.session,transportScope(s),identityOf(s)),'t');
  await noServiceConnections();
 });
+
+ // All lifecycle cases create independent ephemeral roles in the same disposable
+ // stack. Never mutate or provision any hosted identity.
+async function withLifecycleLogin(role,fn){
+ assert.ok([roleT,roleV].includes(role));
+ assert.equal(process.env.SCT_I14_DISPOSABLE_CI,'1');
+ assert.equal(process.env.GITHUB_ACTIONS,'true');
+ const name='ci_enroll_'+randomBytes(8).toString('hex'),password=randomBytes(32).toString('hex');
+ try{
+  await sql("SET LOCAL createrole_self_grant=''; CREATE ROLE "+name+" LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS NOREPLICATION PASSWORD '"+password+"'; GRANT "+role+" TO "+name+" WITH ADMIN FALSE, INHERIT FALSE, SET TRUE");
+  await fn(Object.freeze({name,password}));
+ }finally{await sql('DROP ROLE IF EXISTS '+name);}
+}
+test('temporary verifier password rotation rejects stale custody and preserves publisher independence',async()=>{
+ await withLifecycleLogin(roleV,async l=>{
+  const s=scope(),old=makeTls({verifier:l});
+  const lookup=c=>c.verifierQuery(RESTRICTED_SQL.session,transportScope(s),identityOf(s));
+  assert.equal(await lookup(old),'t');
+  const next=randomBytes(32).toString('hex');
+  await sql("ALTER ROLE "+l.name+" PASSWORD '"+next+"'");
+  await pgDenied(lookup(old),'DATABASE');
+  const rotated=makeTls({verifier:{name:l.name,password:next}});
+  assert.equal(await lookup(rotated),'t');
+  assert.match(await rotated.publisherQuery(RESTRICTED_SQL.begin,['crl',crl]),/^[1-9][0-9]*$/);
+  await noServiceConnections();
+ });
+});
+test('temporary publisher password expiry denies new TLS connections without affecting verifier',async()=>{
+ await withLifecycleLogin(roleT,async l=>{
+  const c=makeTls({publisher:l}),s=scope();
+  assert.match(await c.publisherQuery(RESTRICTED_SQL.begin,['crl',crl]),/^[1-9][0-9]*$/);
+  await sql("ALTER ROLE "+l.name+" VALID UNTIL '2000-01-01 00:00:00+00'");
+  await pgDenied(c.publisherQuery(RESTRICTED_SQL.begin,['crl',crl]),'DATABASE');
+  assert.equal(await c.verifierQuery(RESTRICTED_SQL.session,transportScope(s),identityOf(s)),'t');
+  await noServiceConnections();
+ });
+});
+test('temporary verifier membership revocation and NOLOGIN prevent subsequent operations',async()=>{
+ await withLifecycleLogin(roleV,async l=>{
+  const c=makeTls({verifier:l}),s=scope();
+  const lookup=()=>c.verifierQuery(RESTRICTED_SQL.session,transportScope(s),identityOf(s));
+  assert.equal(await lookup(),'t');
+  await sql('REVOKE '+roleV+' FROM '+l.name);
+  await pgDenied(lookup(),'42501');
+  await sql('GRANT '+roleV+' TO '+l.name+' WITH ADMIN FALSE, INHERIT FALSE, SET TRUE');
+  assert.equal(await lookup(),'t');
+  await sql('ALTER ROLE '+l.name+' NOLOGIN');
+  await pgDenied(lookup(),'DATABASE');
+  assert.equal(await makeTls().verifierQuery(RESTRICTED_SQL.session,transportScope(s),identityOf(s)),'t');
+  await noServiceConnections();
+ });
+});
+
 test('session adapter rejects nonboolean output, errors and revoked sessions before reservation',async()=>{
  const x=await restricted();
  for(const hook of [async()=>true,async()=>null,async()=>{throw Error('unavailable');},async()=>new Promise(()=>{})]){
