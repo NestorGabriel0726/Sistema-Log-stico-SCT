@@ -513,23 +513,22 @@ jobs:
           done
           echo 'PASS: R3.6-F4 I14 checked-in migration and owner-only diagnostic persistence verified'
 
-      - name: R3.6-F4 restricted diagnostic service identities candidate
+      - name: R3.6-F4 restricted diagnostic service identities
         if: always() && !cancelled() && steps.database.outcome == 'success' && github.ref == 'refs/heads/sct/r36f4-preflight'
         env:
           SCT_I14_DISPOSABLE_CI: "1"
+          PGPASSWORD: "postgres"
         shell: bash
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          supabase migration new r36f4_enrollment_service_identities
-          mapfile -t candidates < <(find supabase/migrations -maxdepth 1 -type f -name '*_r36f4_enrollment_service_identities.sql')
-          test "${#candidates[@]}" = 1
-          candidate="${candidates[0]}"
-          cp tool/ci/r36f4_enrollment_service_identities_candidate.sql "$candidate"
-          echo "I14_SERVICE_MIGRATION_CANDIDATE=$candidate"
-          sha256sum "$candidate"
-          supabase migration up --local
+          # Use the exact CLI-generated and approved migration, applied by normal local reset.
+          candidate="supabase/migrations/20261208000905_r36f4_enrollment_service_identities.sql"
+          test -f "$candidate"
+          cmp "$candidate" "tool/ci/r36f4_enrollment_service_identities_candidate.sql"
+          printf '%s  %s\n' '0d6b9ed3d14a4cb9bbf7ade3bc3dac0126b31594ca0649acfeae131e49a0dd49' "$candidate" | sha256sum -c -
           supabase migration list --local
+          test "$(psql -X -w -q -t -A -h 127.0.0.1 -p 54322 -U postgres -d postgres -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM supabase_migrations.schema_migrations WHERE version='20261208000905'")" = 1
           node --test --test-reporter=tap tool/ci/r36f4_i14_service_identities_test.mjs | tee "$RUNNER_TEMP/r36f4-i14-identities.log"
           for expected in '# tests 8' '# pass 8' '# fail 0' '# cancelled 0' '# skipped 0' '# todo 0'; do
             test "$(grep -Fxc "$expected" "$RUNNER_TEMP/r36f4-i14-identities.log")" = 1
