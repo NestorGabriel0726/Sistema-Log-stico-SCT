@@ -65,3 +65,7 @@ Seis workflows e 13 jobs homologados; 68 migrations, 103 protótipos, 18 Deno, 2
 ### Atualização F4 — 7c52f63
 
 Reexecução Database Validation 176: todos os oito casos de quota/retencao aprovados, 68 migrations, 1158 pgTAP principais, 18 Deno, 25 integrados, 11 persistência, 7/7 auditoria. 12/13 jobs aprovados, 103 protótipos, 1423 Flutter; macOS em fila. O responsável autorizou prosseguir com a próxima intervenção local apesar dessa pendência de plataforma, sem declarar aprovação integral nem retirar qualquer build do CI. Geração e reset descartável da futura 69ª migration em validação; arquivo ainda não versionado. R0–R10, gates de segurança e restrições preservados; F5 não iniciada.
+
+### Consolidação versionada — 1441691
+
+Database Validation 177 e demais cinco workflows, 13/13 jobs aprovados, incluindo macOS/iOS. Reset descartável com 69 migrations, 1158 pgTAP, 11 persistência e 8 retenção; 103 protótipos, 18 Deno, 25 integrados e 1423 Flutter preservados. Arquivo gerado pelo CLI: supabase/migrations/20261208171713_r36f4_enrollment_retention.sql; SHA-256 f55717b5f894feba34b759b75ccc999958f326f6062baf8f9c87d4667caf3ece. Conteúdo reconstruído pelo algoritmo exato do CI e hash conferido antes do commit. Gate verifica hash, registro da migration e oito testes sem reaplicação manual. Suíte integral do novo SHA pendente; sem alteração hospedada, credenciais, envios, F5 ou ampliação do escopo.
