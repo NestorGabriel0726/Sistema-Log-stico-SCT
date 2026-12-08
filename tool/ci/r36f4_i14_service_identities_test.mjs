@@ -60,7 +60,7 @@ before(async()=>{
  await sql("INSERT INTO public.profiles(id,email,full_name) SELECT id,email,'restricted enrollment CI' FROM auth.users WHERE id IN ("+uuid(a.accountId)+","+uuid(b.accountId)+") ON CONFLICT(id) DO NOTHING; INSERT INTO public.congregations(id,name,city,state) VALUES ("+uuid(envA)+",'Gateway A','Salvador','BA'),("+uuid(envB)+",'Gateway B','Salvador','BA'); INSERT INTO public.congregation_members(congregation_id,user_id,role,status) VALUES ("+uuid(envA)+","+uuid(a.accountId)+",'ADMIN','ACTIVE'),("+uuid(envB)+","+uuid(b.accountId)+",'ADMIN','ACTIVE')");
  for(const role of [roleT,roleV]){
   const name='ci_enroll_'+randomBytes(8).toString('hex'),password=randomBytes(32).toString('hex');
-  await sql("CREATE ROLE "+name+" LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS NOREPLICATION PASSWORD '"+password+"'; GRANT "+role+" TO "+name+" WITH INHERIT FALSE, SET TRUE");
+  await sql("SET LOCAL createrole_self_grant=''; CREATE ROLE "+name+" LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS NOREPLICATION PASSWORD '"+password+"'; GRANT "+role+" TO "+name+" WITH ADMIN FALSE, INHERIT FALSE, SET TRUE");
   logins[role]={name,password};
  }
 });
@@ -91,6 +91,10 @@ test('permanent roles have no login, escalation attributes or inherited membersh
   assert.equal(await sql("SELECT NOT (rolcanlogin OR rolsuper OR rolcreatedb OR rolcreaterole OR rolinherit OR rolbypassrls OR rolreplication) FROM pg_roles WHERE rolname="+q(role)),'t');
   assert.equal(await sql("SELECT session_user||':'||current_user",logins[role],{role}),logins[role].name+':'+role);
   assert.equal(await sql("SELECT count(*) FROM pg_auth_members m JOIN pg_roles r ON r.oid=m.member WHERE r.rolname="+q(role)),'0');
+  // Only the immutable bootstrap ADMIN-only grant and the exact temporary SET-only login.
+  const allowed="((m.member=(SELECT oid FROM pg_roles WHERE rolname='postgres') AND m.grantor=10::oid AND m.admin_option AND NOT m.inherit_option AND NOT m.set_option) OR (m.member=(SELECT oid FROM pg_roles WHERE rolname="+q(logins[role].name)+") AND NOT m.admin_option AND NOT m.inherit_option AND m.set_option))";
+  assert.equal(await sql("SELECT count(*) FROM pg_auth_members m JOIN pg_roles r ON r.oid=m.roleid WHERE r.rolname="+q(role)+" AND NOT "+allowed),'0');
+  assert.equal(await sql("SELECT count(*) FROM pg_auth_members m JOIN pg_roles r ON r.oid=m.roleid JOIN pg_roles l ON l.oid=m.member WHERE r.rolname="+q(role)+" AND l.rolname="+q(logins[role].name)+" AND NOT m.admin_option AND NOT m.inherit_option AND m.set_option"),'1');
  }
 });
 test('client, existing fixtures and service_role cannot access the new gateway',async()=>{
@@ -103,6 +107,7 @@ test('both independent logins deny escalation, direct table access and owner-onl
  for(const role of [roleT,roleV]){
   const l=logins[role];
   for(const other of ['postgres','service_role','authenticated','authenticator','sct_fid_proof_fixture','sct_attestation_fixture',role===roleT?roleV:roleT])await denied('SELECT 1',l,{role:other});
+  await denied('GRANT '+role+' TO '+logins[role===roleT?roleV:roleT].name,l,{role});
   await denied('SELECT * FROM auth.sessions',l,{role});
   await denied('SELECT * FROM '+priv+'.reservations',l,{role});
   await denied('UPDATE '+priv+'.trust_sources SET ready=true',l,{role});

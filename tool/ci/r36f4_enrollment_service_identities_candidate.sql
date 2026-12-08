@@ -1,16 +1,28 @@
 -- F4 restricted diagnostic service boundary candidate; no production credentials or deployment.
--- Role creation is deliberately fail-closed if a pre-existing identity has unsafe attributes or membership.
+-- PostgreSQL 16+ grants a non-superuser CREATEROLE creator ADMIN on its new role.
+-- Allow only that mandatory bootstrap grant to postgres, never INHERIT or SET.
+-- All other role memberships and unsafe attributes remain prohibited.
+SET LOCAL createrole_self_grant = '';
 DO $roles$
-DECLARE n text; r pg_catalog.pg_roles%ROWTYPE;
+DECLARE n text; r pg_catalog.pg_roles%ROWTYPE; owner_id oid;
 BEGIN
+ IF current_user <> 'postgres' THEN RAISE EXCEPTION 'ENROLLMENT_UNEXPECTED_MIGRATION_OWNER'; END IF;
+ SELECT oid INTO STRICT owner_id FROM pg_catalog.pg_roles WHERE rolname='postgres';
  FOREACH n IN ARRAY ARRAY['sct_enroll_trust_ci','sct_enroll_verify_ci'] LOOP
   IF NOT EXISTS(SELECT 1 FROM pg_catalog.pg_roles WHERE rolname=n) THEN
    EXECUTE format('CREATE ROLE %I NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS NOREPLICATION',n);
   END IF;
   SELECT * INTO STRICT r FROM pg_catalog.pg_roles WHERE rolname=n;
   IF r.rolcanlogin OR r.rolsuper OR r.rolcreatedb OR r.rolcreaterole OR r.rolinherit OR r.rolbypassrls OR r.rolreplication
-    OR EXISTS(SELECT 1 FROM pg_catalog.pg_auth_members m WHERE m.member=r.oid OR m.roleid=r.oid)
-  THEN RAISE EXCEPTION 'ENROLLMENT_UNSAFE_DIAGNOSTIC_ROLE'; END IF;
+  THEN RAISE EXCEPTION 'ENROLLMENT_UNSAFE_DIAGNOSTIC_ROLE_ATTRIBUTES: %', n; END IF;
+  IF EXISTS(SELECT 1 FROM pg_catalog.pg_auth_members m WHERE m.member=r.oid OR
+    (m.roleid=r.oid AND NOT (m.member=owner_id AND m.grantor=10::oid AND m.admin_option AND NOT m.inherit_option AND NOT m.set_option)))
+  THEN RAISE EXCEPTION 'ENROLLMENT_UNSAFE_DIAGNOSTIC_ROLE_MEMBERSHIP: %', n; END IF;
+  IF EXISTS(SELECT 1 FROM pg_catalog.pg_roles x WHERE x.rolname IN
+     ('anon','authenticated','authenticator','service_role','sct_attestation_fixture','sct_fid_proof_fixture','sct_push_worker_simulated')
+     AND pg_catalog.pg_has_role(x.oid,r.oid,'MEMBER'))
+  THEN RAISE EXCEPTION 'ENROLLMENT_UNSAFE_DIAGNOSTIC_ROLE_TRANSITIVE: %', n; END IF;
+  RAISE NOTICE 'ENROLLMENT_ROLE_GUARD_OK: % (bootstrap admin-only membership permitted)', n;
  END LOOP;
 END $roles$;
 CREATE SCHEMA sct_enrollment_gateway_private;
@@ -25,7 +37,7 @@ RETURNS void LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $gateway$
 BEGIN
  IF expected NOT IN ('sct_enroll_trust_ci','sct_enroll_verify_ci')
  OR current_setting('role',true) IS DISTINCT FROM expected
- OR NOT pg_catalog.pg_has_role(session_user,expected,'MEMBER')
+ OR NOT pg_catalog.pg_has_role(session_user,expected,'SET')
  THEN RAISE EXCEPTION 'ENROLLMENT_DIAGNOSTIC_DENIED' USING ERRCODE='42501'; END IF;
 END $gateway$;
 CREATE FUNCTION sct_enrollment_gateway_private.assert_identity(p_account uuid,p_session uuid)
