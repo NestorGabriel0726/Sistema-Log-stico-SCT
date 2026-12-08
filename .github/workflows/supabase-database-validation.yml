@@ -795,6 +795,55 @@ jobs:
           done
           echo 'PASS: R3.6-F4 versioned historical issuance quota and retention (8 cases)'
 
+      - name: R3.6-F4 isolated driver candidate lock resolution (no install or connection)
+        if: success() && github.ref == 'refs/heads/sct/r36f4-preflight'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_ACTIONS" = true
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test ! -e tool/ci/r36f4-driver-candidate/package-lock.json
+          umask 077
+          tmp="$(mktemp -d "$RUNNER_TEMP/sct-f4-driver-lock.XXXXXX")"
+          trap 'rm -rf -- "$tmp"' EXIT
+          mkdir -m 700 "$tmp/home"
+          cp tool/ci/r36f4-driver-candidate/package.json "$tmp/package.json"
+          cd "$tmp"
+          # Public package metadata only: no credential inheritance, scripts,
+          # dependency installation, audit uploads, or database connection.
+          env -i PATH="$PATH" HOME="$tmp/home" LC_ALL=C npm \
+            --userconfig=/dev/null --globalconfig=/dev/null \
+            install --package-lock-only --lockfile-version=3 --ignore-scripts --no-audit --no-fund \
+            --registry=https://registry.npmjs.org --fetch-retries=1 --fetch-timeout=15000
+          test ! -d node_modules
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import {readFileSync} from 'node:fs';
+          import {createHash} from 'node:crypto';
+          const raw=readFileSync('package-lock.json');
+          assert.ok(raw.length>0&&raw.length<8192);
+          const lock=JSON.parse(raw);
+          assert.equal(lock.name,'sct-f4-driver-candidate');
+          assert.equal(lock.lockfileVersion,3);
+          assert.deepEqual(Object.keys(lock.packages).sort(),['','node_modules/postgres']);
+          assert.deepEqual(lock.packages[''].dependencies,{postgres:'3.4.10'});
+          const dep=lock.packages['node_modules/postgres'];
+          assert.equal(dep.version,'3.4.10');
+          assert.equal(dep.resolved,'https://registry.npmjs.org/postgres/-/postgres-3.4.10.tgz');
+          assert.match(dep.integrity,/^sha512-[A-Za-z0-9+/]{86}==$/);
+          assert.equal(dep.hasInstallScript??false,false);
+          assert.deepEqual(dep.dependencies??{},{});
+          assert.deepEqual(dep.optionalDependencies??{},{});
+          assert.deepEqual(dep.peerDependencies??{},{});
+          // Permit only the single public registry tarball. Never emit a lock
+          // with unexpected URLs, credentials, or dependency graph.
+          const urls=[...raw.toString('utf8').matchAll(/https?:[^"\s]+/g)].map(m=>m[0]);
+          assert.ok(urls.every(u=>u===dep.resolved||u==='https://github.com/sponsors/porsager'));
+          console.log('R36F4_DRIVER_LOCK_SHA256='+createHash('sha256').update(raw).digest('hex'));
+          console.log('R36F4_DRIVER_LOCK_BASE64='+raw.toString('base64'));
+          JS
+          echo 'PASS: R3.6-F4 pinned Postgres.js candidate lock resolved; not installed or runtime-approved'
+
       - name: Stop local Supabase stack and clean up resources
         if: always()
         run: |

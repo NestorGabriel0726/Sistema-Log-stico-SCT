@@ -34,3 +34,22 @@ Os 25 testes integrados existentes permanecem intactos. Três casos acrescentado
 ## Encerramento
 
 Ainda pendentes: seleção validada do driver/runtime e endpoint definitivos, custódia e identidades provisionadas sob autorização futura, compatibilidade oficial CRL/JWKS, hardware físico, revisão independente e matriz final. As restrições impedem comprovação real desses pontos nesta intervenção. Não transferir requisito para F5/F6 automaticamente; F4 permanece aberta. R0–R10 preservado. Nenhum ambiente hospedado, credencial real, envio real, promoção de branch ou F5.
+
+## Homologação da prova de ciclo de vida — 99f8858
+
+Commit 99f88583ebaac53a5e813964520668e04a70f969 homologado localmente: Database 179 (48167688942), Flutter 249 (48167688870), Realtime 137 (48167688858), Firebase 60 (48167689023), Session Gate 60 (48167688774), Secret Scan 36 (48167688804); 6/6 workflows, 13/13 jobs, 69 migrations, 1158 pgTAP principais, 1423 Flutter, 103 protótipos, 18 Deno, 28 integrados (25 preservados + 3 ciclo de vida), 11 persistência, 8 retenção, 5 builds, 7/7 critérios SQL e 699 arquivos/0 detecções de alta confiança. Logs TAP: casos 24–26 de rotação, expiração, revogação e NOLOGIN aprovados; nenhuma falha, skip ou cancelamento. Firebase debug/release, contratos FID, manifesto sem permissão de rede/inicialização automática e checkout intacto aprovados. Nenhuma autorização de produção.
+
+## Revisão de opções e preparação da prova de driver — 08/12/2026
+
+Documentação consultada: https://supabase.com/docs/guides/database/connecting-to-postgres ; https://supabase.com/docs/guides/functions/connect-to-postgres ; https://supabase.com/docs/guides/platform/ssl-enforcement ; https://supabase.com/docs/guides/functions/secrets ; https://supabase.com/docs/guides/database/postgres-js ; https://github.com/porsager/postgres/blob/v3.4.10/package.json ; https://github.com/porsager/postgres/blob/v3.4.10/README.md ; https://github.com/porsager/postgres/blob/v4.2.0/package.json . Changelog Supabase consultado: https://supabase.com/changelog.md . Nenhuma fonte oficial CRL/JWKS consultada; somente documentação pública.
+
+| Opção | Decisão de escopo |
+|---|---|
+| psql/libpq loopback | Baseline descartável aprovada, não depender de subprocesso ou /proc em Edge Runtime. |
+| Postgres.js 3.4.10 | Candidato de prova: versão exata, manifesto upstream sem dependências de runtime, upstream inclui testes Deno. A série 4.x mais recente não é adotada automaticamente: manifesto 4.2.0 não declara teste Deno. Nenhuma versão é declarada segura ou compatível sem revisão de integridade, advisories e testes. |
+| Conexão direta TLS | Referência inicial para provar semântica existente sem pooler; acesso IPv6 ou add-on IPv4 depende do ambiente final. |
+| Pooler sessão/IPv4 | Alternativa condicional; identidade customizada, isolamento, revogação, TLS e compatibilidade precisam de prova própria. |
+| Pooler transacional | Documentação recomenda para Edge/serverless, mas prepared statements e estado de sessão têm limitações; não adotar por padrão nem flexibilizar SET LOCAL e transação por operação. |
+| Custódia | Segredos exclusivos server-side para cada papel, entregues por configuração confiável, sem senha em URL/argv/log, sem credencial owner/service_role; provedor definitivo e rotação real não demonstrados. |
+
+A tentativa de consultar metadados do npm no ambiente local falhou por DNS (EAI_AGAIN); não há Deno, psql ou Docker local disponível. Próxima prova em CI: resolver exclusivamente metadados públicos de postgres@3.4.10, em diretório descartável e ambiente limpo, sem scripts, sem instalar dependência e sem conexão ao banco pelo driver candidato. Gate exige lock v3, exatamente um pacote, versão fixa, URL pública exata e integridade SHA-512; emite lock base64 e SHA-256 verificáveis para consolidação. O manifesto é isolado em tool/ci/r36f4-driver-candidate; não faz parte do Flutter ou do runtime. Antes de instalar, conferir integridade e proveniência, revisar advisories e incorporar lockfile exato. Em seguida, teste descartável no Deno fixado com rede limitada ao loopback, TLS estrito, autenticação dos papéis temporários e Bind, transação/SET LOCAL, limites/cancelamento e fechamento sem reuso; negativos de CA/hostname e ciclo de vida. Sem nova dependência instalada nesta intervenção, sem endpoint hospedado e sem autorização de produção. A geração do lock não equivale a homologação do driver. Sem F5.
