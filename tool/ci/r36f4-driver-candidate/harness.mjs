@@ -1,5 +1,7 @@
 // Trusted disposable fixture setup. Owner is used only for setup and assertions.
-import {spawnSync} from 'node:child_process';
+import {spawn,spawnSync} from 'node:child_process';
+import {createDisposableBridge} from './transport-bridge.mjs';
+import {RESTRICTED_SQL as SQL} from './repo/tool/ci/r36f4_restricted_official_diagnostic.mjs';
 import {randomBytes,randomUUID} from 'node:crypto';
 import {readFileSync,realpathSync,statSync} from 'node:fs';
 import {join} from 'node:path';
@@ -53,22 +55,88 @@ function noConnections(){
  check(owner("SELECT count(*) FROM pg_catalog.pg_stat_activity WHERE application_name IN ('sct-f4-deno-probe','sct-f4-deno-integration') OR usename IN ("+roles.map(n=>"'"+n+"'").join(',')+")")==='0','FIXTURE_CONNECTION_LEAK');
 }
 function run(f,expected,script='probe.mjs'){
- check(['probe.mjs','integration.mjs'].includes(script));
- const kind=script==='probe.mjs'?'driver':'integration';
+ check(['probe.mjs','integration.mjs','positive.mjs'].includes(script));
+ const kind=script==='probe.mjs'?'driver':script==='integration.mjs'?'integration':'positive';
  const denoArgs=['run','--no-prompt','--no-config','--no-lock','--cached-only','--node-modules-dir=manual','--allow-net=127.0.0.1:54322','--allow-env=PGAPPNAME,PGTARGETSESSIONATTRS',script];
  const r=spawnSync(kind==='driver'?'deno':process.execPath,kind==='driver'?denoArgs:[script],{
   env:{PATH:process.env.PATH,HOME:process.env.HOME,DENO_DIR:process.env.DENO_DIR,NO_COLOR:'1',LC_ALL:'C'},input:JSON.stringify(f),encoding:'utf8',timeout:kind==='driver'?45000:90000,maxBuffer:16384});
  const out=(r.stdout??'').trim().split(/\r?\n/).filter(Boolean);
- const want=expected.map(n=>'PASS: R3.6-F4 Deno '+kind+' case '+n);
+ const want=kind==='positive'?['PASS: R3.6-F4 Deno positive signed attestation and replay denial']:expected.map(n=>'PASS: R3.6-F4 Deno '+kind+' case '+n);
  if(r.status!==0||JSON.stringify(out)!==JSON.stringify(want)){
   // Never emit untrusted driver/loader output or credentials. Preserve only the
   // deliberately sanitized fixture marker, if one was emitted.
   const safe=(r.stderr??'').split(/\r?\n/).find(x=>/^FAIL: R3\.6-F4 Deno driver case (?:INPUT|[1-9]) (?:42501|28P01|28000|57014|55P03|CONNECT_TIMEOUT|PROBE_ASSERTION|PROBE_DEADLINE|TLS_CERTIFICATE|OTHER)$/.test(x));
   const integrationSafe=(r.stderr??'').split(/\r?\n/).find(x=>/^FAIL: R3\.6-F4 Deno integration case [0-4] [A-Z0-9_]+$/.test(x));
-  throw Error(safe??integrationSafe??'DENO_DRIVER_PROBE_FAILED');
+  const positiveSafe=(r.stderr??'').split(/\r?\n/).find(x=>/^FAIL: R3\.6-F4 Deno positive (?:INPUT|ROOT|JWT|REFRESH|RESERVE|CERTIFICATE|COMPLETE|REPLAY|CLEANUP) (?:POSITIVE_ASSERTION|I14_DIAGNOSTIC_DENIED|OFFICIAL_PREFLIGHT_DENIED|RESTRICTED_ENROLLMENT_DENIED|OTHER)$/.test(x));
+  throw Error(safe??integrationSafe??positiveSafe??'DENO_DRIVER_PROBE_FAILED');
  }
  for(const line of want)console.log(line);
  noConnections();
+}
+const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+async function waitNoConnections(){
+ for(let i=0;i<40;i++){
+  if(owner("SELECT count(*) FROM pg_catalog.pg_stat_activity WHERE application_name IN ('sct-f4-deno-probe','sct-f4-deno-integration') OR usename IN ("+roles.map(n=>"'"+n+"'").join(',')+")")==='0')return;
+  await sleep(50);
+ }
+ throw Error('FIXTURE_CONNECTION_LEAK');
+}
+async function lockAuth(){
+ const c=spawn('psql',['-X','-w','-q','-t','-A','-h','127.0.0.1','-p','54322','-U','postgres','-d','postgres','-v','ON_ERROR_STOP=1'],{env:{...env,PGPASSWORD:'postgres'},stdio:['pipe','pipe','pipe']});
+ let ready=false,out='';
+ const closed=new Promise(resolve=>c.once('close',resolve));
+ c.stderr.resume();c.stdin.on('error',()=>{});
+ try{
+  await new Promise((resolve,reject)=>{
+   const timer=setTimeout(()=>reject(Error('FIXTURE_LOCK_TIMEOUT')),5000);
+   c.on('error',()=>{clearTimeout(timer);reject(Error('FIXTURE_LOCK_FAILED'));});
+   c.on('close',()=>{clearTimeout(timer);if(!ready)reject(Error('FIXTURE_LOCK_FAILED'));});
+   c.stdout.on('data',x=>{out+=x;if(out.includes('LOCKED\n')){ready=true;clearTimeout(timer);resolve();}});
+   c.stdin.write("BEGIN; SET LOCAL idle_in_transaction_session_timeout='10s'; LOCK TABLE auth.sessions IN ACCESS EXCLUSIVE MODE; SELECT 'LOCKED';\n");
+  });
+  return async()=>{c.stdin.end('ROLLBACK;\n');const t=setTimeout(()=>c.kill('SIGKILL'),1500);try{await closed;}finally{clearTimeout(t);}};
+ }catch(e){c.kill('SIGKILL');await closed;throw e;}
+}
+async function cancelAndClose(f){
+ const c=createDisposableBridge({publisher:f.publisher,verifier:f.verifier,ca:f.ca});
+ const s=f.a,id={accountId:s.accountId,sessionId:s.sessionId},scope=[s.accountId,s.environmentId,s.sessionId];
+ const install=randomUUID(),hash=hex(),args=[...scope,install,hash,60000];
+ const noRow=()=>check(owner('SELECT count(*) FROM sct_enrollment_private.reservations WHERE installation_id='+uuid(install))==='0','FIXTURE_CANCEL_MUTATION');
+ // A pre-aborted operation must not create a connection or mutate.
+ const pre=new AbortController();pre.abort();
+ const denied=async(p,code)=>{let e;try{await p;}catch(x){e=x;}check(e?.message==='RESTRICTED_PG_DENIED'&&e.code===code,'FIXTURE_CANCEL_RESULT');};
+ await denied(c.verifierQuery(SQL.reserve,args,id,pre.signal),'CANCELLED');noRow();await waitNoConnections();
+ console.log('PASS: R3.6-F4 Deno pre-aborted operation denied');
+ // Real server lock timeout, independent of bridge abort.
+ let unlock=await lockAuth();
+ try{
+  await denied(c.verifierQuery(SQL.reserve,args,id),'55P03');
+  noRow();await waitNoConnections();
+ }finally{await unlock();}
+ check(await c.verifierQuery(SQL.session,scope,id)==='t','FIXTURE_CANCEL_RECOVERY');
+ console.log('PASS: R3.6-F4 Deno real lock timeout and connection closure');
+ // Observe a blocked backend, then explicitly cancel its child. Keep the lock
+ // held until all service backends disappear so the blocked write cannot proceed.
+ unlock=await lockAuth();
+ const ac=new AbortController();
+ const pending=c.verifierQuery(SQL.reserve,args,id,ac.signal).then(v=>({v}),e=>({e}));
+ try{
+  let observed=false;
+  for(let i=0;i<60;i++){
+   if(owner("SELECT count(*) FROM pg_catalog.pg_stat_activity WHERE application_name='sct-f4-deno-integration' AND usename='"+f.verifier.name+"' AND wait_event_type='Lock'")==='1'){observed=true;break;}
+   await sleep(20);
+  }
+  check(observed,'FIXTURE_CANCEL_NOT_BLOCKED');
+  ac.abort();
+  const result=await pending;
+  check(result.e?.message==='RESTRICTED_PG_DENIED'&&result.e.code==='CANCELLED','FIXTURE_CANCEL_RESULT');
+  await waitNoConnections();noRow();
+ }finally{ac.abort();await pending;await unlock();}
+ check(await c.verifierQuery(SQL.session,scope,id)==='t','FIXTURE_CANCEL_RECOVERY');
+ check(await c.verifierQuery(SQL.reserve,args,id)==='t','FIXTURE_CANCEL_RECOVERY');
+ check(await c.verifierQuery(SQL.reserve,args,id)==='f','FIXTURE_CANCEL_REPLAY');
+ await waitNoConnections();
+ console.log('PASS: R3.6-F4 Deno observed blocked cancellation no mutation and recovery');
 }
 async function main(){
  check(process.env.GITHUB_ACTIONS==='true'&&process.env.SCT_I14_DISPOSABLE_CI==='1');
@@ -97,6 +165,12 @@ async function main(){
  check(owner('SELECT count(*) FROM sct_enrollment_private.reservations WHERE installation_id='+uuid(blockedInstallation))==='0','FIXTURE_INTEGRATION_UNEXPECTED_RESERVATION');
  check(owner("SELECT NOT ready FROM sct_enrollment_private.trust_sources WHERE kind='jwks'")==='t','FIXTURE_INTEGRATION_SOURCE_STATE');
  console.log('PASS: R3.6-F4 Deno integration persisted rejection and source invalidation');
+ phase='POSITIVE_ATTESTATION';
+ const positiveInstallation=randomUUID();
+ run({...f,positiveInstallation},[],'positive.mjs');
+ check(owner("SELECT EXISTS(SELECT 1 FROM sct_enrollment_private.reservations r JOIN sct_enrollment_private.trust_sources c ON c.kind='crl' JOIN sct_enrollment_private.trust_sources j ON j.kind='jwks' WHERE r.installation_id="+uuid(positiveInstallation)+" AND r.account_id="+uuid(a.accountId)+" AND r.environment_id="+uuid(a.environmentId)+" AND r.session_id="+uuid(a.sessionId)+" AND r.state='DIAGNOSTIC_VERIFIED' AND r.public_key_hex IS NOT NULL AND r.attempt_id IS NOT NULL AND r.verified_at IS NOT NULL AND r.crl_revision=c.revision AND r.jwks_revision=j.revision AND r.crl_document_hash=c.document_hash AND r.jwks_document_hash=j.document_hash)")==='t','FIXTURE_POSITIVE_PERSISTENCE');
+ console.log('PASS: R3.6-F4 Deno positive persisted exact scope and source fences');
+ phase='CANCEL_AND_CLOSE';await cancelAndClose(f);
  phase='ROTATION';
  const rotated={name:verifier.name,password:hex()};
  owner("ALTER ROLE "+verifier.name+" PASSWORD '"+rotated.password+"'");
@@ -107,7 +181,7 @@ async function main(){
  run({...f,mode:'nologin',verifier:rotated},[9]);
  phase='DESTINATION_ASSERTION';check(owner('SELECT count(*) FROM sct_fid_private.real_destinations')==='0');
 }
-try{await main();}catch(e){const msg=String(e?.message??'');console.error(/^(?:FIXTURE_[A-Z_]+|LOCAL_AUTH_FAILED|DENO_DRIVER_PROBE_FAILED|FAIL: R3\.6-F4 Deno (?:driver case (?:INPUT|[1-9])|integration case [0-4]) [A-Z0-9_]+)$/.test(msg)?msg:'DRIVER_FIXTURE_FAILED');process.exitCode=1;}
+try{await main();}catch(e){const msg=String(e?.message??'');console.error(/^(?:FIXTURE_[A-Z_]+|LOCAL_AUTH_FAILED|DENO_DRIVER_PROBE_FAILED|FAIL: R3\.6-F4 Deno (?:driver case (?:INPUT|[1-9])|integration case [0-4]|positive (?:INPUT|ROOT|JWT|REFRESH|RESERVE|CERTIFICATE|COMPLETE|REPLAY|CLEANUP)) [A-Z0-9_]+)$/.test(msg)?msg:'DRIVER_FIXTURE_FAILED');process.exitCode=1;}
 finally{
  phase='CLEANUP';
  try{for(const n of roles)owner('DROP ROLE IF EXISTS '+n);if(roles.length)owner("UPDATE sct_enrollment_private.trust_sources SET ready=false,document_hash=NULL,expires_at=NULL,source_url=CASE WHEN kind='jwks' THEN NULL ELSE source_url END");}

@@ -819,7 +819,7 @@ jobs:
           repo_root="$(pwd -P)"
           test "$repo_root" = "$(realpath "$GITHUB_WORKSPACE")"
           test -f "$repo_root/supabase/config.toml"
-          cp tool/ci/r36f4-driver-candidate/{package.json,package-lock.json,probe.mjs,harness.mjs,adapter.mjs,integration.mjs,transport-child.mjs,transport-bridge.mjs} "$tmp/"
+          cp tool/ci/r36f4-driver-candidate/{package.json,package-lock.json,probe.mjs,harness.mjs,adapter.mjs,integration.mjs,transport-child.mjs,transport-bridge.mjs,positive.mjs} "$tmp/"
           mkdir -p "$tmp/repo/tool/ci" "$tmp/repo/supabase/functions"
           cp -R prototypes "$tmp/repo/prototypes"
           cp -R supabase/functions/fid-proof "$tmp/repo/supabase/functions/"
@@ -892,6 +892,7 @@ jobs:
           node --check integration.mjs
           node --check transport-child.mjs
           node --check transport-bridge.mjs
+          node --check positive.mjs
           # npm ci verifies the exact locked integrity; no package scripts or audit uploads.
           env -i PATH="$PATH" HOME="$tmp/home" LC_ALL=C npm \
             --userconfig="$tmp/user.npmrc" --globalconfig="$tmp/global.npmrc" \
@@ -916,6 +917,10 @@ jobs:
           done
           test "$(grep -Fxc 'PASS: R3.6-F4 Deno integration persisted rejection and source invalidation' "$RUNNER_TEMP/sct-f4-driver.log")" = 1
           echo 'PASS: R3.6-F4 restricted diagnostic Deno transport integration (4 cases; fixture only)'
+          for marker in 'positive signed attestation and replay denial' 'positive persisted exact scope and source fences' 'pre-aborted operation denied' 'real lock timeout and connection closure' 'observed blocked cancellation no mutation and recovery'; do
+            test "$(grep -Fxc "PASS: R3.6-F4 Deno $marker" "$RUNNER_TEMP/sct-f4-driver.log")" = 1
+          done
+          echo 'PASS: R3.6-F4 Deno positive and cancellation gates (5 mandatory markers; diagnostic only)'
 
       - name: Stop local Supabase stack and clean up resources
         if: always()

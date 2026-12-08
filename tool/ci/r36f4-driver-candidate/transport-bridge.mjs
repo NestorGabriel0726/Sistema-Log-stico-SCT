@@ -8,7 +8,9 @@ const resultValid=v=>typeof v==='string'&&(/^[1-9][0-9]{0,18}$/.test(v)||['t','f
 export function createDisposableBridge({publisher,verifier,ca}){
  const config=Object.freeze({publisher:Object.freeze({...publisher}),verifier:Object.freeze({...verifier}),ca});
  const active={publisher:0,verifier:0};
- async function query(kind,statement,args,id){
+ async function query(kind,statement,args,id,signal){
+  if(signal!==undefined&&!(signal instanceof AbortSignal))throw deny('PARAMETER');
+  if(signal?.aborted)throw deny('CANCELLED');
   if(!allowed[kind].has(statement))throw deny('QUERY');
   if(!Array.isArray(args))throw deny('PARAMETER');
   const input=JSON.stringify({...config,kind,statement,args,id});
@@ -20,12 +22,14 @@ export function createDisposableBridge({publisher,verifier,ca}){
     const c=spawn('deno',['run','--no-prompt','--no-config','--no-lock','--cached-only','--node-modules-dir=manual','--allow-net=127.0.0.1:54322','--allow-env=PGAPPNAME,PGTARGETSESSIONATTRS','transport-child.mjs'],{
      env:{PATH:process.env.PATH,HOME:process.env.HOME,DENO_DIR:process.env.DENO_DIR,LC_ALL:'C',NO_COLOR:'1'},stdio:['pipe','pipe','pipe']});
     function stop(code){if(!failed)failed=code;c.kill('SIGKILL');}
+    const onAbort=()=>stop('CANCELLED');
+    signal?.addEventListener('abort',onAbort,{once:true});
     c.stdout.on('data',b=>{size+=b.length;if(size>4096){stop('RESULT');return;}stdout+=b.toString('utf8');});
     c.stderr.on('data',b=>{size+=b.length;if(size>4096)stop('RESULT');});
     c.stdin.on('error',()=>stop('DATABASE'));
     c.on('error',()=>{failed='DATABASE';});
     c.once('close',(code,signal)=>{
-     clearTimeout(timer);
+     clearTimeout(timer);signal?.removeEventListener('abort',onAbort);
      if(failed||code!==0||signal){reject(deny(failed??'DATABASE'));return;}
      try{
       const v=JSON.parse(stdout);
@@ -34,9 +38,10 @@ export function createDisposableBridge({publisher,verifier,ca}){
       reject(deny('RESULT'));
      }catch{reject(deny('RESULT'));}
     });
-    timer=setTimeout(()=>stop('TIMEOUT'),4800);c.stdin.end(input);
+    timer=setTimeout(()=>stop('TIMEOUT'),4800);
+    if(signal?.aborted)onAbort();else c.stdin.end(input);
    });
   }finally{active[kind]--;}
  }
- return Object.freeze({publisherQuery:(s,a)=>query('publisher',s,a),verifierQuery:(s,a,id)=>query('verifier',s,a,id)});
+ return Object.freeze({publisherQuery:(s,a)=>query('publisher',s,a),verifierQuery:(s,a,id,signal)=>query('verifier',s,a,id,signal)});
 }
