@@ -773,6 +773,26 @@ jobs:
           $$;
           SQL
 
+      - name: R3.6-F4 disposable reservation history quota and retention candidate
+        if: success() && github.ref == 'refs/heads/sct/r36f4-preflight'
+        env:
+          SCT_I14_DISPOSABLE_CI: "1"
+          PGPASSWORD: "postgres"
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_ACTIONS" = true
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          # Only the disposable stack, after every existing gate; no migration history write.
+          psql -X -w -h 127.0.0.1 -p 54322 -U postgres -d postgres -v ON_ERROR_STOP=1 --single-transaction \
+            -c "SET LOCAL sct.disposable_retention_ci='1'" \
+            -f tool/ci/r36f4_enrollment_retention_candidate.sql
+          node --test --test-reporter=tap tool/ci/r36f4_i14_retention_candidate_test.mjs | tee "$RUNNER_TEMP/r36f4-i14-retention.log"
+          for expected in '# tests 8' '# pass 8' '# fail 0' '# cancelled 0' '# skipped 0' '# todo 0'; do
+            test "$(grep -Fxc "$expected" "$RUNNER_TEMP/r36f4-i14-retention.log")" = 1
+          done
+          echo 'PASS: R3.6-F4 disposable historical issuance quota and retention candidate (8 cases)'
+
       - name: Stop local Supabase stack and clean up resources
         if: always()
         run: |

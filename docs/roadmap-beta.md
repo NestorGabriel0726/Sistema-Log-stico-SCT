@@ -57,3 +57,7 @@ Operação completa de transporte, finanças e listas; multiusuário e permissõ
 ### Atualização do marco F4 — 74eb283
 
 Os seis workflows e 13 jobs foram aprovados no mesmo SHA, inclusive os 18 casos Deno. Baseline local: 68 migrations, 1158 pgTAP principais, 1423 Flutter, 103 protótipos, 25 integrados, cinco builds e 7/7 critérios SQL. A revisão dos limites e retenção está registrada em [r36f4-reservation-retention.md](r36f4-reservation-retention.md). Quatro regressões adicionais da persistência aguardam CI; não representam implementação de quota histórica ou política de descarte. Nenhuma missão posterior iniciada.
+
+### Atualização do marco F4 — 592ed00
+
+Seis workflows e 13 jobs homologados; 68 migrations, 103 protótipos, 18 Deno, 25 integrados e 11 persistência. Candidato descartável de quota histórica e compactação segura com oito casos adicionais aguardando aprovação; parâmetros experimentais e limitações em docs/r36f4-reservation-retention.md. Roadmap e restrições inalterados.
