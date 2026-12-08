@@ -2,8 +2,8 @@
 // shell, connection pool, arbitrary SQL, or reuse of identity across requests.
 // psql >=16 extended query protocol, with bounded independent transactions.
 import {spawn} from 'node:child_process';
-import {lstatSync,realpathSync} from 'node:fs';
-import {resolve,dirname} from 'node:path';
+import {lstatSync,realpathSync,mkdtempSync,openSync,closeSync,unlinkSync,rmdirSync,writeFileSync,fstatSync,constants,rmSync} from 'node:fs';
+import {resolve,dirname,join} from 'node:path';
 import {RESTRICTED_SQL as SQL} from './r36f4_restricted_official_diagnostic.mjs';
 const reject=code=>Object.assign(new Error('RESTRICTED_PG_DENIED'),{code});
 const uuid=v=>typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(v);
@@ -22,6 +22,30 @@ const decode=n=>"NULLIF(pg_catalog.convert_from(pg_catalog.decode($"+n+"::text,'
 function bound(s,args){
  return s.replace(/\$(\d+)::(uuid|text|bigint|integer|boolean|timestamptz)/g,(_,n,t)=>"("+decode(n)+")::"+t)+" \\bind "+args.map(bind).join(' ')+" \\g\n";
 }
+// Linux disposable CI only. Remove the directory entry before writing a password.
+// libpq receives a single exact-host passfile through an inherited descriptor;
+// no password is present in TLS child argv/environment or a named file.
+export function openDisposablePgPassfile(login,hostname){
+ if(process.env.SCT_I14_DISPOSABLE_CI!=='1'||process.env.GITHUB_ACTIONS!=='true'||process.platform!=='linux'||
+  !loginOk(login)||!['sct-db.test','sct-db-mismatch.test'].includes(hostname))throw reject('CUSTODY');
+ let dir,fd;
+ try{
+  const root=process.env.SCT_I14_TLS_DIR,real=realpathSync(root),st=lstatSync(root);
+  if(real!==resolve(root)||!st.isDirectory()||st.uid!==process.getuid()||(st.mode&0o077)!==0)throw reject('CUSTODY');
+  dir=mkdtempSync(join(real,'pgpass-'));
+  const file=join(dir,'pass');
+  fd=openSync(file,constants.O_RDWR|constants.O_CREAT|constants.O_EXCL|constants.O_NOFOLLOW,0o600);
+  unlinkSync(file);rmdirSync(dir);dir=undefined;
+  const stat=fstatSync(fd);
+  if(!stat.isFile()||stat.nlink!==0||stat.uid!==process.getuid()||(stat.mode&0o777)!==0o600)throw reject('CUSTODY');
+  writeFileSync(fd,hostname+':54322:postgres:'+login.name+':'+login.password+'\n');
+  return fd;
+ }catch{
+  if(fd!==undefined)try{closeSync(fd);}catch{}
+  if(dir!==undefined)try{rmSync(dir,{recursive:true,force:true});}catch{}
+  throw reject('CUSTODY');
+ }
+}
 function run(l,role,statement,args,id,options){
  const {statementMs,clientMs,tls}=options;
  let script=statement===SQL.session?'BEGIN READ ONLY;\n':'BEGIN;\n';
@@ -32,12 +56,16 @@ function run(l,role,statement,args,id,options){
   script+="SELECT pg_catalog.set_config('request.jwt.claim.sub',"+decode(1)+",true) AS checked_sub, pg_catalog.set_config('request.jwt.claims',"+decode(2)+",true) AS checked_claims \\bind "+[id.accountId,claims].map(bind).join(' ')+" \\gset\n";
  }
  script+=bound(statement,args)+'COMMIT;\n';
- const env={PATH:process.env.PATH,LC_ALL:'C',PGPASSWORD:l.password,PGCONNECT_TIMEOUT:'2',PGSSLMODE:tls?'verify-full':'disable',PGGSSENCMODE:'disable',...(tls?{PGHOSTADDR:'127.0.0.1',PGSSLROOTCERT:tls.caFile,PGSSLMINPROTOCOLVERSION:'TLSv1.2'}:{}),PGPASSFILE:'/dev/null',PGSERVICEFILE:'/dev/null',
+ const env={PATH:process.env.PATH,LC_ALL:'C',...(tls?{}:{PGPASSWORD:l.password}),PGCONNECT_TIMEOUT:'2',PGSSLMODE:tls?'verify-full':'disable',PGGSSENCMODE:'disable',...(tls?{PGHOSTADDR:'127.0.0.1',PGSSLROOTCERT:tls.caFile,PGSSLMINPROTOCOLVERSION:'TLSv1.2'}:{}),PGPASSFILE:tls?'/proc/self/fd/3':'/dev/null',PGSERVICEFILE:'/dev/null',
   PGAPPNAME:role==='sct_enroll_trust_ci'?'sct-i14-publisher':'sct-i14-verifier',
   PGOPTIONS:'-csearch_path= -cstatement_timeout='+statementMs+' -clock_timeout='+Math.floor(statementMs/2)+' -cidle_in_transaction_session_timeout='+statementMs+' -ctransaction_timeout='+(clientMs-100)};
  const argv=['-X','-w','-q','-t','-A','-h',tls?tls.hostname:'127.0.0.1','-p','54322','-U',l.name,'-d','postgres','-v','ON_ERROR_STOP=1','-v','VERBOSITY=sqlstate','-P','null=__NULL__'];
  return new Promise((resolve,deny)=>{
-  let child;try{child=spawn('psql',argv,{env,stdio:['pipe','pipe','pipe'],shell:false});}catch{deny(reject('CONNECT'));return;}
+  let child,passfd;
+  if(tls)try{passfd=openDisposablePgPassfile(l,tls.hostname);}catch{deny(reject('CUSTODY'));return;}
+  try{child=spawn('psql',argv,{env,stdio:tls?['pipe','pipe','pipe',passfd]:['pipe','pipe','pipe'],shell:false});}
+  catch{deny(reject('CONNECT'));return;}
+  finally{if(passfd!==undefined)closeSync(passfd);}
   let output='',errors='',expired=false,force,settled=false;
   function abort(){if(expired)return;expired=true;try{child.kill('SIGINT');}catch{}force=setTimeout(()=>{try{child.kill('SIGKILL');}catch{}},300);}
   const timer=setTimeout(abort,clientMs);

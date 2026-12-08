@@ -86,11 +86,11 @@ async function fresh(){
 }
 
 import {createRestrictedDiagnosticFixture,createRestrictedOfficialDiagnostic,RESTRICTED_SQL} from './r36f4_restricted_official_diagnostic.mjs';
-import {createRestrictedLocalPgExecutors,createRestrictedTlsPgExecutors} from './r36f4_restricted_pg_connection.mjs';
+import {createRestrictedLocalPgExecutors,createRestrictedTlsPgExecutors,openDisposablePgPassfile} from './r36f4_restricted_pg_connection.mjs';
 import {transcript} from '../../prototypes/i14/enrollment.mjs';
 function key(){const pair=generateKeyPairSync('ec',{namedCurve:'prime256v1'}),j=pair.publicKey.export({format:'jwk'});return {...pair,hex:'04'+Buffer.from(j.x,'base64url').toString('hex')+Buffer.from(j.y,'base64url').toString('hex')};}
 import {encodeKeyDescription} from '../../supabase/functions/fid-proof/attestation_asn1.mjs';
-import {mkdtempSync,readFileSync,writeFileSync,rmSync} from 'node:fs';
+import {mkdtempSync,readFileSync,writeFileSync,rmSync,fstatSync,closeSync,readdirSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {execFileSync} from 'node:child_process';
@@ -313,6 +313,43 @@ test('TLS bootstrap cannot select a remote hostname or arbitrary trust file',()=
  assert.throws(()=>makeTls({hostname:'example.invalid'}),{message:'RESTRICTED_PG_DENIED'});
  assert.throws(()=>makeTls({caFile:'/etc/ssl/certs/ca-certificates.crt'}),{message:'RESTRICTED_PG_DENIED'});
  assert.throws(()=>makeTls({caFile:join(process.env.SCT_I14_TLS_DIR,'missing.pem')}),{message:'RESTRICTED_PG_DENIED'});
+});
+test('TLS custody passes an unlinked owner-only exact-scope descriptor without a named password file',()=>{
+ const l=logins[roleV],root=process.env.SCT_I14_TLS_DIR,before=readdirSync(root).sort();
+ const fd=openDisposablePgPassfile(l,'sct-db.test');
+ try{
+  const st=fstatSync(fd);
+  assert.ok(st.isFile()&&st.nlink===0&&st.uid===process.getuid()&&(st.mode&0o777)===0o600);
+  assert.deepEqual(readdirSync(root).sort(),before);
+  // Compare as a boolean so a failure cannot print either credential.
+  assert.ok(readFileSync('/proc/self/fd/'+fd,'utf8')==='sct-db.test:54322:postgres:'+l.name+':'+l.password+'\n');
+ }finally{closeSync(fd);}
+});
+test('TLS custody rejects remote scope, invalid credentials and execution outside disposable CI',()=>{
+ const l=logins[roleV],err={message:'RESTRICTED_PG_DENIED',code:'CUSTODY'};
+ assert.throws(()=>openDisposablePgPassfile(l,'example.invalid'),err);
+ assert.throws(()=>openDisposablePgPassfile({...l,password:'invalid'},'sct-db.test'),err);
+ const flag=process.env.SCT_I14_DISPOSABLE_CI;
+ try{delete process.env.SCT_I14_DISPOSABLE_CI;assert.throws(()=>openDisposablePgPassfile(l,'sct-db.test'),err);}
+ finally{process.env.SCT_I14_DISPOSABLE_CI=flag;}
+});
+test('TLS custody ignores ambient password and passfile overrides and authenticates both roles',async()=>{
+ const prior=[process.env.PGPASSWORD,process.env.PGPASSFILE],s=scope();
+ try{
+  process.env.PGPASSWORD=randomBytes(32).toString('hex');process.env.PGPASSFILE='/dev/null';
+  const c=makeTls();
+  assert.equal(await c.verifierQuery(RESTRICTED_SQL.session,transportScope(s),identityOf(s)),'t');
+  assert.match(await c.publisherQuery(RESTRICTED_SQL.begin,['crl',crl]),/^[1-9][0-9]*$/);
+ }finally{
+  for(const [i,k] of ['PGPASSWORD','PGPASSFILE'].entries())if(prior[i]===undefined)delete process.env[k];else process.env[k]=prior[i];
+ }
+ await noServiceConnections();
+});
+test('TLS custody denies wrong temporary password with sanitized error and preserves recovery',async()=>{
+ const s=scope(),bad=makeTls({verifier:{...logins[roleV],password:randomBytes(32).toString('hex')}});
+ await pgDenied(bad.verifierQuery(RESTRICTED_SQL.session,transportScope(s),identityOf(s)),'DATABASE');
+ assert.equal(await makeTls().verifierQuery(RESTRICTED_SQL.session,transportScope(s),identityOf(s)),'t');
+ await noServiceConnections();
 });
 test('session adapter rejects nonboolean output, errors and revoked sessions before reservation',async()=>{
  const x=await restricted();

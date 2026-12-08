@@ -566,13 +566,14 @@ jobs:
           node --check tool/ci/r36f4_restricted_pg_connection.mjs
           node --check tool/ci/r36f4_restricted_official_diagnostic.mjs
           node --test --test-reporter=tap tool/ci/r36f4_restricted_official_diagnostic_test.mjs | tee "$RUNNER_TEMP/r36f4-official-restricted.log"
-          for expected in '# tests 21' '# pass 21' '# fail 0' '# cancelled 0' '# skipped 0' '# todo 0'; do
+          for expected in '# tests 25' '# pass 25' '# fail 0' '# cancelled 0' '# skipped 0' '# todo 0'; do
             test "$(grep -Fxc "$expected" "$RUNNER_TEMP/r36f4-official-restricted.log")" = 1
           done
           echo 'PASS: R3.6-F4 official source bytes and restricted cryptographic diagnostic integration (fixture only)'
           echo 'PASS: R3.6-F4 restricted live session adapter (7 preserved + 5 session tests)'
           echo 'PASS: R3.6-F4 bound local PostgreSQL restricted transport (12 preserved + 5 connection tests)'
           echo 'PASS: R3.6-F4 local verified TLS restricted transport (17 preserved + 4 TLS tests)'
+          echo 'PASS: R3.6-F4 disposable TLS credential custody (21 preserved + 4 custody tests)'
 
       - name: Run hardened SECURITY DEFINER, RLS, policies & ACL audit
         if: always() && !cancelled() && steps.database.outcome == 'success'
