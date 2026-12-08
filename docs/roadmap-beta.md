@@ -61,3 +61,7 @@ Os seis workflows e 13 jobs foram aprovados no mesmo SHA, inclusive os 18 casos 
 ### Atualização do marco F4 — 592ed00
 
 Seis workflows e 13 jobs homologados; 68 migrations, 103 protótipos, 18 Deno, 25 integrados e 11 persistência. Candidato descartável de quota histórica e compactação segura com oito casos adicionais aguardando aprovação; parâmetros experimentais e limitações em docs/r36f4-reservation-retention.md. Roadmap e restrições inalterados.
+
+### Atualização F4 — 7c52f63
+
+Reexecução Database Validation 176: todos os oito casos de quota/retencao aprovados, 68 migrations, 1158 pgTAP principais, 18 Deno, 25 integrados, 11 persistência, 7/7 auditoria. 12/13 jobs aprovados, 103 protótipos, 1423 Flutter; macOS em fila. O responsável autorizou prosseguir com a próxima intervenção local apesar dessa pendência de plataforma, sem declarar aprovação integral nem retirar qualquer build do CI. Geração e reset descartável da futura 69ª migration em validação; arquivo ainda não versionado. R0–R10, gates de segurança e restrições preservados; F5 não iniciada.
