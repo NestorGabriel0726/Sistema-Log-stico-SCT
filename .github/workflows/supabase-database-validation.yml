@@ -807,14 +807,31 @@ jobs:
           tmp="$(mktemp -d "$RUNNER_TEMP/sct-f4-driver-lock.XXXXXX")"
           trap 'rm -rf -- "$tmp"' EXIT
           mkdir -m 700 "$tmp/home"
+          # npm rejects loading the same path as both user and global config.
+          : > "$tmp/user.npmrc"
+          : > "$tmp/global.npmrc"
           cp tool/ci/r36f4-driver-candidate/package.json "$tmp/package.json"
           cd "$tmp"
-          # Public package metadata only: no credential inheritance, scripts,
+          # Public package resolution: no credential inheritance, scripts,
           # dependency installation, audit uploads, or database connection.
           env -i PATH="$PATH" HOME="$tmp/home" LC_ALL=C npm \
-            --userconfig=/dev/null --globalconfig=/dev/null \
+            --userconfig="$tmp/user.npmrc" --globalconfig="$tmp/global.npmrc" \
             install --package-lock-only --lockfile-version=3 --ignore-scripts --no-audit --no-fund \
             --registry=https://registry.npmjs.org --fetch-retries=1 --fetch-timeout=15000
+          test ! -d node_modules
+          # Fetch metadata for this exact public package and the fixed archive.
+          # Do not unpack, install or execute any package content.
+          env -i PATH="$PATH" HOME="$tmp/home" LC_ALL=C npm \
+            --userconfig="$tmp/user.npmrc" --globalconfig="$tmp/global.npmrc" \
+            --registry=https://registry.npmjs.org --fetch-retries=1 --fetch-timeout=15000 \
+            view postgres@3.4.10 --json > "$tmp/registry.json"
+          test "$(wc -c < "$tmp/registry.json")" -le 1048576
+          status="$(env -i PATH="$PATH" HOME="$tmp/home" LC_ALL=C curl --disable \
+            --proto '=https' --tlsv1.2 --fail --silent --show-error \
+            --connect-timeout 10 --max-time 30 --max-filesize 4194304 \
+            --output "$tmp/postgres.tgz" --write-out '%{http_code}' \
+            https://registry.npmjs.org/postgres/-/postgres-3.4.10.tgz)"
+          test "$status" = 200
           test ! -d node_modules
           node --input-type=module <<'JS'
           import assert from 'node:assert/strict';
@@ -839,10 +856,25 @@ jobs:
           // with unexpected URLs, credentials, or dependency graph.
           const urls=[...raw.toString('utf8').matchAll(/https?:[^"\s]+/g)].map(m=>m[0]);
           assert.ok(urls.every(u=>u===dep.resolved||u==='https://github.com/sponsors/porsager'));
+          const meta=JSON.parse(readFileSync('registry.json','utf8'));
+          assert.equal(meta.name,'postgres');
+          assert.equal(meta.version,'3.4.10');
+          assert.equal(meta.dist?.tarball,dep.resolved);
+          assert.equal(meta.dist?.integrity,dep.integrity);
+          const repository=typeof meta.repository==='string'?meta.repository:meta.repository?.url;
+          assert.ok(['https://github.com/porsager/postgres','https://github.com/porsager/postgres.git','git+https://github.com/porsager/postgres.git','git+https://github.com/porsager/postgres','git://github.com/porsager/postgres.git'].includes(repository));
+          const archive=readFileSync('postgres.tgz');
+          assert.ok(archive.length>0&&archive.length<=4194304);
+          assert.equal('sha512-'+createHash('sha512').update(archive).digest('base64'),dep.integrity);
+          console.log('R36F4_DRIVER_ARCHIVE_SHA512='+dep.integrity);
+          console.log('R36F4_DRIVER_ARCHIVE_SHA256='+createHash('sha256').update(archive).digest('hex'));
+          console.log('R36F4_DRIVER_REGISTRY_REPO=porsager/postgres');
+          console.log('R36F4_DRIVER_REGISTRY_GIT_HEAD='+(/^[0-9a-f]{40}$/.test(meta.gitHead??'')?meta.gitHead:'unavailable'));
+          console.log('R36F4_DRIVER_REGISTRY_ATTESTATIONS='+Boolean(meta.dist?.attestations));
           console.log('R36F4_DRIVER_LOCK_SHA256='+createHash('sha256').update(raw).digest('hex'));
           console.log('R36F4_DRIVER_LOCK_BASE64='+raw.toString('base64'));
           JS
-          echo 'PASS: R3.6-F4 pinned Postgres.js candidate lock resolved; not installed or runtime-approved'
+          echo 'PASS: R3.6-F4 pinned Postgres.js candidate lock and archive verified; not installed or runtime-approved'
 
       - name: Stop local Supabase stack and clean up resources
         if: always()
