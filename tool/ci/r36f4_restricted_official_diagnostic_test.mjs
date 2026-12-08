@@ -127,17 +127,19 @@ function jwt(s,k=jwtA){
 
 function literal(v){if(v===null)return 'NULL';if(typeof v==='boolean')return v?'true':'false';if(Number.isSafeInteger(v))return String(v);assert.equal(typeof v,'string');return q(v);}
 function statement(s,args){
- assert.ok(/^SELECT sct_enrollment_gateway_private\.(begin_refresh|publish_refresh|reserve|claim|finish)\(/.test(s));
+ assert.ok(/^SELECT sct_enrollment_gateway_private\.(check_session|begin_refresh|publish_refresh|reserve|claim|finish)\(/.test(s));
  return s.replace(/\$(\d+)/g,(_,n)=>{assert.ok(Number(n)<=args.length);return literal(args[Number(n)-1]);});
 }
 async function restricted(s=scope()){
- let entries={},beforeFinish=null,lastBodies={},invalid=false;
+ let entries={},beforeFinish=null,lastBodies={},invalid=false,sessionHook=null,sessionCalls=0;
  await sql('UPDATE '+priv+'.trust_sources SET source_url='+q(jwks)+" WHERE kind='jwks' AND NOT ready");
  const config={projectRef,environmentId:s.environmentId,trustAnchorPem:rootPem,expectedPackageName:packageName,expectedSigningCertDigest:signerDigest,
   publisherQuery:(text,args)=>sql(statement(text,args),logins[roleT],tOpts),
-  verifierQuery:async(text,args,id)=>{if(text.includes('.finish(')&&beforeFinish)await beforeFinish(args);return sql(statement(text,args),logins[roleV],opts(id));},
-  // CI-only owner read of real Auth session rows; not a runtime adapter.
-  checkLiveSession:async id=>await sql('SELECT EXISTS(SELECT 1 FROM auth.sessions WHERE id='+uuid(id.sessionId)+' AND user_id='+uuid(id.userId)+' AND (not_after IS NULL OR not_after>clock_timestamp()))')==='t'};
+  verifierQuery:async(text,args,id)=>{
+   if(text.includes('.check_session(')){sessionCalls++;if(sessionHook)return sessionHook(text,args,id);}
+   if(text.includes('.finish(')&&beforeFinish)await beforeFinish(args);
+   return sql(statement(text,args),logins[roleV],opts(id));
+  }};
  const service=createRestrictedDiagnosticFixture(config,async(url,options)=>{
   assert.ok([crlUrl,jwksUrl].includes(url));assert.equal(options.credentials,'omit');assert.equal(options.redirect,'error');
   const body=invalid?'{"keys": [':JSON.stringify(url===crlUrl?{entries}:{keys:[jwtA.jwk]});lastBodies[url]=body;
@@ -146,14 +148,14 @@ async function restricted(s=scope()){
  });
  await service.refreshJwks();await service.refreshRevocation();
  const token=jwt(s);
- return {s,service,token,lastBodies,setEntries:v=>entries=v,setInvalid:v=>invalid=v,setBeforeFinish:v=>beforeFinish=v,reserve:()=>service.reserve(token,s.environmentId,s.installationId),complete:(p,t=token)=>service.complete(t,s.environmentId,s.installationId,p)};
+ return {s,service,token,lastBodies,sessionCalls:()=>sessionCalls,setSessionHook:v=>sessionHook=v,setEntries:v=>entries=v,setInvalid:v=>invalid=v,setBeforeFinish:v=>beforeFinish=v,reserve:()=>service.reserve(token,s.environmentId,s.installationId),complete:(p,t=token)=>service.complete(t,s.environmentId,s.installationId,p)};
 }
 const row=s=>sql("SELECT row_to_json(r)::text FROM "+priv+".reservations r WHERE installation_id="+uuid(s.installationId)).then(v=>v?JSON.parse(v):null);
 const deniedFlow=p=>assert.rejects(p,{message:'I14_DIAGNOSTIC_DENIED'});
 test('trusted bootstrap is disabled by default and cannot share executor identity',async()=>{
  assert.throws(()=>createRestrictedOfficialDiagnostic(),{message:'RESTRICTED_ENROLLMENT_DENIED'});
  const same=async()=>{throw Error('unexpected call');};
- assert.throws(()=>createRestrictedDiagnosticFixture({projectRef,environmentId:envA,publisherQuery:same,verifierQuery:same,checkLiveSession:same},same),{message:'RESTRICTED_ENROLLMENT_DENIED'});
+ assert.throws(()=>createRestrictedDiagnosticFixture({projectRef,environmentId:envA,publisherQuery:same,verifierQuery:same},same),{message:'RESTRICTED_ENROLLMENT_DENIED'});
 });
 test('signed ES256 and synthetic I6 certificate traverse independent restricted logins and persist exact source bytes',async()=>{
  const x=await restricted(),r=await x.reserve(),p=certProof(x.s,r.nonce);
@@ -189,6 +191,57 @@ test('invalid refresh invalidates source in SQL and prevents new reservations',a
  await assert.rejects(x.service.refreshJwks(),{message:'OFFICIAL_PREFLIGHT_DENIED'});
  assert.equal(await sql("SELECT ready FROM "+priv+".trust_sources WHERE kind='jwks'"),'f');
  await deniedFlow(x.reserve());assert.equal(await row(x.s),null);
+});
+const sessionStatement=(s)=>invoke('check_session',[uuid(s.accountId),uuid(s.environmentId),uuid(s.sessionId)]);
+const checkSession=(s,id=s)=>sql(sessionStatement(s),logins[roleV],opts(id));
+test('restricted session function is verifier-only, no direct auth read or public execution',async()=>{
+ const s=scope();
+ for(const role of ['anon','authenticated','authenticator','service_role','sct_fid_proof_fixture','sct_attestation_fixture',roleT]){
+  assert.equal(await sql("SELECT has_function_privilege("+q(role)+","+q(schema+'.check_session(uuid,uuid,uuid)')+",'EXECUTE')"),'f');
+ }
+ assert.equal(await sql("SELECT has_function_privilege("+q(roleV)+","+q(schema+'.check_session(uuid,uuid,uuid)')+",'EXECUTE')"),'t');
+ await denied(sessionStatement(s),logins[roleT],tOpts);
+ await denied(sessionStatement(s),logins[roleV],{role:roleV});
+ await denied('SELECT * FROM auth.sessions',logins[roleV],opts(s));
+ assert.equal(await checkSession(s),'t');
+});
+test('session boolean checks exact account, session and active membership',async()=>{
+ const s=scope();
+ await denied(sessionStatement(s),logins[roleV],opts(b));
+ await denied(sessionStatement(s),logins[roleV],opts({...a,sessionId:b.sessionId}));
+ assert.equal(await checkSession({...s,sessionId:b.sessionId}),'f');
+ assert.equal(await checkSession({...s,environmentId:envB}),'f');
+ assert.equal(await checkSession({...s,sessionId:randomUUID()}),'f');
+ assert.equal(await checkSession(s),'t');
+});
+test('session expiry and membership removal are observed without a cached positive result',async()=>{
+ const s=scope(b,envB);
+ assert.equal(await checkSession(s),'t');
+ await sql("UPDATE auth.sessions SET not_after=clock_timestamp()-interval '1 second' WHERE id="+uuid(s.sessionId));
+ try{assert.equal(await checkSession(s),'f');}finally{await sql('UPDATE auth.sessions SET not_after=NULL WHERE id='+uuid(s.sessionId));}
+ assert.equal(await checkSession(s),'t');
+ await sql('DELETE FROM public.congregation_members WHERE congregation_id='+uuid(envB)+' AND user_id='+uuid(b.accountId));
+ try{assert.equal(await checkSession(s),'f');}finally{await sql("INSERT INTO public.congregation_members(congregation_id,user_id,role,status) VALUES ("+uuid(envB)+","+uuid(b.accountId)+",'ADMIN','ACTIVE')");}
+ assert.equal(await checkSession(s),'t');
+});
+test('unverified token cannot reach session adapter and injected owner callback is rejected',async()=>{
+ const x=await restricted();
+ const parts=x.token.split('.');parts[2]=(parts[2][0]==='A'?'B':'A')+parts[2].slice(1);
+ await deniedFlow(x.service.reserve(parts.join('.'),x.s.environmentId,x.s.installationId));
+ assert.equal(x.sessionCalls(),0);
+ assert.throws(()=>createRestrictedDiagnosticFixture({projectRef,environmentId:envA,publisherQuery:async()=>null,verifierQuery:async()=>null,checkLiveSession:async()=>true},async()=>null),{message:'RESTRICTED_ENROLLMENT_DENIED'});
+ assert.equal(await row(x.s),null);
+});
+test('session adapter rejects nonboolean output, errors and revoked sessions before reservation',async()=>{
+ const x=await restricted();
+ for(const hook of [async()=>true,async()=>null,async()=>{throw Error('unavailable');},async()=>new Promise(()=>{})]){
+  x.setSessionHook(hook);await deniedFlow(x.reserve());assert.equal(await row(x.s),null);
+ }
+ x.setSessionHook(null);
+ const y=await restricted(scope(b,envB));
+ await sql('DELETE FROM auth.sessions WHERE id='+uuid(b.sessionId));
+ await deniedFlow(y.reserve());assert.equal(await row(y.s),null);
+ assert.equal(await checkSession(y.s),'f');
 });
 test('authoritative logout between cryptographic verification and commit rejects diagnostic',async()=>{
  const x=await restricted(),r=await x.reserve(),p=certProof(x.s,r.nonce);

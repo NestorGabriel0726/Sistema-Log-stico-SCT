@@ -10,6 +10,7 @@ const revision=v=>typeof v==='string'&&/^[1-9][0-9]{0,18}$/.test(v)&&BigInt(v)<=
 const crl='https://android.googleapis.com/attestation/status';
 const prefix='SELECT sct_enrollment_gateway_private.';
 const SQL=Object.freeze({
+ session:prefix+'check_session($1::uuid,$2::uuid,$3::uuid)',
  begin:prefix+'begin_refresh($1::text,$2::text)',
  publish:prefix+'publish_refresh($1::text,$2::text,$3::bigint,$4::text,$5::timestamptz)',
  reserve:prefix+'reserve($1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::text,$6::integer)',
@@ -17,7 +18,7 @@ const SQL=Object.freeze({
  finish:prefix+'finish($1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::uuid,$6::text,$7::boolean,$8::bigint,$9::text,$10::bigint,$11::text,$12::bigint)'
 });
 function build({projectRef,environmentId,publisherQuery,verifierQuery,checkLiveSession,trustAnchorPem,expectedPackageName,expectedSigningCertDigest,now=Date.now,timeoutMs=3000,maxAgeMs=60000},sourceFactory){
- if(!uuid(environmentId)||typeof projectRef!=='string'||!/^[a-z0-9]{20}$/.test(projectRef)||typeof publisherQuery!=='function'||typeof verifierQuery!=='function'||publisherQuery===verifierQuery||typeof checkLiveSession!=='function')throw deny();
+ if(!uuid(environmentId)||typeof projectRef!=='string'||!/^[a-z0-9]{20}$/.test(projectRef)||typeof publisherQuery!=='function'||typeof verifierQuery!=='function'||publisherQuery===verifierQuery||checkLiveSession!==undefined||!Number.isSafeInteger(timeoutMs)||timeoutMs<1||timeoutMs>10000)throw deny();
  const jwks='https://'+projectRef+'.supabase.co/auth/v1/.well-known/jwks.json';
  const url=k=>{if(k==='crl')return crl;if(k==='jwks')return jwks;throw deny();};
  const fence=Object.freeze({environmentId,bindDocumentHash:true,
@@ -27,7 +28,22 @@ function build({projectRef,environmentId,publisherQuery,verifierQuery,checkLiveS
    return await publisherQuery(SQL.publish,[k,url(k),r,h,new Date(deadline).toISOString()])==='t';
   }
  });
- const sources=sourceFactory({projectRef,fence,checkLiveSession,now,timeoutMs,maxAgeMs});
+ // Only the session gate calls this after signature, issuer and temporal checks.
+ // No caller-supplied live-session callback or owner connection is accepted.
+ const live=async id=>{
+  if(!uuid(id?.userId)||!uuid(id?.sessionId))return false;
+  let timer;
+  try{
+   const identity=Object.freeze({accountId:id.userId,sessionId:id.sessionId});
+   const args=Object.freeze([id.userId,environmentId,id.sessionId]);
+   const result=await Promise.race([
+    Promise.resolve().then(()=>verifierQuery(SQL.session,args,identity)),
+    new Promise((_,reject)=>{timer=setTimeout(()=>reject(deny()),timeoutMs);})
+   ]);
+   return result==='t';
+  }catch{return false;}finally{clearTimeout(timer);}
+ };
+ const sources=sourceFactory({projectRef,fence,checkLiveSession:live,now,timeoutMs,maxAgeMs});
  const ids=s=>{
   if(!s||s.environmentId!==environmentId||![s.accountId,s.environmentId,s.sessionId,s.installationId].every(uuid))throw deny();
   return [s.accountId,s.environmentId,s.sessionId,s.installationId];
