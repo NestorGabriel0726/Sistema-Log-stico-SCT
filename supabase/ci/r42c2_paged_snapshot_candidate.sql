@@ -2,6 +2,9 @@
 BEGIN;
 -- Candidate SELECT-policy optimization, disposable CI ONLY. Keep the
 -- exact existing role, command, permissive flag and authorization predicates.
+-- Ordinary authenticated reads retain the original correlated predicate.
+-- Only the isolated snapshot executor selects the set-based branch; CASE
+-- avoids evaluating the expensive alternative for ordinary API reads.
 -- Verify each original catalog expression by creating a temporary reference
 -- policy on the SAME relation, comparing deparsed predicates, then removing
 -- it in this transaction before altering the actual policy. Drift aborts.
@@ -50,10 +53,11 @@ BEGIN
       OR original.expression IS DISTINCT FROM reference.expression
     THEN RAISE EXCEPTION USING ERRCODE='22000',MESSAGE='R42C2_SOURCE_POLICY_DRIFT'; END IF;
     EXECUTE pg_catalog.format('DROP POLICY r42c2_ci_reference ON public.%I',item.rel);
-    EXECUTE pg_catalog.format('ALTER POLICY %I ON public.%I USING (%s)',
-      item.policy_name,item.rel,item.new_predicate);
+    EXECUTE pg_catalog.format(
+      'ALTER POLICY %I ON public.%I USING (CASE WHEN current_user = %L THEN (%s) ELSE (%s) END)',
+      item.policy_name,item.rel,'r42c2_ci_executor',item.new_predicate,item.old_predicate);
   END LOOP;
-  RAISE NOTICE 'PASS: R4.2-C2B two source SELECT policies verified against original catalog and optimized without predicate expansion';
+  RAISE NOTICE 'PASS: R4.2-C2B source policies catalog verified; set optimization restricted to snapshot executor';
 END;
 $source_policy$;
 CREATE SCHEMA r42c2_ci_stage;

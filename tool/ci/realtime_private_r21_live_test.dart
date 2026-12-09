@@ -2476,8 +2476,8 @@ Future<void> _verifyPassengerPagination(String key) async {
       await financialScope.requireFinance(financialEvent);
       final expectedRootTotals = await summaryOracle(financialEvent);
       expect(expectedRootTotals.length,5001);
-      // Verify membership rewrite against the original correlated predicates
-      // under real authenticated claims, including negative scope/authority.
+      // Compare both the normal API path (original predicate) and the private
+      // executor role (set predicate) to the original independent oracle.
       // Owner-side oracle uses original parent authorization functions with
       // the exact JWT subject, but does not derive expected IDs from staging.
       Future<void> verifySourcePolicyParity(SupabaseClient source, String uid) async {
@@ -2497,6 +2497,7 @@ Future<void> _verifyPassengerPagination(String key) async {
           // known; query bounded chunks of IDs, including forbidden IDs.
           final fixtureIds = rootOracle[entry.key=='passage_passengers'?'links':'passenger_days']!;
           final actual = <String>[];
+          final apiClock = Stopwatch()..start();
           for (var offset=0; offset<fixtureIds.length; offset+=200) {
             final end = offset+200<fixtureIds.length?offset+200:fixtureIds.length;
             final rows = await source.from(entry.key).select('id')
@@ -2505,7 +2506,621 @@ Future<void> _verifyPassengerPagination(String key) async {
             actual.addAll(rows.map((r)=>r['id'] as String));
           }
           actual.sort();
-          expect(actual,expected.where(fixtureIds.toSet().contains).toList());
+          apiClock.stop();
+          final fixtureSet = fixtureIds.toSet();
+          final expectedIds = expected.where(fixtureSet.contains).toList();
+          expect(actual,expectedIds);
+          // Direct role simulation is confined to disposable owner-side CI.
+          // Query child IDs directly (no parent JOIN hiding unauthorized rows).
+          // The executor is non-login, non-bypass and unreachable from API roles.
+          final executorClock = Stopwatch()..start();
+          final executorIds = <String>[];
+          for (var offset=0; offset<fixtureIds.length; offset+=1000) {
+            final end = offset+1000<fixtureIds.length?offset+1000:fixtureIds.length;
+            final batch = fixtureIds.sublist(offset,end);
+            expect(batch.every((id) => RegExp(r'^[0-9a-f-]{36}
+        }
+      }
+      await verifySourcePolicyParity(client,user);
+      // The same signed JWT must lose access on real membership revocation.
+      await _sql("UPDATE public.congregation_members SET role='MEMBER' "
+          "WHERE congregation_id='$_congregation' AND user_id='$user'");
+      try {
+        await verifySourcePolicyParity(client,user);
+      } finally {
+        await _sql("UPDATE public.congregation_members SET role='ADMIN' "
+            "WHERE congregation_id='$_congregation' AND user_id='$user'");
+      }
+      await financialScope.requireFinance(financialEvent);
+      stdout.writeln('PASS: R4.2-C2B optimized source SELECT exact identity parity original predicates authorized and revoked');
+      final rootManifest = Map<String, dynamic>.from(await openPaged(financialEvent) as Map);
+      final rootSid = rootManifest['id'] as String;
+      expect(RegExp(r'^[0-9a-f-]{36}$').hasMatch(rootSid), isTrue);
+      try {
+        final rootVerifier = FinancialSnapshotPageVerifier(rootManifest,
+            environmentId: _congregation, eventId: financialEvent);
+        final rootCounts = Map<String, dynamic>.from(rootManifest['counts'] as Map);
+        for (final kind in rootOracle.keys) {
+          expect(rootCounts[kind], 5001);
+        }
+        final rootData = <String, dynamic>{
+          for (final kind in rootCounts.keys)
+            if (kind != 'event') kind: <Map<String, dynamic>>[],
+        };
+        final rootObserved = <String, int>{for (final kind in rootCounts.keys) kind: 0};
+        final rootSeen = <String>{};
+        var rootCursor = 0;
+        final rootTimer = Stopwatch()..start();
+        while (rootCursor < rootVerifier.rowCount) {
+          final response = Map<String, dynamic>.from(
+              await readPaged(client, rootSid, rootCursor) as Map);
+          final entries = rootVerifier.accept(response);
+          expect(entries, isNotEmpty);
+          for (final raw in entries) {
+            final entry = Map<String, dynamic>.from(raw as Map);
+            expect(entry['ordinal'], ++rootCursor);
+            final kind = entry['kind'] as String;
+            expect(rootSeen.add('$kind:${entry['row_id']}'), isTrue);
+            rootObserved[kind] = rootObserved[kind]! + 1;
+            final body = Map<String, dynamic>.from(entry['body'] as Map);
+            if (kind == 'event') {
+              rootData[kind] = body;
+            } else {
+              (rootData[kind] as List<Map<String, dynamic>>).add(body);
+            }
+          }
+          expect(response['last'], rootCursor);
+        }
+        expect(rootVerifier.accept(Map<String, dynamic>.from(
+            await readPaged(client, rootSid, rootCursor) as Map)), isEmpty);
+        expect(rootVerifier.finished, isTrue);
+        expect(rootObserved, rootCounts);
+        for (final entry in rootOracle.entries) {
+          final idKey = entry.key == 'totals' ? 'passage_id' : 'id';
+          expect(relation(rootData, entry.key).map((r) => r[idKey]).toList(), entry.value);
+        }
+        final rootRead = await decodeTransactionalFinancialSnapshot(rootData,
+            environmentId: _congregation, eventId: financialEvent,
+            checkScope: financialScope.check);
+        expect(rootRead.groups.map((g) => g.id).toList(), rootOracle['passages']);
+        expect(rootRead.groups.every((g) => g.passengerIds.length == 1), isTrue);
+        expect(rootRead.totals.map((t) => t.passageId).toList(), rootOracle['totals']);
+        expect(snapshotTotalsOracle(rootRead), expectedRootTotals);
+        expect(rootRead.totals.every((t) => t.expectedCents == 10000), isTrue);
+        expect(rootRead.totals.fold<int>(0, (sum, t) => sum + t.expectedCents), 50010000);
+        expect(rootRead.totals.fold<int>(0, (sum, t) => sum + t.paidCents), 6002);
+        expect(rootRead.groups.singleWhere((g) => g.id == lastPassage).paidCents, 6002);
+        await financialScope.requireFinance(financialEvent);
+        rootTimer.stop();
+        stdout.writeln('R42C2B_ROOT_VOLUME passages=5001 links=5001 passengers=5001 days=5001 totals=5001 '
+            'rows=$rootCursor pages=${(rootCursor + 99) ~/ 100} '
+            'read_decode_ms=${rootTimer.elapsedMilliseconds}');
+
+        // Actual second Auth session of the same user, not a forged claim.
+        // It has the same financial authority but may not read the first lease.
+        final secondStorage = _MemoryPkceStorage();
+        final secondClient = SupabaseClient(_url, key, authOptions: AuthClientOptions(
+          authFlowType: AuthFlowType.pkce, pkceAsyncStorage: secondStorage,
+        ));
+        try {
+          await secondClient.auth.signInWithPassword(email: email, password: password);
+          expect(secondClient.auth.currentUser!.id, user);
+          final secondStamp = SupabaseRealtimeHub.sessionStamp(secondClient.auth.currentSession)!;
+          expect(secondStamp, isNot(stamp));
+          final secondScope = OperationalReadScope(client: secondClient,
+              environmentId: _congregation, userId: user, stamp: secondStamp,
+              generation: 1, owner: Object(), isCurrent: () =>
+                SupabaseRealtimeHub.sessionStamp(secondClient.auth.currentSession) == secondStamp);
+          await secondScope.requireFinance(financialEvent);
+          expect(await readPaged(secondClient, rootSid, 0), isNull);
+          final secondClose = await secondClient.rpc('r42c2_ci_paged_close', params: {
+            'p_snapshot_id': rootSid, 'p_environment_id': _congregation,
+            'p_event_id': financialEvent,
+          }).timeout(const Duration(seconds: 10));
+          expect(secondClose, isFalse);
+          expect(await readPaged(client, rootSid, 0), isNotNull);
+          final otherManifest = Map<String, dynamic>.from(await secondClient.rpc(
+              'r42c2_ci_paged_open', params: {
+                'p_environment_id': _congregation, 'p_event_id': financialEvent,
+                'p_passage_id': lastPassage,
+              }).timeout(const Duration(seconds: 20)) as Map);
+          final otherSid = otherManifest['id'] as String;
+          expect(RegExp(r'^[0-9a-f-]{36}$').hasMatch(otherSid), isTrue);
+          expect(otherSid, isNot(rootSid));
+          try {
+            expect(await readPaged(client, otherSid, 0), isNull);
+            expect(await readPaged(secondClient, otherSid, 0), isNotNull);
+          } finally {
+            expect(await secondClient.rpc('r42c2_ci_paged_close', params: {
+              'p_snapshot_id': otherSid, 'p_environment_id': _congregation,
+              'p_event_id': financialEvent,
+            }).timeout(const Duration(seconds: 10)), isTrue);
+          }
+          expect(await readPaged(secondClient, otherSid, 0), isNull);
+          expect(await readPaged(client, rootSid, 0), isNotNull);
+          final revokedManifest = Map<String, dynamic>.from(await secondClient.rpc(
+              'r42c2_ci_paged_open', params: {
+                'p_environment_id': _congregation, 'p_event_id': financialEvent,
+                'p_passage_id': lastPassage,
+              }).timeout(const Duration(seconds: 20)) as Map);
+          final revokedSid = revokedManifest['id'] as String;
+          expect(RegExp(r'^[0-9a-f-]{36}$').hasMatch(revokedSid), isTrue);
+          final claims = jsonDecode(utf8.decode(base64Url.decode(base64Url.normalize(
+              secondClient.auth.currentSession!.accessToken.split('.')[1])))) as Map;
+          final authSid = claims['session_id'] as String;
+          expect(RegExp(r'^[0-9a-f-]{36}$').hasMatch(authSid), isTrue);
+          expect(await readPaged(secondClient, revokedSid, 0), isNotNull);
+          // Delete exactly the disposable Auth session, leaving the SDK's
+          // signed access token unchanged. Never log the token or claims.
+          expect(await _sql("DELETE FROM auth.sessions WHERE id='$authSid' AND user_id='$user' RETURNING id"), authSid);
+          expect(SupabaseRealtimeHub.sessionStamp(secondClient.auth.currentSession), secondStamp);
+          expect(await readPaged(secondClient, revokedSid, 0), isNull);
+          expect(await secondClient.rpc('r42c2_ci_paged_open', params: {
+            'p_environment_id': _congregation, 'p_event_id': financialEvent,
+            'p_passage_id': lastPassage,
+          }).timeout(const Duration(seconds: 20)), isNull);
+          expect(await secondClient.rpc('r42c2_ci_paged_close', params: {
+            'p_snapshot_id': revokedSid, 'p_environment_id': _congregation,
+            'p_event_id': financialEvent,
+          }).timeout(const Duration(seconds: 10)), isFalse);
+          await awaitPurged(revokedSid);
+          expect(await readPaged(client, rootSid, 0), isNotNull);
+          stdout.writeln('PASS: R4.2-C2B deleted Auth session denies stale signed token open read close and automatic purge');
+        } finally {
+          await secondClient.dispose();
+          secondStorage.clear();
+        }
+        stdout.writeln('PASS: R4.2-C2B same-account independent real Auth sessions deny foreign snapshot read and close');
+      } finally {
+        expect(await closePaged(rootSid), isTrue);
+      }
+      expect(await _sql("SELECT count(*) FROM r42c2_ci_stage.rows WHERE snapshot_id='$rootSid'"), '0');
+      expect(await readPaged(client, rootSid, 0), isNull);
+      stdout.writeln('PASS: R4.2-C2B real root volume 5001 passages links passengers days totals exact identities cents and cleanup');
+
+      // Two independently authorized environments and two real concurrent
+      // transactions. An uncommitted revocation holds the first epoch row;
+      // a different environment must commit while that transaction is open.
+      await _sql("INSERT INTO public.congregation_members(congregation_id,user_id,role,status) "
+          "VALUES ('$_otherCongregation','$writerId','ADMIN','ACTIVE')");
+      final scopedA = Map<String, dynamic>.from(await openPaged(financialEvent, root: lastPassage) as Map);
+      final scopedAId = scopedA['id'] as String;
+      expect(RegExp(r'^[0-9a-f-]{36}$').hasMatch(scopedAId), isTrue);
+      Future<String> openOtherEnvironment() async {
+        final m = Map<String, dynamic>.from(await writer.rpc('r42c2_ci_paged_open', params: {
+          'p_environment_id': _otherCongregation, 'p_event_id': _otherEvent,
+          'p_passage_id': null,
+        }).timeout(const Duration(seconds: 20)) as Map);
+        final id = m['id'] as String;
+        expect(RegExp(r'^[0-9a-f-]{36}$').hasMatch(id), isTrue);
+        return id;
+      }
+      Future<dynamic> readOtherEnvironment(String id) => readPaged(writer,id,0,
+          environment: _otherCongregation,eventId: _otherEvent);
+      final scopedBId = await openOtherEnvironment();
+      expect(await readPaged(client, scopedAId, 0), isNotNull);
+      expect(await readOtherEnvironment(scopedBId), isNotNull);
+      final globalBefore = await _sql("SELECT generation FROM r42c2_ci_stage.authority_generation");
+      final aBefore = int.parse(await _sql("SELECT generation FROM r42c2_ci_stage.environment_generation "
+          "WHERE environment_id='$_congregation'"));
+      final bBefore = int.parse(await _sql("SELECT generation FROM r42c2_ci_stage.environment_generation "
+          "WHERE environment_id='$_otherCongregation'"));
+      final transaction = await Process.start('psql',
+          ['-XAtq','-w','-h','127.0.0.1','-p','54322','-U','postgres','-d','postgres',
+            '-v','ON_ERROR_STOP=1'],
+          environment: {'PGPASSWORD':'postgres'});
+      final txOutput = StreamIterator(transaction.stdout.transform(utf8.decoder).transform(const LineSplitter()));
+      final txErrors = transaction.stderr.drain<void>();
+      String? recoveredB;
+      var committedA = false;
+      try {
+        transaction.stdin.writeln("BEGIN; UPDATE public.congregation_members SET role='MEMBER' "
+            "WHERE congregation_id='$_congregation' AND user_id='$user'; SELECT 'R42C2B_TX_READY';");
+        await transaction.stdin.flush();
+        expect(await txOutput.moveNext().timeout(const Duration(seconds: 10)), isTrue);
+        expect(txOutput.current, 'R42C2B_TX_READY');
+        // Independent committed B changes must complete while A holds its
+        // epoch row. A short lock timeout is a positive non-contention gate,
+        // not a relaxation of any API or statement timeout.
+        await _sql("BEGIN; SET LOCAL lock_timeout='2s'; "
+            "UPDATE public.congregation_members SET role='MEMBER' WHERE congregation_id='$_otherCongregation' AND user_id='$writerId'; "
+            "UPDATE public.congregation_members SET role='ADMIN' WHERE congregation_id='$_otherCongregation' AND user_id='$writerId'; COMMIT;");
+        expect(await _sql("SELECT generation FROM r42c2_ci_stage.authority_generation"), globalBefore);
+        expect(await _sql("SELECT generation FROM r42c2_ci_stage.environment_generation WHERE environment_id='$_congregation'"), '$aBefore');
+        expect(int.parse(await _sql("SELECT generation FROM r42c2_ci_stage.environment_generation WHERE environment_id='$_otherCongregation'")), bBefore+2);
+        expect(await readPaged(client, scopedAId, 0), isNotNull);
+        expect(await readOtherEnvironment(scopedBId), isNull);
+        await awaitPurged(scopedBId);
+        recoveredB = await openOtherEnvironment();
+        expect(await readOtherEnvironment(recoveredB), isNotNull);
+        transaction.stdin.writeln("COMMIT; SELECT 'R42C2B_TX_COMMITTED';");
+        await transaction.stdin.flush();
+        expect(await txOutput.moveNext().timeout(const Duration(seconds: 10)), isTrue);
+        expect(txOutput.current, 'R42C2B_TX_COMMITTED');
+        committedA = true;
+        expect(await readPaged(client, scopedAId, 0), isNull);
+        expect(await readOtherEnvironment(recoveredB), isNotNull);
+        await _sql("UPDATE public.congregation_members SET role='ADMIN' WHERE congregation_id='$_congregation' AND user_id='$user'");
+        expect(await readPaged(client, scopedAId, 0), isNull);
+        expect(await readOtherEnvironment(recoveredB), isNotNull);
+        await awaitPurged(scopedAId);
+        expect(await _sql("SELECT generation FROM r42c2_ci_stage.authority_generation"), globalBefore);
+        final recoveredA = Map<String,dynamic>.from(await openPaged(financialEvent,root:lastPassage) as Map);
+        final recoveredAId = recoveredA['id'] as String;
+        expect(await readPaged(client,recoveredAId,0),isNotNull);
+        expect(await closePaged(recoveredAId),isTrue);
+        stdout.writeln('PASS: R4.2-C2B independent environment epochs concurrent commit no cross invalidation durable ABA recovery');
+      } finally {
+        // Disconnect rolls back any unfinished transaction. No process leaks.
+        await transaction.stdin.close();
+        await txOutput.cancel();
+        await txErrors;
+        expect(await transaction.exitCode.timeout(const Duration(seconds: 10)),0);
+        if (committedA) {
+          await _sql("UPDATE public.congregation_members SET role='ADMIN' WHERE congregation_id='$_congregation' AND user_id='$user'");
+        }
+        if (recoveredB != null) {
+          expect(await writer.rpc('r42c2_ci_paged_close',params:{
+            'p_snapshot_id':recoveredB,'p_environment_id':_otherCongregation,'p_event_id':_otherEvent,
+          }).timeout(const Duration(seconds: 10)),isTrue);
+        }
+      }
+
+
+
+      // Exercise the actual repository/provider paths using only a
+      // disposable transport injection. Application default stays disabled.
+      var adapterOpens = 0;
+      final adapter = PagedFinancialSnapshotReader(
+        open: (scope, eid, root) async {
+          adapterOpens++;
+          return await scope.client.rpc('r42c2_ci_paged_open', params: {
+            'p_environment_id': scope.environmentId, 'p_event_id': eid, 'p_passage_id': root,
+          });
+        },
+        readPage: (scope, eid, id, after) async => await scope.client.rpc(
+            'r42c2_ci_paged_read', params: {
+              'p_snapshot_id': id, 'p_environment_id': scope.environmentId,
+              'p_event_id': eid, 'p_after': after,
+            }),
+        close: (scope, eid, id) async => await scope.client.rpc(
+            'r42c2_ci_paged_close', params: {
+              'p_snapshot_id': id, 'p_environment_id': scope.environmentId, 'p_event_id': eid,
+            }),
+      );
+      final integratedRepo = SupabasePassagesRepository(client,
+          readScope: () => financialScope, snapshotLoader: adapter.load);
+      final integratedDetail = (await integratedRepo.getPassage(passage))!;
+      expect(integratedDetail.paymentRecords.length, 5203);
+      expect(integratedDetail.voidedPaymentRecords.length, 2);
+      expect(integratedDetail.paidCents, 10019);
+      final cancelledSnapshot = await adapter.load(financialScope,financialEvent,passageId:cancelledId);
+      expect(snapshotTotalsOracle(cancelledSnapshot),await summaryOracle(financialEvent,root:cancelledId));
+      final integratedCancelled = (await integratedRepo.getPassage(cancelledId))!;
+      expect(integratedCancelled.paidCents, 0);
+      expect(integratedCancelled.voidedPaymentRecords.single.id, cancelledPayment);
+      final beforeDenied = adapterOpens;
+      expect(await integratedRepo.getPassage('e4520000-0000-4000-8000-000000000001'), isNull);
+      expect(adapterOpens, beforeDenied);
+      await expectLater(integratedRepo.listPassages(_otherEvent), throwsStateError);
+      final integratedList = await integratedRepo.listPassages(event);
+      expect(integratedList.single.id, passage);
+      expect(integratedList.single.paidCents, 10019);
+      stdout.writeln('PASS: R4.2-C2B set-based snapshot totals exact independent summary parity all roots targeted and cancelled');
+      final deniedRepo = SupabasePassagesRepository(client,
+          readScope: () => financialScope,
+          snapshotLoader: (_, __, {String? passageId}) async {
+            throw StateError('Synthetic transport denial');
+          });
+      await expectLater(deniedRepo.listPassages(event), throwsStateError);
+      final container = ProviderContainer(overrides: [
+        backendModeProvider.overrideWithValue(BackendMode.supabase),
+        supabaseClientProvider.overrideWithValue(client),
+        operationalReadScopeProvider.overrideWithValue(financialScope),
+        financialSnapshotLoaderProvider.overrideWithValue(adapter.load),
+      ]);
+      final graphProvider = eventPassagesProvider(event);
+      final totalsProvider = eventFinancialTotalsProvider(event);
+      final sharedProvider = eventTransactionalFinancialSnapshotProvider(event);
+      final graphSub = container.listen(graphProvider, (_, __) {});
+      final totalsSub = container.listen(totalsProvider, (_, __) {});
+      final sharedSub = container.listen(sharedProvider, (_, __) {});
+      try {
+        await container.read(sharedProvider.future).timeout(const Duration(seconds: 25));
+        await container.read(graphProvider.future).timeout(const Duration(seconds: 25));
+        await container.read(totalsProvider.future).timeout(const Duration(seconds: 25));
+        // Compare one observed revision: a Realtime rejoin may have
+        // invalidated the initial response before the projections settled.
+        await _until(() {
+          final shared = withoutObsoleteOperationalData(container.read(sharedProvider)).valueOrNull;
+          return shared != null &&
+              identical(withoutObsoleteOperationalData(container.read(graphProvider)).valueOrNull, shared.groups) &&
+              identical(withoutObsoleteOperationalData(container.read(totalsProvider)).valueOrNull, shared.totals);
+        });
+        final shared = container.read(sharedProvider).requireValue;
+        expect(shared.groups.single.id, passage);
+        expect(shared.totals.single.passageId, passage);
+        expect(shared.totals.single.paidCents, 10019);
+        stdout.writeln('PASS: R4.2-C2B injected paged repository list targeted cancelled detail and shared provider exact graph totals no fallback');
+      } finally {
+        graphSub.close();
+        totalsSub.close();
+        sharedSub.close();
+        container.dispose();
+      }
+
+
+
+
+
+
+    } finally {
+      await writer.dispose();
+      writerStorage.clear();
+    }
+
+
+
+  } finally {
+    await client.dispose();
+    storage.clear();
+  }
+}
+
+void main() {
+  initializeRealNetworkTestBinding();
+  test('R2.1-F7 actual Flutter hub receives authenticated private CDC', () async {
+    SupabaseClient? cleanupClient;
+    SupabaseRealtimeHub? cleanupHub;
+    StreamIterator<void>? iterator;
+    StreamIterator<void>? secondIterator;
+    StreamSubscription<int>? oldSnapshot;
+    final pkceStorage = _MemoryPkceStorage();
+    var stage = 'local_key';
+    void step(String next) {
+      stdout.writeln('R21_SDK completed=$stage next=$next');
+      stage = next;
+    }
+    stdout.writeln('R21_SDK begin=$stage');
+    try {
+      final key = await _localKey();
+      step('pkce_missing_storage_control');
+      await _verifyMissingPkceStorage(key);
+      step('client_create');
+      final client = cleanupClient = SupabaseClient(
+        _url,
+        key,
+        authOptions: AuthClientOptions(
+          authFlowType: AuthFlowType.pkce,
+          pkceAsyncStorage: pkceStorage,
+        ),
+      );
+      final hub = cleanupHub = SupabaseRealtimeHub(client);
+      step('anonymous_no_channel');
+      // Direct SDK uses no anonymous subscription before sign-in.
+      await expectLater(hub.watchTables(['events']), emitsDone);
+      expect(client.getChannels(), isEmpty);
+      step('auth_signup');
+      final random = Random.secure();
+      final password = List.generate(40, (_) => random.nextInt(16).toRadixString(16)).join();
+      final email = 'r21-sdk-${DateTime.now().microsecondsSinceEpoch}@example.test';
+      await client.auth.signUp(email: email, password: password);
+      step('pkce_verifier_written');
+      expect(pkceStorage.writes > 0, isTrue);
+      if (client.auth.currentSession == null) {
+        step('auth_password_login');
+        await client.auth.signInWithPassword(email: email, password: password);
+      }
+      step('auth_session');
+      expect(client.auth.currentSession != null, isTrue);
+      final id = client.auth.currentUser?.id;
+      if (id == null || !RegExp(r'^[0-9a-f-]{36}$').hasMatch(id)) {
+        throw StateError('Invalid synthetic Auth session');
+      }
+      // Existing fixture and actual membership policy, no client bypass.
+      step('fixture_membership');
+      await _sql("""
+        INSERT INTO public.profiles(id,email,full_name)
+        SELECT id,email,'R21 SDK member' FROM auth.users WHERE id='$id'
+        ON CONFLICT (id) DO NOTHING;
+        INSERT INTO public.congregation_members(congregation_id,user_id,role,status)
+        VALUES ('$_congregation','$id','MEMBER','ACTIVE');
+      """);
+      step('authenticated_read');
+      final visible = await client.from('events').select('id').eq('id', _event);
+      expect(visible.length, 1);
+      step('private_channel_create');
+      iterator = StreamIterator(hub.watchTables(['events'], eventId: _event));
+      step('private_channel_ready');
+      expect(await iterator.moveNext().timeout(const Duration(seconds: 30)), isTrue);
+      step('channel_count');
+      expect(client.getChannels().length, 1);
+      // watchTables has no timer; a second notification must come from the
+      // subscribed SDK channel, not the authenticated read fallback.
+      step('committed_update');
+      final next = iterator.moveNext();
+      final changed = await _sql("""
+        UPDATE public.events SET theme='R21 SDK committed marker'
+        WHERE id='$_event' RETURNING id;
+      """);
+      expect(changed == _event, isTrue);
+      step('cdc_delivery');
+      expect(await next.timeout(const Duration(seconds: 20)), isTrue);
+      step('updated_authenticated_read');
+      final current = await client.from('events').select('theme').eq('id', _event).single();
+      expect(current['theme'], 'R21 SDK committed marker');
+      // The real hub exposes only void invalidations, not row payloads.
+      step('verified');
+      stdout.writeln('PASS: R2.1-F7 real Flutter private CDC and authenticated snapshot');
+
+      step('r22_independent_channels');
+      secondIterator = StreamIterator(hub.watchTables(['events'], eventId: _event));
+      expect(await secondIterator.moveNext().timeout(const Duration(seconds: 30)), isTrue);
+      expect(client.getChannels().length, 2);
+      await iterator.cancel();
+      await _awaitChannelCount(client, 1);
+      final remainingSignal = secondIterator.moveNext();
+      final secondChanged = await _sql("""
+        UPDATE public.events SET theme='R22 SDK remaining channel marker'
+        WHERE id='$_event' RETURNING id;
+      """);
+      expect(secondChanged == _event, isTrue);
+      expect(await remainingSignal.timeout(const Duration(seconds: 20)), isTrue);
+      final secondRead = await client.from('events').select('theme').eq('id', _event).single();
+      expect(secondRead['theme'], 'R22 SDK remaining channel marker');
+      stdout.writeln('PASS: R2.2 independent watch cancellation preserves remaining live CDC');
+
+      step('r22_logout_inflight');
+      final originalStamp = SupabaseRealtimeHub.sessionStamp(client.auth.currentSession);
+      final pendingRead = Completer<int>();
+      final readStarted = Completer<void>();
+      final oldDone = Completer<void>();
+      final obsoleteValues = <int>[];
+      final obsoleteErrors = <Object>[];
+      oldSnapshot = hub.watchSnapshots<int>([], () {
+        if (!readStarted.isCompleted) readStarted.complete();
+        return pendingRead.future;
+      }).listen(obsoleteValues.add,
+          onError: (Object error) => obsoleteErrors.add(error),
+          onDone: oldDone.complete);
+      await readStarted.future.timeout(const Duration(seconds: 10));
+      final closedOnLogout = secondIterator.moveNext();
+      await client.auth.signOut();
+      expect(await closedOnLogout.timeout(const Duration(seconds: 20)), isFalse);
+      await oldDone.future.timeout(const Duration(seconds: 20));
+      await _awaitChannelCount(client, 0);
+      expect(client.auth.currentSession, isNull);
+
+      step('r22_same_account_relogin');
+      await client.auth.signInWithPassword(email: email, password: password);
+      expect(client.auth.currentUser?.id == id, isTrue);
+      final renewedStamp = SupabaseRealtimeHub.sessionStamp(client.auth.currentSession);
+      expect(renewedStamp != null && renewedStamp != originalStamp, isTrue);
+      pendingRead.complete(42);
+      await Future<void>.delayed(Duration.zero);
+      expect(obsoleteValues, isEmpty);
+      expect(obsoleteErrors, hasLength(1));
+      expect(obsoleteErrors.single, isA<StateError>());
+      final newRead = await client.from('events').select('id').eq('id', _event);
+      expect(newRead.length, 1);
+      step('r22_verified');
+      stdout.writeln('PASS: R2.2 logout cancels old channels and same-account relogin rejects obsolete read');
+
+      step('r22_scope_fixture');
+      await _sql("""
+        INSERT INTO public.congregation_members(congregation_id,user_id,role,status)
+        VALUES ('$_otherCongregation','$id','MEMBER','ACTIVE');
+      """);
+      // Positive control: RLS allows both memberships. Client selection must
+      // narrow the catalog and deny the other event before operational reads.
+      final both = await client.from('events').select('id');
+      expect(both.any((row) => row['id'] == _event), isTrue);
+      expect(both.any((row) => row['id'] == _otherEvent), isTrue);
+      var generation = 1;
+      var activeEnvironment = _congregation;
+      final owner = Object();
+      OperationalReadScope scope() {
+        final g = generation;
+        final env = activeEnvironment;
+        return OperationalReadScope(
+          client: client, environmentId: env, userId: id,
+          stamp: renewedStamp!, generation: g, owner: owner,
+          isCurrent: () => generation == g && activeEnvironment == env &&
+              SupabaseRealtimeHub.sessionStamp(client.auth.currentSession) == renewedStamp,
+        );
+      }
+      final selected = StateProvider<OperationalReadScope?>((_) => scope());
+      final container = ProviderContainer(overrides: [
+        backendModeProvider.overrideWithValue(BackendMode.supabase),
+        supabaseClientProvider.overrideWithValue(client),
+        operationalReadScopeProvider.overrideWith((ref) => ref.watch(selected)),
+      ]);
+      final catalogSub = container.listen(eventsCatalogProvider, (_, __) {});
+      try {
+        step('r22_selected_catalog');
+        final first = await container.read(eventsCatalogProvider.future)
+            .timeout(const Duration(seconds: 20));
+        expect(first.any((e) => e.id == _event), isTrue);
+        expect(first.any((e) => e.id == _otherEvent), isFalse);
+        final repo = container.read(eventsRepositoryProvider);
+        expect(await repo.getEvent(_otherEvent), isNull);
+        await expectLater(scope().requireEvent(_otherEvent), throwsStateError);
+        final delayed = Completer<int>();
+        final lease = OperationalReadLease(scope(), eventId: _event);
+        final started = Completer<void>();
+        final old = lease.read(() {
+          started.complete();
+          return delayed.future;
+        });
+        final rejection = expectLater(old, throwsStateError);
+        await started.future.timeout(const Duration(seconds: 10));
+        step('r22_switch_environment');
+        activeEnvironment = _otherCongregation;
+        generation++;
+        container.read(selected.notifier).state = scope();
+        final transitional = withoutObsoleteOperationalData(
+            container.read(eventsCatalogProvider));
+        expect(transitional.valueOrNull?.any((e) => e.id == _event) ?? false, isFalse);
+        delayed.complete(99);
+        await rejection;
+        final second = await container.read(eventsCatalogProvider.future)
+            .timeout(const Duration(seconds: 20));
+        expect(second.any((e) => e.id == _otherEvent), isTrue);
+        expect(second.any((e) => e.id == _event), isFalse);
+        expect(await repo.getEvent(_event), isNull);
+        await expectLater(scope().requireEvent(_event), throwsStateError);
+        step('r22_environment_verified');
+        stdout.writeln('PASS: R2.2 selected congregation catalog, foreign event denial and obsolete Riverpod read isolation');
+      } finally {
+        catalogSub.close();
+        container.dispose();
+      }
+      step('r23_network_recovery');
+      await _verifyNetworkRecovery(key, email, password);
+      step('r23_verified');
+      step('r24_operational_dependencies');
+      await _verifyOperationalDependencies(client, key);
+      step('r24_verified');
+      step('r33_notification_sync');
+      await _verifyNotificationSync(key, email, password);
+      step('r33_verified');
+      step('r41_passenger_pagination');
+      await _verifyPassengerPagination(key);
+      step('r41_verified');
+    } catch (error, stack) {
+      final line = RegExp(r'realtime_private_r21_live_test\.dart:(\d+):\d+')
+          .firstMatch(stack.toString())?.group(1) ?? 'unavailable';
+      fail('R2.1-F8 SDK failed stage=$stage category=${_safeError(error)} line=$line');
+    } finally {
+      // Cleanup must not replace an original diagnostic with a raw SDK error.
+      try {
+        await iterator?.cancel();
+        await secondIterator?.cancel();
+        await oldSnapshot?.cancel();
+        await cleanupHub?.dispose();
+        await cleanupClient?.dispose();
+      } catch (error) {
+        fail('R2.1-F8 SDK cleanup failed category=${_safeError(error)}');
+      } finally {
+        pkceStorage.clear();
+      }
+    }
+  }, timeout: const Timeout(Duration(minutes: 15)));
+}
+).hasMatch(id)),isTrue);
+            final literals = batch.map((id) => "'$id'::uuid").join(',');
+            final rows = await _sql("BEGIN; SET LOCAL ROLE r42c2_ci_executor; "
+                "SET LOCAL statement_timeout='8s'; SET LOCAL request.jwt.claim.sub='$uid'; "
+                "SET LOCAL request.jwt.claims='{\"sub\":\"$uid\",\"role\":\"authenticated\"}'; "
+                "SELECT COALESCE(jsonb_agg(id ORDER BY id),'[]'::jsonb) FROM public.${entry.key} "
+                "WHERE id = ANY (ARRAY[$literals]); ROLLBACK;");
+            executorIds.addAll((jsonDecode(rows) as List).cast<String>());
+          }
+          executorClock.stop();
+          executorIds.sort();
+          expect(executorIds,expectedIds);
+          stdout.writeln('R42C2B_POLICY relation=${entry.key} rows=${expectedIds.length} '
+              'api_ms=${apiClock.elapsedMilliseconds} executor_ms=${executorClock.elapsedMilliseconds}');
         }
       }
       await verifySourcePolicyParity(client,user);
