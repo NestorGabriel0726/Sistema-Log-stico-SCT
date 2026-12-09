@@ -1806,6 +1806,47 @@ Future<void> _verifyPassengerPagination(String key) async {
       }
       stdout.writeln('PASS: R4.2B targeted cancelled history, missing scope, foreign selected environment and revoked role');
 
+      // After the replay has already read all payment pages, reverse a
+      // payment before the final authoritative summary. No CDC is needed.
+      final latePage = supabasePassageGraphPage(financialScope, financialEvent,
+          passageId: lastPassage);
+      var summaryReads = 0;
+      var lateReversal = false;
+      await expectLater(readVerifiedPassageGraph(
+        eventId: financialEvent, passageId: lastPassage,
+        checkScope: financialScope.check,
+        validateAuthority: () => financialScope.requireFinance(financialEvent),
+        readPage: (part, parents, cursor, limit) async {
+          final rows = await latePage(part, parents, cursor, limit);
+          if (!lateReversal && summaryReads == 1 &&
+              part == PassageGraphPart.allocations && rows.isEmpty) {
+            final response = await writer.rpc('void_payment', params: {
+              'p_payment_id': active, 'p_reason': 'R42 late synthetic reversal',
+            });
+            expect(response is Map && response['success'] == true, isTrue);
+            lateReversal = true;
+          }
+          return rows;
+        },
+        loadTotals: () async {
+          summaryReads++;
+          final totals = await loadSupabaseFinancialTotals(financialScope, financialEvent);
+          final total = totals.singleWhere((r) => r.passageId == lastPassage);
+          expect(total.paidCents, summaryReads == 1 ? 7000 : 6000);
+          return [total];
+        },
+      ), throwsFormatException);
+      expect(lateReversal, isTrue);
+      expect(summaryReads, 2);
+      final lateRecovered = (await paginatedRepo.getPassage(lastPassage))!;
+      expect(lateRecovered.paidCents, 6000);
+      expect(lateRecovered.voidedPaymentRecords.map((r) => r.id).toSet(),
+          {active, voided});
+      expect(lateRecovered.voidedPaymentRecords.singleWhere(
+          (r) => r.id == active).allocatedCents, 1000);
+      stdout.writeln('PASS: R4.2 final summary rejects late reversal 7000 to 6000 without CDC and preserves destinations');
+
+
 
 
     } finally {

@@ -190,4 +190,29 @@ void main() {
       eventId: event, checkScope: () {}, readPage: page,
     ), throwsFormatException);
   });
+
+  test('R4.2 final summary rejects expected or paid changes after graph replay', () async {
+    for (final changeExpected in [true, false]) {
+      var totalsReads = 0;
+      await expectLater(readVerifiedPassageGraph(
+        eventId: event, checkScope: () {}, validateAuthority: () async {},
+        readPage: (part, parents, cursor, limit) async {
+          if (cursor != null) return [];
+          return switch (part) {
+            PassageGraphPart.passages => [root()],
+            PassageGraphPart.payments => [pay(2)],
+            _ => [],
+          };
+        },
+        loadTotals: () async {
+          totalsReads++;
+          final changed = totalsReads == 2;
+          return [RemotePassageTotals(
+              passage, changed && changeExpected ? 20000 : 10000,
+              changed && !changeExpected ? 0 : 1)];
+        },
+      ), throwsFormatException);
+      expect(totalsReads, 2);
+    }
+  });
 }

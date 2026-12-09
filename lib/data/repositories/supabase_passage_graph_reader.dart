@@ -142,6 +142,11 @@ Future<List<PassageGroup>> readVerifiedPassageGraph({
     throw const FormatException('Leitura financeira alterada durante verificação.');
   }
   requirePassageGraphPaidParity(second, totals);
+  // The second scan can have passed a payment before a concurrent reversal.
+  // Compare a fresh authoritative summary, not only the pre-replay one.
+  final finalTotals = await bounded(loadTotals);
+  requirePassageGraphPaidParity(second, finalTotals);
+  requireStablePassageTotals(totals, finalTotals);
   await bounded(validateAuthority);
   return second;
 }
@@ -157,14 +162,14 @@ PassageGraphPage supabasePassageGraphPage(
         PassageGraphPart.passages => client.from('passages').select()
             .eq('event_id', eventId),
         PassageGraphPart.links => client.from('passage_passengers')
-            .select('id,passage_id,event_passenger_id').inFilter('passage_id', parents),
+            .select('id,passage_id,event_passenger_id,created_at').inFilter('passage_id', parents),
         PassageGraphPart.payments => client.from('payments')
             .select('id,passage_id,amount_cents,payment_method,notes,payment_date,'
                 'payer_person_id,payer_name_snapshot,allocations_known,status,'
                 'voided_at,void_reason,created_at,updated_at').inFilter('passage_id', parents),
         PassageGraphPart.allocations => client.from('payment_allocations')
             .select('id,payment_id,amount_cents,passenger_name_snapshot,'
-                'event_date_snapshot,passenger_days(event_passenger_id,event_day_id)')
+                'event_date_snapshot,created_at,updated_xid,passenger_days(event_passenger_id,event_day_id)')
             .inFilter('payment_id', parents),
       };
       if (part == PassageGraphPart.passages) {
@@ -192,6 +197,24 @@ void requirePassageGraphPaidParity(
     if (!seen.add(total.passageId) ||
         byId[total.passageId] != total.paidCents) {
       throw const FormatException('Resumo financeiro e passagens divergentes.');
+    }
+  }
+}
+
+/// The paid parity check alone cannot detect an altered expected fare.
+void requireStablePassageTotals(
+    List<RemotePassageTotals> before, List<RemotePassageTotals> after) {
+  final previous = {for (final total in before) total.passageId: total};
+  final seen = <String>{};
+  if (previous.length != before.length || before.length != after.length) {
+    throw const FormatException('Resumo financeiro alterado durante a leitura.');
+  }
+  for (final total in after) {
+    final old = previous[total.passageId];
+    if (!seen.add(total.passageId) || old == null ||
+        old.expectedCents != total.expectedCents ||
+        old.paidCents != total.paidCents) {
+      throw const FormatException('Resumo financeiro alterado durante a leitura.');
     }
   }
 }
