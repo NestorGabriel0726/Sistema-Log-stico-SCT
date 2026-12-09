@@ -1433,22 +1433,37 @@ Future<void> _verifyPassengerPagination(String key) async {
     await expectLater(repo.listPassengers(event), throwsStateError);
     stdout.writeln('PASS: R4.1 live passenger pagination 1205 of 1205, API cap 1000, links and scope preserved');
 
-    // Reuse only the disposable R4.1 data after its independent marker.
-    // Split active travelers into distinct passages for a root summary scan.
+    // Preserve R4.1 and its immutable links. New event, new passenger rows,
+    // new passages and new links; reuse only the synthetic people.
+    const financialEvent = 'e4460000-0000-4000-8000-000000000001';
+    const financialDay = 'e4460000-0000-4000-8000-000000000002';
     await _sql("""
       BEGIN;
-      INSERT INTO public.passages(id,event_id,buyer_person_id,buyer_name_snapshot,created_by)
-      SELECT replace(ep.id::text,'e4430000','e4450000')::uuid,
-        '$event',ep.person_id,'R42 synthetic buyer','$user'
+      INSERT INTO public.events(id,congregation_id,theme,type,start_date,end_date,daily_fare_cents,status,created_by)
+      VALUES ('$financialEvent','$_congregation','R42 synthetic summaries','REGIONAL_CONVENTION',
+        '2027-08-01','2027-08-01',10000,'OPEN','$user');
+      INSERT INTO public.event_days(id,event_id,event_date,label,sequence_order)
+      VALUES ('$financialDay','$financialEvent','2027-08-01','R42 day',1);
+      INSERT INTO public.event_passengers(id,event_id,person_id,full_name_snapshot,category)
+      SELECT replace(ep.id::text,'e4430000','e4470000')::uuid,
+        '$financialEvent',ep.person_id,ep.full_name_snapshot,'ADULT'
       FROM public.event_passengers ep WHERE ep.event_id='$event'
-        AND ep.status <> 'CANCELLED' AND ep.id <> '${passengerId(1)}';
-      UPDATE public.passage_passengers pp
-      SET passage_id=replace(ep.id::text,'e4430000','e4450000')::uuid
-      FROM public.event_passengers ep WHERE pp.event_passenger_id=ep.id
-        AND ep.event_id='$event' AND ep.status <> 'CANCELLED'
-        AND ep.id <> '${passengerId(1)}';
+        AND ep.status <> 'CANCELLED';
+      INSERT INTO public.passages(id,event_id,buyer_person_id,buyer_name_snapshot,created_by)
+      SELECT replace(ep.id::text,'e4470000','e4450000')::uuid,
+        '$financialEvent',ep.person_id,'R42 synthetic buyer','$user'
+      FROM public.event_passengers ep WHERE ep.event_id='$financialEvent';
+      INSERT INTO public.passage_passengers(passage_id,event_passenger_id)
+      SELECT replace(ep.id::text,'e4470000','e4450000')::uuid,ep.id
+      FROM public.event_passengers ep WHERE ep.event_id='$financialEvent';
+      INSERT INTO public.passenger_days(event_passenger_id,event_day_id)
+      SELECT ep.id,'$financialDay'
+      FROM public.event_passengers ep WHERE ep.event_id='$financialEvent';
       COMMIT;
     """);
+    expect(await _sql("SELECT count(*) FROM public.passage_passengers "
+        "WHERE passage_id='$passage'"), '1206');
+    stdout.writeln('R42 fixture separate_event=true original_links=1206');
     final lastPassage = passengerId(1205).replaceFirst('e4430000', 'e4450000');
     final receipt = await client.rpc('record_payment', params: {
       'p_passage_id': lastPassage, 'p_amount_cents': 6000,
@@ -1460,20 +1475,28 @@ Future<void> _verifyPassengerPagination(String key) async {
       environmentId: _congregation, userId: user, stamp: stamp,
       generation: 2, owner: Object(), isCurrent: () =>
         SupabaseRealtimeHub.sessionStamp(client.auth.currentSession) == stamp);
-    final totals = await loadSupabaseFinancialTotals(financialScope, event);
+    final cappedSummary = await client.from('passage_financial_summary')
+        .select('passage_id').eq('event_id', financialEvent)
+        .neq('passage_status', 'CANCELLED').order('passage_id');
+    expect(cappedSummary, hasLength(1000));
+    final totals = await loadSupabaseFinancialTotals(financialScope, financialEvent);
     final uncapped = await _sql("SELECT count(*) || ':' || sum(total_expected_cents) "
         "|| ':' || sum(total_paid_cents) FROM public.passage_financial_summary "
-        "WHERE event_id='$event' AND passage_status <> 'CANCELLED'");
+        "WHERE event_id='$financialEvent' AND passage_status <> 'CANCELLED'");
     final expected = uncapped.split(':').map(int.parse).toList();
     expect(expected.first, 1205);
-    expect(expected[1], greaterThan(0));
+    expect(expected[1], 12050000);
     expect(expected[2], 6000);
     expect(totals.length, 1205);
-    expect(totals.map((r) => r.passageId).toSet().length, 1205);
+    expect(totals.map((r) => r.passageId), List.generate(1205,
+        (i) => passengerId(i + 1).replaceFirst('e4430000', 'e4450000')));
+    expect(totals.every((r) => r.expectedCents == 10000 &&
+        r.paidCents == (r.passageId == lastPassage ? 6000 : 0)), isTrue);
     expect(totals.fold<int>(0, (s, r) => s + r.expectedCents), expected[1]);
     expect(totals.fold<int>(0, (s, r) => s + r.paidCents), expected[2]);
     expect(totals.singleWhere((r) => r.passageId == lastPassage).paidCents, 6000);
     await expectLater(loadSupabaseFinancialTotals(financialScope, _otherEvent), throwsStateError);
+    stdout.writeln('R42 summaries=${totals.length} api_cap=1000 expected_cents=${expected[1]} paid_cents=${expected[2]}');
     stdout.writeln('PASS: R4.2A live paginated financial summaries 1205, exact server cents and scope preserved');
 
   } finally {
