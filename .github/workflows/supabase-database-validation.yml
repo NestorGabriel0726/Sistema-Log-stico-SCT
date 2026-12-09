@@ -291,6 +291,14 @@ jobs:
         # `supabase/seed.sql` fora desta rodada de homologação.
         run: supabase db reset --no-seed
 
+      - name: R4.2 generate and validate release migration on disposable baseline
+        if: github.ref == 'refs/heads/sct/android-web-windows'
+        shell: bash
+        run: |
+          bash -n tool/ci/r42_release_migration_preflight.sh
+          python3 -m py_compile tool/ci/r42_security_advisor_delta.py
+          bash tool/ci/r42_release_migration_preflight.sh
+
       - name: Inspect PostgreSQL version, pgcrypto schema and ensure pgTAP
         id: database
         env:
