@@ -280,6 +280,14 @@ jobs:
         if: failure()
         run: |
           # Never display container env, raw logs, connection URLs or JWTs.
+          # Report fixed, count-only cancellation/connection categories in the
+          # disposable database and PostgREST logs, never raw log content.
+          for component in db rest; do
+            container="$(docker ps -a --format '{{.Names}}' | grep "^supabase_${component}_" | head -n 1 || true)"
+            if [ -n "$container" ]; then
+              docker logs "$container" 2>&1 | python3 -c 'import sys,re; from collections import Counter; c=Counter(); patterns={"statement_timeout":r"statement timeout|57014","lock_timeout":r"lock timeout|55P03","deadlock":r"deadlock detected|40P01","serialization":r"serialization failure|40001","pool_timeout":r"PGRST003|connection pool timeout","connection_failure":r"PGRST00[012]|connection refused|08006","resource_exhaustion":r"53200|53300|53400|out of memory|too many connections","gateway_timeout":r"gateway timeout|HTTP/1.[01].{0,4}504"}; [c.update(k for k,p in patterns.items() if re.search(p,line,re.I)) for line in sys.stdin]; print("R42C2B",sys.argv[1],"diagnostic_counts",dict(c))' "$component" || true
+            fi
+          done
           name="$(docker ps -a --format '{{.Names}}' | grep '^supabase_realtime_' | head -n 1 || true)"
           if [ -n "$name" ]; then
             docker inspect --format 'realtime_running={{.State.Running}} restart_count={{.RestartCount}} exit_code={{.State.ExitCode}}' "$name" || true

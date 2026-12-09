@@ -142,6 +142,12 @@ String _safeError(Object error) {
     final safeCode = const {
       '42501', '23503', '23505', '23514', '23502', 'P0001', '54000', '22000', '22023',
       'PGRST116', 'PGRST301', 'PGRST302', 'PGRST303',
+      // Fixed codes only: distinguish server cancellation, resource and
+      // pool/connection failures without exposing exception messages.
+      '57014', '55P03', '40P01', '40001', '53200', '53300', '53400',
+      '08000', '08003', '08006', '57P01', '57P02', '57P03',
+      'PGRST000', 'PGRST001', 'PGRST002', 'PGRST003', 'PGRST121',
+      'PGRSTX00', '502', '503', '504',
     }.contains(code) ? code : 'other';
     return 'postgrest code=$safeCode';
   }
@@ -2106,9 +2112,22 @@ Future<void> _verifyPassengerPagination(String key) async {
 
       // C2B.3: independent disposable paged transport, not app routing.
       Future<dynamic> openPaged(String eventId, {String? root,
-          String environment = _congregation}) => client.rpc('r42c2_ci_paged_open', params: {
-        'p_environment_id': environment, 'p_event_id': eventId, 'p_passage_id': root,
-      }).timeout(const Duration(seconds: 20));
+          String environment = _congregation}) async {
+        final timer = Stopwatch()..start();
+        final mode = root == null ? 'event' : 'targeted';
+        try {
+          final result = await client.rpc('r42c2_ci_paged_open', params: {
+            'p_environment_id': environment, 'p_event_id': eventId, 'p_passage_id': root,
+          }).timeout(const Duration(seconds: 20));
+          stdout.writeln('R42C2B_OPEN mode=$mode outcome=${result == null ? 'denied' : 'response'} elapsed_ms=${timer.elapsedMilliseconds}');
+          return result;
+        } catch (error) {
+          stdout.writeln('R42C2B_OPEN mode=$mode outcome=error ${_safeError(error)} elapsed_ms=${timer.elapsedMilliseconds}');
+          rethrow;
+        } finally {
+          timer.stop();
+        }
+      }
       Future<dynamic> readPaged(SupabaseClient source, String sid, int after,
           {String environment = _congregation, String eventId = financialEvent}) =>
           source.rpc('r42c2_ci_paged_read', params: {
