@@ -235,6 +235,9 @@ jobs:
           trap 'kill "$cleanup_pid" 2>/dev/null || true; wait "$cleanup_pid" 2>/dev/null || true' EXIT
           flutter test --no-pub --reporter expanded tool/ci/realtime_private_r21_live_test.dart | tee "$RUNNER_TEMP/r33-sdk-validation.log"
           kill -0 "$cleanup_pid"
+          # Only fixed phase labels and numeric milliseconds are emitted.
+          db="$(docker ps -a --format '{{.Names}}' | grep '^supabase_db_' | head -n 1)"
+          docker logs "$db" 2>&1 | python3 -c 'import sys,re; p=re.compile(r"R42C2B_PHASE (?:capture|validate|manifest)_ms=[0-9]+"); [print(m.group(0)) for line in sys.stdin if (m:=p.search(line))]'
           # Fail closed if the test compiles but the R3.3 scenario is omitted.
           for marker in \
             'PASS: R3.3 two authenticated SDK sessions, paginated history, cutoff and concurrent idempotent mark-read' \
@@ -301,6 +304,10 @@ jobs:
           # Never display container env, raw logs, connection URLs or JWTs.
           # Report fixed, count-only cancellation/connection categories in the
           # disposable database and PostgREST logs, never raw log content.
+          db="$(docker ps -a --format '{{.Names}}' | grep '^supabase_db_' | head -n 1 || true)"
+          if [ -n "$db" ]; then
+            docker logs "$db" 2>&1 | python3 -c 'import sys,re; p=re.compile(r"R42C2B_PHASE (?:capture|validate|manifest)_ms=[0-9]+"); [print(m.group(0)) for line in sys.stdin if (m:=p.search(line))]' || true
+          fi
           for component in db rest; do
             container="$(docker ps -a --format '{{.Names}}' | grep "^supabase_${component}_" | head -n 1 || true)"
             if [ -n "$container" ]; then

@@ -123,10 +123,16 @@ CREATE POLICY snapshot_delete ON r42c2_ci_stage.snapshots FOR DELETE TO r42c2_ci
 USING (owner_id = (SELECT auth.uid())
   AND session_id::text = (SELECT auth.jwt()->>'session_id')
   AND (SELECT r42c2_ci_stage.session_is_live()));
+-- The authorized snapshot set is independent of each candidate row.
+-- ARRAY(SELECT ...) permits a statement-local InitPlan rather than repeated
+-- correlated authorization checks for thousands of staging rows. The
+-- snapshot SELECT policy still checks account/session/live authority,
+-- generation, expiry and event/environment. No cached cross-statement
+-- authorization, no bypass, and the final RPC checks remain mandatory.
 CREATE POLICY row_select ON r42c2_ci_stage.rows FOR SELECT TO r42c2_ci_executor
-USING (EXISTS (SELECT 1 FROM r42c2_ci_stage.snapshots s WHERE s.id = snapshot_id));
+USING (snapshot_id = ANY (ARRAY(SELECT s.id FROM r42c2_ci_stage.snapshots s)));
 CREATE POLICY row_insert ON r42c2_ci_stage.rows FOR INSERT TO r42c2_ci_executor
-WITH CHECK (EXISTS (SELECT 1 FROM r42c2_ci_stage.snapshots s WHERE s.id = snapshot_id));
+WITH CHECK (snapshot_id = ANY (ARRAY(SELECT s.id FROM r42c2_ci_stage.snapshots s)));
 
 CREATE FUNCTION r42c2_ci_stage.open_snapshot(p_environment_id uuid, p_event_id uuid,
   p_passage_id uuid) RETURNS jsonb
@@ -141,6 +147,7 @@ DECLARE
   v_counts jsonb;
   v_page_hashes jsonb;
   v_generation bigint;
+  v_phase timestamptz;
 BEGIN
   IF NOT r42c2_ci_stage.session_is_live() OR p_environment_id IS NULL OR p_event_id IS NULL
     OR NOT COALESCE(public.has_event_permission(p_event_id,'view_financial_data'),false)
@@ -155,6 +162,7 @@ BEGIN
     (v_id,auth.uid(),v_session,p_environment_id,p_event_id,p_passage_id,v_expiry,v_generation);
   -- All financial source projections (including event metadata) are read
   -- by ONE statement under the caller's RLS and MVCC snapshot.
+  v_phase := pg_catalog.clock_timestamp();
   WITH ctx AS MATERIALIZED (
     SELECT e.id, e.congregation_id, e.start_date, e.daily_fare_cents, e.minimum_paying_age
     FROM public.events e WHERE e.id=p_event_id AND e.congregation_id=p_environment_id
@@ -201,6 +209,9 @@ BEGIN
   INSERT INTO r42c2_ci_stage.rows(snapshot_id,ordinal,kind,row_id,body)
   SELECT v_id,pg_catalog.row_number() OVER (ORDER BY k,id),kind,id,body
   FROM records ORDER BY k,id LIMIT 100001;
+  RAISE LOG 'R42C2B_PHASE capture_ms=%',
+    pg_catalog.floor(EXTRACT(epoch FROM (pg_catalog.clock_timestamp()-v_phase))*1000)::bigint;
+  v_phase := pg_catalog.clock_timestamp();
   -- Operational diagnostic budgets, not a commercial entitlement or a
   -- memory bound on the underlying SQL plan. Overflow rolls back ALL rows.
   SELECT count(*),COALESCE(sum(pg_catalog.octet_length(body::text)),0)
@@ -220,6 +231,9 @@ BEGIN
     OR (p_passage_id IS NOT NULL AND (v_counts->>'passages')::int<>1)
     OR NOT EXISTS (SELECT 1 FROM r42c2_ci_stage.snapshots WHERE id=v_id)
   THEN RAISE EXCEPTION USING ERRCODE='22000',MESSAGE='R42C2_PAGED_INCOMPLETE'; END IF;
+  RAISE LOG 'R42C2B_PHASE validate_ms=%',
+    pg_catalog.floor(EXTRACT(epoch FROM (pg_catalog.clock_timestamp()-v_phase))*1000)::bigint;
+  v_phase := pg_catalog.clock_timestamp();
   -- Commit to the exact UTF-8 page payloads before the first page is read.
   -- Identical projection, ordinal ordering and JSONB serialization as read().
   SELECT COALESCE(pg_catalog.jsonb_agg(page_hash ORDER BY page_no),'[]'::jsonb)
@@ -233,6 +247,8 @@ BEGIN
   IF pg_catalog.jsonb_array_length(v_page_hashes)<>(v_count+99)/100
     OR NOT EXISTS (SELECT 1 FROM r42c2_ci_stage.snapshots WHERE id=v_id)
   THEN RAISE EXCEPTION USING ERRCODE='22000',MESSAGE='R42C2_PAGED_MANIFEST_INCOMPLETE'; END IF;
+  RAISE LOG 'R42C2B_PHASE manifest_ms=%',
+    pg_catalog.floor(EXTRACT(epoch FROM (pg_catalog.clock_timestamp()-v_phase))*1000)::bigint;
   RETURN pg_catalog.jsonb_build_object('id',v_id,'environment_id',p_environment_id,
     'event_id',p_event_id,'passage_id',p_passage_id,'expires_at',v_expiry,'count',v_count,
     'counts',v_counts,'page_size',100,'page_hashes',v_page_hashes);
