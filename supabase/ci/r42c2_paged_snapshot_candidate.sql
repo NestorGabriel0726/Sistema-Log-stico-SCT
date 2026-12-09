@@ -9,7 +9,9 @@ BEGIN;
 -- policy on the SAME relation, comparing deparsed predicates, then removing
 -- it in this transaction before altering the actual policy. Drift aborts.
 -- Parent IDs are non-null primary keys. EXISTS(parent.id=child.fk AND P)
--- and child.fk = ANY(ARRAY(SELECT parent.id WHERE P)) admit the same rows;
+-- and child.fk IN (SELECT parent.id WHERE P) admit the same rows;
+-- Prefer the subquery form so PostgreSQL can choose a hashed SubPlan rather
+-- than linearly probing an array for each candidate child row.
 -- NULL is never admitted by USING. No SECURITY DEFINER or owner bypass here.
 DO $source_policy$
 DECLARE
@@ -23,15 +25,15 @@ BEGIN
         WHERE p.id=passage_passengers.passage_id
           AND (public.is_event_coordinator(p.event_id)
             OR public.has_event_permission(p.event_id,'view_financial_data')))$old$,
-      $new$passage_id = ANY (ARRAY(SELECT p.id FROM public.passages p
+      $new$passage_id IN (SELECT p.id FROM public.passages p
         WHERE public.is_event_coordinator(p.event_id)
-          OR public.has_event_permission(p.event_id,'view_financial_data')))$new$),
+          OR public.has_event_permission(p.event_id,'view_financial_data'))$new$),
     ('passenger_days','Event staff can view passenger days',
       $old$EXISTS (SELECT 1 FROM public.event_passengers ep
         WHERE ep.id=passenger_days.event_passenger_id
           AND public.is_event_member(ep.event_id))$old$,
-      $new$event_passenger_id = ANY (ARRAY(SELECT ep.id FROM public.event_passengers ep
-        WHERE public.is_event_member(ep.event_id)))$new$)
+      $new$event_passenger_id IN (SELECT ep.id FROM public.event_passengers ep
+        WHERE public.is_event_member(ep.event_id))$new$)
   ) AS v(rel,policy_name,old_predicate,new_predicate)
   LOOP
     SELECT p.polcmd,p.polroles,p.polpermissive,p.polwithcheck IS NULL AS no_check,

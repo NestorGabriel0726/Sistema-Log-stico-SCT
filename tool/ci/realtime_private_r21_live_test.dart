@@ -2580,6 +2580,42 @@ Future<void> _verifyPassengerPagination(String key) async {
       }
       await financialScope.requireFinance(financialEvent);
       stdout.writeln('PASS: R4.2-C2B optimized source SELECT exact identity parity original predicates authorized and revoked');
+      // Diagnose the real source access paths under the same non-bypass
+      // executor role. Only fixed relation labels, timings and plan node
+      // counts leave the disposable database; never emit raw EXPLAIN output.
+      for (final entry in <String,String>{
+        'roots': "SELECT p.id FROM public.passages p WHERE p.event_id='$financialEvent' AND p.status<>'CANCELLED'",
+        'links': "SELECT l.id FROM public.passage_passengers l JOIN public.passages p ON p.id=l.passage_id WHERE p.event_id='$financialEvent' AND p.status<>'CANCELLED'",
+        'passengers': "SELECT ep.id FROM public.event_passengers ep JOIN public.passage_passengers l ON l.event_passenger_id=ep.id JOIN public.passages p ON p.id=l.passage_id WHERE p.event_id='$financialEvent' AND ep.event_id='$financialEvent' AND p.status<>'CANCELLED'",
+        'days': "SELECT d.id FROM public.passenger_days d JOIN public.event_passengers ep ON ep.id=d.event_passenger_id WHERE ep.event_id='$financialEvent'",
+      }.entries) {
+        final timer = Stopwatch()..start();
+        try {
+          final raw = await _sql("BEGIN; SET LOCAL ROLE r42c2_ci_executor; "
+              "SET LOCAL statement_timeout='8s'; SET LOCAL request.jwt.claim.sub='$user'; "
+              "SET LOCAL request.jwt.claims='{\"sub\":\"$user\",\"role\":\"authenticated\"}'; "
+              "EXPLAIN (ANALYZE, FORMAT JSON, TIMING OFF) ${entry.value}; ROLLBACK;");
+          final result = (jsonDecode(raw) as List).single as Map;
+          var hashed = 0;
+          var nested = 0;
+          void inspect(Map node) {
+            if ((node['Filter']?.toString() ?? '').contains('hashed SubPlan')) hashed++;
+            if (node['Node Type'] == 'Nested Loop') nested++;
+            for (final child in (node['Plans'] as List? ?? const [])) {
+              inspect(child as Map);
+            }
+          }
+          inspect(result['Plan'] as Map);
+          stdout.writeln('R42C2B_SOURCE_PLAN relation=${entry.key} elapsed_ms=${timer.elapsedMilliseconds} execution_ms=${result['Execution Time']} hashed_filters=$hashed nested_loops=$nested');
+        } catch (error) {
+          // A diagnostic failure must not replace the mandatory full snapshot
+          // gate. Keep the safe category and attempt the real capture below.
+          final category = error is _FixtureSqlFailure ? error.state : _safeError(error);
+          stdout.writeln('R42C2B_SOURCE_PLAN relation=${entry.key} outcome=error category=$category elapsed_ms=${timer.elapsedMilliseconds}');
+        } finally {
+          timer.stop();
+        }
+      }
       final rootManifest = Map<String, dynamic>.from(await openPaged(financialEvent) as Map);
       final rootSid = rootManifest['id'] as String;
       expect(RegExp(r'^[0-9a-f-]{36}$').hasMatch(rootSid), isTrue);

@@ -16,7 +16,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   android-offline-probe:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
@@ -72,6 +72,46 @@ jobs:
           flutter analyze --no-pub lib/r36f2_probe.dart lib/r36f2_fid_surface.dart test/r36f2_sdk_probe_test.dart
           flutter test --no-pub test/r36f2_sdk_probe_test.dart
           echo 'PASS: R3.6-F2 FID register/onRegistered/unregister compile-only contracts'
+      - name: Initialize isolated probe Gradle home and retry contract
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/r36f2-gradle-home"
+          echo "GRADLE_USER_HOME=$RUNNER_TEMP/r36f2-gradle-home" >> "$GITHUB_ENV"
+          bash -n tool/ci/r36f4_gradle_retry.sh
+          bash -n tool/ci/r36f4_gradle_retry_test.sh
+          bash tool/ci/r36f4_gradle_retry_test.sh
+      - name: Derive exact probe dependency cache key
+        id: probe-gradle-key
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$PROBE"
+          # Hash effective isolated inputs, including the candidate lockfile.
+          digest=$( { find android -type f \( -name '*.gradle' -o -name '*.gradle.kts' -o -name 'gradle.properties' -o -name 'gradle-wrapper.properties' -o -name 'gradle-wrapper.jar' \) -print0; printf '%s\0' pubspec.yaml pubspec.lock; } | sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1 )
+          [[ "$digest" =~ ^[0-9a-f]{64}$ ]]
+          jdk=$(java -version 2>&1 | sha256sum | cut -d' ' -f1)
+          echo "key=sct-firebase-probe-modules-v1-$GITHUB_REF-$RUNNER_OS-$RUNNER_ARCH-flutter-3.50.1-$jdk-$digest" >> "$GITHUB_OUTPUT"
+      - name: Restore exact probe dependencies
+        id: probe-gradle-deps
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: |
+            ${{ runner.temp }}/r36f2-gradle-home/caches/modules-2/files-2.1
+            ${{ runner.temp }}/r36f2-gradle-home/caches/modules-2/metadata-*/descriptors
+            ${{ runner.temp }}/r36f2-gradle-home/caches/modules-2/metadata-*/*.bin
+          key: ${{ steps.probe-gradle-key.outputs.key }}
+      - name: Verify probe cache restoration status
+        env:
+          CACHE_HIT: ${{ steps.probe-gradle-deps.outputs.cache-hit }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "$CACHE_HIT" in
+            true) echo 'PASS: Firebase probe exact Gradle dependency cache restored' ;;
+            '') echo 'CI_GRADLE Firebase probe cold cache; verified builds required' ;;
+            *) echo '::error::Nonexact Firebase probe cache rejected'; exit 1 ;;
+          esac
       - name: Android debug and release build plus packaged manifest gates
         shell: bash
         run: |
@@ -83,7 +123,7 @@ jobs:
           fi
           test -x "$ANALYZER"
           for variant in debug release; do
-            flutter build apk "--$variant" --no-pub --target lib/r36f2_probe.dart
+            bash "$GITHUB_WORKSPACE/tool/ci/r36f4_gradle_retry.sh" flutter build apk "--$variant" --no-pub --target lib/r36f2_probe.dart
             APK="build/app/outputs/flutter-apk/app-$variant.apk"
             test -s "$APK"
             "$ANALYZER" manifest print "$APK" > "$RUNNER_TEMP/r36f2-$variant.xml"
@@ -102,3 +142,12 @@ jobs:
       - name: Verify normal checkout unchanged
         if: always()
         run: git diff --exit-code
+      - name: Save only verified probe dependencies
+        if: success() && steps.probe-gradle-deps.outputs.cache-hit != 'true'
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: |
+            ${{ runner.temp }}/r36f2-gradle-home/caches/modules-2/files-2.1
+            ${{ runner.temp }}/r36f2-gradle-home/caches/modules-2/metadata-*/descriptors
+            ${{ runner.temp }}/r36f2-gradle-home/caches/modules-2/metadata-*/*.bin
+          key: ${{ steps.probe-gradle-key.outputs.key }}
