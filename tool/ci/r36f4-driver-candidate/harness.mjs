@@ -2,7 +2,7 @@
 import {spawn,spawnSync} from 'node:child_process';
 import {getEventListeners} from 'node:events';
 import {captureCredentials,operationEnvelope,PROFILE} from './custody.mjs';
-import {createDisposableBridge} from './transport-bridge.mjs';
+import {createDisposableBridge,createDisposablePublisherBridge,createDisposableVerifierBridge} from './transport-bridge.mjs';
 import {RESTRICTED_SQL as SQL} from './repo/tool/ci/r36f4_restricted_official_diagnostic.mjs';
 import {randomBytes,randomUUID} from 'node:crypto';
 import {readFileSync,realpathSync,statSync} from 'node:fs';
@@ -146,6 +146,15 @@ async function cancelAndClose(f){
  console.log('PASS: R3.6-F4 Deno observed blocked cancellation no mutation and recovery');
 }
 function custodyGates(f){
+ // Extend the existing envelope gate for the independent composition boundary.
+ const pub=createDisposablePublisherBridge({credential:f.publisher,ca:f.ca});
+ const ver=createDisposableVerifierBridge({credential:f.verifier,ca:f.ca});
+ check(Object.isFrozen(pub)&&Object.isFrozen(ver)&&Object.keys(pub).join(',')==='publisherQuery'&&Object.keys(ver).join(',')==='verifierQuery','FIXTURE_CUSTODY_ROLE_API');
+ for(const create of [createDisposablePublisherBridge,createDisposableVerifierBridge]){
+  let denied=false;
+  try{create({credential:f.publisher,ca:f.ca,otherCredential:f.verifier});}catch(e){denied=e?.message==='RESTRICTED_PG_DENIED'&&e.code==='CONFIG';}
+  check(denied,'FIXTURE_CUSTODY_ROLE_CONFIG');
+ }
  const config=captureCredentials({publisher:f.publisher,verifier:f.verifier,ca:f.ca}),s=f.a;
  const id={accountId:s.accountId,sessionId:s.sessionId},args=[s.accountId,s.environmentId,s.sessionId];
  const trustArgs=['crl','https://android.googleapis.com/attestation/status'];

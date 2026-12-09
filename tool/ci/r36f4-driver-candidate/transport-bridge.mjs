@@ -1,22 +1,27 @@
 // Trusted Node-only CI orchestration; Deno retains the locked driver and restricted network.
 import {spawn} from 'node:child_process';
-import {captureCredentials,operationEnvelope,PROFILE} from './custody.mjs';
+import {captureCredentials,operationEnvelope,PROFILE,validLogin,validCa} from './custody.mjs';
 import {RESTRICTED_SQL as SQL} from './repo/tool/ci/r36f4_restricted_official_diagnostic.mjs';
 const deny=code=>Object.assign(Error('RESTRICTED_PG_DENIED'),{code});
 const codes=['CONFIG','QUERY','IDENTITY','PARAMETER','BUSY','42501','28P01','28000','57014','55P03','22P02','23514','TLS','RESULT','TIMEOUT','DATABASE','CLOSE'];
 const allowed={publisher:new Set([SQL.begin,SQL.publish]),verifier:new Set([SQL.session,SQL.reserve,SQL.claim,SQL.finish])};
 const resultValid=v=>typeof v==='string'&&(/^[1-9][0-9]{0,18}$/.test(v)||['t','f','DIAGNOSTIC_VERIFIED','DENIED','REJECTED','REVOKED'].includes(v));
-export function createDisposableBridge(options){
- const config=captureCredentials(options);
- const active={publisher:0,verifier:0};
- async function query(kind,statement,args,id,abortSignal){
+// Each role closure receives only its own disposable credential. The composite
+// helper below is retained solely for the trusted CI harness, not as a service.
+function createRoleBridge(kind,options){
+ if(!options||typeof options!=='object'||Array.isArray(options)||Object.keys(options).length!==2||
+ !Object.hasOwn(options,'credential')||!Object.hasOwn(options,'ca')||
+ !validLogin(options.credential)||!validCa(options.ca))throw deny('CONFIG');
+ const config=Object.freeze({[kind]:Object.freeze({...options.credential}),ca:options.ca});
+ let active=0;
+ async function query(statement,args,id,abortSignal){
   if(abortSignal!==undefined&&!(abortSignal instanceof AbortSignal))throw deny('PARAMETER');
   if(abortSignal?.aborted)throw deny('CANCELLED');
   if(!allowed[kind].has(statement))throw deny('QUERY');
   if(!Array.isArray(args))throw deny('PARAMETER');
   const input=operationEnvelope(config,kind,statement,args,id);
   if(Buffer.byteLength(input)>16384)throw deny('PARAMETER');
-  if(active[kind]>=4)throw deny('BUSY');active[kind]++;
+  if(active>=4)throw deny('BUSY');active++;
   try{
    return await new Promise((resolve,reject)=>{
     let stdout='',size=0,failed=null,timer;
@@ -42,7 +47,15 @@ export function createDisposableBridge(options){
     timer=setTimeout(()=>stop('TIMEOUT'),4800);
     if(abortSignal?.aborted)onAbort();else c.stdin.end(input);
    });
-  }finally{active[kind]--;}
+  }finally{active--;}
  }
- return Object.freeze({publisherQuery:(s,a)=>query('publisher',s,a),verifierQuery:(s,a,id,signal)=>query('verifier',s,a,id,signal)});
+ return Object.freeze(kind==='publisher'?{publisherQuery:(s,a)=>query(s,a)}:{verifierQuery:(s,a,id,signal)=>query(s,a,id,signal)});
+}
+export function createDisposablePublisherBridge(options){return createRoleBridge('publisher',options);}
+export function createDisposableVerifierBridge(options){return createRoleBridge('verifier',options);}
+export function createDisposableBridge(options){
+ const config=captureCredentials(options);
+ const publisher=createDisposablePublisherBridge({credential:config.publisher,ca:config.ca});
+ const verifier=createDisposableVerifierBridge({credential:config.verifier,ca:config.ca});
+ return Object.freeze({...publisher,...verifier});
 }
