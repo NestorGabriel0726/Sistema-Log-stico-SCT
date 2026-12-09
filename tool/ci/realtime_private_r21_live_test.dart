@@ -2308,11 +2308,20 @@ Future<void> _verifyPassengerPagination(String key) async {
       final expiring = Map<String, dynamic>.from(await openPaged(financialEvent, root: lastPassage) as Map);
       final expiryId = expiring['id'] as String;
       expect(RegExp(r'^[0-9a-f-]{36}$').hasMatch(expiryId), isTrue);
-      // Fixture-only clock expiry. The independent disposable CI worker,
-      // not the test or an authenticated request, must purge the rows.
+      // Fixture-only expiry. Native pg_cron, not the test or an authenticated
+      // request, must purge the rows and free the capacity slot.
+      final expiredSlot = int.parse(await _sql("SELECT capacity_slot FROM sct_financial_snapshot_private.snapshots WHERE id='$expiryId'"));
+      expect(expiredSlot,inInclusiveRange(1,8));
       await _sql("UPDATE sct_financial_snapshot_private.snapshots SET expires_at=clock_timestamp()-interval '1 second' WHERE id='$expiryId'");
       expect(await readPaged(client, expiryId, 0), isNull);
       await awaitPurged(expiryId);
+      expect(await _sql("SELECT count(*) FROM sct_financial_snapshot_private.snapshots WHERE capacity_slot=$expiredSlot"),'0');
+      final freshAfterExpiry = Map<String,dynamic>.from(await openPaged(financialEvent,root:lastPassage) as Map);
+      final freshAfterExpiryId = freshAfterExpiry['id'] as String;
+      expect(freshAfterExpiryId,isNot(expiryId));
+      expect(await readPaged(client,freshAfterExpiryId,0),isNotNull);
+      expect(await closePaged(freshAfterExpiryId),isTrue);
+      stdout.writeln('PASS: R4.2-C2I expired snapshot releases slot through independent maintenance and fresh read succeeds');
       stdout.writeln('PASS: R4.2-C2B automatic disposable cleanup cascades expired and authority-invalidated snapshots');
       stdout.writeln('PASS: R4.2-C2B paged snapshot manifest, committed change, isolation, expiry and cleanup verified');
 

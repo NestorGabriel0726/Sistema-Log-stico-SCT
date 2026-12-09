@@ -60,6 +60,10 @@ def main():
         before, after = map(load, sys.argv[1:])
         delta = after - before
         print(f"R42_ADVISOR before={sum(before.values())} after={sum(after.values())} new={sum(delta.values())}")
+        # Baseline inventory for the final audit; never emit raw advisor
+        # descriptions, cache keys or other potentially sensitive metadata.
+        for (name, level, _, schema, obj, _), count in sorted(before.items()):
+            print(f"R42_ADVISOR_BASELINE code={identifier(name)} level={level} schema={identifier(schema)} object={identifier(obj)} count={count}")
         for (name, level, _, schema, obj, _), count in sorted(delta.items()):
             print(f"R42_ADVISOR_NEW code={identifier(name)} level={level} schema={identifier(schema)} object={identifier(obj)} count={count}")
         if delta:

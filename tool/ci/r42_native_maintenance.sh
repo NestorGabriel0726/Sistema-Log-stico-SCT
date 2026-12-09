@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+# Disposable native cron acceptance harness. No hosted target, no scheduler
+# migration, no service credential, no HTTP. Use the existing owner-only purge.
+set -euo pipefail
+umask 077
+test "${GITHUB_ACTIONS:-}" = true
+test "${GITHUB_REF:-}" = refs/heads/sct/android-web-windows
+test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+export PGHOST=127.0.0.1 PGPORT=54322 PGDATABASE=postgres PGUSER=postgres PGPASSWORD=postgres
+psql_local() { psql -XAtqw -v ON_ERROR_STOP=1 "$@"; }
+job=sct-r42-disposable-purge
+idfile="$RUNNER_TEMP/r42-cron-job-id"
+case "${1:-}" in
+  start)
+    test ! -e "$idfile"
+    test "$(psql_local -c "SELECT (current_user='postgres' AND current_database()='postgres')::int")" = 1
+    test "$(psql_local -c "SELECT count(*) FROM supabase_migrations.schema_migrations")" = 70
+    test "$(psql_local -c "SELECT count(*) FROM sct_financial_snapshot_private.capacity_slots")" = 8
+    # Official installation schema; require actual runtime support, never
+    # change preload configuration or restart the database to pass.
+    psql_local -c 'CREATE EXTENSION IF NOT EXISTS pg_cron WITH SCHEMA pg_catalog' >/dev/null
+    test "$(psql_local -c "SELECT (current_setting('cron.database_name')='postgres' AND current_setting('cron.log_run')='on')::int")" = 1
+    test "$(psql_local -c "SELECT count(*) FROM cron.job WHERE jobname='$job'")" = 0
+    id="$(psql_local -c "SELECT cron.schedule('$job','2 seconds','SELECT sct_financial_snapshot_private.purge_stale()')")"
+    [[ "$id" =~ ^[0-9]+$ ]]
+    printf '%s\n' "$id" > "$idfile"
+    test "$(psql_local -c "SELECT count(*) FROM cron.job WHERE jobid=$id AND jobname='$job' AND username='postgres' AND database='postgres' AND active AND schedule='2 seconds' AND command='SELECT sct_financial_snapshot_private.purge_stale()'")" = 1
+    # Do not start SDK tests until the scheduler has really executed.
+    for n in $(seq 1 15); do
+      if test "$(psql_local -c "SELECT count(*) FROM cron.job_run_details WHERE jobid=$id AND status='succeeded'")" -gt 0; then
+        echo 'PASS: R4.2-C2I native disposable scheduler executed owner-only purge'
+        exit 0
+      fi
+      test "$(psql_local -c "SELECT count(*) FROM cron.job_run_details WHERE jobid=$id AND status='failed'")" = 0
+      sleep 1
+    done
+    echo '::error::Native scheduler did not execute within readiness budget'
+    exit 1
+    ;;
+  verify)
+    id="$(cat "$idfile")"
+    [[ "$id" =~ ^[0-9]+$ ]]
+    # Only aggregate status; never emit command text or return messages.
+    counts="$(psql_local -c "SELECT count(*) FILTER (WHERE status='succeeded')||':'||count(*) FILTER (WHERE status='failed') FROM cron.job_run_details WHERE jobid=$id")"
+    [[ "$counts" =~ ^[0-9]+:0$ ]]
+    test "${counts%:*}" -ge 2
+    test "$(psql_local -c "SELECT count(*) FROM cron.job WHERE jobid=$id AND jobname='$job' AND active")" = 1
+    echo "R42_CRON succeeded:failed=$counts"
+    echo 'PASS: R4.2-C2I native scheduler completed repeated maintenance without failed runs'
+    ;;
+  stop)
+    if test -f "$idfile"; then
+      id="$(cat "$idfile")"
+      [[ "$id" =~ ^[0-9]+$ ]]
+      test "$(psql_local -c "SELECT cron.unschedule($id)")" = t
+      test "$(psql_local -c "SELECT count(*) FROM cron.job WHERE jobid=$id")" = 0
+      rm -f "$idfile"
+      echo 'PASS: R4.2-C2I disposable scheduler unscheduled'
+    fi
+    ;;
+  *) exit 2 ;;
+esac

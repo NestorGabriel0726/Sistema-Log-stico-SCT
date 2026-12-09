@@ -228,21 +228,13 @@ jobs:
         run: |
           set -o pipefail
           umask 077
-          # Only the disposable local postgres owner runs maintenance.
+          # Independent pg_cron worker, no shell loop performing the purge.
           test "${GITHUB_ACTIONS:-}" = true
-          (
-            while true; do
-              PGPASSWORD=postgres psql -XAtq -w -h 127.0.0.1 -p 54322 -U postgres -d postgres -v ON_ERROR_STOP=1 -c 'SELECT sct_financial_snapshot_private.purge_stale()' >/dev/null 2>&1 || {
-                echo "::error::Disposable snapshot maintenance failed"
-                exit 1
-              }
-              sleep 1
-            done
-          ) &
-          cleanup_pid=$!
-          trap 'kill "$cleanup_pid" 2>/dev/null || true; wait "$cleanup_pid" 2>/dev/null || true' EXIT
+          bash -n tool/ci/r42_native_maintenance.sh
+          trap 'bash tool/ci/r42_native_maintenance.sh stop' EXIT
+          bash tool/ci/r42_native_maintenance.sh start
           flutter test --no-pub --reporter expanded tool/ci/realtime_private_r21_live_test.dart | tee "$RUNNER_TEMP/r33-sdk-validation.log"
-          kill -0 "$cleanup_pid"
+          bash tool/ci/r42_native_maintenance.sh verify
           # Only fixed phase labels and numeric milliseconds are emitted.
           db="$(docker ps -a --format '{{.Names}}' | grep '^supabase_db_' | head -n 1)"
           docker logs "$db" 2>&1 | python3 -c 'import sys,re; p=re.compile(r"R42C2B_PHASE (?:capture|validate|manifest)_ms=[0-9]+"); [print(m.group(0)) for line in sys.stdin if (m:=p.search(line))]'
@@ -323,6 +315,8 @@ jobs:
           echo 'PASS: R4.2-C2G mandatory actual release integration marker verified'
           grep -Fq 'PASS: R4.2-C2H global capacity last-slot race bounded denial slot reuse independent concurrent recovery and private ACL' "$RUNNER_TEMP/r33-sdk-validation.log"
           echo 'PASS: R4.2-C2H mandatory capacity concurrency marker verified'
+          grep -Fq 'PASS: R4.2-C2I expired snapshot releases slot through independent maintenance and fresh read succeeds' "$RUNNER_TEMP/r33-sdk-validation.log"
+          echo 'PASS: R4.2-C2I mandatory maintenance recovery marker verified'
           echo "PASS: R4.2-C2B mandatory source SELECT identity parity marker verified"
       - name: Safe Realtime diagnostics on failure
         if: failure()
