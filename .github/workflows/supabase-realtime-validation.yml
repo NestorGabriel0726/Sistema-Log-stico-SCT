@@ -235,6 +235,8 @@ jobs:
           echo "PASS: R3.6-C mandatory SDK outbox marker verified"
           grep -Fq 'PASS: R3.6-E live SDK explicit consent, simulated proof rotation, lifecycle, revocation and retired scope, zero real destinations' "$RUNNER_TEMP/r33-sdk-validation.log"
           echo "PASS: R3.6-E mandatory SDK client marker verified"
+          grep -Fq 'PASS: R4.1 live passenger pagination 1205 of 1205, API cap 1000, links and scope preserved' "$RUNNER_TEMP/r33-sdk-validation.log"
+          echo "PASS: R4.1 mandatory live pagination marker verified"
       - name: Safe Realtime diagnostics on failure
         if: failure()
         run: |

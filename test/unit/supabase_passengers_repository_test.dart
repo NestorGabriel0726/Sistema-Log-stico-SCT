@@ -76,7 +76,7 @@ void main() {
     final event = id(9000);
     Map<String, dynamic> row(int n, {String? eventId}) => {
       'id': id(n), 'event_id': eventId ?? event, 'status': 'ACTIVE',
-      'full_name_snapshot': 'Passageiro ${n}',
+      'full_name_snapshot': 'Passageiro $n', 'category': 'ADULT',
       'passenger_days': [{'event_day_id': id(9001)}],
       'passage_passengers': [{'passage_id': id(9002)}],
     };
