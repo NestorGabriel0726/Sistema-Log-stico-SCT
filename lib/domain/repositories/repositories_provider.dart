@@ -10,6 +10,7 @@ import '../../data/providers.dart';
 import '../../data/operational_read_context.dart';
 import '../../data/repositories/operational_realtime_dependencies.dart';
 import '../../data/repositories/financial_realtime_dependencies.dart';
+import '../../data/repositories/supabase_financial_totals_reader.dart';
 import '../../data/repositories/supabase_realtime.dart';
 import '../../data/repositories/local_allocations_repository.dart';
 import '../../data/repositories/local_check_in_repository.dart';
@@ -252,18 +253,16 @@ final eventFinancialTotalsProvider = StreamProvider.autoDispose
       if (ref.watch(backendModeProvider) != BackendMode.supabase || client == null) {
         return Stream.error(StateError('Resumo financeiro remoto indisponível.'));
       }
+      final scope = ref.watch(operationalReadScopeProvider);
+      if (scope == null) {
+        return Stream.error(StateError('Ambiente financeiro indisponível.'));
+      }
       final hub = SupabaseRealtimeHub(client);
       ref.onDispose(() => unawaited(hub.dispose()));
       return distinctOperationalSnapshots(
         _watchOperational(ref, () => hub.watchSnapshots(
-          FinancialRealtimeDependencies.summaries, () async {
-            final rows = await client.from('passage_financial_summary')
-              .select('passage_id,event_id,total_expected_cents,total_paid_cents')
-              .eq('event_id', eventId).neq('passage_status', 'CANCELLED')
-              .order('passage_id');
-            return rows.map((row) => RemotePassageTotals.fromRow(row, eventId))
-              .toList(growable: false);
-          }, eventId: eventId,
+          FinancialRealtimeDependencies.summaries,
+          () => loadSupabaseFinancialTotals(scope, eventId), eventId: eventId,
         ), eventId: eventId, financial: true),
         (items) => jsonEncode(items.map((item) =>
           [item.passageId, item.expectedCents, item.paidCents]).toList()),

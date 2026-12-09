@@ -1,5 +1,8 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:transport_logistics/data/repositories/financial_realtime_dependencies.dart';
+import 'package:transport_logistics/data/repositories/supabase_financial_totals_reader.dart';
 import 'package:transport_logistics/data/repositories/supabase_realtime.dart';
 import 'package:transport_logistics/domain/models.dart';
 import 'package:transport_logistics/features/event/overview_snapshot.dart';
@@ -12,6 +15,54 @@ import 'package:transport_logistics/core/utils/passage_financial_calculator.dart
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUp(() => SharedPreferences.setMockInitialValues({}));
+
+
+  group('R4.2A — resumo financeiro paginado', () {
+    String id(int n) => 'e4450000-0000-4000-8000-${n.toString().padLeft(12, '0')}';
+    const event = 'event';
+    Map<String, dynamic> row(int n) => {
+      'passage_id': id(n), 'event_id': event,
+      'total_expected_cents': 10000, 'total_paid_cents': n,
+    };
+    test('1205 resumos preservam IDs e centavos sob teto menor', () async {
+      final source = List.generate(1205, (i) => row(i + 1));
+      final totals = await readFinancialTotalsPages(
+        eventId: event, checkScope: () {},
+        readPage: (cursor, limit) async {
+          expect(limit, 200);
+          return source.where((r) => cursor == null ||
+              (r['passage_id'] as String).compareTo(cursor) > 0).take(137).toList();
+        },
+      );
+      expect(totals.map((r) => r.passageId), source.map((r) => r['passage_id']));
+      expect(totals.fold<int>(0, (s, r) => s + r.expectedCents), 12050000);
+      expect(totals.fold<int>(0, (s, r) => s + r.paidCents), 726615);
+    });
+    test('nega cursor repetido, evento estrangeiro e valor inválido sem resultado parcial', () async {
+      for (final bad in [row(1), {...row(2), 'event_id': 'foreign'},
+          {...row(2), 'total_paid_cents': -1}]) {
+        await expectLater(readFinancialTotalsPages(
+          eventId: event, checkScope: () {},
+          readPage: (cursor, _) async => cursor == null ? [row(1)] : [bad],
+        ), throwsFormatException);
+      }
+    });
+    test('contexto revogado no meio da página não publica totais', () async {
+      final pending = Completer<List<Map<String, dynamic>>>();
+      var active = true;
+      var calls = 0;
+      final future = readFinancialTotalsPages(
+        eventId: event,
+        checkScope: () { if (!active) throw StateError('contexto alterado'); },
+        readPage: (_, __) { calls++; return pending.future; },
+      );
+      final rejected = expectLater(future, throwsStateError);
+      active = false;
+      pending.complete([row(1)]);
+      await rejected;
+      expect(calls, 1);
+    });
+  });
 
   test('R2.5 only published parents are watched and attachments use SELECT', () {
     expect(SupabaseRealtimeHub.publishedTables.containsAll(

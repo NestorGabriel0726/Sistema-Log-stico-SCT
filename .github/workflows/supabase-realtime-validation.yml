@@ -18,6 +18,8 @@ on:
       - 'android/**'
       - 'lib/data/repositories/supabase_realtime.dart'
       - 'lib/data/repositories/supabase_passengers_repository.dart'
+      - 'lib/data/repositories/supabase_financial_totals_reader.dart'
+      - 'test/unit/financial_realtime_r25_test.dart'
       - 'lib/domain/repositories/repositories_provider.dart'
       - 'test/unit/supabase_passengers_repository_test.dart'
       - 'lib/data/repositories/supabase_notifications_repository.dart'
@@ -237,6 +239,8 @@ jobs:
           echo "PASS: R3.6-E mandatory SDK client marker verified"
           grep -Fq 'PASS: R4.1 live passenger pagination 1205 of 1205, API cap 1000, links and scope preserved' "$RUNNER_TEMP/r33-sdk-validation.log"
           echo "PASS: R4.1 mandatory live pagination marker verified"
+          grep -Fq 'PASS: R4.2A live paginated financial summaries 1205, exact server cents and scope preserved' "$RUNNER_TEMP/r33-sdk-validation.log"
+          echo "PASS: R4.2A mandatory live financial summary marker verified"
       - name: Safe Realtime diagnostics on failure
         if: failure()
         run: |
