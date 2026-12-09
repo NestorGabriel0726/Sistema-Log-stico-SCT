@@ -230,6 +230,19 @@ jobs:
           set -euo pipefail
           test "${GITHUB_ACTIONS:-}" = true
           psql -Xqw -h 127.0.0.1 -p 54322 -U postgres -d postgres -v ON_ERROR_STOP=1 -f supabase/ci/r42_search_path_probe.sql
+      - name: R4.2-C2M.1 scoped disposable capture planning candidate
+        env:
+          PGPASSWORD: postgres
+        run: |
+          set -euo pipefail
+          test "${GITHUB_ACTIONS:-}" = true
+          umask 077
+          psql -Xqw -h 127.0.0.1 -p 54322 -U postgres -d postgres -v ON_ERROR_STOP=1 -f supabase/ci/r42_capture_plan_candidate.sql > "$RUNNER_TEMP/r42-plan-install.log" 2>&1 || {
+            echo '::error::Scoped planning candidate installation failed'
+            grep -Eo 'R42_PLAN_[A-Z_]+|(ERROR|FATAL): +[0-9A-Z]{5}:' "$RUNNER_TEMP/r42-plan-install.log" | sort -u || true
+            exit 1
+          }
+          grep -Fx 'PASS: R4.2-C2M.1 scoped custom plan candidate exact non-config catalog identity' "$RUNNER_TEMP/r42-plan-install.log"
       - name: Verify actual authenticated WebSocket delivery and isolation
         run: '"$RUNNER_TEMP/r21-venv/bin/python" supabase/tests/integration/realtime_transport_r21_test.py'
       - name: Verify actual Flutter private channel and authenticated read
@@ -245,6 +258,10 @@ jobs:
           bash tool/ci/r42_native_maintenance.sh start
           flutter test --no-pub --reporter expanded tool/ci/realtime_private_r21_live_test.dart | tee "$RUNNER_TEMP/r33-sdk-validation.log"
           bash tool/ci/r42_native_maintenance.sh verify
+          # Require plan comparison as well as unchanged actual performance gates.
+          for mode in force_generic_plan force_custom_plan; do
+            grep -Eq "R42C2M_PLAN mode=$mode nodes=[1-9][0-9]* nested_loops=[0-9]+ hash_joins=[0-9]+ cost=[0-9]+([.][0-9]+)?$" "$RUNNER_TEMP/r33-sdk-validation.log"
+          done
           # Require both aggregate measurements, not any payload or IDs.
           grep -Eq '^.*R42C2M_STORAGE scenario=payment_volume rows=14852 body_bytes=[1-9][0-9]* max_row_bytes=[1-9][0-9]* relation_bytes=[1-9][0-9]*$' "$RUNNER_TEMP/r33-sdk-validation.log"
           grep -Eq '^.*R42C2M_STORAGE scenario=root_volume rows=25013 body_bytes=[1-9][0-9]* max_row_bytes=[1-9][0-9]* relation_bytes=[1-9][0-9]*$' "$RUNNER_TEMP/r33-sdk-validation.log"

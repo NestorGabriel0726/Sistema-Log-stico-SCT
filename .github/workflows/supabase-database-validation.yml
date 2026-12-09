@@ -418,6 +418,33 @@ jobs:
           bash -n tool/ci/r42_helper_search_path_preflight.sh
           bash tool/ci/r42_helper_search_path_preflight.sh
 
+      - name: R4.2-C2M.1 scoped planning candidate security parity
+        if: github.ref == 'refs/heads/sct/android-web-windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          test "${GITHUB_ACTIONS:-}" = true
+          export PGHOST=127.0.0.1 PGPORT=54322 PGDATABASE=postgres PGUSER=postgres PGPASSWORD=postgres
+          work="$(mktemp -d "$RUNNER_TEMP/r42-plan.XXXXXX")"
+          trap 'rm -rf "$work"' EXIT
+          supabase db advisors --local --type security --level warn --fail-on none --output-format json > "$work/before.json" 2>"$work/before.err"
+          psql -Xqw -v ON_ERROR_STOP=1 -f supabase/ci/r42_capture_plan_candidate.sql > "$work/install.log" 2>&1 || {
+            echo '::error::Scoped planning candidate installation failed'
+            grep -Eo 'R42_PLAN_[A-Z_]+|(ERROR|FATAL): +[0-9A-Z]{5}:' "$work/install.log" | sort -u || true
+            exit 1
+          }
+          grep -Fx 'PASS: R4.2-C2M.1 scoped custom plan candidate exact non-config catalog identity' "$work/install.log"
+          supabase db advisors --local --type security --level warn --fail-on none --output-format json > "$work/after.json" 2>"$work/after.err"
+          python3 tool/ci/r42_security_advisor_delta.py "$work/before.json" "$work/after.json"
+          python3 - "$work/before.json" "$work/after.json" <<'PY'
+          import sys
+          sys.path.insert(0,'tool/ci')
+          from r42_security_advisor_delta import load
+          assert not load(sys.argv[1]) and not load(sys.argv[2])
+          PY
+          echo 'PASS: R4.2-C2M.1 planning candidate preserved zero local security warnings'
+
       - name: Inspect PostgreSQL version, pgcrypto schema and ensure pgTAP
         id: database
         env:

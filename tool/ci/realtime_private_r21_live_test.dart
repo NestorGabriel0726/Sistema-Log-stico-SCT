@@ -2389,10 +2389,8 @@ Future<void> _verifyPassengerPagination(String key) async {
         expect(counts[1],inInclusiveRange(1,33554432));
         expect(counts[2],inInclusiveRange(1,65536));
         expect(counts[3],greaterThan(0));
-        stdout.writeln('R42C2M_STORAGE scenario=$scenario rows=' + counts[0].toString()
-            + ' body_bytes=' + counts[1].toString()
-            + ' max_row_bytes=' + counts[2].toString()
-            + ' relation_bytes=' + counts[3].toString());
+        stdout.writeln('R42C2M_STORAGE scenario=$scenario rows=${counts[0]} '
+            'body_bytes=${counts[1]} max_row_bytes=${counts[2]} relation_bytes=${counts[3]}');
       }
       final expectedVolumeTotals = await summaryOracle(event, root: passage);
       final volumeManifest = Map<String, dynamic>.from(
@@ -2663,6 +2661,45 @@ Future<void> _verifyPassengerPagination(String key) async {
         } finally {
           timer.stop();
         }
+      }
+      // Plan-only comparison of the exact versioned INSERT, including source
+      // and staging RLS, with the real scope and isolated executor. No raw
+      // EXPLAIN, query, IDs or JWT in logs. No execution of the prepared INSERT.
+      final releaseSql = File('supabase/migrations/20261209192737_r42_financial_snapshot.sql').readAsStringSync();
+      final startCapture = releaseSql.indexOf('  WITH ctx AS MATERIALIZED (');
+      final endCapture = releaseSql.indexOf('FROM records ORDER BY k,id LIMIT 100001;', startCapture);
+      expect(startCapture,greaterThanOrEqualTo(0));
+      expect(endCapture,greaterThan(startCapture));
+      final captureSql = releaseSql.substring(startCapture,
+          endCapture + 'FROM records ORDER BY k,id LIMIT 100001;'.length)
+          .replaceAll(RegExp(r'\bp_environment_id\b'),r'$1')
+          .replaceAll(RegExp(r'\bp_event_id\b'),r'$2')
+          .replaceAll(RegExp(r'\bp_passage_id\b'),r'$3')
+          .replaceAll(RegExp(r'\bv_id\b'),r'$4');
+      for (final mode in ['force_generic_plan','force_custom_plan']) {
+        final planJson = await _sql("BEGIN; SET LOCAL ROLE sct_financial_snapshot_executor; "
+            "SET LOCAL statement_timeout='8s'; SET LOCAL plan_cache_mode='$mode'; "
+            "SET LOCAL request.jwt.claim.sub='$user'; "
+            "SET LOCAL request.jwt.claims='{\"sub\":\"$user\",\"role\":\"authenticated\"}'; "
+            "PREPARE r42_capture(uuid,uuid,uuid,uuid) AS $captureSql "
+            "EXPLAIN (FORMAT JSON) EXECUTE r42_capture('$_congregation','$financialEvent',"
+            "NULL,'00000000-0000-4000-8000-000000000001'); ROLLBACK;");
+        final plan = (jsonDecode(planJson) as List).single['Plan'] as Map;
+        var nested = 0;
+        var hashes = 0;
+        var nodes = 0;
+        void walk(Map node) {
+          nodes++;
+          if (node['Node Type']=='Nested Loop') nested++;
+          if (node['Node Type']=='Hash Join') hashes++;
+          for (final child in (node['Plans'] as List? ?? const [])) {
+            walk(child as Map);
+          }
+        }
+        walk(plan);
+        expect(nodes,greaterThan(0));
+        final cost = plan['Total Cost'] as num;
+        stdout.writeln('R42C2M_PLAN mode=$mode nodes=$nodes nested_loops=$nested hash_joins=$hashes cost=$cost');
       }
       final rootManifest = Map<String, dynamic>.from(await openPaged(financialEvent) as Map);
       final rootSid = rootManifest['id'] as String;
