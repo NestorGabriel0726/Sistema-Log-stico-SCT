@@ -49,6 +49,13 @@ case "${1:-}" in
     test "$(psql_local -c "SELECT count(*) FROM cron.job WHERE jobid=$id AND jobname='$job' AND active")" = 1
     echo "R42_CRON succeeded:failed=$counts"
     echo 'PASS: R4.2-C2I native scheduler completed repeated maintenance without failed runs'
+    psql_local -v VERBOSITY=verbose -f supabase/ci/r42_cron_retention_probe.sql > "$RUNNER_TEMP/r42-retention-probe.log" 2>&1 || {
+      echo '::error::Cron retention regression failed (raw output withheld)'
+      grep -Eo 'R42_RETENTION_[A-Z_]+|(ERROR|FATAL): +[0-9A-Z]{5}:' "$RUNNER_TEMP/r42-retention-probe.log" | sort -u || true
+      exit 1
+    }
+    grep -Fx 'PASS: R4.2-C2M bounded 2000-run retention terminal-only exact job scope protected history and rollback' "$RUNNER_TEMP/r42-retention-probe.log"
+    rm -f "$RUNNER_TEMP/r42-retention-probe.log"
     ;;
   stop)
     if test -f "$idfile"; then

@@ -2374,6 +2374,26 @@ Future<void> _verifyPassengerPagination(String key) async {
       }
       List<List<dynamic>> snapshotTotalsOracle(TransactionalFinancialRead value) =>
           value.totals.map((t) => <dynamic>[t.passageId,t.expectedCents,t.paidCents]).toList();
+      // Owner-only aggregate measurement; never emit payload or IDs.
+      Future<void> measureStaging(String id, String scenario, int expectedRows) async {
+        expect(RegExp(r'^[0-9a-f-]{36}$').hasMatch(id),isTrue);
+        final raw = await _sql("SELECT count(*)||':'||COALESCE(sum(octet_length(body::text)),0)||':'||"
+            "COALESCE(max(octet_length(body::text)),0)||':'||"
+            "(pg_total_relation_size('sct_financial_snapshot_private.rows')+"
+            "pg_total_relation_size('sct_financial_snapshot_private.snapshots')+"
+            "pg_total_relation_size('sct_financial_snapshot_private.capacity_slots')) "
+            "FROM sct_financial_snapshot_private.rows WHERE snapshot_id='$id'");
+        final counts = raw.split(':').map(int.parse).toList();
+        expect(counts,hasLength(4));
+        expect(counts[0],expectedRows);
+        expect(counts[1],inInclusiveRange(1,33554432));
+        expect(counts[2],inInclusiveRange(1,65536));
+        expect(counts[3],greaterThan(0));
+        stdout.writeln('R42C2M_STORAGE scenario=$scenario rows=' + counts[0].toString()
+            + ' body_bytes=' + counts[1].toString()
+            + ' max_row_bytes=' + counts[2].toString()
+            + ' relation_bytes=' + counts[3].toString());
+      }
       final expectedVolumeTotals = await summaryOracle(event, root: passage);
       final volumeManifest = Map<String, dynamic>.from(
           await openPaged(event, root: passage) as Map);
@@ -2450,6 +2470,7 @@ Future<void> _verifyPassengerPagination(String key) async {
         stdout.writeln('R42C2B_VOLUME payments=5205 allocations=6026 '
             'rows=$volumeCursor pages=${(volumeCursor + 99) ~/ 100} '
             'read_decode_ms=${timer.elapsedMilliseconds}');
+        await measureStaging(volumeSid,'payment_volume',volumeCursor);
       } finally {
         expect(await closePaged(volumeSid, eventId: event), isTrue);
       }
@@ -2705,6 +2726,7 @@ Future<void> _verifyPassengerPagination(String key) async {
         stdout.writeln('R42C2B_ROOT_VOLUME passages=5001 links=5001 passengers=5001 days=5001 totals=5001 '
             'rows=$rootCursor pages=${(rootCursor + 99) ~/ 100} '
             'read_decode_ms=${rootTimer.elapsedMilliseconds}');
+        await measureStaging(rootSid,'root_volume',rootCursor);
 
         // Actual second Auth session of the same user, not a forged claim.
         // It has the same financial authority but may not read the first lease.

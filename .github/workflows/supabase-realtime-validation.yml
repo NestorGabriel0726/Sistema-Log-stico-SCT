@@ -245,6 +245,10 @@ jobs:
           bash tool/ci/r42_native_maintenance.sh start
           flutter test --no-pub --reporter expanded tool/ci/realtime_private_r21_live_test.dart | tee "$RUNNER_TEMP/r33-sdk-validation.log"
           bash tool/ci/r42_native_maintenance.sh verify
+          # Require both aggregate measurements, not any payload or IDs.
+          grep -Eq '^.*R42C2M_STORAGE scenario=payment_volume rows=14852 body_bytes=[1-9][0-9]* max_row_bytes=[1-9][0-9]* relation_bytes=[1-9][0-9]*$' "$RUNNER_TEMP/r33-sdk-validation.log"
+          grep -Eq '^.*R42C2M_STORAGE scenario=root_volume rows=25013 body_bytes=[1-9][0-9]* max_row_bytes=[1-9][0-9]* relation_bytes=[1-9][0-9]*$' "$RUNNER_TEMP/r33-sdk-validation.log"
+          echo 'PASS: R4.2-C2M mandatory staging storage measurements verified'
           # Only fixed phase labels and numeric milliseconds are emitted.
           db="$(docker ps -a --format '{{.Names}}' | grep '^supabase_db_' | head -n 1)"
           docker logs "$db" 2>&1 | python3 -c 'import sys,re; p=re.compile(r"R42C2B_PHASE (?:capture|validate|manifest)_ms=[0-9]+"); [print(m.group(0)) for line in sys.stdin if (m:=p.search(line))]'
