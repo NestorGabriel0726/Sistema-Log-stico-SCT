@@ -28,6 +28,22 @@ BEGIN
     WHERE e.id = p_event_id AND e.congregation_id = p_environment_id;
     IF v_event IS NULL THEN RETURN NULL; END IF;
 
+    -- A root overflow already makes the complete result invalid. Reject it
+    -- before computing links, destinations or the expensive financial view.
+    -- STABLE shares the caller's MVCC snapshot across this precheck and the
+    -- projection below. Same invoker RLS, root predicates, limit and error;
+    -- no privileged count, truncation or disclosure to unauthorized callers.
+    IF EXISTS (
+        SELECT 1 FROM public.passages p
+        WHERE p.event_id = p_event_id
+          AND ((p_passage_id IS NULL AND p.status <> 'CANCELLED')
+            OR p.id = p_passage_id)
+        LIMIT 1 OFFSET p_row_limit
+    ) THEN
+        RAISE EXCEPTION USING ERRCODE = '54000',
+            MESSAGE = 'R42C2_SNAPSHOT_ROW_LIMIT', DETAIL = 'R42C2_ROOT_LIMIT';
+    END IF;
+
     -- Every relation is bounded independently; one extra row detects
     -- overflow. The function shares the calling statement's MVCC snapshot.
     WITH roots AS MATERIALIZED (

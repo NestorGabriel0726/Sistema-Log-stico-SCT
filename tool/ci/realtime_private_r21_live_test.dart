@@ -2471,8 +2471,23 @@ Future<void> _verifyPassengerPagination(String key) async {
         expect(ids.toSet().length, 5001);
         rootOracle[entry.key] = ids;
       }
-      await expectLater(snapshot(financialEvent),
-          throwsA(isA<PostgrestException>().having((e) => e.code, 'code', '54000')));
+      // An over-limit event must be rejected before the expensive C2A
+      // projection, not by a statement cancellation. Unauthorized contexts
+      // must still return null rather than disclose that the limit is exceeded.
+      expect(await snapshot(financialEvent, environment: _otherCongregation), isNull);
+      final rootOverflowClock = Stopwatch()..start();
+      try {
+        await snapshot(financialEvent);
+        fail('R42C2A expected root overflow rejection');
+      } on PostgrestException catch (error) {
+        stdout.writeln('R42C2A_ROOT_OVERFLOW ${_safeError(error)} elapsed_ms=${rootOverflowClock.elapsedMilliseconds}');
+        expect(error.code, '54000');
+        expect(error.message, 'R42C2_SNAPSHOT_ROW_LIMIT');
+        expect(error.details, 'R42C2_ROOT_LIMIT');
+      } finally {
+        rootOverflowClock.stop();
+      }
+      stdout.writeln('PASS: R4.2-C2A early root overflow 5001 rejected under original RLS before financial projection');
       await financialScope.requireFinance(financialEvent);
       final expectedRootTotals = await summaryOracle(financialEvent);
       expect(expectedRootTotals.length,5001);
