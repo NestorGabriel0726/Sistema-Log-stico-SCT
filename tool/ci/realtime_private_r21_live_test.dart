@@ -143,6 +143,8 @@ String _safeError(Object error) {
     final safeCode = const {
       '42501', '23503', '23505', '23514', '23502', 'P0001', '54000', '22000', '22023',
       'PGRST116', 'PGRST301', 'PGRST302', 'PGRST303',
+      'PGRST100', 'PGRST101', 'PGRST102', 'PGRST108', 'PGRST125',
+      '400', '401', '403', '404', '413', '414', '429', '431', '494',
       // Fixed codes only: distinguish server cancellation, resource and
       // pool/connection failures without exposing exception messages.
       '57014', '55P03', '40P01', '40001', '53200', '53300', '53400',
@@ -2507,18 +2509,35 @@ Future<void> _verifyPassengerPagination(String key) async {
           final expected = (jsonDecode(await _sql("BEGIN; SET LOCAL request.jwt.claim.sub='$uid'; "
               "SET LOCAL request.jwt.claims='{\"sub\":\"$uid\",\"role\":\"authenticated\"}'; "
               "SELECT COALESCE(jsonb_agg(id ORDER BY id),'[]'::jsonb) FROM (${entry.value}) q; ROLLBACK;")) as List).cast<String>();
-          // Check the exact real API rows with keyset pagination (server
-          // max_rows=1000). For this fixture all target IDs are independently
-          // known; query bounded chunks of IDs, including forbidden IDs.
+          // Check every independently known fixture ID, including forbidden
+          // IDs, via real authenticated API requests. Bound the encoded URL
+          // as well as the row count: 200 UUIDs can exceed gateway request
+          // line limits after escaping. Use the graph reader's 100-ID batch
+          // size; no fixture reduction, timeout change or privilege bypass.
           final fixtureIds = rootOracle[entry.key=='passage_passengers'?'links':'passenger_days']!;
           final actual = <String>[];
           final apiClock = Stopwatch()..start();
-          for (var offset=0; offset<fixtureIds.length; offset+=200) {
-            final end = offset+200<fixtureIds.length?offset+200:fixtureIds.length;
-            final rows = await source.from(entry.key).select('id')
-                .inFilter('id',fixtureIds.sublist(offset,end)).order('id')
-                .timeout(const Duration(seconds: 8));
-            actual.addAll(rows.map((r)=>r['id'] as String));
+          const apiBatchSize = 100;
+          for (var offset=0; offset<fixtureIds.length; offset+=apiBatchSize) {
+            final end = offset+apiBatchSize<fixtureIds.length?offset+apiBatchSize:fixtureIds.length;
+            final batch = fixtureIds.sublist(offset,end);
+            expect(batch.every((id) => RegExp(r'^[0-9a-f-]{36}$').hasMatch(id)),isTrue);
+            // Conservative bound includes encoded quotes and separators and
+            // fixed path/query overhead; no raw URL or ID enters the logs.
+            final encodedBound = batch.length*45+512;
+            expect(encodedBound,lessThan(8192));
+            try {
+              final rows = await source.from(entry.key).select('id')
+                  .inFilter('id',batch).order('id')
+                  .timeout(const Duration(seconds: 8));
+              expect(rows.length,lessThanOrEqualTo(batch.length));
+              final batchSet = batch.toSet();
+              expect(rows.every((row) => batchSet.contains(row['id'])),isTrue);
+              actual.addAll(rows.map((r)=>r['id'] as String));
+            } catch (error) {
+              stdout.writeln('R42C2B_POLICY_API_FAILURE relation=${entry.key} offset=$offset batch=${batch.length} encoded_bound=$encodedBound ${_safeError(error)}');
+              rethrow;
+            }
           }
           actual.sort();
           apiClock.stop();
