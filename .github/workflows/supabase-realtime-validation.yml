@@ -270,6 +270,8 @@ jobs:
           echo "PASS: R4.2-C2B mandatory paged snapshot marker verified"
           grep -Fq 'PASS: R4.2-C2B consumer SHA256 manifest commitments, tampering and terminal page verified' "$RUNNER_TEMP/r33-sdk-validation.log"
           echo "PASS: R4.2-C2B mandatory consumer SHA256 marker verified"
+          grep -Fq 'PASS: R4.2-C2B real per-relation volume 5205 payments 6026 allocations exact identities cents history and cleanup' "$RUNNER_TEMP/r33-sdk-validation.log"
+          echo "PASS: R4.2-C2B mandatory per-relation volume marker verified"
       - name: Safe Realtime diagnostics on failure
         if: failure()
         run: |

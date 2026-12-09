@@ -2115,8 +2115,9 @@ Future<void> _verifyPassengerPagination(String key) async {
             'p_snapshot_id': sid, 'p_environment_id': environment,
             'p_event_id': eventId, 'p_after': after,
           }).timeout(const Duration(seconds: 10));
-      Future<dynamic> closePaged(String sid) => client.rpc('r42c2_ci_paged_close', params: {
-        'p_snapshot_id': sid, 'p_environment_id': _congregation, 'p_event_id': financialEvent,
+      Future<dynamic> closePaged(String sid, {String eventId = financialEvent}) =>
+          client.rpc('r42c2_ci_paged_close', params: {
+        'p_snapshot_id': sid, 'p_environment_id': _congregation, 'p_event_id': eventId,
       }).timeout(const Duration(seconds: 10));
       expect(await openPaged(financialEvent, environment: _otherCongregation), isNull);
       final manifest = Map<String, dynamic>.from(await openPaged(financialEvent) as Map);
@@ -2223,6 +2224,126 @@ Future<void> _verifyPassengerPagination(String key) async {
       await _sql("DELETE FROM r42c2_ci_stage.snapshots WHERE expires_at<=clock_timestamp()");
       expect(await _sql("SELECT count(*) FROM r42c2_ci_stage.rows WHERE snapshot_id='$expiryId'"), '0');
       stdout.writeln('PASS: R4.2-C2B paged snapshot manifest, committed change, isolation, expiry and cleanup verified');
+
+      // C2B.3 volume: extend the earlier disposable R41 event only after
+      // its existing assertions passed. Keep every financial trigger active.
+      // 4000 new payments, four with 1205 destinations each, and the two
+      // historical voided receipts remain intact.
+      String extraPaymentId(int n) =>
+          'e4500000-0000-4000-8000-${n.toString().padLeft(12, '0')}';
+      await _sql("""
+        BEGIN;
+        INSERT INTO public.payments(id,passage_id,amount_cents,payment_method,
+          registered_by,payment_date,allocations_known,payer_name_snapshot)
+        SELECT ('e4500000-0000-4000-8000-' || lpad(n::text,12,'0'))::uuid,
+          '$passage',CASE WHEN n<=4 THEN 1205 ELSE 1 END,'PIX',
+          '$user','2026-12-04',n<=4,'R42C2B volume synthetic payer'
+        FROM generate_series(1,4000) AS n;
+        INSERT INTO public.payment_allocations(payment_id,passenger_day_id,
+          amount_cents,passenger_name_snapshot,event_date_snapshot,created_by)
+        SELECT ('e4500000-0000-4000-8000-' || lpad(n::text,12,'0'))::uuid,
+          pd.id,1,ep.full_name_snapshot,ed.event_date,'$user'
+        FROM generate_series(1,4) AS n
+        CROSS JOIN public.event_passengers ep
+        JOIN public.passenger_days pd ON pd.event_passenger_id=ep.id
+        JOIN public.event_days ed ON ed.id=pd.event_day_id
+        WHERE ep.event_id='$event' AND ep.status='ACTIVE' AND ed.id='$day';
+        COMMIT;
+      """);
+      // Independent owner-side oracle over real source rows, not the staging
+      // tables or manifest. Only synthetic fixture IDs enter this comparison.
+      final paymentIds = (jsonDecode(await _sql("SELECT jsonb_agg(id ORDER BY id) "
+          "FROM public.payments WHERE passage_id='$passage'")) as List).cast<String>();
+      final allocationIds = (jsonDecode(await _sql("SELECT jsonb_agg(a.id ORDER BY a.id) "
+          "FROM public.payment_allocations a JOIN public.payments p ON p.id=a.payment_id "
+          "WHERE p.passage_id='$passage'")) as List).cast<String>();
+      expect(paymentIds.length, 5205);
+      expect(allocationIds.length, 6026);
+      expect(await _sql("SELECT sum(amount_cents) FROM public.payments "
+          "WHERE passage_id='$passage' AND status='ACTIVE'"), '10019');
+      await expectLater(snapshot(event, root: passage),
+          throwsA(isA<PostgrestException>().having((e) => e.code, 'code', '54000')));
+      final volumeManifest = Map<String, dynamic>.from(
+          await openPaged(event, root: passage) as Map);
+      final volumeSid = volumeManifest['id'] as String;
+      expect(RegExp(r'^[0-9a-f-]{36}$').hasMatch(volumeSid), isTrue);
+      try {
+        final volumeVerifier = FinancialSnapshotPageVerifier(volumeManifest,
+            environmentId: _congregation, eventId: event, passageId: passage);
+        final volumeCounts = Map<String, dynamic>.from(volumeManifest['counts'] as Map);
+        expect(volumeCounts['payments'], paymentIds.length);
+        expect(volumeCounts['allocations'], allocationIds.length);
+        expect(volumeCounts['passages'], 1);
+        expect(volumeCounts['links'], 1206);
+        expect(volumeCounts['passengers'], 1206);
+        expect(volumeCounts['passenger_days'], actualDays);
+        expect(volumeCounts['totals'], 1);
+        final volumeData = <String, dynamic>{
+          for (final kind in volumeCounts.keys)
+            if (kind != 'event') kind: <Map<String, dynamic>>[],
+        };
+        final volumeObserved = <String, int>{for (final kind in volumeCounts.keys) kind: 0};
+        final seen = <String>{};
+        var volumeCursor = 0;
+        final timer = Stopwatch()..start();
+        while (volumeCursor < volumeVerifier.rowCount) {
+          final response = Map<String, dynamic>.from(
+              await readPaged(client, volumeSid, volumeCursor, eventId: event) as Map);
+          final entries = volumeVerifier.accept(response);
+          expect(entries, isNotEmpty);
+          for (final raw in entries) {
+            final entry = Map<String, dynamic>.from(raw as Map);
+            expect(entry['ordinal'], ++volumeCursor);
+            final kind = entry['kind'] as String;
+            expect(seen.add('$kind:${entry['row_id']}'), isTrue);
+            volumeObserved[kind] = volumeObserved[kind]! + 1;
+            final body = Map<String, dynamic>.from(entry['body'] as Map);
+            if (kind == 'event') {
+              volumeData[kind] = body;
+            } else {
+              (volumeData[kind] as List<Map<String, dynamic>>).add(body);
+            }
+          }
+          expect(response['last'], volumeCursor);
+        }
+        final terminal = Map<String, dynamic>.from(
+            await readPaged(client, volumeSid, volumeCursor, eventId: event) as Map);
+        expect(volumeVerifier.accept(terminal), isEmpty);
+        expect(volumeVerifier.finished, isTrue);
+        expect(volumeObserved, volumeCounts);
+        expect(relation(volumeData, 'payments').map((r) => r['id']).toList(), paymentIds);
+        expect(relation(volumeData, 'allocations').map((r) => r['id']).toList(), allocationIds);
+        final volumeRead = await decodeTransactionalFinancialSnapshot(volumeData,
+            environmentId: _congregation, eventId: event, passageId: passage,
+            checkScope: financialScope.check);
+        final volumeGroup = volumeRead.groups.single;
+        expect(volumeGroup.paidCents, 10019);
+        expect(volumeRead.totals.single.paidCents, 10019);
+        expect(volumeGroup.paymentRecords.length, 5203);
+        expect(volumeGroup.voidedPaymentRecords.map((p) => p.id).toSet(),
+            {firstVolumePayment, lastVolumePayment});
+        expect(volumeGroup.voidedPaymentRecords.singleWhere(
+            (p) => p.id == firstVolumePayment).allocatedCents, 1205);
+        final expectedDestinations = List.generate(1205, (i) => passengerId(i + 1)).toSet();
+        for (var n = 1; n <= 4; n++) {
+          final p = volumeGroup.paymentRecords.singleWhere((p) => p.id == extraPaymentId(n));
+          expect(p.allocatedCents, 1205);
+          expect(p.allocations!.length, 1205);
+          expect(p.allocations!.map((a) => a.passengerId).toSet(), expectedDestinations);
+          expect(p.allocations!.every((a) => a.dayId == day && a.amountCents == 1), isTrue);
+        }
+        await financialScope.requireFinance(event);
+        timer.stop();
+        stdout.writeln('R42C2B_VOLUME payments=5205 allocations=6026 '
+            'rows=$volumeCursor pages=${(volumeCursor + 99) ~/ 100} '
+            'read_decode_ms=${timer.elapsedMilliseconds}');
+      } finally {
+        expect(await closePaged(volumeSid, eventId: event), isTrue);
+      }
+      expect(await _sql("SELECT count(*) FROM r42c2_ci_stage.rows WHERE snapshot_id='$volumeSid'"), '0');
+      expect(await readPaged(client, volumeSid, 0, eventId: event), isNull);
+      stdout.writeln('PASS: R4.2-C2B real per-relation volume 5205 payments 6026 allocations exact identities cents history and cleanup');
+
 
 
 
