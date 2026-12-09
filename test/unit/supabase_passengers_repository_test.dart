@@ -70,6 +70,100 @@ class _FakeSupabaseClient extends Fake implements SupabaseClient {
 }
 
 void main() {
+
+  group('R4.1 — paginação de passageiros', () {
+    String id(int n) => 'e4440000-0000-4000-8000-${n.toString().padLeft(12, '0')}';
+    final event = id(9000);
+    Map<String, dynamic> row(int n, {String? eventId}) => {
+      'id': id(n), 'event_id': eventId ?? event, 'status': 'ACTIVE',
+      'full_name_snapshot': 'Passageiro ${n}',
+      'passenger_days': [{'event_day_id': id(9001)}],
+      'passage_passengers': [{'passage_id': id(9002)}],
+    };
+
+    test('recupera 1205 passageiros em ordem sem truncar páginas curtas', () async {
+      final source = List.generate(1205, (i) => row(i + 1));
+      final cursors = <String?>[];
+      final result = await readPassengerPages(
+        eventId: event, checkScope: () {},
+        readPage: (cursor, limit) async {
+          cursors.add(cursor);
+          expect(limit, 200);
+          // Simula um teto de servidor menor que o limite solicitado.
+          return source.where((r) => cursor == null ||
+              (r['id'] as String).compareTo(cursor) > 0).take(137).toList();
+        },
+      );
+      expect(result.map((p) => p.id), source.map((r) => r['id']));
+      expect(result.length, 1205);
+      expect(result.every((p) => p.dayIds.single == id(9001) &&
+          p.passageId == id(9002)), isTrue);
+      expect(cursors.length, 10);
+      expect(cursors.first, isNull);
+      expect(cursors.last, id(1205));
+    });
+
+    test('lista vazia e limite exato exigem confirmação de fim', () async {
+      for (final count in [0, 200]) {
+        var calls = 0;
+        final result = await readPassengerPages(
+          eventId: event, checkScope: () {},
+          readPage: (cursor, _) async {
+            calls++;
+            return cursor == null ? List.generate(count, (i) => row(i + 1)) : [];
+          },
+        );
+        expect(result.length, count);
+        expect(calls, count == 0 ? 1 : 2);
+      }
+    });
+
+    test('nega linha estrangeira, cancelada, cursor repetido ou regressivo', () async {
+      final invalid = <List<Map<String, dynamic>>>[
+        [row(2, eventId: id(9999))],
+        [{...row(2), 'status': 'CANCELLED'}],
+        [row(1)],
+        [row(3), row(2)],
+        [{...row(2), 'id': 'invalid'}],
+        List.generate(201, (i) => row(i + 2)),
+      ];
+      for (final page in invalid) {
+        await expectLater(readPassengerPages(
+          eventId: event, checkScope: () {},
+          readPage: (cursor, _) async => cursor == null ? [row(1)] : page,
+        ), throwsFormatException);
+      }
+    });
+
+    test('erro na segunda página não publica resultado parcial', () async {
+      var calls = 0;
+      await expectLater(readPassengerPages(
+        eventId: event, checkScope: () {},
+        readPage: (_, __) async {
+          if (++calls == 1) return [row(1)];
+          throw StateError('falha de rede');
+        },
+      ), throwsStateError);
+      expect(calls, 2);
+    });
+
+    test('contexto aposentado durante leitura não permite nova página', () async {
+      final pending = Completer<List<Map<String, dynamic>>>();
+      var active = true;
+      var calls = 0;
+      final result = readPassengerPages(
+        eventId: event,
+        checkScope: () { if (!active) throw StateError('contexto alterado'); },
+        readPage: (_, __) { calls++; return pending.future; },
+      );
+      final rejected = expectLater(result, throwsStateError);
+      active = false;
+      pending.complete([row(1)]);
+      await rejected;
+      expect(calls, 1);
+    });
+  });
+
   const passengerId = '11111111-1111-4111-8111-111111111111';
   const dayIds = <String>[
     '22222222-2222-4222-8222-222222222221',

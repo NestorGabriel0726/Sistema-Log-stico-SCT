@@ -222,7 +222,9 @@ final passengersRepositoryProvider = Provider<PassengersRepository>((ref) {
   if (ref.watch(backendModeProvider) == BackendMode.supabase) {
     final client = ref.watch(supabaseClientProvider);
     if (client == null) return const UnavailablePassengersRepository();
-    return SupabasePassengersRepository(client);
+    return SupabasePassengersRepository(client,
+      readScope: () => ref.read(operationalReadScopeProvider),
+    );
   }
   return LocalPassengersRepository(ref.watch(localStoreProvider));
 });
