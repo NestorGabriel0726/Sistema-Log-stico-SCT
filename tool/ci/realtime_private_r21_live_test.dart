@@ -34,6 +34,7 @@ import 'package:transport_logistics/features/notifications/notification_navigati
 import 'package:transport_logistics/data/repositories/supabase_events_repository.dart';
 import 'package:transport_logistics/data/repositories/supabase_passengers_repository.dart';
 import 'package:transport_logistics/data/repositories/supabase_financial_totals_reader.dart';
+import 'package:transport_logistics/data/repositories/supabase_passage_graph_reader.dart';
 
 const _url = 'http://127.0.0.1:54321';
 const _congregation = 'e2210000-0000-4000-8000-000000000003';
@@ -1498,6 +1499,53 @@ Future<void> _verifyPassengerPagination(String key) async {
     await expectLater(loadSupabaseFinancialTotals(financialScope, _otherEvent), throwsStateError);
     stdout.writeln('R42 summaries=${totals.length} api_cap=1000 expected_cents=${expected[1]} paid_cents=${expected[2]}');
     stdout.writeln('PASS: R4.2A live paginated financial summaries 1205, exact server cents and scope preserved');
+
+    // R4.2-B candidate: real authenticated graph reads, without switching UI.
+    final big = (await loadSupabasePassageGraph(financialScope, event)).single;
+    expect(big.id, passage);
+    expect(big.passengerIds.toSet().length, 1206);
+    expect(big.passengerIds.toSet(), List.generate(1206, (i) => passengerId(i + 1)).toSet());
+    expect(big.paidCents, 0);
+    // Existing R42 receipt remains unknown; add an allocated active payment
+    // and a voided payment only after R42A's independent assertion.
+    final target = passengerId(1205).replaceFirst('e4430000', 'e4470000');
+    Future<String> pay(int cents) async {
+      final result = await client.rpc('record_payment', params: {
+        'p_passage_id': lastPassage, 'p_amount_cents': cents,
+        'p_payment_method': 'CASH', 'p_payment_date': '2026-12-04',
+        'p_allocations_known': true,
+        'p_allocations': [{'passenger_id': target,
+          'event_day_id': financialDay, 'amount_cents': cents}],
+      });
+      expect(result is Map && result['success'] == true, isTrue);
+      return result['payment_id'] as String;
+    }
+    final active = await pay(1000);
+    final voided = await pay(2000);
+    final reversed = await client.rpc('void_payment', params: {
+      'p_payment_id': voided, 'p_reason': 'R42B synthetic reversal',
+    });
+    expect(reversed is Map && reversed['success'] == true, isTrue);
+    final graph = await loadSupabasePassageGraph(financialScope, financialEvent);
+    expect(graph.map((g) => g.id), List.generate(1205,
+        (i) => passengerId(i + 1).replaceFirst('e4430000', 'e4450000')));
+    expect(graph.every((g) => g.passengerIds.single ==
+        g.id.replaceFirst('e4450000', 'e4470000')), isTrue);
+    final group = graph.singleWhere((g) => g.id == lastPassage);
+    expect(group.paidCents, 7000);
+    expect(group.paymentRecords.length, 2);
+    expect(group.paymentRecords.singleWhere((p) => p.id == active).allocatedCents, 1000);
+    expect(group.paymentRecords.singleWhere((p) => p.id != active).hasUnknownAllocations, isTrue);
+    expect(group.voidedPaymentRecords.single.id, voided);
+    expect(group.voidedPaymentRecords.single.allocatedCents, 2000);
+    final graphTotals = await loadSupabaseFinancialTotals(financialScope, financialEvent);
+    final graphById = {for (final g in graph) g.id: g};
+    expect(graphTotals.length, 1205);
+    expect(graphTotals.every((t) => graphById[t.passageId]?.paidCents == t.paidCents &&
+        t.expectedCents == 10000), isTrue);
+    await expectLater(loadSupabasePassageGraph(financialScope, _otherEvent), throwsStateError);
+    stdout.writeln('PASS: R4.2B candidate graph 1205 passages, 1206 links, exact active and voided cents, allocations and scope');
+
 
   } finally {
     await client.dispose();

@@ -19,6 +19,8 @@ on:
       - 'lib/data/repositories/supabase_realtime.dart'
       - 'lib/data/repositories/supabase_passengers_repository.dart'
       - 'lib/data/repositories/supabase_financial_totals_reader.dart'
+      - 'lib/data/repositories/supabase_passage_graph_reader.dart'
+      - 'test/unit/supabase_passage_graph_reader_test.dart'
       - 'test/unit/financial_realtime_r25_test.dart'
       - 'lib/domain/repositories/repositories_provider.dart'
       - 'test/unit/supabase_passengers_repository_test.dart'
@@ -241,6 +243,8 @@ jobs:
           echo "PASS: R4.1 mandatory live pagination marker verified"
           grep -Fq 'PASS: R4.2A live paginated financial summaries 1205, exact server cents and scope preserved' "$RUNNER_TEMP/r33-sdk-validation.log"
           echo "PASS: R4.2A mandatory live financial summary marker verified"
+          grep -Fq 'PASS: R4.2B candidate graph 1205 passages, 1206 links, exact active and voided cents, allocations and scope' "$RUNNER_TEMP/r33-sdk-validation.log"
+          echo "PASS: R4.2B mandatory candidate graph marker verified"
       - name: Safe Realtime diagnostics on failure
         if: failure()
         run: |
