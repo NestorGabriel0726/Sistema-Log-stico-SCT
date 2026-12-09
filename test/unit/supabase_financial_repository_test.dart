@@ -185,6 +185,7 @@ void main() {
       SupabasePassagesRepository(client, readScope: () => null),
     ]) {
       await expectLater(repo.listPassages('event'), throwsStateError);
+      await expectLater(repo.getPassage('passage'), throwsStateError);
       await expectLater(repo.watchPassages('event'), emitsError(isA<StateError>()));
     }
     expect(client.calls, isEmpty);

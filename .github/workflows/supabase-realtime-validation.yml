@@ -257,6 +257,9 @@ jobs:
           echo "PASS: R4.2B mandatory same-total and revocation markers verified"
           grep -Fq 'PASS: R4.2B scoped repository list 1205 passages, exact history and denied foreign and missing scopes' "$RUNNER_TEMP/r33-sdk-validation.log"
           echo "PASS: R4.2B mandatory scoped repository list marker verified"
+          grep -Fq 'PASS: R4.2B targeted repository detail 1206 links, 1205 payments and historical allocations preserved' "$RUNNER_TEMP/r33-sdk-validation.log"
+          grep -Fq 'PASS: R4.2B targeted cancelled history, missing scope, foreign selected environment and revoked role' "$RUNNER_TEMP/r33-sdk-validation.log"
+          echo "PASS: R4.2B mandatory targeted detail markers verified"
       - name: Safe Realtime diagnostics on failure
         if: failure()
         run: |

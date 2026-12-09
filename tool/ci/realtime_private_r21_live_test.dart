@@ -1738,6 +1738,75 @@ Future<void> _verifyPassengerPagination(String key) async {
       await expectLater(absentScope.listPassages(event), throwsStateError);
       stdout.writeln('PASS: R4.2B scoped repository list 1205 passages, exact history and denied foreign and missing scopes');
 
+      final detail = (await paginatedRepo.getPassage(passage))!;
+      expect(detail.passengerIds.toSet(), List.generate(1206, (i) => passengerId(i + 1)).toSet());
+      expect(detail.paymentRecords.length, 1203);
+      expect(detail.voidedPaymentRecords.length, 2);
+      expect(detail.paidCents, 1203);
+      final historical = detail.voidedPaymentRecords.singleWhere(
+          (p) => p.id == firstVolumePayment);
+      expect(historical.allocations!.length, 1205);
+      expect(historical.allocatedCents, 1205);
+      expect(historical.allocations!.map((a) => a.passengerId).toSet(),
+          List.generate(1205, (i) => passengerId(i + 1)).toSet());
+      expect(historical.allocations!.every((a) => a.dayId == day && a.amountCents == 1), isTrue);
+      final lastDetail = (await paginatedRepo.getPassage(lastPassage))!;
+      expect(lastDetail.paidCents, 7000);
+      expect(lastDetail.voidedPaymentRecords.single.id, voided);
+      expect(lastDetail.paymentRecords.singleWhere((p) => p.id == active).allocatedCents, 1000);
+      stdout.writeln('PASS: R4.2B targeted repository detail 1206 links, 1205 payments and historical allocations preserved');
+
+      // Preserve the cancelled-root getter contract and voided history.
+      const cancelledId = 'e44f0000-0000-4000-8000-000000000001';
+      const cancelledPayment = 'e44f0000-0000-4000-8000-000000000002';
+      await _sql("""
+        BEGIN;
+        INSERT INTO public.passages(id,event_id,buyer_person_id,buyer_name_snapshot,created_by,registration_date)
+        VALUES ('$cancelledId','$financialEvent','e4420000-0000-4000-8000-000000000001',
+          'R42B cancelled synthetic buyer','$user','2026-12-04');
+        INSERT INTO public.payments(id,passage_id,amount_cents,payment_method,
+          registered_by,payment_date,allocations_known)
+        VALUES ('$cancelledPayment','$cancelledId',1,'PIX','$user','2026-12-04',false);
+        COMMIT;
+      """);
+      final cancellationReversal = await writer.rpc('void_payment', params: {
+        'p_payment_id': cancelledPayment, 'p_reason': 'R42B cancelled synthetic history',
+      });
+      expect(cancellationReversal is Map && cancellationReversal['success'] == true, isTrue);
+      await _sql("UPDATE public.passages SET status='CANCELLED' WHERE id='$cancelledId'");
+      final cancelled = (await paginatedRepo.getPassage(cancelledId))!;
+      expect(cancelled.paidCents, 0);
+      expect(cancelled.voidedPaymentRecords.single.id, cancelledPayment);
+      expect(cancelled.voidedPaymentRecords.single.amountCents, 1);
+      expect(cancelled.registrationDate, CivilDate.parse('2026-12-04'));
+      final stillActive = await paginatedRepo.listPassages(financialEvent);
+      expect(stillActive.length, 1205);
+      expect(stillActive.any((g) => g.id == cancelledId), isFalse);
+      expect(await paginatedRepo.getPassage('e44f0000-0000-4000-8000-000000000099'), isNull);
+      await expectLater(absentScope.getPassage(passage), throwsStateError);
+
+      await _sql("INSERT INTO public.congregation_members(congregation_id,user_id,role,status) "
+          "VALUES ('$_otherCongregation','$user','ADMIN','ACTIVE') "
+          "ON CONFLICT (congregation_id,user_id) DO NOTHING");
+      final otherScope = OperationalReadScope(client: client,
+          environmentId: _otherCongregation, userId: user, stamp: stamp,
+          generation: 3, owner: Object(), isCurrent: () =>
+              SupabaseRealtimeHub.sessionStamp(client.auth.currentSession) == stamp);
+      final otherRepo = SupabasePassagesRepository(client, readScope: () => otherScope);
+      expect(await client.from('passages').select('id').eq('id', passage).maybeSingle(), isNotNull);
+      expect(await otherRepo.getPassage(passage), isNull);
+      try {
+        await _sql("UPDATE public.congregation_members SET role='MEMBER' "
+            "WHERE congregation_id='$_congregation' AND user_id='$user'");
+        expect(await paginatedRepo.getPassage(passage), isNull);
+        expect(SupabaseRealtimeHub.sessionStamp(client.auth.currentSession), stamp);
+      } finally {
+        await _sql("UPDATE public.congregation_members SET role='ADMIN' "
+            "WHERE congregation_id='$_congregation' AND user_id='$user'");
+      }
+      stdout.writeln('PASS: R4.2B targeted cancelled history, missing scope, foreign selected environment and revoked role');
+
+
 
     } finally {
       await writer.dispose();

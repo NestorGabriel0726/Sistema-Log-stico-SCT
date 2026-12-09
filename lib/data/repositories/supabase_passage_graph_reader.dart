@@ -7,7 +7,7 @@ import 'supabase_mappers.dart';
 import 'financial_realtime_dependencies.dart';
 import 'supabase_financial_totals_reader.dart';
 
-/// Candidate for R4.2-B. Not yet selected by the production repository.
+/// Shared paginated financial reader for event lists and targeted details.
 /// All reads use the caller's authenticated client and existing RLS.
 enum PassageGraphPart { passages, links, payments, allocations }
 
@@ -23,6 +23,48 @@ Future<List<PassageGroup>> loadSupabasePassageGraph(
     readPage: supabasePassageGraphPage(scope, eventId),
     loadTotals: () => loadSupabaseFinancialTotals(scope, eventId),
   );
+}
+
+/// Resolve a root only in the selected environment. Missing or RLS-hidden
+/// roots and roots in a different selected environment return null.
+Future<PassageGroup?> loadSupabasePassageById(
+    OperationalReadScope scope, String passageId) async {
+  scope.check();
+  final root = await scope.client.from('passages')
+      .select('id,event_id,events!inner(congregation_id)')
+      .eq('id', passageId)
+      .eq('events.congregation_id', scope.environmentId)
+      .maybeSingle().timeout(const Duration(seconds: 5));
+  scope.check();
+  if (root == null) return null;
+  final event = root['events'];
+  final eventId = root['event_id'];
+  if (root['id'] != passageId || eventId is! String ||
+      event is! Map || event['congregation_id'] != scope.environmentId) {
+    throw const FormatException('Passagem fora do contexto selecionado.');
+  }
+  final groups = await readVerifiedPassageGraph(
+    eventId: eventId,
+    passageId: passageId,
+    checkScope: scope.check,
+    validateAuthority: () => scope.requireFinance(eventId),
+    readPage: supabasePassageGraphPage(scope, eventId, passageId: passageId),
+    loadTotals: () async {
+      final row = await scope.client.from('passage_financial_summary')
+          .select('passage_id,event_id,total_expected_cents,total_paid_cents')
+          .eq('event_id', eventId).eq('passage_id', passageId).maybeSingle();
+      scope.check();
+      if (row == null || row['passage_id'] != passageId) {
+        throw const FormatException('Resumo individual indisponível.');
+      }
+      return [RemotePassageTotals.fromRow(row, eventId)];
+    },
+  );
+  scope.check();
+  if (groups.length != 1 || groups.single.id != passageId) {
+    throw const FormatException('Passagem alterada durante a leitura.');
+  }
+  return groups.single;
 }
 
 /// Canonicalize JSON objects without depending on their key order. Array
@@ -44,6 +86,7 @@ Object? _canonicalPageValue(Object? value) {
 /// Both scans, summary and authority checks share one wall-clock budget.
 Future<List<PassageGroup>> readVerifiedPassageGraph({
   required String eventId,
+  String? passageId,
   required void Function() checkScope,
   required Future<void> Function() validateAuthority,
   required PassageGraphPage readPage,
@@ -70,6 +113,7 @@ Future<List<PassageGroup>> readVerifiedPassageGraph({
 
   Future<List<PassageGroup>> scan({required bool replay}) => readPassageGraph(
     eventId: eventId,
+    passageId: passageId,
     checkScope: checkScope,
     readPage: (part, parents, cursor, limit) async {
       final rows = await bounded(() => readPage(part, parents, cursor, limit));
@@ -105,13 +149,13 @@ Future<List<PassageGroup>> readVerifiedPassageGraph({
 /// Shared authenticated page source; the graph orchestrator checks scope
 /// on either side of every request. No privileged transport or writes.
 PassageGraphPage supabasePassageGraphPage(
-    OperationalReadScope scope, String eventId) =>
+    OperationalReadScope scope, String eventId, {String? passageId}) =>
     (part, parents, cursor, limit) async {
       scope.check();
       final client = scope.client;
       var query = switch (part) {
         PassageGraphPart.passages => client.from('passages').select()
-            .eq('event_id', eventId).neq('status', 'CANCELLED'),
+            .eq('event_id', eventId),
         PassageGraphPart.links => client.from('passage_passengers')
             .select('id,passage_id,event_passenger_id').inFilter('passage_id', parents),
         PassageGraphPart.payments => client.from('payments')
@@ -123,6 +167,11 @@ PassageGraphPage supabasePassageGraphPage(
                 'event_date_snapshot,passenger_days(event_passenger_id,event_day_id)')
             .inFilter('payment_id', parents),
       };
+      if (part == PassageGraphPart.passages) {
+        query = passageId == null
+            ? query.neq('status', 'CANCELLED')
+            : query.eq('id', passageId);
+      }
       if (cursor != null) query = query.gt('id', cursor);
       final rows = await query.order('id', ascending: true).limit(limit);
       scope.check();
@@ -153,6 +202,7 @@ void requirePassageGraphPaidParity(
 /// authoritative reconciliation; this is not a transaction snapshot.
 Future<List<PassageGroup>> readPassageGraph({
   required String eventId,
+  String? passageId,
   required void Function() checkScope,
   required PassageGraphPage readPage,
 }) async {
@@ -194,7 +244,7 @@ Future<List<PassageGroup>> readPassageGraph({
               !seen.add(id) ||
               (parentKey == null &&
                   (row['event_id'] != eventId || row['status'] is! String ||
-                      row['status'] == 'CANCELLED')) ||
+                      (passageId == null ? row['status'] == 'CANCELLED' : id != passageId))) ||
               (parentKey != null && !allowed.contains(row[parentKey]))) {
             throw const FormatException('Relação financeira fora do contexto ou cursor inválido.');
           }

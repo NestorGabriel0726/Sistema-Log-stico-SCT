@@ -16,14 +16,6 @@ class SupabasePassagesRepository implements PassagesRepository, RemotePaymentMai
   final SupabaseClient _client;
   final OperationalReadScope? Function()? readScope;
 
-  static const _passageSelect =
-      '*, passage_passengers(event_passenger_id), '
-      'payments(id, amount_cents, payment_method, notes, payment_date, '
-      'payer_person_id, payer_name_snapshot, allocations_known, status, '
-      'voided_at, void_reason, payment_allocations(amount_cents, '
-      'passenger_name_snapshot, event_date_snapshot, '
-      'passenger_days(event_passenger_id,event_day_id)))';
-
   @override
   Future<List<PassageGroup>> listPassages(String eventId) async {
     final scope = _requireReadScope();
@@ -46,13 +38,8 @@ class SupabasePassagesRepository implements PassagesRepository, RemotePaymentMai
 
   @override
   Future<PassageGroup?> getPassage(String id) async {
-    final row = await _client
-        .from('passages')
-        .select(_passageSelect)
-        .eq('id', id)
-        .maybeSingle();
-    if (row == null) return null;
-    return passageFromRow(row);
+    final scope = _requireReadScope();
+    return loadSupabasePassageById(scope, id);
   }
 
   @override

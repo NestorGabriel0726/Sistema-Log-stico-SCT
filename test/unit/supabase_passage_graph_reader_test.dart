@@ -163,4 +163,31 @@ void main() {
     // One root page + empty confirmation + empty links and payments.
     expect(pageCalls, 4);
   });
+
+  test('R4.2B-4B targeted graph keeps cancelled root and rejects another id', () async {
+    Future<List<Map<String, dynamic>>> page(
+        PassageGraphPart part, List<String> parents, String? cursor, int limit) async {
+      if (cursor != null) return [];
+      return switch (part) {
+        PassageGraphPart.passages => [{...root(), 'status': 'CANCELLED'}],
+        PassageGraphPart.payments => [pay(1205)],
+        _ => [],
+      };
+    }
+    final rows = await readVerifiedPassageGraph(
+      eventId: event, passageId: passage, checkScope: () {},
+      validateAuthority: () async {}, readPage: page,
+      loadTotals: () async => [RemotePassageTotals(passage, 0, 0)],
+    );
+    expect(rows.single.id, passage);
+    expect(rows.single.paidCents, 0);
+    expect(rows.single.voidedPaymentRecords.single.amountCents, 1);
+    await expectLater(readPassageGraph(
+      eventId: event, checkScope: () {}, readPage: page,
+      passageId: id('e4480000', 2),
+    ), throwsFormatException);
+    await expectLater(readPassageGraph(
+      eventId: event, checkScope: () {}, readPage: page,
+    ), throwsFormatException);
+  });
 }
