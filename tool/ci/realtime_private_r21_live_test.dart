@@ -6,6 +6,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
+import 'package:crypto/crypto.dart';
+import 'package:transport_logistics/data/repositories/financial_snapshot_page_verifier.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:transport_logistics/core/config/backend_mode.dart';
@@ -2125,6 +2127,8 @@ Future<void> _verifyPassengerPagination(String key) async {
       expect(manifest['passage_id'], isNull);
       final counts = Map<String, dynamic>.from(manifest['counts'] as Map);
       final rowCount = manifest['count'] as int;
+      final verifier = FinancialSnapshotPageVerifier(manifest,
+          environmentId: _congregation, eventId: financialEvent);
       expect(rowCount, greaterThan(5000));
       expect(counts['passages'], 1205);
       expect(counts['totals'], 1205);
@@ -2136,6 +2140,12 @@ Future<void> _verifyPassengerPagination(String key) async {
         expect(first['count'], 100);
         expect(first['last'], 100);
         expect(await readPaged(client, sid, 0), first);
+        final altered = '${first['payload']} ';
+        expect(() => verifier.accept({...first, 'payload': altered}), throwsFormatException);
+        expect(() => verifier.accept({...first, 'payload': altered,
+          'sha256': sha256.convert(utf8.encode(altered)).toString()}), throwsFormatException);
+        expect(() => verifier.accept({...first, 'after': 100}), throwsFormatException);
+        expect(() => verifier.accept({...first, 'count': 99}), throwsFormatException);
         // Commit a new payment after capture, before the remaining pages.
         final changed = await writer.rpc('record_payment', params: {
           'p_passage_id': lastPassage, 'p_amount_cents': 1,
@@ -2153,9 +2163,7 @@ Future<void> _verifyPassengerPagination(String key) async {
           final page = Map<String, dynamic>.from(await readPaged(client, sid, cursor) as Map);
           expect(page['id'], sid);
           expect(page['after'], cursor);
-          final payload = page['payload'] as String;
-          expect(RegExp(r'^[0-9a-f]{64}$').hasMatch(page['sha256'] as String), isTrue);
-          final entries = jsonDecode(payload) as List;
+          final entries = verifier.accept(page);
           expect(entries, isNotEmpty);
           expect(entries.length, lessThanOrEqualTo(100));
           expect(page['count'], entries.length);
@@ -2181,6 +2189,11 @@ Future<void> _verifyPassengerPagination(String key) async {
         final end = Map<String, dynamic>.from(await readPaged(client, sid, cursor) as Map);
         expect(end['count'], 0);
         expect(end['last'], cursor);
+        expect(verifier.finished, isFalse);
+        expect(verifier.accept(end), isEmpty);
+        expect(verifier.finished, isTrue);
+        expect(() => verifier.accept(end), throwsFormatException);
+        stdout.writeln('PASS: R4.2-C2B consumer SHA256 manifest commitments, tampering and terminal page verified');
         final consistent = await decodeTransactionalFinancialSnapshot(reconstructed,
             environmentId: _congregation, eventId: financialEvent, checkScope: financialScope.check);
         expect(consistent.groups.singleWhere((g) => g.id == lastPassage).paidCents, 6001);

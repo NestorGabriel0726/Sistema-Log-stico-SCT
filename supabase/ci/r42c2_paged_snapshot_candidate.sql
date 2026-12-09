@@ -66,6 +66,7 @@ DECLARE
   v_count bigint;
   v_bytes bigint;
   v_counts jsonb;
+  v_page_hashes jsonb;
 BEGIN
   IF auth.uid() IS NULL OR p_environment_id IS NULL OR p_event_id IS NULL
     OR NOT COALESCE(public.has_event_permission(p_event_id,'view_financial_data'),false)
@@ -143,9 +144,22 @@ BEGIN
     OR (p_passage_id IS NOT NULL AND (v_counts->>'passages')::int<>1)
     OR NOT EXISTS (SELECT 1 FROM r42c2_ci_stage.snapshots WHERE id=v_id)
   THEN RAISE EXCEPTION USING ERRCODE='22000',MESSAGE='R42C2_PAGED_INCOMPLETE'; END IF;
+  -- Commit to the exact UTF-8 page payloads before the first page is read.
+  -- Identical projection, ordinal ordering and JSONB serialization as read().
+  SELECT COALESCE(pg_catalog.jsonb_agg(page_hash ORDER BY page_no),'[]'::jsonb)
+    INTO v_page_hashes FROM (
+      SELECT (ordinal-1)/100 AS page_no,
+        pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(
+          pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object('ordinal',ordinal,
+            'kind',kind,'row_id',row_id,'body',body) ORDER BY ordinal)::text,'UTF8')),'hex') AS page_hash
+      FROM r42c2_ci_stage.rows WHERE snapshot_id=v_id GROUP BY (ordinal-1)/100
+    ) q;
+  IF pg_catalog.jsonb_array_length(v_page_hashes)<>(v_count+99)/100
+    OR NOT EXISTS (SELECT 1 FROM r42c2_ci_stage.snapshots WHERE id=v_id)
+  THEN RAISE EXCEPTION USING ERRCODE='22000',MESSAGE='R42C2_PAGED_MANIFEST_INCOMPLETE'; END IF;
   RETURN pg_catalog.jsonb_build_object('id',v_id,'environment_id',p_environment_id,
     'event_id',p_event_id,'passage_id',p_passage_id,'expires_at',v_expiry,'count',v_count,
-    'counts',v_counts,'page_size',100);
+    'counts',v_counts,'page_size',100,'page_hashes',v_page_hashes);
 END;
 $open$;
 
