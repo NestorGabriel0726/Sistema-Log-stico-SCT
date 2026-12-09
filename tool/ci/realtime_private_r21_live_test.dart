@@ -2344,6 +2344,169 @@ Future<void> _verifyPassengerPagination(String key) async {
       expect(await readPaged(client, volumeSid, 0, eventId: event), isNull);
       stdout.writeln('PASS: R4.2-C2B real per-relation volume 5205 payments 6026 allocations exact identities cents history and cleanup');
 
+      // Extend the separate financial event, not the already verified R41
+      // passage. All 5001 active roots have exactly one traveler and day.
+      await _sql("""
+        BEGIN;
+        INSERT INTO public.people(id,congregation_id,full_name,normalized_name)
+        SELECT ('e4510000-0000-4000-8000-' || lpad(n::text,12,'0'))::uuid,
+          '$_congregation','R42C2B root synthetic ' || n,'r42c2b root synthetic ' || n
+        FROM generate_series(1206,5001) AS n;
+        INSERT INTO public.event_passengers(id,event_id,person_id,full_name_snapshot,category)
+        SELECT ('e4470000-0000-4000-8000-' || lpad(n::text,12,'0'))::uuid,
+          '$financialEvent',('e4510000-0000-4000-8000-' || lpad(n::text,12,'0'))::uuid,
+          'R42C2B root synthetic ' || n,'ADULT'
+        FROM generate_series(1206,5001) AS n;
+        INSERT INTO public.passages(id,event_id,buyer_person_id,buyer_name_snapshot,created_by)
+        SELECT ('e4450000-0000-4000-8000-' || lpad(n::text,12,'0'))::uuid,
+          '$financialEvent',('e4510000-0000-4000-8000-' || lpad(n::text,12,'0'))::uuid,
+          'R42C2B root synthetic buyer','$user'
+        FROM generate_series(1206,5001) AS n;
+        INSERT INTO public.passage_passengers(passage_id,event_passenger_id)
+        SELECT replace(ep.id::text,'e4470000','e4450000')::uuid,ep.id
+        FROM public.event_passengers ep WHERE ep.event_id='$financialEvent'
+          AND ep.id >= 'e4470000-0000-4000-8000-000000001206';
+        INSERT INTO public.passenger_days(event_passenger_id,event_day_id)
+        SELECT ep.id,'$financialDay'
+        FROM public.event_passengers ep WHERE ep.event_id='$financialEvent'
+          AND ep.id >= 'e4470000-0000-4000-8000-000000001206';
+        COMMIT;
+      """);
+      final rootOracle = <String, List<String>>{};
+      final rootQueries = <String, String>{
+        'passages': "SELECT p.id FROM public.passages p WHERE p.event_id='$financialEvent' AND p.status<>'CANCELLED'",
+        'links': "SELECT l.id FROM public.passage_passengers l JOIN public.passages p ON p.id=l.passage_id WHERE p.event_id='$financialEvent' AND p.status<>'CANCELLED'",
+        'passengers': "SELECT l.event_passenger_id AS id FROM public.passage_passengers l JOIN public.passages p ON p.id=l.passage_id WHERE p.event_id='$financialEvent' AND p.status<>'CANCELLED'",
+        'passenger_days': "SELECT d.id FROM public.passenger_days d JOIN public.passage_passengers l ON l.event_passenger_id=d.event_passenger_id JOIN public.passages p ON p.id=l.passage_id WHERE p.event_id='$financialEvent' AND p.status<>'CANCELLED'",
+        'totals': "SELECT passage_id AS id FROM public.passage_financial_summary WHERE event_id='$financialEvent' AND passage_status<>'CANCELLED'",
+      };
+      for (final entry in rootQueries.entries) {
+        final ids = (jsonDecode(await _sql(
+            "SELECT jsonb_agg(id ORDER BY id) FROM (${entry.value}) q")) as List).cast<String>();
+        expect(ids.length, 5001);
+        expect(ids.toSet().length, 5001);
+        rootOracle[entry.key] = ids;
+      }
+      await expectLater(snapshot(financialEvent),
+          throwsA(isA<PostgrestException>().having((e) => e.code, 'code', '54000')));
+      await financialScope.requireFinance(financialEvent);
+      final rootManifest = Map<String, dynamic>.from(await openPaged(financialEvent) as Map);
+      final rootSid = rootManifest['id'] as String;
+      expect(RegExp(r'^[0-9a-f-]{36}$').hasMatch(rootSid), isTrue);
+      try {
+        final rootVerifier = FinancialSnapshotPageVerifier(rootManifest,
+            environmentId: _congregation, eventId: financialEvent);
+        final rootCounts = Map<String, dynamic>.from(rootManifest['counts'] as Map);
+        for (final kind in rootOracle.keys) {
+          expect(rootCounts[kind], 5001);
+        }
+        final rootData = <String, dynamic>{
+          for (final kind in rootCounts.keys)
+            if (kind != 'event') kind: <Map<String, dynamic>>[],
+        };
+        final rootObserved = <String, int>{for (final kind in rootCounts.keys) kind: 0};
+        final rootSeen = <String>{};
+        var rootCursor = 0;
+        final rootTimer = Stopwatch()..start();
+        while (rootCursor < rootVerifier.rowCount) {
+          final response = Map<String, dynamic>.from(
+              await readPaged(client, rootSid, rootCursor) as Map);
+          final entries = rootVerifier.accept(response);
+          expect(entries, isNotEmpty);
+          for (final raw in entries) {
+            final entry = Map<String, dynamic>.from(raw as Map);
+            expect(entry['ordinal'], ++rootCursor);
+            final kind = entry['kind'] as String;
+            expect(rootSeen.add('$kind:${entry['row_id']}'), isTrue);
+            rootObserved[kind] = rootObserved[kind]! + 1;
+            final body = Map<String, dynamic>.from(entry['body'] as Map);
+            if (kind == 'event') {
+              rootData[kind] = body;
+            } else {
+              (rootData[kind] as List<Map<String, dynamic>>).add(body);
+            }
+          }
+          expect(response['last'], rootCursor);
+        }
+        expect(rootVerifier.accept(Map<String, dynamic>.from(
+            await readPaged(client, rootSid, rootCursor) as Map)), isEmpty);
+        expect(rootVerifier.finished, isTrue);
+        expect(rootObserved, rootCounts);
+        for (final entry in rootOracle.entries) {
+          final idKey = entry.key == 'totals' ? 'passage_id' : 'id';
+          expect(relation(rootData, entry.key).map((r) => r[idKey]).toList(), entry.value);
+        }
+        final rootRead = await decodeTransactionalFinancialSnapshot(rootData,
+            environmentId: _congregation, eventId: financialEvent,
+            checkScope: financialScope.check);
+        expect(rootRead.groups.map((g) => g.id).toList(), rootOracle['passages']);
+        expect(rootRead.groups.every((g) => g.passengerIds.length == 1), isTrue);
+        expect(rootRead.totals.map((t) => t.passageId).toList(), rootOracle['totals']);
+        expect(rootRead.totals.every((t) => t.expectedCents == 10000), isTrue);
+        expect(rootRead.totals.fold<int>(0, (sum, t) => sum + t.expectedCents), 50010000);
+        expect(rootRead.totals.fold<int>(0, (sum, t) => sum + t.paidCents), 6002);
+        expect(rootRead.groups.singleWhere((g) => g.id == lastPassage).paidCents, 6002);
+        await financialScope.requireFinance(financialEvent);
+        rootTimer.stop();
+        stdout.writeln('R42C2B_ROOT_VOLUME passages=5001 links=5001 passengers=5001 days=5001 totals=5001 '
+            'rows=$rootCursor pages=${(rootCursor + 99) ~/ 100} '
+            'read_decode_ms=${rootTimer.elapsedMilliseconds}');
+
+        // Actual second Auth session of the same user, not a forged claim.
+        // It has the same financial authority but may not read the first lease.
+        final secondStorage = _MemoryPkceStorage();
+        final secondClient = SupabaseClient(_url, key, authOptions: AuthClientOptions(
+          authFlowType: AuthFlowType.pkce, pkceAsyncStorage: secondStorage,
+        ));
+        try {
+          await secondClient.auth.signInWithPassword(email: email, password: password);
+          expect(secondClient.auth.currentUser!.id, user);
+          final secondStamp = SupabaseRealtimeHub.sessionStamp(secondClient.auth.currentSession)!;
+          expect(secondStamp, isNot(stamp));
+          final secondScope = OperationalReadScope(client: secondClient,
+              environmentId: _congregation, userId: user, stamp: secondStamp,
+              generation: 1, owner: Object(), isCurrent: () =>
+                SupabaseRealtimeHub.sessionStamp(secondClient.auth.currentSession) == secondStamp);
+          await secondScope.requireFinance(financialEvent);
+          expect(await readPaged(secondClient, rootSid, 0), isNull);
+          final secondClose = await secondClient.rpc('r42c2_ci_paged_close', params: {
+            'p_snapshot_id': rootSid, 'p_environment_id': _congregation,
+            'p_event_id': financialEvent,
+          }).timeout(const Duration(seconds: 10));
+          expect(secondClose, isFalse);
+          expect(await readPaged(client, rootSid, 0), isNotNull);
+          final otherManifest = Map<String, dynamic>.from(await secondClient.rpc(
+              'r42c2_ci_paged_open', params: {
+                'p_environment_id': _congregation, 'p_event_id': financialEvent,
+                'p_passage_id': lastPassage,
+              }).timeout(const Duration(seconds: 20)) as Map);
+          final otherSid = otherManifest['id'] as String;
+          expect(RegExp(r'^[0-9a-f-]{36}$').hasMatch(otherSid), isTrue);
+          expect(otherSid, isNot(rootSid));
+          try {
+            expect(await readPaged(client, otherSid, 0), isNull);
+            expect(await readPaged(secondClient, otherSid, 0), isNotNull);
+          } finally {
+            expect(await secondClient.rpc('r42c2_ci_paged_close', params: {
+              'p_snapshot_id': otherSid, 'p_environment_id': _congregation,
+              'p_event_id': financialEvent,
+            }).timeout(const Duration(seconds: 10)), isTrue);
+          }
+          expect(await readPaged(secondClient, otherSid, 0), isNull);
+          expect(await readPaged(client, rootSid, 0), isNotNull);
+        } finally {
+          await secondClient.dispose();
+          secondStorage.clear();
+        }
+        stdout.writeln('PASS: R4.2-C2B same-account independent real Auth sessions deny foreign snapshot read and close');
+      } finally {
+        expect(await closePaged(rootSid), isTrue);
+      }
+      expect(await _sql("SELECT count(*) FROM r42c2_ci_stage.rows WHERE snapshot_id='$rootSid'"), '0');
+      expect(await readPaged(client, rootSid, 0), isNull);
+      stdout.writeln('PASS: R4.2-C2B real root volume 5001 passages links passengers days totals exact identities cents and cleanup');
+
+
 
 
 

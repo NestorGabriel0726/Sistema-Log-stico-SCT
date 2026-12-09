@@ -272,6 +272,10 @@ jobs:
           echo "PASS: R4.2-C2B mandatory consumer SHA256 marker verified"
           grep -Fq 'PASS: R4.2-C2B real per-relation volume 5205 payments 6026 allocations exact identities cents history and cleanup' "$RUNNER_TEMP/r33-sdk-validation.log"
           echo "PASS: R4.2-C2B mandatory per-relation volume marker verified"
+          grep -Fq 'PASS: R4.2-C2B real root volume 5001 passages links passengers days totals exact identities cents and cleanup' "$RUNNER_TEMP/r33-sdk-validation.log"
+          echo "PASS: R4.2-C2B mandatory root volume marker verified"
+          grep -Fq 'PASS: R4.2-C2B same-account independent real Auth sessions deny foreign snapshot read and close' "$RUNNER_TEMP/r33-sdk-validation.log"
+          echo "PASS: R4.2-C2B mandatory same-account session isolation marker verified"
       - name: Safe Realtime diagnostics on failure
         if: failure()
         run: |
