@@ -48,7 +48,7 @@ jobs:
             os: ubuntu-latest
             command: flutter build web --release
           - platform: android
-            os: ubuntu-latest
+            os: ubuntu-24.04
             command: flutter build apk --debug
           - platform: windows
             os: windows-latest
@@ -102,11 +102,17 @@ jobs:
             ${{ runner.temp }}/sct-gradle-home/caches/modules-2/metadata-*/descriptors
             ${{ runner.temp }}/sct-gradle-home/caches/modules-2/metadata-*/*.bin
           key: ${{ steps.gradle-key.outputs.key }}
-      - name: Reject nonexact Android cache restoration
-        if: matrix.platform == 'android' && steps.gradle-deps.outputs.cache-hit == 'false'
+      - name: Verify Android cache restoration status
+        if: matrix.platform == 'android'
+        env:
+          CACHE_HIT: ${{ steps.gradle-deps.outputs.cache-hit }}
         run: |
-          echo "::error::Nonexact Gradle dependency cache rejected"
-          exit 1
+          set -euo pipefail
+          case "$CACHE_HIT" in
+            true) echo "PASS: Android exact Gradle dependency cache restored" ;;
+            '') echo "CI_GRADLE Android cold cache; verified build still required" ;;
+            *) echo "::error::Nonexact Gradle dependency cache rejected"; exit 1 ;;
+          esac
       - name: Compile Android without external credentials
         if: matrix.platform == 'android'
         run: |

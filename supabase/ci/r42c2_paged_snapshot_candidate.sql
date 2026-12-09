@@ -1,5 +1,61 @@
 -- CI ONLY. Not a migration. API schemas remain public/graphql_public.
 BEGIN;
+-- Candidate SELECT-policy optimization, disposable CI ONLY. Keep the
+-- exact existing role, command, permissive flag and authorization predicates.
+-- Verify each original catalog expression by creating a temporary reference
+-- policy on the SAME relation, comparing deparsed predicates, then removing
+-- it in this transaction before altering the actual policy. Drift aborts.
+-- Parent IDs are non-null primary keys. EXISTS(parent.id=child.fk AND P)
+-- and child.fk = ANY(ARRAY(SELECT parent.id WHERE P)) admit the same rows;
+-- NULL is never admitted by USING. No SECURITY DEFINER or owner bypass here.
+DO $source_policy$
+DECLARE
+  item record;
+  original record;
+  reference record;
+BEGIN
+  FOR item IN SELECT * FROM (VALUES
+    ('passage_passengers','Authorized staff can view passage passengers',
+      $old$EXISTS (SELECT 1 FROM public.passages p
+        WHERE p.id=passage_passengers.passage_id
+          AND (public.is_event_coordinator(p.event_id)
+            OR public.has_event_permission(p.event_id,'view_financial_data')))$old$,
+      $new$passage_id = ANY (ARRAY(SELECT p.id FROM public.passages p
+        WHERE public.is_event_coordinator(p.event_id)
+          OR public.has_event_permission(p.event_id,'view_financial_data')))$new$),
+    ('passenger_days','Event staff can view passenger days',
+      $old$EXISTS (SELECT 1 FROM public.event_passengers ep
+        WHERE ep.id=passenger_days.event_passenger_id
+          AND public.is_event_member(ep.event_id))$old$,
+      $new$event_passenger_id = ANY (ARRAY(SELECT ep.id FROM public.event_passengers ep
+        WHERE public.is_event_member(ep.event_id)))$new$)
+  ) AS v(rel,policy_name,old_predicate,new_predicate)
+  LOOP
+    SELECT p.polcmd,p.polroles,p.polpermissive,p.polwithcheck IS NULL AS no_check,
+      pg_catalog.pg_get_expr(p.polqual,p.polrelid) AS expression
+      INTO STRICT original FROM pg_catalog.pg_policy p
+      WHERE p.polrelid=pg_catalog.to_regclass('public.'||item.rel)
+        AND p.polname=item.policy_name;
+    EXECUTE pg_catalog.format('CREATE POLICY r42c2_ci_reference ON public.%I FOR SELECT TO authenticated USING (%s)',
+      item.rel,item.old_predicate);
+    SELECT p.polcmd,p.polroles,p.polpermissive,p.polwithcheck IS NULL AS no_check,
+      pg_catalog.pg_get_expr(p.polqual,p.polrelid) AS expression
+      INTO STRICT reference FROM pg_catalog.pg_policy p
+      WHERE p.polrelid=pg_catalog.to_regclass('public.'||item.rel)
+        AND p.polname='r42c2_ci_reference';
+    IF original.polcmd IS DISTINCT FROM reference.polcmd
+      OR original.polroles IS DISTINCT FROM reference.polroles
+      OR original.polpermissive IS DISTINCT FROM reference.polpermissive
+      OR original.no_check IS DISTINCT FROM reference.no_check
+      OR original.expression IS DISTINCT FROM reference.expression
+    THEN RAISE EXCEPTION USING ERRCODE='22000',MESSAGE='R42C2_SOURCE_POLICY_DRIFT'; END IF;
+    EXECUTE pg_catalog.format('DROP POLICY r42c2_ci_reference ON public.%I',item.rel);
+    EXECUTE pg_catalog.format('ALTER POLICY %I ON public.%I USING (%s)',
+      item.policy_name,item.rel,item.new_predicate);
+  END LOOP;
+  RAISE NOTICE 'PASS: R4.2-C2B two source SELECT policies verified against original catalog and optimized without predicate expansion';
+END;
+$source_policy$;
 CREATE SCHEMA r42c2_ci_stage;
 REVOKE ALL ON SCHEMA r42c2_ci_stage FROM PUBLIC, anon, authenticated, service_role;
 -- Private executor inherits the existing authenticated source RLS. It is

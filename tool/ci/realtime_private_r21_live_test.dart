@@ -2476,6 +2476,50 @@ Future<void> _verifyPassengerPagination(String key) async {
       await financialScope.requireFinance(financialEvent);
       final expectedRootTotals = await summaryOracle(financialEvent);
       expect(expectedRootTotals.length,5001);
+      // Verify membership rewrite against the original correlated predicates
+      // under real authenticated claims, including negative scope/authority.
+      // Owner-side oracle uses original parent authorization functions with
+      // the exact JWT subject, but does not derive expected IDs from staging.
+      Future<void> verifySourcePolicyParity(SupabaseClient source, String uid) async {
+        expect(RegExp(r'^[0-9a-f-]{36}$').hasMatch(uid),isTrue);
+        for (final entry in <String,String>{
+          'passage_passengers': "SELECT l.id FROM public.passage_passengers l JOIN public.passages p ON p.id=l.passage_id "
+              "WHERE p.event_id='$financialEvent' AND (public.is_event_coordinator(p.event_id) "
+              "OR public.has_event_permission(p.event_id,'view_financial_data'))",
+          'passenger_days': "SELECT d.id FROM public.passenger_days d JOIN public.event_passengers ep ON ep.id=d.event_passenger_id "
+              "WHERE ep.event_id='$financialEvent' AND public.is_event_member(ep.event_id)",
+        }.entries) {
+          final expected = (jsonDecode(await _sql("BEGIN; SET LOCAL request.jwt.claim.sub='$uid'; "
+              "SET LOCAL request.jwt.claims='{\"sub\":\"$uid\",\"role\":\"authenticated\"}'; "
+              "SELECT COALESCE(jsonb_agg(id ORDER BY id),'[]'::jsonb) FROM (${entry.value}) q; ROLLBACK;")) as List).cast<String>();
+          // Check the exact real API rows with keyset pagination (server
+          // max_rows=1000). For this fixture all target IDs are independently
+          // known; query bounded chunks of IDs, including forbidden IDs.
+          final fixtureIds = rootOracle[entry.key=='passage_passengers'?'links':'passenger_days']!;
+          final actual = <String>[];
+          for (var offset=0; offset<fixtureIds.length; offset+=200) {
+            final end = offset+200<fixtureIds.length?offset+200:fixtureIds.length;
+            final rows = await source.from(entry.key).select('id')
+                .inFilter('id',fixtureIds.sublist(offset,end)).order('id')
+                .timeout(const Duration(seconds: 8));
+            actual.addAll(rows.map((r)=>r['id'] as String));
+          }
+          actual.sort();
+          expect(actual,expected.where(fixtureIds.toSet().contains).toList());
+        }
+      }
+      await verifySourcePolicyParity(client,user);
+      // The same signed JWT must lose access on real membership revocation.
+      await _sql("UPDATE public.congregation_members SET role='MEMBER' "
+          "WHERE congregation_id='$_congregation' AND user_id='$user'");
+      try {
+        await verifySourcePolicyParity(client,user);
+      } finally {
+        await _sql("UPDATE public.congregation_members SET role='ADMIN' "
+            "WHERE congregation_id='$_congregation' AND user_id='$user'");
+      }
+      await financialScope.requireFinance(financialEvent);
+      stdout.writeln('PASS: R4.2-C2B optimized source SELECT exact identity parity original predicates authorized and revoked');
       final rootManifest = Map<String, dynamic>.from(await openPaged(financialEvent) as Map);
       final rootSid = rootManifest['id'] as String;
       expect(RegExp(r'^[0-9a-f-]{36}$').hasMatch(rootSid), isTrue);
