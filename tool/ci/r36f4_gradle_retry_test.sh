@@ -20,6 +20,12 @@ if [[ "$1" == success || ( "$1" == recover && "$n" == 3 ) ]]; then exit 0; fi
 printf 'fixture-only-private-diagnostic\n' >&2
 if [[ "$1" == recover || "$1" == exhausted ]]; then
   printf "Could not GET 'https://repo.maven.apache.org/maven2/example.pom'. Received status code 429 from server: Too Many Requests\n" >&2
+elif [[ "$1" == release_r8 ]]; then
+  printf "Execution failed for task ':app:minifyReleaseWithR8'.\nERROR: R8: Missing class private.fixture.Class\n" >&2
+elif [[ "$1" == release_lint ]]; then
+  printf "Execution failed for task ':privateModule:lintVitalRelease'.\nLint found fatal errors\n" >&2
+elif [[ "$1" == release_memory ]]; then
+  printf 'java.lang.OutOfMemoryError: Metaspace\nGradle build daemon disappeared unexpectedly\n' >&2
 else
   printf 'Compilation failed\n' >&2
 fi
@@ -27,7 +33,7 @@ exit 7
 SH
 chmod 700 "$work/bin/sleep" "$work/mock"
 export PATH="$work/bin:$PATH"
-for mode in success recover exhausted compilation; do
+for mode in success recover exhausted compilation release_r8 release_lint release_memory; do
   printf '0' > "$TEST_STATE"
   : > "$TEST_SLEEP"
   status=0
@@ -36,9 +42,15 @@ for mode in success recover exhausted compilation; do
     success) test "$status" = 0; test "$(cat "$TEST_STATE")" = 1; test ! -s "$TEST_SLEEP" ;;
     recover) test "$status" = 0; test "$(cat "$TEST_STATE")" = 3; test "$(cat "$TEST_SLEEP")" = $'15\n45' ;;
     exhausted) test "$status" = 7; test "$(cat "$TEST_STATE")" = 3; test "$(cat "$TEST_SLEEP")" = $'15\n45' ;;
-    compilation) test "$status" = 7; test "$(cat "$TEST_STATE")" = 1; test ! -s "$TEST_SLEEP" ;;
+    compilation|release_r8|release_lint|release_memory) test "$status" = 7; test "$(cat "$TEST_STATE")" = 1; test ! -s "$TEST_SLEEP" ;;
   esac
-  if grep -Eq 'fixture-only-private-diagnostic|https://' "$work/result"; then exit 1; fi
+  case "$mode" in
+    release_r8) grep -Fxq 'CI_GRADLE_FAILURE phase=r8' "$work/result"; grep -Fxq 'CI_GRADLE_FAILURE reason=missing_classes' "$work/result" ;;
+    release_lint) grep -Fxq 'CI_GRADLE_FAILURE phase=lint' "$work/result"; grep -Fxq 'CI_GRADLE_FAILURE reason=lint_fatal' "$work/result" ;;
+    release_memory) grep -Fxq 'CI_GRADLE_FAILURE reason=metaspace' "$work/result"; grep -Fxq 'CI_GRADLE_FAILURE reason=daemon' "$work/result" ;;
+    *) if grep -Fq 'CI_GRADLE_FAILURE' "$work/result"; then exit 1; fi ;;
+  esac
+  if grep -Eq 'fixture-only-private-diagnostic|https://|private\.fixture|privateModule|Execution failed for task' "$work/result"; then exit 1; fi
   printf 'PASS: Gradle retry fixture %s\n' "$mode"
 done
 printf 'PASS: R3.6-F4 bounded Gradle 429 retry and sanitized failure contracts verified\n'

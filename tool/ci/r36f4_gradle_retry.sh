@@ -30,6 +30,40 @@ for attempt in 1 2 3; do
       category=build_failure
     fi
     printf 'CI_GRADLE attempt=%s classification=%s exit=%s\n' "$attempt" "$category" "$status"
+    # Only fixed labels from trusted patterns, never captured task names,
+    # paths, error text, resource values, credentials or command arguments.
+    # Multiple labels may apply; do not retry non-429 failures.
+    for phase in lint r8 kotlin java dart resources manifest packaging signing; do
+      case "$phase" in
+        lint) pattern="Execution failed for task '[^']*:(lintVital[^']*|lintAnalyze[^']*|lintReport[^']*|lint[^']*)'|Lint found fatal errors" ;;
+        r8) pattern="Execution failed for task '[^']*:(minify[^']*WithR8|shrink[^']*)'|ERROR: R8:|Missing classes detected while running R8" ;;
+        kotlin) pattern="Execution failed for task '[^']*:compile[^']*Kotlin'|Kotlin compiler compilation error" ;;
+        java) pattern="Execution failed for task '[^']*:compile[^']*JavaWithJavac'" ;;
+        dart) pattern="Execution failed for task '[^']*:compileFlutterBuild[^']*'|Target kernel_snapshot_program failed" ;;
+        resources) pattern="Execution failed for task '[^']*:(merge[^']*Resources|process[^']*Resources|verify[^']*Resources)'|Android resource linking failed" ;;
+        manifest) pattern="Execution failed for task '[^']*:process[^']*Manifest[^']*'|Manifest merger failed" ;;
+        packaging) pattern="Execution failed for task '[^']*:(package[^']*|merge[^']*NativeLibs|strip[^']*DebugSymbols|check[^']*DuplicateClasses)'" ;;
+        signing) pattern="Execution failed for task '[^']*:(validateSigning[^']*|sign[^']*)'" ;;
+      esac
+      if grep -Eqi "$pattern" "$log"; then
+        printf 'CI_GRADLE_FAILURE phase=%s\n' "$phase"
+      fi
+    done
+    for reason in heap metaspace daemon missing_classes lint_fatal disk dependency tls; do
+      case "$reason" in
+        heap) pattern='Java heap space|GC overhead limit exceeded|OutOfMemoryError: Java heap' ;;
+        metaspace) pattern='OutOfMemoryError: Metaspace|exhausted JVM metaspace' ;;
+        daemon) pattern='Gradle build daemon disappeared unexpectedly|daemon has disappeared|daemon disappeared unexpectedly' ;;
+        missing_classes) pattern='Missing classes detected while running R8|ERROR: R8: Missing class' ;;
+        lint_fatal) pattern='Lint found fatal errors|Lint found errors in the project' ;;
+        disk) pattern='No space left on device|Disk quota exceeded' ;;
+        dependency) pattern='Could not resolve|Could not GET' ;;
+        tls) pattern='PKIX|SSLHandshakeException|certificate' ;;
+      esac
+      if grep -Eqi "$pattern" "$log"; then
+        printf 'CI_GRADLE_FAILURE reason=%s\n' "$reason"
+      fi
+    done
     exit "$status"
   fi
 done
