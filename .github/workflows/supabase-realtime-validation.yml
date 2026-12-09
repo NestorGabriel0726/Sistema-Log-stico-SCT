@@ -206,12 +206,12 @@ jobs:
             exit 1
           }
           echo "PASS: R4.2-C2A disposable STABLE invoker and ACL contracts installed"
-          psql -X -w -h 127.0.0.1 -p 54322 -U postgres -d postgres -v ON_ERROR_STOP=1 -v VERBOSITY=verbose -f supabase/ci/r42c2_paged_snapshot_candidate.sql > "$RUNNER_TEMP/r42c2-paged-install.log" 2>&1 || {
+          psql -X -w -h 127.0.0.1 -p 54322 -U postgres -d postgres -v ON_ERROR_STOP=1 -v VERBOSITY=verbose -f supabase/ci/r42_financial_snapshot_release.sql > "$RUNNER_TEMP/r42c2-paged-install.log" 2>&1 || {
             echo "::error::Disposable paged snapshot installation failed (raw logs withheld)"
             grep -Eo '(ERROR|FATAL): +[0-9A-Z]{5}:' "$RUNNER_TEMP/r42c2-paged-install.log" || true
             exit 1
           }
-          echo "PASS: R4.2-C2B paged snapshot private staging installed"
+          echo "PASS: R4.2 release stable SQL names and catalog ACL installed"
       - name: Verify actual authenticated WebSocket delivery and isolation
         run: '"$RUNNER_TEMP/r21-venv/bin/python" supabase/tests/integration/realtime_transport_r21_test.py'
       - name: Verify actual Flutter private channel and authenticated read
@@ -224,7 +224,7 @@ jobs:
           test "${GITHUB_ACTIONS:-}" = true
           (
             while true; do
-              PGPASSWORD=postgres psql -XAtq -w -h 127.0.0.1 -p 54322 -U postgres -d postgres -v ON_ERROR_STOP=1 -c 'SELECT r42c2_ci_stage.purge_stale()' >/dev/null 2>&1 || {
+              PGPASSWORD=postgres psql -XAtq -w -h 127.0.0.1 -p 54322 -U postgres -d postgres -v ON_ERROR_STOP=1 -c 'SELECT sct_financial_snapshot_private.purge_stale()' >/dev/null 2>&1 || {
                 echo "::error::Disposable snapshot maintenance failed"
                 exit 1
               }
@@ -309,6 +309,8 @@ jobs:
           grep -Fq 'PASS: R4.2-C2B optimized source SELECT exact identity parity original predicates authorized and revoked' "$RUNNER_TEMP/r33-sdk-validation.log"
           grep -Fq 'PASS: R4.2-C2C live private CDC payment and reversal shared providers Dashboard exact cents methods and mixed revision denial' "$RUNNER_TEMP/r33-sdk-validation.log"
           echo 'PASS: R4.2-C2C mandatory live CDC and Dashboard parity marker verified'
+          grep -Fq 'PASS: R4.2 release stable RPC contract denies non-read-committed sessions and preserves valid snapshot' "$RUNNER_TEMP/r33-sdk-validation.log"
+          echo 'PASS: R4.2 mandatory release isolation marker verified'
           echo "PASS: R4.2-C2B mandatory source SELECT identity parity marker verified"
       - name: Safe Realtime diagnostics on failure
         if: failure()

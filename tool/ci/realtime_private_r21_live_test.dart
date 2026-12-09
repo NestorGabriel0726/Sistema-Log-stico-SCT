@@ -2120,7 +2120,7 @@ Future<void> _verifyPassengerPagination(String key) async {
         final timer = Stopwatch()..start();
         final mode = root == null ? 'event' : 'targeted';
         try {
-          final result = await client.rpc('r42c2_ci_paged_open', params: {
+          final result = await client.rpc('sct_financial_snapshot_open', params: {
             'p_environment_id': environment, 'p_event_id': eventId, 'p_passage_id': root,
           }).timeout(const Duration(seconds: 20));
           stdout.writeln('R42C2B_OPEN mode=$mode outcome=${result == null ? 'denied' : 'response'} elapsed_ms=${timer.elapsedMilliseconds}');
@@ -2134,21 +2134,21 @@ Future<void> _verifyPassengerPagination(String key) async {
       }
       Future<dynamic> readPaged(SupabaseClient source, String sid, int after,
           {String environment = _congregation, String eventId = financialEvent}) =>
-          source.rpc('r42c2_ci_paged_read', params: {
+          source.rpc('sct_financial_snapshot_read', params: {
             'p_snapshot_id': sid, 'p_environment_id': environment,
             'p_event_id': eventId, 'p_after': after,
           }).timeout(const Duration(seconds: 10));
       Future<dynamic> closePaged(String sid, {String eventId = financialEvent}) =>
-          client.rpc('r42c2_ci_paged_close', params: {
+          client.rpc('sct_financial_snapshot_close', params: {
         'p_snapshot_id': sid, 'p_environment_id': _congregation, 'p_event_id': eventId,
       }).timeout(const Duration(seconds: 10));
       Future<void> awaitPurged(String id) async {
         expect(RegExp(r'^[0-9a-f-]{36}$').hasMatch(id), isTrue);
         final deadline = DateTime.now().add(const Duration(seconds: 15));
         do {
-          final remaining = await _sql("SELECT count(*) FROM r42c2_ci_stage.snapshots WHERE id='$id'");
+          final remaining = await _sql("SELECT count(*) FROM sct_financial_snapshot_private.snapshots WHERE id='$id'");
           if (remaining == '0') {
-            expect(await _sql("SELECT count(*) FROM r42c2_ci_stage.rows WHERE snapshot_id='$id'"), '0');
+            expect(await _sql("SELECT count(*) FROM sct_financial_snapshot_private.rows WHERE snapshot_id='$id'"), '0');
             return;
           }
           await Future<void>.delayed(const Duration(milliseconds: 250));
@@ -2158,14 +2158,14 @@ Future<void> _verifyPassengerPagination(String key) async {
       // Direct SQL cannot bypass the fixed RPCs even in the private schema.
       for (final relationName in ['snapshots', 'rows', 'authority_generation', 'environment_generation']) {
         await expectLater(_sql("BEGIN; SET LOCAL ROLE authenticated; "
-            "SELECT count(*) FROM r42c2_ci_stage.$relationName; ROLLBACK;"),
+            "SELECT count(*) FROM sct_financial_snapshot_private.$relationName; ROLLBACK;"),
             throwsA(isA<_FixtureSqlFailure>().having((e) => e.state, 'state', '42501')));
       }
       await expectLater(_sql("BEGIN; SET LOCAL ROLE authenticated; "
-          "DELETE FROM r42c2_ci_stage.rows; ROLLBACK;"),
+          "DELETE FROM sct_financial_snapshot_private.rows; ROLLBACK;"),
           throwsA(isA<_FixtureSqlFailure>().having((e) => e.state, 'state', '42501')));
       await expectLater(_sql("BEGIN; SET LOCAL ROLE authenticated; "
-          "SELECT r42c2_ci_stage.purge_stale(); ROLLBACK;"),
+          "SELECT sct_financial_snapshot_private.purge_stale(); ROLLBACK;"),
           throwsA(isA<_FixtureSqlFailure>().having((e) => e.state, 'state', '42501')));
       stdout.writeln('PASS: R4.2-C2B private staging direct authenticated SQL denied and fixed RPC ACLs installed');
       expect(await openPaged(financialEvent, environment: _otherCongregation), isNull);
@@ -2175,6 +2175,23 @@ Future<void> _verifyPassengerPagination(String key) async {
       expect(manifest['environment_id'], _congregation);
       expect(manifest['event_id'], financialEvent);
       expect(manifest['passage_id'], isNull);
+      // Use the actual signed session identity only in a disposable SQL
+      // fixture. Repeatable read must not defeat fresh authority checks.
+      final releaseClaims = jsonDecode(utf8.decode(base64Url.decode(base64Url.normalize(
+          client.auth.currentSession!.accessToken.split('.')[1])))) as Map;
+      final releaseSession = releaseClaims['session_id'] as String;
+      expect(RegExp(r'^[0-9a-f-]{36}$').hasMatch(releaseSession),isTrue);
+      for (final isolation in ['REPEATABLE READ','SERIALIZABLE']) {
+        final denied = await _sql("BEGIN ISOLATION LEVEL $isolation; SET LOCAL ROLE authenticated; "
+          "SET LOCAL request.jwt.claim.sub='$user'; "
+          "SET LOCAL request.jwt.claims='{\"sub\":\"$user\",\"role\":\"authenticated\",\"session_id\":\"$releaseSession\"}'; "
+          "SELECT (public.sct_financial_snapshot_open('$_congregation','$financialEvent','$lastPassage') IS NULL)::int "
+          "|| ':' || (public.sct_financial_snapshot_read('$sid','$_congregation','$financialEvent',0) IS NULL)::int "
+          "|| ':' || (NOT public.sct_financial_snapshot_close('$sid','$_congregation','$financialEvent'))::int; ROLLBACK;");
+        expect(denied,'1:1:1');
+      }
+      expect(await readPaged(client,sid,0),isNotNull);
+      stdout.writeln('PASS: R4.2 release stable RPC contract denies non-read-committed sessions and preserves valid snapshot');
       final counts = Map<String, dynamic>.from(manifest['counts'] as Map);
       final rowCount = manifest['count'] as int;
       final verifier = FinancialSnapshotPageVerifier(manifest,
@@ -2271,16 +2288,16 @@ Future<void> _verifyPassengerPagination(String key) async {
       final aba = Map<String, dynamic>.from(await openPaged(financialEvent, root: lastPassage) as Map);
       final abaSid = aba['id'] as String;
       expect(RegExp(r'^[0-9a-f-]{36}$').hasMatch(abaSid), isTrue);
-      final beforeGeneration = int.parse(await _sql("SELECT generation FROM r42c2_ci_stage.environment_generation WHERE environment_id='$_congregation'"));
+      final beforeGeneration = int.parse(await _sql("SELECT generation FROM sct_financial_snapshot_private.environment_generation WHERE environment_id='$_congregation'"));
       await _sql("BEGIN; UPDATE public.congregation_members SET role='MEMBER' "
           "WHERE congregation_id='$_congregation' AND user_id='$user'; ROLLBACK;");
-      expect(await _sql("SELECT generation FROM r42c2_ci_stage.environment_generation WHERE environment_id='$_congregation'"), '$beforeGeneration');
+      expect(await _sql("SELECT generation FROM sct_financial_snapshot_private.environment_generation WHERE environment_id='$_congregation'"), '$beforeGeneration');
       expect(await readPaged(client, abaSid, 0), isNotNull);
       await _sql("UPDATE public.congregation_members SET role='MEMBER' "
           "WHERE congregation_id='$_congregation' AND user_id='$user'");
       await _sql("UPDATE public.congregation_members SET role='ADMIN' "
           "WHERE congregation_id='$_congregation' AND user_id='$user'");
-      expect(int.parse(await _sql("SELECT generation FROM r42c2_ci_stage.environment_generation WHERE environment_id='$_congregation'")),
+      expect(int.parse(await _sql("SELECT generation FROM sct_financial_snapshot_private.environment_generation WHERE environment_id='$_congregation'")),
           greaterThanOrEqualTo(beforeGeneration + 2));
       await financialScope.requireFinance(financialEvent);
       expect(SupabaseRealtimeHub.sessionStamp(client.auth.currentSession), stamp);
@@ -2293,7 +2310,7 @@ Future<void> _verifyPassengerPagination(String key) async {
       expect(RegExp(r'^[0-9a-f-]{36}$').hasMatch(expiryId), isTrue);
       // Fixture-only clock expiry. The independent disposable CI worker,
       // not the test or an authenticated request, must purge the rows.
-      await _sql("UPDATE r42c2_ci_stage.snapshots SET expires_at=clock_timestamp()-interval '1 second' WHERE id='$expiryId'");
+      await _sql("UPDATE sct_financial_snapshot_private.snapshots SET expires_at=clock_timestamp()-interval '1 second' WHERE id='$expiryId'");
       expect(await readPaged(client, expiryId, 0), isNull);
       await awaitPurged(expiryId);
       stdout.writeln('PASS: R4.2-C2B automatic disposable cleanup cascades expired and authority-invalidated snapshots');
@@ -2427,7 +2444,7 @@ Future<void> _verifyPassengerPagination(String key) async {
       } finally {
         expect(await closePaged(volumeSid, eventId: event), isTrue);
       }
-      expect(await _sql("SELECT count(*) FROM r42c2_ci_stage.rows WHERE snapshot_id='$volumeSid'"), '0');
+      expect(await _sql("SELECT count(*) FROM sct_financial_snapshot_private.rows WHERE snapshot_id='$volumeSid'"), '0');
       expect(await readPaged(client, volumeSid, 0, eventId: event), isNull);
       stdout.writeln('PASS: R4.2-C2B real per-relation volume 5205 payments 6026 allocations exact identities cents history and cleanup');
 
@@ -2555,7 +2572,7 @@ Future<void> _verifyPassengerPagination(String key) async {
             final batch = fixtureIds.sublist(offset,end);
             expect(batch.every((id) => RegExp(r'^[0-9a-f-]{36}$').hasMatch(id)),isTrue);
             final literals = batch.map((id) => "'$id'::uuid").join(',');
-            final rows = await _sql("BEGIN; SET LOCAL ROLE r42c2_ci_executor; "
+            final rows = await _sql("BEGIN; SET LOCAL ROLE sct_financial_snapshot_executor; "
                 "SET LOCAL statement_timeout='8s'; SET LOCAL request.jwt.claim.sub='$uid'; "
                 "SET LOCAL request.jwt.claims='{\"sub\":\"$uid\",\"role\":\"authenticated\"}'; "
                 "SELECT COALESCE(jsonb_agg(id ORDER BY id),'[]'::jsonb) FROM public.${entry.key} "
@@ -2592,7 +2609,7 @@ Future<void> _verifyPassengerPagination(String key) async {
       }.entries) {
         final timer = Stopwatch()..start();
         try {
-          final raw = await _sql("BEGIN; SET LOCAL ROLE r42c2_ci_executor; "
+          final raw = await _sql("BEGIN; SET LOCAL ROLE sct_financial_snapshot_executor; "
               "SET LOCAL statement_timeout='8s'; SET LOCAL request.jwt.claim.sub='$user'; "
               "SET LOCAL request.jwt.claims='{\"sub\":\"$user\",\"role\":\"authenticated\"}'; "
               "EXPLAIN (ANALYZE, FORMAT JSON, TIMING OFF) ${entry.value}; ROLLBACK;");
@@ -2697,14 +2714,14 @@ Future<void> _verifyPassengerPagination(String key) async {
                 SupabaseRealtimeHub.sessionStamp(secondClient.auth.currentSession) == secondStamp);
           await secondScope.requireFinance(financialEvent);
           expect(await readPaged(secondClient, rootSid, 0), isNull);
-          final secondClose = await secondClient.rpc('r42c2_ci_paged_close', params: {
+          final secondClose = await secondClient.rpc('sct_financial_snapshot_close', params: {
             'p_snapshot_id': rootSid, 'p_environment_id': _congregation,
             'p_event_id': financialEvent,
           }).timeout(const Duration(seconds: 10));
           expect(secondClose, isFalse);
           expect(await readPaged(client, rootSid, 0), isNotNull);
           final otherManifest = Map<String, dynamic>.from(await secondClient.rpc(
-              'r42c2_ci_paged_open', params: {
+              'sct_financial_snapshot_open', params: {
                 'p_environment_id': _congregation, 'p_event_id': financialEvent,
                 'p_passage_id': lastPassage,
               }).timeout(const Duration(seconds: 20)) as Map);
@@ -2715,7 +2732,7 @@ Future<void> _verifyPassengerPagination(String key) async {
             expect(await readPaged(client, otherSid, 0), isNull);
             expect(await readPaged(secondClient, otherSid, 0), isNotNull);
           } finally {
-            expect(await secondClient.rpc('r42c2_ci_paged_close', params: {
+            expect(await secondClient.rpc('sct_financial_snapshot_close', params: {
               'p_snapshot_id': otherSid, 'p_environment_id': _congregation,
               'p_event_id': financialEvent,
             }).timeout(const Duration(seconds: 10)), isTrue);
@@ -2723,7 +2740,7 @@ Future<void> _verifyPassengerPagination(String key) async {
           expect(await readPaged(secondClient, otherSid, 0), isNull);
           expect(await readPaged(client, rootSid, 0), isNotNull);
           final revokedManifest = Map<String, dynamic>.from(await secondClient.rpc(
-              'r42c2_ci_paged_open', params: {
+              'sct_financial_snapshot_open', params: {
                 'p_environment_id': _congregation, 'p_event_id': financialEvent,
                 'p_passage_id': lastPassage,
               }).timeout(const Duration(seconds: 20)) as Map);
@@ -2739,11 +2756,11 @@ Future<void> _verifyPassengerPagination(String key) async {
           expect(await _sql("DELETE FROM auth.sessions WHERE id='$authSid' AND user_id='$user' RETURNING id"), authSid);
           expect(SupabaseRealtimeHub.sessionStamp(secondClient.auth.currentSession), secondStamp);
           expect(await readPaged(secondClient, revokedSid, 0), isNull);
-          expect(await secondClient.rpc('r42c2_ci_paged_open', params: {
+          expect(await secondClient.rpc('sct_financial_snapshot_open', params: {
             'p_environment_id': _congregation, 'p_event_id': financialEvent,
             'p_passage_id': lastPassage,
           }).timeout(const Duration(seconds: 20)), isNull);
-          expect(await secondClient.rpc('r42c2_ci_paged_close', params: {
+          expect(await secondClient.rpc('sct_financial_snapshot_close', params: {
             'p_snapshot_id': revokedSid, 'p_environment_id': _congregation,
             'p_event_id': financialEvent,
           }).timeout(const Duration(seconds: 10)), isFalse);
@@ -2758,7 +2775,7 @@ Future<void> _verifyPassengerPagination(String key) async {
       } finally {
         expect(await closePaged(rootSid), isTrue);
       }
-      expect(await _sql("SELECT count(*) FROM r42c2_ci_stage.rows WHERE snapshot_id='$rootSid'"), '0');
+      expect(await _sql("SELECT count(*) FROM sct_financial_snapshot_private.rows WHERE snapshot_id='$rootSid'"), '0');
       expect(await readPaged(client, rootSid, 0), isNull);
       stdout.writeln('PASS: R4.2-C2B real root volume 5001 passages links passengers days totals exact identities cents and cleanup');
 
@@ -2771,7 +2788,7 @@ Future<void> _verifyPassengerPagination(String key) async {
       final scopedAId = scopedA['id'] as String;
       expect(RegExp(r'^[0-9a-f-]{36}$').hasMatch(scopedAId), isTrue);
       Future<String> openOtherEnvironment() async {
-        final m = Map<String, dynamic>.from(await writer.rpc('r42c2_ci_paged_open', params: {
+        final m = Map<String, dynamic>.from(await writer.rpc('sct_financial_snapshot_open', params: {
           'p_environment_id': _otherCongregation, 'p_event_id': _otherEvent,
           'p_passage_id': null,
         }).timeout(const Duration(seconds: 20)) as Map);
@@ -2784,10 +2801,10 @@ Future<void> _verifyPassengerPagination(String key) async {
       final scopedBId = await openOtherEnvironment();
       expect(await readPaged(client, scopedAId, 0), isNotNull);
       expect(await readOtherEnvironment(scopedBId), isNotNull);
-      final globalBefore = await _sql("SELECT generation FROM r42c2_ci_stage.authority_generation");
-      final aBefore = int.parse(await _sql("SELECT generation FROM r42c2_ci_stage.environment_generation "
+      final globalBefore = await _sql("SELECT generation FROM sct_financial_snapshot_private.authority_generation");
+      final aBefore = int.parse(await _sql("SELECT generation FROM sct_financial_snapshot_private.environment_generation "
           "WHERE environment_id='$_congregation'"));
-      final bBefore = int.parse(await _sql("SELECT generation FROM r42c2_ci_stage.environment_generation "
+      final bBefore = int.parse(await _sql("SELECT generation FROM sct_financial_snapshot_private.environment_generation "
           "WHERE environment_id='$_otherCongregation'"));
       final transaction = await Process.start('psql',
           ['-XAtq','-w','-h','127.0.0.1','-p','54322','-U','postgres','-d','postgres',
@@ -2809,9 +2826,9 @@ Future<void> _verifyPassengerPagination(String key) async {
         await _sql("BEGIN; SET LOCAL lock_timeout='2s'; "
             "UPDATE public.congregation_members SET role='MEMBER' WHERE congregation_id='$_otherCongregation' AND user_id='$writerId'; "
             "UPDATE public.congregation_members SET role='ADMIN' WHERE congregation_id='$_otherCongregation' AND user_id='$writerId'; COMMIT;");
-        expect(await _sql("SELECT generation FROM r42c2_ci_stage.authority_generation"), globalBefore);
-        expect(await _sql("SELECT generation FROM r42c2_ci_stage.environment_generation WHERE environment_id='$_congregation'"), '$aBefore');
-        expect(int.parse(await _sql("SELECT generation FROM r42c2_ci_stage.environment_generation WHERE environment_id='$_otherCongregation'")), bBefore+2);
+        expect(await _sql("SELECT generation FROM sct_financial_snapshot_private.authority_generation"), globalBefore);
+        expect(await _sql("SELECT generation FROM sct_financial_snapshot_private.environment_generation WHERE environment_id='$_congregation'"), '$aBefore');
+        expect(int.parse(await _sql("SELECT generation FROM sct_financial_snapshot_private.environment_generation WHERE environment_id='$_otherCongregation'")), bBefore+2);
         expect(await readPaged(client, scopedAId, 0), isNotNull);
         expect(await readOtherEnvironment(scopedBId), isNull);
         await awaitPurged(scopedBId);
@@ -2828,7 +2845,7 @@ Future<void> _verifyPassengerPagination(String key) async {
         expect(await readPaged(client, scopedAId, 0), isNull);
         expect(await readOtherEnvironment(recoveredB), isNotNull);
         await awaitPurged(scopedAId);
-        expect(await _sql("SELECT generation FROM r42c2_ci_stage.authority_generation"), globalBefore);
+        expect(await _sql("SELECT generation FROM sct_financial_snapshot_private.authority_generation"), globalBefore);
         final recoveredA = Map<String,dynamic>.from(await openPaged(financialEvent,root:lastPassage) as Map);
         final recoveredAId = recoveredA['id'] as String;
         expect(await readPaged(client,recoveredAId,0),isNotNull);
@@ -2844,7 +2861,7 @@ Future<void> _verifyPassengerPagination(String key) async {
           await _sql("UPDATE public.congregation_members SET role='ADMIN' WHERE congregation_id='$_congregation' AND user_id='$user'");
         }
         if (recoveredB != null) {
-          expect(await writer.rpc('r42c2_ci_paged_close',params:{
+          expect(await writer.rpc('sct_financial_snapshot_close',params:{
             'p_snapshot_id':recoveredB,'p_environment_id':_otherCongregation,'p_event_id':_otherEvent,
           }).timeout(const Duration(seconds: 10)),isTrue);
         }
@@ -2858,17 +2875,17 @@ Future<void> _verifyPassengerPagination(String key) async {
       final adapter = PagedFinancialSnapshotReader(
         open: (scope, eid, root) async {
           adapterOpens++;
-          return await scope.client.rpc('r42c2_ci_paged_open', params: {
+          return await scope.client.rpc('sct_financial_snapshot_open', params: {
             'p_environment_id': scope.environmentId, 'p_event_id': eid, 'p_passage_id': root,
           });
         },
         readPage: (scope, eid, id, after) async => await scope.client.rpc(
-            'r42c2_ci_paged_read', params: {
+            'sct_financial_snapshot_read', params: {
               'p_snapshot_id': id, 'p_environment_id': scope.environmentId,
               'p_event_id': eid, 'p_after': after,
             }),
         close: (scope, eid, id) async => await scope.client.rpc(
-            'r42c2_ci_paged_close', params: {
+            'sct_financial_snapshot_close', params: {
               'p_snapshot_id': id, 'p_environment_id': scope.environmentId, 'p_event_id': eid,
             }),
       );
