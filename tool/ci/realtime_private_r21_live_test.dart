@@ -2,6 +2,7 @@
 // The preceding Python transport suite provides a synthetic event fixture.
 // No remote URLs, privileged tokens or credentials in output.
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
@@ -137,7 +138,7 @@ String _safeError(Object error) {
   if (error is PostgrestException) {
     final code = error.code;
     final safeCode = const {
-      '42501', '23503', '23505', '23514', '23502', 'P0001',
+      '42501', '23503', '23505', '23514', '23502', 'P0001', '54000', '22000', '22023',
       'PGRST116', 'PGRST301', 'PGRST302', 'PGRST303',
     }.contains(code) ? code : 'other';
     return 'postgrest code=$safeCode';
@@ -1845,6 +1846,169 @@ Future<void> _verifyPassengerPagination(String key) async {
       expect(lateRecovered.voidedPaymentRecords.singleWhere(
           (r) => r.id == active).allocatedCents, 1000);
       stdout.writeln('PASS: R4.2 final summary rejects late reversal 7000 to 6000 without CDC and preserves destinations');
+
+      // C2-A: disposable server snapshot candidate, not selected by the app.
+      Future<Map<String, dynamic>?> snapshot(String eventId, {String? root,
+          String environment = _congregation, int limit = 5000}) async {
+        final raw = await client.rpc('r42c2_ci_financial_snapshot', params: {
+          'p_environment_id': environment, 'p_event_id': eventId,
+          'p_passage_id': root, 'p_row_limit': limit,
+        }).timeout(const Duration(seconds: 10));
+        return raw == null ? null : Map<String, dynamic>.from(raw as Map);
+      }
+      List<Map<String, dynamic>> relation(Map<String, dynamic> data, String key) =>
+          (data[key] as List).map((r) => Map<String, dynamic>.from(r as Map)).toList();
+      Future<List<PassageGroup>> decode(Map<String, dynamic> data,
+          String eventId, {String? root}) async {
+        final groups = await readPassageGraph(
+          eventId: eventId, passageId: root, checkScope: financialScope.check,
+          readPage: (part, parents, cursor, limit) async {
+            final parentKey = switch (part) {
+              PassageGraphPart.passages => null,
+              PassageGraphPart.links || PassageGraphPart.payments => 'passage_id',
+              PassageGraphPart.allocations => 'payment_id',
+            };
+            return relation(data, part.name).where((r) =>
+                (parentKey == null || parents.contains(r[parentKey])) &&
+                (cursor == null || (r['id'] as String).compareTo(cursor) > 0))
+                .take(limit).toList();
+          },
+        );
+        requirePassageGraphPaidParity(groups, relation(data, 'totals')
+            .map((r) => RemotePassageTotals.fromRow(r, eventId)).toList());
+        return groups;
+      }
+      final bigSnapshot = (await snapshot(event, root: passage))!;
+      final atomicDetail = (await decode(bigSnapshot, event, root: passage)).single;
+      expect(atomicDetail.passengerIds.toSet(), detail.passengerIds.toSet());
+      expect(atomicDetail.paymentRecords.map((p) => p.id).toSet(),
+          detail.paymentRecords.map((p) => p.id).toSet());
+      expect(atomicDetail.voidedPaymentRecords.map((p) => p.id).toSet(),
+          {firstVolumePayment, lastVolumePayment});
+      expect(atomicDetail.paidCents, 1203);
+      final atomicHistory = atomicDetail.voidedPaymentRecords.singleWhere(
+          (p) => p.id == firstVolumePayment);
+      expect(atomicHistory.allocations!.length, 1205);
+      expect(atomicHistory.allocations!.map((a) => a.passengerId).toSet(),
+          historical.allocations!.map((a) => a.passengerId).toSet());
+      expect(atomicHistory.allocations!.every((a) => a.dayId == day && a.amountCents == 1), isTrue);
+      expect(relation(bigSnapshot, 'links').length, 1206);
+      expect(relation(bigSnapshot, 'payments').length, 1205);
+      expect(relation(bigSnapshot, 'passengers').length, 1206);
+      final actualDays = int.parse(await _sql("SELECT count(*) FROM public.passenger_days pd "
+          "JOIN public.event_passengers ep ON ep.id=pd.event_passenger_id "
+          "WHERE ep.event_id='$event'"));
+      expect(actualDays, greaterThan(1000));
+      expect(relation(bigSnapshot, 'passenger_days').length, actualDays);
+      final listSnapshot = (await snapshot(financialEvent))!;
+      final atomicList = await decode(listSnapshot, financialEvent);
+      expect(atomicList.map((g) => g.id), repoList.map((g) => g.id));
+      expect(atomicList.singleWhere((g) => g.id == lastPassage).paidCents, 6000);
+      expect(relation(listSnapshot, 'totals').length, 1205);
+      final cancelSnapshot = (await snapshot(financialEvent, root: cancelledId))!;
+      expect((await decode(cancelSnapshot, financialEvent, root: cancelledId))
+          .single.voidedPaymentRecords.single.id, cancelledPayment);
+      for (final request in [(event, passage), (financialEvent, null)]) {
+        await expectLater(snapshot(request.$1, root: request.$2, limit: 1000),
+            throwsA(isA<PostgrestException>().having((e) => e.code, 'code', '54000')));
+      }
+      expect(await snapshot(event, root: passage, environment: _otherCongregation), isNull);
+      expect(await snapshot(financialEvent, root: 'e44f0000-0000-4000-8000-000000000099'), isNull);
+      try {
+        await _sql("UPDATE public.congregation_members SET role='MEMBER' "
+            "WHERE congregation_id='$_congregation' AND user_id='$user'");
+        expect(await snapshot(event, root: passage), isNull);
+        expect(SupabaseRealtimeHub.sessionStamp(client.auth.currentSession), stamp);
+      } finally {
+        await _sql("UPDATE public.congregation_members SET role='ADMIN' "
+            "WHERE congregation_id='$_congregation' AND user_id='$user'");
+      }
+      final anonClient = SupabaseClient(_url, key, authOptions: AuthClientOptions(
+          authFlowType: AuthFlowType.pkce, pkceAsyncStorage: _MemoryPkceStorage()));
+      try {
+        await expectLater(anonClient.rpc('r42c2_ci_financial_snapshot', params: {
+          'p_environment_id': _congregation, 'p_event_id': event,
+          'p_passage_id': passage,
+        }), throwsA(isA<PostgrestException>()));
+      } finally {
+        await anonClient.dispose();
+      }
+      stdout.writeln('PASS: R4.2-C2A atomic candidate volume, cancelled history, overflow and authorization');
+
+      // Real concurrency with a deterministic advisory-lock barrier.
+      // Only the diagnostic wrapper holds a lock; the candidate is read-only.
+      final legacyId = receipt['payment_id'] as String;
+      expect(RegExp(r'^[0-9a-f-]{36}$').hasMatch(legacyId), isTrue);
+      await _sql("UPDATE public.payments SET notes='R42C2 baseline' WHERE id='$legacyId'");
+      final baseline = (await snapshot(financialEvent, root: lastPassage))!;
+      final holder = await Process.start('psql', [
+        '-XAtq', '-w', '-h', '127.0.0.1', '-p', '54322', '-U', 'postgres',
+        '-d', 'postgres', '-v', 'ON_ERROR_STOP=1',
+      ], environment: {'PGPASSWORD': 'postgres'});
+      final output = StreamIterator(holder.stdout.transform(utf8.decoder)
+          .transform(const LineSplitter()));
+      final stderrDone = holder.stderr.drain<void>();
+      late final Future<Object?> pending;
+      try {
+        holder.stdin.writeln("SELECT pg_advisory_lock(4242, 20261209); SELECT 'R42C2_LOCK_HELD';");
+        await holder.stdin.flush();
+        var held = false;
+        for (var i = 0; i < 3; i++) {
+          if (!await output.moveNext().timeout(const Duration(seconds: 3))) break;
+          if (output.current == 'R42C2_LOCK_HELD') { held = true; break; }
+        }
+        expect(held, isTrue);
+        pending = client.rpc('r42c2_ci_snapshot_barrier', params: {
+          'p_environment_id': _congregation, 'p_event_id': financialEvent,
+          'p_passage_id': lastPassage,
+        }).timeout(const Duration(seconds: 12)).then<Object?>(
+            (value) => value, onError: (Object error, StackTrace _) => error);
+        final deadline = Stopwatch()..start();
+        var blocked = false;
+        while (deadline.elapsed < const Duration(seconds: 4)) {
+          if (await _sql("SELECT count(*) FROM pg_catalog.pg_locks "
+              "WHERE locktype='advisory' AND classid=4242 AND objid=20261209 "
+              "AND objsubid=2 AND NOT granted") == '1') {
+            blocked = true; break;
+          }
+          await Future<void>.delayed(const Duration(milliseconds: 40));
+        }
+        expect(blocked, isTrue);
+        // Two separate commits A->B->A, while the original snapshot is held.
+        await _sql("UPDATE public.payments SET notes='R42C2 transient' WHERE id='$legacyId'");
+        final mid = (await snapshot(financialEvent, root: lastPassage))!;
+        expect(relation(mid, 'payments').singleWhere((p) => p['id'] == legacyId)['notes'],
+            'R42C2 transient');
+        await _sql("UPDATE public.payments SET notes='R42C2 baseline' WHERE id='$legacyId'");
+        final added = await writer.rpc('record_payment', params: {
+          'p_passage_id': lastPassage, 'p_amount_cents': 1,
+          'p_payment_method': 'PIX', 'p_payment_date': '2026-12-04',
+          'p_allocations_known': false, 'p_payer_name_snapshot': 'R42C2 synthetic payer',
+        });
+        expect(added is Map && added['success'] == true, isTrue);
+      } finally {
+        // Releasing the session lock does not change any financial row.
+        try {
+          await holder.stdin.close();
+          await holder.exitCode.timeout(const Duration(seconds: 5));
+        } finally {
+          holder.kill();
+          await output.cancel();
+          await stderrDone;
+        }
+      }
+      final observed = await pending;
+      expect(observed is Map, isTrue);
+      final barrier = observed as Map;
+      expect(barrier['before'], baseline);
+      expect(barrier['after'], baseline);
+      final fresh = (await snapshot(financialEvent, root: lastPassage))!;
+      expect((await decode(fresh, financialEvent, root: lastPassage)).single.paidCents, 6001);
+      expect(relation(fresh, 'payments').singleWhere((p) => p['id'] == legacyId)['notes'],
+          'R42C2 baseline');
+      expect(relation(fresh, 'payments').length, relation(baseline, 'payments').length + 1);
+      stdout.writeln('PASS: R4.2-C2A fixed snapshot across committed ABA and new payment, fresh snapshot exact');
+
 
 
 

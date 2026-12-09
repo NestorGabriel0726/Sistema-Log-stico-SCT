@@ -230,6 +230,19 @@ jobs:
           test "$(docker inspect --format '{{.State.Health.Status}}' "$name")" = healthy
           echo "R21 runtime_health_after=healthy"
           echo "PASS: R2.1-F6 private-only local tenant verified in catalog and live cache without restart"
+      - name: Install R4.2-C2A disposable snapshot candidate only
+        env:
+          PGPASSWORD: postgres
+        run: |
+          set -euo pipefail
+          test "${GITHUB_ACTIONS:-}" = true
+          umask 077
+          psql -X -w -h 127.0.0.1 -p 54322 -U postgres -d postgres -v ON_ERROR_STOP=1 -v VERBOSITY=verbose -f supabase/ci/r42c2_snapshot_candidate.sql > "$RUNNER_TEMP/r42c2-install.log" 2>&1 || {
+            echo "::error::Disposable snapshot installation failed (raw logs withheld)"
+            grep -Eo '(ERROR|FATAL): +[0-9A-Z]{5}:' "$RUNNER_TEMP/r42c2-install.log" || true
+            exit 1
+          }
+          echo "PASS: R4.2-C2A disposable STABLE invoker and ACL contracts installed"
       - name: Verify actual authenticated WebSocket delivery and isolation
         run: '"$RUNNER_TEMP/r21-venv/bin/python" supabase/tests/integration/realtime_transport_r21_test.py'
       - name: Verify actual Flutter private channel and authenticated read
@@ -277,6 +290,9 @@ jobs:
           echo "PASS: R4.2B mandatory targeted detail markers verified"
           grep -Fq 'PASS: R4.2 final summary rejects late reversal 7000 to 6000 without CDC and preserves destinations' "$RUNNER_TEMP/r33-sdk-validation.log"
           echo "PASS: R4.2 mandatory late reversal marker verified"
+          grep -Fq 'PASS: R4.2-C2A atomic candidate volume, cancelled history, overflow and authorization' "$RUNNER_TEMP/r33-sdk-validation.log"
+          grep -Fq 'PASS: R4.2-C2A fixed snapshot across committed ABA and new payment, fresh snapshot exact' "$RUNNER_TEMP/r33-sdk-validation.log"
+          echo "PASS: R4.2-C2A mandatory disposable snapshot markers verified"
       - name: Safe Realtime diagnostics on failure
         if: failure()
         run: |
@@ -294,4 +310,4 @@ jobs:
         if: always()
         run: |
           supabase stop --no-backup > /dev/null 2>&1 || true
-          rm -f "$RUNNER_TEMP/r33-sdk-validation.log" "$RUNNER_TEMP/r21-start.log" "$RUNNER_TEMP/r21-reset.log" "$RUNNER_TEMP/r21-private.log" "$RUNNER_TEMP/r21-admin.log" "$RUNNER_TEMP/r21-runtime.log"
+          rm -f "$RUNNER_TEMP/r42c2-install.log" "$RUNNER_TEMP/r33-sdk-validation.log" "$RUNNER_TEMP/r21-start.log" "$RUNNER_TEMP/r21-reset.log" "$RUNNER_TEMP/r21-private.log" "$RUNNER_TEMP/r21-admin.log" "$RUNNER_TEMP/r21-runtime.log"
