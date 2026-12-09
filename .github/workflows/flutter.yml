@@ -70,7 +70,52 @@ jobs:
       - name: Validate iOS asset catalog
         if: matrix.platform == 'ios'
         run: python3 tool/ci/r36e_ios_assets.py
+      # Android consumes the exact dependency-only cache populated solely
+      # after the full Keystore instrumentation gate. No restore prefixes,
+      # no cross-branch cache, no writing from this build job.
+      - name: Initialize Android isolated Gradle home and verify retry contract
+        if: matrix.platform == 'android'
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/sct-gradle-home"
+          echo "GRADLE_USER_HOME=$RUNNER_TEMP/sct-gradle-home" >> "$GITHUB_ENV"
+          bash -n tool/ci/r36f4_gradle_retry.sh
+          bash -n tool/ci/r36f4_gradle_retry_test.sh
+          bash tool/ci/r36f4_gradle_retry_test.sh
+      - name: Derive exact Android dependency cache key
+        if: matrix.platform == 'android'
+        id: gradle-key
+        env:
+          LOCK_DIGEST: ${{ hashFiles('android/**/*.gradle.kts', 'android/**/*.gradle', 'android/gradle.properties', 'android/gradle/wrapper/gradle-wrapper.properties', 'android/gradle/wrapper/gradle-wrapper.jar', 'pubspec.yaml', 'pubspec.lock') }}
+        run: |
+          set -euo pipefail
+          [[ "$LOCK_DIGEST" =~ ^[0-9a-f]{64}$ ]]
+          jdk=$(java -version 2>&1 | sha256sum | cut -d' ' -f1)
+          echo "key=sct-keystore-modules-v1-$GITHUB_REF-$RUNNER_OS-$RUNNER_ARCH-flutter-3.50.1-$jdk-$LOCK_DIGEST" >> "$GITHUB_OUTPUT"
+      - name: Restore exact verified Android dependencies read-only
+        if: matrix.platform == 'android'
+        id: gradle-deps
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: |
+            ${{ runner.temp }}/sct-gradle-home/caches/modules-2/files-2.1
+            ${{ runner.temp }}/sct-gradle-home/caches/modules-2/metadata-*/descriptors
+            ${{ runner.temp }}/sct-gradle-home/caches/modules-2/metadata-*/*.bin
+          key: ${{ steps.gradle-key.outputs.key }}
+      - name: Reject nonexact Android cache restoration
+        if: matrix.platform == 'android' && steps.gradle-deps.outputs.cache-hit == 'false'
+        run: |
+          echo "::error::Nonexact Gradle dependency cache rejected"
+          exit 1
+      - name: Compile Android without external credentials
+        if: matrix.platform == 'android'
+        run: |
+          set -euo pipefail
+          bash tool/ci/r36f4_gradle_retry.sh flutter build apk --debug --no-pub
+          test -s build/app/outputs/flutter-apk/app-debug.apk
+          echo "PASS: Android debug APK compiled without external credentials"
       - name: Compile without external credentials
+        if: matrix.platform != 'android'
         run: ${{ matrix.command }}
 
   # Job Supabase desativado até a v2 conectar ao banco novamente.

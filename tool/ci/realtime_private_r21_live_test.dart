@@ -2334,6 +2334,18 @@ Future<void> _verifyPassengerPagination(String key) async {
           "WHERE passage_id='$passage' AND status='ACTIVE'"), '10019');
       await expectLater(snapshot(event, root: passage),
           throwsA(isA<PostgrestException>().having((e) => e.code, 'code', '54000')));
+      // The existing independent security-invoker summary remains the
+      // reference for the new set-based snapshot totals. Owner fixture is
+      // quiescent during comparison; never derive this oracle from staging.
+      Future<List<dynamic>> summaryOracle(String eid, {String? root}) async {
+        final filter = root == null ? "passage_status<>'CANCELLED'" : "passage_id='$root'";
+        return jsonDecode(await _sql("SELECT COALESCE(jsonb_agg(jsonb_build_array("
+            "passage_id,total_expected_cents,total_paid_cents) ORDER BY passage_id),'[]'::jsonb) "
+            "FROM public.passage_financial_summary WHERE event_id='$eid' AND $filter")) as List;
+      }
+      List<List<dynamic>> snapshotTotalsOracle(TransactionalFinancialRead value) =>
+          value.totals.map((t) => <dynamic>[t.passageId,t.expectedCents,t.paidCents]).toList();
+      final expectedVolumeTotals = await summaryOracle(event, root: passage);
       final volumeManifest = Map<String, dynamic>.from(
           await openPaged(event, root: passage) as Map);
       final volumeSid = volumeManifest['id'] as String;
@@ -2390,6 +2402,7 @@ Future<void> _verifyPassengerPagination(String key) async {
         final volumeGroup = volumeRead.groups.single;
         expect(volumeGroup.paidCents, 10019);
         expect(volumeRead.totals.single.paidCents, 10019);
+        expect(snapshotTotalsOracle(volumeRead), expectedVolumeTotals);
         expect(volumeGroup.paymentRecords.length, 5203);
         expect(volumeGroup.voidedPaymentRecords.map((p) => p.id).toSet(),
             {firstVolumePayment, lastVolumePayment});
@@ -2461,6 +2474,8 @@ Future<void> _verifyPassengerPagination(String key) async {
       await expectLater(snapshot(financialEvent),
           throwsA(isA<PostgrestException>().having((e) => e.code, 'code', '54000')));
       await financialScope.requireFinance(financialEvent);
+      final expectedRootTotals = await summaryOracle(financialEvent);
+      expect(expectedRootTotals.length,5001);
       final rootManifest = Map<String, dynamic>.from(await openPaged(financialEvent) as Map);
       final rootSid = rootManifest['id'] as String;
       expect(RegExp(r'^[0-9a-f-]{36}$').hasMatch(rootSid), isTrue);
@@ -2513,6 +2528,7 @@ Future<void> _verifyPassengerPagination(String key) async {
         expect(rootRead.groups.map((g) => g.id).toList(), rootOracle['passages']);
         expect(rootRead.groups.every((g) => g.passengerIds.length == 1), isTrue);
         expect(rootRead.totals.map((t) => t.passageId).toList(), rootOracle['totals']);
+        expect(snapshotTotalsOracle(rootRead), expectedRootTotals);
         expect(rootRead.totals.every((t) => t.expectedCents == 10000), isTrue);
         expect(rootRead.totals.fold<int>(0, (sum, t) => sum + t.expectedCents), 50010000);
         expect(rootRead.totals.fold<int>(0, (sum, t) => sum + t.paidCents), 6002);
@@ -2721,6 +2737,8 @@ Future<void> _verifyPassengerPagination(String key) async {
       expect(integratedDetail.paymentRecords.length, 5203);
       expect(integratedDetail.voidedPaymentRecords.length, 2);
       expect(integratedDetail.paidCents, 10019);
+      final cancelledSnapshot = await adapter.load(financialScope,financialEvent,passageId:cancelledId);
+      expect(snapshotTotalsOracle(cancelledSnapshot),await summaryOracle(financialEvent,root:cancelledId));
       final integratedCancelled = (await integratedRepo.getPassage(cancelledId))!;
       expect(integratedCancelled.paidCents, 0);
       expect(integratedCancelled.voidedPaymentRecords.single.id, cancelledPayment);
@@ -2731,6 +2749,7 @@ Future<void> _verifyPassengerPagination(String key) async {
       final integratedList = await integratedRepo.listPassages(event);
       expect(integratedList.single.id, passage);
       expect(integratedList.single.paidCents, 10019);
+      stdout.writeln('PASS: R4.2-C2B set-based snapshot totals exact independent summary parity all roots targeted and cancelled');
       final deniedRepo = SupabasePassagesRepository(client,
           readScope: () => financialScope,
           snapshotLoader: (_, __, {String? passageId}) async {

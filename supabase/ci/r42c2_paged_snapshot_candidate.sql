@@ -253,10 +253,32 @@ BEGIN
   ), days AS MATERIALIZED (
     SELECT pd.id,pd.event_passenger_id,pd.event_day_id FROM public.passenger_days pd
     JOIN passengers ep ON ep.id=pd.event_passenger_id
+  ), day_counts AS MATERIALIZED (
+    SELECT d.event_passenger_id, pg_catalog.count(d.id) AS n
+    FROM days d GROUP BY d.event_passenger_id
+  ), expected AS MATERIALIZED (
+    -- Same paying-passenger rule and integer cent semantics as the existing
+    -- security-invoker summary. Reuse source RLS-filtered materializations
+    -- instead of repeating the source joins and correlated day counts.
+    SELECT l.passage_id, pg_catalog.sum(
+      CASE WHEN ep.id IS NULL THEN 0::bigint
+        WHEN NOT public.is_paying_passenger(ep.category,ep.birth_date_snapshot,
+          e.start_date,e.minimum_paying_age) THEN 0::bigint
+        ELSE COALESCE(dc.n,0::bigint)*e.daily_fare_cents END
+    ) AS cents
+    FROM links l CROSS JOIN ctx e
+    LEFT JOIN passengers ep ON ep.id=l.event_passenger_id
+    LEFT JOIN day_counts dc ON dc.event_passenger_id=ep.id
+    GROUP BY l.passage_id
+  ), paid AS MATERIALIZED (
+    SELECT py.passage_id,pg_catalog.sum(py.amount_cents) AS cents
+    FROM payments py WHERE py.status='ACTIVE' GROUP BY py.passage_id
   ), totals AS MATERIALIZED (
-    SELECT s.passage_id,s.event_id,s.total_expected_cents,s.total_paid_cents
-    FROM public.passage_financial_summary s JOIN roots r ON r.id=s.passage_id
-    WHERE s.event_id=p_event_id
+    SELECT r.id AS passage_id,r.event_id,
+      COALESCE(x.cents,0::numeric)::integer AS total_expected_cents,
+      COALESCE(p.cents,0::bigint)::integer AS total_paid_cents
+    FROM roots r LEFT JOIN expected x ON x.passage_id=r.id
+    LEFT JOIN paid p ON p.passage_id=r.id
   ), records AS (
     SELECT 0 AS k,'event'::text AS kind,id,pg_catalog.to_jsonb(e) AS body FROM ctx e
     UNION ALL SELECT 1,'passages',id,pg_catalog.to_jsonb(r) FROM roots r

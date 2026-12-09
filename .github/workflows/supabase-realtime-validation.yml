@@ -302,6 +302,8 @@ jobs:
           echo "PASS: R4.2-C2B mandatory environment authority concurrency marker verified"
           grep -Fq 'PASS: R4.2-C2B injected paged repository list targeted cancelled detail and shared provider exact graph totals no fallback' "$RUNNER_TEMP/r33-sdk-validation.log"
           echo "PASS: R4.2-C2B mandatory injected repository and shared provider integration marker verified"
+          grep -Fq 'PASS: R4.2-C2B set-based snapshot totals exact independent summary parity all roots targeted and cancelled' "$RUNNER_TEMP/r33-sdk-validation.log"
+          echo "PASS: R4.2-C2B mandatory set-based totals parity marker verified"
       - name: Safe Realtime diagnostics on failure
         if: failure()
         run: |
