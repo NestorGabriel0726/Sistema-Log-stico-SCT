@@ -16,6 +16,10 @@ def collect(document):
     if isinstance(document, list):
         return document
     if isinstance(document, dict):
+        # CLI 3.2.0 machine output uses success("db advisors", {results}).
+        # Never accept an error envelope as a successful empty result.
+        if document.get("success") is False or document.get("ok") is False or document.get("error"):
+            raise ValueError("advisor error envelope")
         for key in ("lints", "issues", "advisors", "data", "result", "results"):
             if key in document:
                 return collect(document[key])
@@ -40,7 +44,12 @@ def load(path):
             raise ValueError("invalid advisor metadata")
         # The cache key is used internally to preserve object-level identity,
         # but is never printed. The remaining tuple catches older CLI output.
-        key = (name, level, str(record.get("cache_key", "")),
+        # Machine mode emits the native camelCase AdvisorLint; text mode
+        # uses the established snake_case field. Normalize both identities.
+        cache_key = record.get("cacheKey", record.get("cache_key", ""))
+        if not isinstance(cache_key, str):
+            raise ValueError("invalid advisor identity")
+        key = (name, level, cache_key,
                str(metadata.get("schema", "")), str(metadata.get("name", "")),
                str(metadata.get("type", "")))
         result[key] += 1
