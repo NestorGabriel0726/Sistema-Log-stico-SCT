@@ -177,4 +177,16 @@ void main() {
     expect((await repo.voidPayment(paymentId: 'payment', reason: ' ')).ok, isFalse);
     expect(client.calls, hasLength(2));
   });
+
+  test('R4.2B-4 unscoped financial list and watch fail before remote reads', () async {
+    final client = _FakeSupabaseClient(onRpc: (_, _) async => null);
+    for (final repo in [
+      SupabasePassagesRepository(client),
+      SupabasePassagesRepository(client, readScope: () => null),
+    ]) {
+      await expectLater(repo.listPassages('event'), throwsStateError);
+      await expectLater(repo.watchPassages('event'), emitsError(isA<StateError>()));
+    }
+    expect(client.calls, isEmpty);
+  });
 }

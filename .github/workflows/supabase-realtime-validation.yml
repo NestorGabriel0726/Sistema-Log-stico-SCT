@@ -20,6 +20,9 @@ on:
       - 'lib/data/repositories/supabase_passengers_repository.dart'
       - 'lib/data/repositories/supabase_financial_totals_reader.dart'
       - 'lib/data/repositories/supabase_passage_graph_reader.dart'
+      - 'lib/data/repositories/supabase_passages_repository.dart'
+      - 'test/unit/supabase_financial_repository_test.dart'
+      - 'test/unit/realtime_recovery_r23_test.dart'
       - 'test/unit/supabase_passage_graph_reader_test.dart'
       - 'test/unit/financial_realtime_r25_test.dart'
       - 'lib/domain/repositories/repositories_provider.dart'
@@ -252,6 +255,8 @@ jobs:
           grep -Fq 'PASS: R4.2B financial authority revoked between scans with original session, no graph published' "$RUNNER_TEMP/r33-sdk-validation.log"
           grep -Fq 'PASS: R4.2B fresh authorized graph recovered after fixture grant restoration' "$RUNNER_TEMP/r33-sdk-validation.log"
           echo "PASS: R4.2B mandatory same-total and revocation markers verified"
+          grep -Fq 'PASS: R4.2B scoped repository list 1205 passages, exact history and denied foreign and missing scopes' "$RUNNER_TEMP/r33-sdk-validation.log"
+          echo "PASS: R4.2B mandatory scoped repository list marker verified"
       - name: Safe Realtime diagnostics on failure
         if: failure()
         run: |

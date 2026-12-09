@@ -228,4 +228,37 @@ void main() {
       await sub.cancel();
     }
   });
+
+  test('R4.2B-4 opted-in CDC retires an in-flight graph and coalesces refresh', () async {
+    final signals = StreamController<void>();
+    final requests = <Completer<int>>[];
+    final values = <int>[];
+    final errors = <Object>[];
+    final sub = watchRemoteSnapshots<int>(
+      signals: () => signals.stream,
+      interval: const Duration(days: 1),
+      discardOnSignal: true,
+      load: () {
+        final request = Completer<int>();
+        requests.add(request);
+        return request.future;
+      },
+    ).listen(values.add, onError: (Object e) => errors.add(e));
+    try {
+      await until(() => requests.length == 1);
+      signals.add(null);
+      signals.add(null);
+      await flush();
+      requests.first.complete(1);
+      await until(() => requests.length == 2);
+      expect(values, isEmpty);
+      expect(errors, isEmpty);
+      requests.last.complete(2);
+      await until(() => values.isNotEmpty);
+      expect(values, [2]);
+    } finally {
+      await sub.cancel();
+      await signals.close();
+    }
+  });
 }

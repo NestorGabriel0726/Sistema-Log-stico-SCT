@@ -3,15 +3,18 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../core/utils/document_type_codec.dart';
 import '../../domain/models.dart';
 import '../../domain/repositories/passages_repository.dart';
+import '../operational_read_context.dart';
+import 'supabase_passage_graph_reader.dart';
 import 'supabase_error_mapper.dart';
 import 'supabase_mappers.dart';
 import 'supabase_realtime.dart';
 import 'financial_realtime_dependencies.dart';
 
 class SupabasePassagesRepository implements PassagesRepository, RemotePaymentMaintenance {
-  SupabasePassagesRepository(this._client);
+  SupabasePassagesRepository(this._client, {this.readScope});
 
   final SupabaseClient _client;
+  final OperationalReadScope? Function()? readScope;
 
   static const _passageSelect =
       '*, passage_passengers(event_passenger_id), '
@@ -23,15 +26,22 @@ class SupabasePassagesRepository implements PassagesRepository, RemotePaymentMai
 
   @override
   Future<List<PassageGroup>> listPassages(String eventId) async {
-    final rows = await _client
-        .from('passages')
-        .select(_passageSelect)
-        .eq('event_id', eventId)
-        .neq('status', 'CANCELLED');
-    return (rows as List)
-        .whereType<Map<String, dynamic>>()
-        .map(passageFromRow)
-        .toList();
+    final scope = _requireReadScope();
+    return loadSupabasePassageGraph(scope, eventId);
+  }
+
+  OperationalReadScope _requireReadScope() {
+    final scope = readScope?.call();
+    if (scope == null || !identical(scope.client, _client)) {
+      throw StateError('Contexto financeiro indisponível.');
+    }
+    final session = _client.auth.currentSession;
+    if (scope.userId != session?.user.id ||
+        scope.stamp != SupabaseRealtimeHub.sessionStamp(session)) {
+      throw StateError('Contexto financeiro indisponível.');
+    }
+    scope.check();
+    return scope;
   }
 
   @override
@@ -485,5 +495,20 @@ class SupabasePassagesRepository implements PassagesRepository, RemotePaymentMai
   }
 
   @override
-  Stream<List<PassageGroup>> watchPassages(String eventId) => SupabaseRealtimeHub(_client).watchSnapshots(FinancialRealtimeDependencies.passages, () => listPassages(eventId), eventId: eventId);
+  Stream<List<PassageGroup>> watchPassages(String eventId) {
+    // Pin the selected authority for the lifetime of this watch. Never
+    // recapture a different environment during a refresh of the same stream.
+    late final OperationalReadScope scope;
+    try {
+      scope = _requireReadScope();
+    } catch (error, stack) {
+      return Stream.error(error, stack);
+    }
+    return SupabaseRealtimeHub(_client).watchSnapshots(
+      FinancialRealtimeDependencies.passages,
+      () => loadSupabasePassageGraph(scope, eventId),
+      eventId: eventId,
+      discardOnSignal: true,
+    );
+  }
 }

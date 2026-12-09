@@ -167,7 +167,7 @@ class SupabaseRealtimeHub {
   }
 
   Stream<T> watchSnapshots<T>(List<String> tables, Future<T> Function() load,
-      {String? eventId}) {
+      {String? eventId, bool discardOnSignal = false}) {
     final stamp = sessionStamp(_client.auth.currentSession);
     if (!_matches(stamp)) {
       return Stream<T>.error(StateError('Sessão remota indisponível.'));
@@ -191,6 +191,7 @@ class SupabaseRealtimeHub {
       invalidations: invalidations.stream,
       signals: () => watchTables(tables, eventId: eventId),
       interval: const Duration(seconds: 10),
+      discardOnSignal: discardOnSignal,
     );
   }
 
@@ -336,6 +337,7 @@ Stream<T> watchRemoteSnapshots<T>({
   Duration readTimeout = const Duration(seconds: 25),
   bool Function()? isCurrent,
   Stream<void>? invalidations,
+  bool discardOnSignal = false,
 }) {
   late final StreamController<T> controller;
   StreamSubscription<void>? subscription;
@@ -375,13 +377,16 @@ Stream<T> watchRemoteSnapshots<T>({
     try {
       do {
         dirty = false;
+        final generation = transportGeneration;
         try {
           if (!current()) return;
-          final generation = transportGeneration;
           final snapshot = await load().timeout(readTimeout);
           if (current() && generation == transportGeneration) controller.add(snapshot);
         } catch (error, stack) {
-          if (current()) controller.addError(error, stack);
+          if (current() &&
+              (!discardOnSignal || generation == transportGeneration)) {
+            controller.addError(error, stack);
+          }
         }
       } while (dirty && !stopped);
     } finally {
@@ -395,7 +400,12 @@ Stream<T> watchRemoteSnapshots<T>({
           onError: (Object _, StackTrace __) => invalidate());
       if (signals != null) {
         try {
-          subscription = signals().listen((_) => unawaited(refresh()),
+          subscription = signals().listen((_) {
+            if (discardOnSignal && running) {
+              transportGeneration++;
+            }
+            unawaited(refresh());
+          },
             onError: (Object error, StackTrace stack) {
               // Do not publish an in-flight pre-disconnect snapshot. REST
               // remains authoritative even while the private socket recovers.

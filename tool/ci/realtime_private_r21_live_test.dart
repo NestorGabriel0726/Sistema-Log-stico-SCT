@@ -35,6 +35,7 @@ import 'package:transport_logistics/data/repositories/supabase_events_repository
 import 'package:transport_logistics/data/repositories/supabase_passengers_repository.dart';
 import 'package:transport_logistics/data/repositories/supabase_financial_totals_reader.dart';
 import 'package:transport_logistics/data/repositories/supabase_passage_graph_reader.dart';
+import 'package:transport_logistics/data/repositories/supabase_passages_repository.dart';
 
 const _url = 'http://127.0.0.1:54321';
 const _congregation = 'e2210000-0000-4000-8000-000000000003';
@@ -1723,6 +1724,20 @@ Future<void> _verifyPassengerPagination(String key) async {
       final authorizedAgain = (await loadSupabasePassageGraph(financialScope, event)).single;
       expect(authorizedAgain.paidCents, 1203);
       stdout.writeln('PASS: R4.2B fresh authorized graph recovered after fixture grant restoration');
+      final paginatedRepo = SupabasePassagesRepository(client,
+          readScope: () => financialScope);
+      final repoList = await paginatedRepo.listPassages(financialEvent);
+      expect(repoList.map((g) => g.id), List.generate(1205,
+          (i) => passengerId(i + 1).replaceFirst('e4430000', 'e4450000')));
+      final repoPaid = repoList.singleWhere((g) => g.id == lastPassage);
+      expect(repoPaid.paidCents, 7000);
+      expect(repoPaid.voidedPaymentRecords.single.id, voided);
+      expect(repoPaid.paymentRecords.singleWhere((p) => p.id == active).allocatedCents, 1000);
+      await expectLater(paginatedRepo.listPassages(_otherEvent), throwsStateError);
+      final absentScope = SupabasePassagesRepository(client);
+      await expectLater(absentScope.listPassages(event), throwsStateError);
+      stdout.writeln('PASS: R4.2B scoped repository list 1205 passages, exact history and denied foreign and missing scopes');
+
 
     } finally {
       await writer.dispose();

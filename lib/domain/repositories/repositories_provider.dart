@@ -240,7 +240,9 @@ final passagesRepositoryProvider = Provider<PassagesRepository>((ref) {
   if (ref.watch(backendModeProvider) == BackendMode.supabase) {
     final client = ref.watch(supabaseClientProvider);
     if (client == null) return const UnavailablePassagesRepository();
-    return SupabasePassagesRepository(client);
+    return SupabasePassagesRepository(client,
+      readScope: () => ref.read(operationalReadScopeProvider),
+    );
   }
   return LocalPassagesRepository(ref.watch(localStoreProvider));
 });
