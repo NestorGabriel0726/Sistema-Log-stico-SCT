@@ -35,6 +35,7 @@ import 'package:transport_logistics/features/notifications/notification_navigati
 import 'package:transport_logistics/data/repositories/supabase_events_repository.dart';
 import 'package:transport_logistics/data/repositories/supabase_passengers_repository.dart';
 import 'package:transport_logistics/data/repositories/supabase_financial_totals_reader.dart';
+import 'package:transport_logistics/data/repositories/financial_realtime_dependencies.dart';
 import 'package:transport_logistics/data/repositories/supabase_passage_graph_reader.dart';
 import 'package:transport_logistics/data/repositories/supabase_passages_repository.dart';
 
