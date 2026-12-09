@@ -35,7 +35,6 @@ import 'package:transport_logistics/features/notifications/notification_navigati
 import 'package:transport_logistics/data/repositories/supabase_events_repository.dart';
 import 'package:transport_logistics/data/repositories/supabase_passengers_repository.dart';
 import 'package:transport_logistics/data/repositories/supabase_financial_totals_reader.dart';
-import 'package:transport_logistics/data/repositories/financial_realtime_dependencies.dart';
 import 'package:transport_logistics/data/repositories/supabase_passage_graph_reader.dart';
 import 'package:transport_logistics/data/repositories/supabase_passages_repository.dart';
 
@@ -1860,25 +1859,10 @@ Future<void> _verifyPassengerPagination(String key) async {
       List<Map<String, dynamic>> relation(Map<String, dynamic> data, String key) =>
           (data[key] as List).map((r) => Map<String, dynamic>.from(r as Map)).toList();
       Future<List<PassageGroup>> decode(Map<String, dynamic> data,
-          String eventId, {String? root}) async {
-        final groups = await readPassageGraph(
-          eventId: eventId, passageId: root, checkScope: financialScope.check,
-          readPage: (part, parents, cursor, limit) async {
-            final parentKey = switch (part) {
-              PassageGraphPart.passages => null,
-              PassageGraphPart.links || PassageGraphPart.payments => 'passage_id',
-              PassageGraphPart.allocations => 'payment_id',
-            };
-            return relation(data, part.name).where((r) =>
-                (parentKey == null || parents.contains(r[parentKey])) &&
-                (cursor == null || (r['id'] as String).compareTo(cursor) > 0))
-                .take(limit).toList();
-          },
-        );
-        requirePassageGraphPaidParity(groups, relation(data, 'totals')
-            .map((r) => RemotePassageTotals.fromRow(r, eventId)).toList());
-        return groups;
-      }
+          String eventId, {String? root}) async =>
+          (await decodeTransactionalFinancialSnapshot(data,
+              environmentId: financialScope.environmentId, eventId: eventId,
+              passageId: root, checkScope: financialScope.check)).groups;
       final bigSnapshot = (await snapshot(event, root: passage))!;
       final atomicDetail = (await decode(bigSnapshot, event, root: passage)).single;
       expect(atomicDetail.passengerIds.toSet(), detail.passengerIds.toSet());
@@ -2109,18 +2093,13 @@ Future<void> _verifyPassengerPagination(String key) async {
         await _sql("UPDATE public.congregation_members SET role='ADMIN' "
             "WHERE congregation_id='$_congregation' AND user_id='$user'");
       }
-      final recoveryLease = OperationalReadLease(financialScope,
-          eventId: financialEvent, financial: true);
-      try {
-        final recovered = await recoveryLease.read(() async {
-          final current = (await snapshot(financialEvent, root: lastPassage))!;
-          return decode(current, financialEvent, root: lastPassage);
-        }).timeout(const Duration(seconds: 20));
-        expect(recovered.single.paidCents, 6001);
-        expect(SupabaseRealtimeHub.sessionStamp(client.auth.currentSession), stamp);
-      } finally {
-        recoveryLease.dispose();
-      }
+      final sharedRecovered = await readAuthorizedFinancialSnapshot(
+          financialScope, financialEvent, passageId: lastPassage,
+          load: () => snapshot(financialEvent, root: lastPassage));
+      expect(sharedRecovered.groups.single.paidCents, 6001);
+      expect(sharedRecovered.totals.single.paidCents, 6001);
+      expect(SupabaseRealtimeHub.sessionStamp(client.auth.currentSession), stamp);
+      stdout.writeln('PASS: R4.2-C2B shared reader recovered graph and totals from one authorized snapshot');
       stdout.writeln('PASS: R4.2-C2B revoked during snapshot, stale payload denied by lease, fresh authorized read recovered');
 
 

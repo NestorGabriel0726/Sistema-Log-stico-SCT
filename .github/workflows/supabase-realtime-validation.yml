@@ -295,6 +295,8 @@ jobs:
           echo "PASS: R4.2-C2A mandatory disposable snapshot markers verified"
           grep -Fq 'PASS: R4.2-C2B revoked during snapshot, stale payload denied by lease, fresh authorized read recovered' "$RUNNER_TEMP/r33-sdk-validation.log"
           echo "PASS: R4.2-C2B mandatory concurrent revocation marker verified"
+          grep -Fq 'PASS: R4.2-C2B shared reader recovered graph and totals from one authorized snapshot' "$RUNNER_TEMP/r33-sdk-validation.log"
+          echo "PASS: R4.2-C2B mandatory shared reader marker verified"
       - name: Safe Realtime diagnostics on failure
         if: failure()
         run: |

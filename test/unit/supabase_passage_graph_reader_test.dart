@@ -25,6 +25,61 @@ void main() {
     if (n == 1205) 'void_reason': 'Synthetic',
   };
 
+  Map<String, dynamic> snapshotData({int paymentCount = 0}) => {
+    'event': {'id': event, 'congregation_id': 'environment'},
+    'passages': [root()],
+    'links': <Map<String, dynamic>>[],
+    'payments': List.generate(paymentCount, (i) => {
+      ...pay(i + 1), 'allocations_known': false,
+    }),
+    'allocations': <Map<String, dynamic>>[],
+    'passengers': <Map<String, dynamic>>[],
+    'passenger_days': <Map<String, dynamic>>[],
+    'totals': [{
+      'passage_id': passage, 'event_id': event, 'total_expected_cents': 0,
+      'total_paid_cents': paymentCount == 0 ? 0 :
+          1205 + paymentCount - 1 - (paymentCount >= 1205 ? 1 : 0),
+    }],
+  };
+  Future<TransactionalFinancialRead> decode(Map<String, dynamic> data,
+      {String? rootId}) => decodeTransactionalFinancialSnapshot(data,
+      environmentId: 'environment', eventId: event, passageId: rootId,
+      checkScope: () {});
+
+  test('R4.2-C2B shared decoder preserves more than 5000 payments', () async {
+    final result = await decode(snapshotData(paymentCount: 5001));
+    expect(result.groups.single.paymentRecords.length, 5000);
+    expect(result.groups.single.voidedPaymentRecords.single.id, id('e4490000', 1205));
+    expect(result.groups.single.paidCents, 6204);
+    expect(result.totals.single.paidCents, 6204);
+  });
+
+  test('R4.2-C2B shared decoder fails closed on scope and corrupt relations', () async {
+    final foreign = snapshotData()
+      ..['event'] = {'id': event, 'congregation_id': 'foreign'};
+    final orphan = snapshotData()
+      ..['payments'] = [{...pay(2), 'passage_id': id('e4480000', 2)}];
+    final duplicate = snapshotData()
+      ..['payments'] = [pay(2), pay(2)];
+    final missing = snapshotData()..remove('allocations');
+    final mismatch = snapshotData()
+      ..['totals'] = [{
+        'passage_id': passage, 'event_id': event,
+        'total_expected_cents': 0, 'total_paid_cents': 1,
+      }];
+    for (final invalid in [foreign, orphan, duplicate, missing, mismatch]) {
+      await expectLater(decode(invalid), throwsFormatException);
+    }
+  });
+
+  test('R4.2-C2B shared decoder rejects missing targeted root', () async {
+    await expectLater(decode(snapshotData(), rootId: id('e4480000', 2)),
+        throwsFormatException);
+    final result = await decode(snapshotData(), rootId: passage);
+    expect(result.groups.single.id, passage);
+    expect(result.totals.single.passageId, passage);
+  });
+
   test('R4.2B candidate pages links, payments and allocations beyond 1000', () async {
     final data = <PassageGraphPart, List<Map<String, dynamic>>>{
       PassageGraphPart.passages: [root()],

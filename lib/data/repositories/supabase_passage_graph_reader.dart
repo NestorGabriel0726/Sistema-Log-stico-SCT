@@ -14,6 +14,163 @@ enum PassageGraphPart { passages, links, payments, allocations }
 typedef PassageGraphPage = Future<List<Map<String, dynamic>>> Function(
     PassageGraphPart part, List<String> parents, String? cursor, int limit);
 
+/// The graph and its authoritative totals from one server snapshot.
+/// This candidate accepts an injected transport; it does not select a CI RPC
+/// from the application or silently fall back to independent remote pages.
+typedef TransactionalFinancialRead = ({
+  List<PassageGroup> groups,
+  List<RemotePassageTotals> totals,
+});
+
+Future<TransactionalFinancialRead> decodeTransactionalFinancialSnapshot(
+  Map<String, dynamic> data, {
+  required String environmentId,
+  required String eventId,
+  String? passageId,
+  required void Function() checkScope,
+}) async {
+  checkScope();
+  final event = data['event'];
+  if (event is! Map || event['id'] != eventId ||
+      event['congregation_id'] != environmentId) {
+    throw const FormatException('Snapshot financeiro fora do contexto.');
+  }
+
+  List<Map<String, dynamic>> rows(String key) {
+    final value = data[key];
+    if (value is! List) {
+      throw const FormatException('Relacao financeira ausente.');
+    }
+    return value.map((row) {
+      if (row is! Map<String, dynamic>) {
+        throw const FormatException('Linha financeira invalida.');
+      }
+      return Map<String, dynamic>.of(row);
+    }).toList(growable: false);
+  }
+
+  Set<String> ids(List<Map<String, dynamic>> relation) {
+    final result = <String>{};
+    String? previous;
+    for (final row in relation) {
+      final id = row['id'];
+      if (id is! String || id.isEmpty || !result.add(id) ||
+          (previous != null && id.compareTo(previous) <= 0)) {
+        throw const FormatException('Ordem ou identidade financeira invalida.');
+      }
+      previous = id;
+    }
+    return result;
+  }
+
+  final roots = rows('passages');
+  final links = rows('links');
+  final payments = rows('payments');
+  final allocations = rows('allocations');
+  final passengers = rows('passengers');
+  final days = rows('passenger_days');
+  final rootIds = ids(roots);
+  ids(links);
+  final paymentIds = ids(payments);
+  ids(allocations);
+  final passengerIds = ids(passengers);
+  ids(days);
+  final linkedIds = links.map((row) => row['event_passenger_id']).toSet();
+  if (linkedIds.length != links.length ||
+      linkedIds.length != passengerIds.length ||
+      !passengerIds.containsAll(linkedIds) ||
+      passengers.any((row) => row['event_id'] != eventId) ||
+      days.any((row) => !passengerIds.contains(row['event_passenger_id'])) ||
+      (passageId != null && (rootIds.length != 1 || !rootIds.contains(passageId)))) {
+    throw const FormatException('Relacoes financeiras incompletas.');
+  }
+
+  Map<String, List<Map<String, dynamic>>> index(
+      List<Map<String, dynamic>> relation, String key, Set<String> parents) {
+    final result = <String, List<Map<String, dynamic>>>{};
+    for (final row in relation) {
+      final parent = row[key];
+      if (parent is! String || !parents.contains(parent)) {
+        throw const FormatException('Relacao financeira orfa.');
+      }
+      (result[parent] ??= []).add(row);
+    }
+    return result;
+  }
+
+  final indexed = {
+    PassageGraphPart.links: index(links, 'passage_id', rootIds),
+    PassageGraphPart.payments: index(payments, 'passage_id', rootIds),
+    PassageGraphPart.allocations: index(allocations, 'payment_id', paymentIds),
+  };
+
+  // Index once; each parent batch is sorted only once. Binary search avoids
+  // rescanning the entire relation for each in-memory page. No total row cap
+  // here: the transport must separately prove completeness and resource bounds.
+  PassageGraphPart? cachedPart;
+  List<String>? cachedParents;
+  var batchRows = <Map<String, dynamic>>[];
+  final groups = await readPassageGraph(
+    eventId: eventId,
+    passageId: passageId,
+    checkScope: checkScope,
+    readPage: (part, parents, cursor, limit) async {
+      if (cachedPart != part || !identical(cachedParents, parents)) {
+        cachedPart = part;
+        cachedParents = parents;
+        batchRows = part == PassageGraphPart.passages ? roots : [
+          for (final parent in parents)
+            ...?indexed[part]![parent],
+        ];
+        if (part != PassageGraphPart.passages) {
+          batchRows.sort((a, b) =>
+              (a['id'] as String).compareTo(b['id'] as String));
+        }
+      }
+      var low = 0;
+      var high = batchRows.length;
+      if (cursor != null) {
+        while (low < high) {
+          final mid = low + ((high - low) ~/ 2);
+          if ((batchRows[mid]['id'] as String).compareTo(cursor) <= 0) {
+            low = mid + 1;
+          } else {
+            high = mid;
+          }
+        }
+      }
+      final end = low + limit < batchRows.length ? low + limit : batchRows.length;
+      return batchRows.sublist(low, end);
+    },
+  );
+  final totals = rows('totals')
+      .map((row) => RemotePassageTotals.fromRow(row, eventId)).toList();
+  requirePassageGraphPaidParity(groups, totals);
+  checkScope();
+  return (groups: groups, totals: List.unmodifiable(totals));
+}
+
+/// A fresh authority request before and after decoding. A disposed lease
+/// rejects late completion after timeout. Null is denial, not an empty event.
+Future<TransactionalFinancialRead> readAuthorizedFinancialSnapshot(
+  OperationalReadScope scope, String eventId, {
+  String? passageId,
+  required Future<Map<String, dynamic>?> Function() load,
+}) async {
+  final lease = OperationalReadLease(scope, eventId: eventId, financial: true);
+  try {
+    return await lease.read(() async {
+      final data = await load();
+      if (data == null) throw StateError('Snapshot financeiro indisponivel.');
+      return decodeTransactionalFinancialSnapshot(data,
+          environmentId: scope.environmentId, eventId: eventId,
+          passageId: passageId, checkScope: lease.check);
+    }).timeout(const Duration(seconds: 20));
+  } finally {
+    lease.dispose();
+  }
+}
+
 Future<List<PassageGroup>> loadSupabasePassageGraph(
     OperationalReadScope scope, String eventId) async {
   return readVerifiedPassageGraph(
