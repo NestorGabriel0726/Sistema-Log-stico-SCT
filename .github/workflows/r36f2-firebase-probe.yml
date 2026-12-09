@@ -16,7 +16,9 @@ concurrency:
   cancel-in-progress: true
 jobs:
   android-offline-probe:
-    runs-on: ubuntu-24.04
+    # Restore the previously proven Firebase Release image (run 104).
+    # This probe has its own cache; no need to align with Keystore's OS.
+    runs-on: ubuntu-26.04
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
@@ -91,7 +93,12 @@ jobs:
           digest=$( { find android -type f \( -name '*.gradle' -o -name '*.gradle.kts' -o -name 'gradle.properties' -o -name 'gradle-wrapper.properties' -o -name 'gradle-wrapper.jar' \) -print0; printf '%s\0' pubspec.yaml pubspec.lock; } | sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1 )
           [[ "$digest" =~ ^[0-9a-f]{64}$ ]]
           jdk=$(java -version 2>&1 | sha256sum | cut -d' ' -f1)
-          echo "key=sct-firebase-probe-modules-v1-$GITHUB_REF-$RUNNER_OS-$RUNNER_ARCH-flutter-3.50.1-$jdk-$digest" >> "$GITHUB_OUTPUT"
+          # The two image families use independent dependency caches.
+          . /etc/os-release
+          test "$ID" = ubuntu
+          test "$VERSION_ID" = 26.04
+          echo 'PASS: Firebase probe previously verified Ubuntu 26.04 image'
+          echo "key=sct-firebase-probe-modules-v2-$GITHUB_REF-$RUNNER_OS-$RUNNER_ARCH-ubuntu-$VERSION_ID-flutter-3.50.1-$jdk-$digest" >> "$GITHUB_OUTPUT"
       - name: Restore exact probe dependencies
         id: probe-gradle-deps
         uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
@@ -123,7 +130,11 @@ jobs:
           fi
           test -x "$ANALYZER"
           for variant in debug release; do
-            bash "$GITHUB_WORKSPACE/tool/ci/r36f4_gradle_retry.sh" flutter build apk "--$variant" --no-pub --target lib/r36f2_probe.dart
+            # Verbose output stays in the helper's private temporary file;
+            # only fixed, allowlisted diagnostic categories are emitted.
+            args=(flutter build apk "--$variant" --no-pub --target lib/r36f2_probe.dart)
+            if test "$variant" = release; then args+=(--verbose); fi
+            bash "$GITHUB_WORKSPACE/tool/ci/r36f4_gradle_retry.sh" "${args[@]}"
             APK="build/app/outputs/flutter-apk/app-$variant.apk"
             test -s "$APK"
             "$ANALYZER" manifest print "$APK" > "$RUNNER_TEMP/r36f2-$variant.xml"

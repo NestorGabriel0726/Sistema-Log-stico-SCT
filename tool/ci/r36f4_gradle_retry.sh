@@ -49,7 +49,20 @@ for attempt in 1 2 3; do
         printf 'CI_GRADLE_FAILURE phase=%s\n' "$phase"
       fi
     done
-    for reason in heap metaspace daemon missing_classes lint_fatal disk dependency tls; do
+    # Task and exception labels are also fixed; do not print raw stack traces.
+    for task in jni_lint_vital_analyze app_lint_vital_analyze firebase_core_lint firebase_messaging_lint lint_worker; do
+      case "$task" in
+        jni_lint_vital_analyze) pattern="Execution failed for task ':jni:lintVitalAnalyzeRelease'" ;;
+        app_lint_vital_analyze) pattern="Execution failed for task ':app:lintVitalAnalyzeRelease'" ;;
+        firebase_core_lint) pattern="Execution failed for task ':firebase_core:lint[^']*'" ;;
+        firebase_messaging_lint) pattern="Execution failed for task ':firebase_messaging:lint[^']*'" ;;
+        lint_worker) pattern='AndroidLintWorkAction|LintWorkAction|AndroidLintTask' ;;
+      esac
+      if grep -Eqi "$pattern" "$log"; then
+        printf 'CI_GRADLE_FAILURE task=%s\n' "$task"
+      fi
+    done
+    for reason in heap metaspace daemon missing_classes lint_fatal disk dependency tls class_not_found class_definition missing_method class_cast illegal_access linkage initialization unsupported_class_version lint_internal worker_failure native_memory; do
       case "$reason" in
         heap) pattern='Java heap space|GC overhead limit exceeded|OutOfMemoryError: Java heap' ;;
         metaspace) pattern='OutOfMemoryError: Metaspace|exhausted JVM metaspace' ;;
@@ -59,6 +72,17 @@ for attempt in 1 2 3; do
         disk) pattern='No space left on device|Disk quota exceeded' ;;
         dependency) pattern='Could not resolve|Could not GET' ;;
         tls) pattern='PKIX|SSLHandshakeException|certificate' ;;
+        class_not_found) pattern='ClassNotFoundException' ;;
+        class_definition) pattern='NoClassDefFoundError' ;;
+        missing_method) pattern='NoSuchMethodError|NoSuchMethodException' ;;
+        class_cast) pattern='ClassCastException' ;;
+        illegal_access) pattern='IllegalAccessError|IllegalAccessException|InaccessibleObjectException' ;;
+        linkage) pattern='LinkageError|IncompatibleClassChangeError|NoSuchFieldError|VerifyError' ;;
+        initialization) pattern='ExceptionInInitializerError|Could not initialize class' ;;
+        unsupported_class_version) pattern='UnsupportedClassVersionError|Unsupported class file major version' ;;
+        lint_internal) pattern='Unexpected failure during lint analysis|Lint infrastructure error|Lint crashed|Internal error in lint' ;;
+        worker_failure) pattern='Failed to run Gradle Worker Daemon|Gradle Worker Daemon.*non-zero exit value|Could not start Gradle Worker Daemon' ;;
+        native_memory) pattern='unable to create native thread|Native memory allocation.*failed|Cannot allocate memory' ;;
       esac
       if grep -Eqi "$pattern" "$log"; then
         printf 'CI_GRADLE_FAILURE reason=%s\n' "$reason"
