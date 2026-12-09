@@ -2010,6 +2010,120 @@ Future<void> _verifyPassengerPagination(String key) async {
       expect(relation(fresh, 'payments').length, relation(baseline, 'payments').length + 1);
       stdout.writeln('PASS: R4.2-C2A fixed snapshot across committed ABA and new payment, fresh snapshot exact');
 
+      // C2B.1: the STABLE RPC can finish with its original authority
+      // snapshot even after revocation commits. The existing operational
+      // lease must validate in a new request before publishing decoded data.
+      final guardedLease = OperationalReadLease(financialScope,
+          eventId: financialEvent, financial: true);
+      var decodedBeforeValidation = false;
+      Future<List<PassageGroup>> guardedRead(
+          Future<Map<String, dynamic>?> Function() load) =>
+          guardedLease.read(() async {
+            final data = await load();
+            if (data == null) throw StateError('Snapshot indisponivel.');
+            final groups = await decode(data, financialEvent, root: lastPassage);
+            decodedBeforeValidation = true;
+            return groups;
+          }).timeout(const Duration(seconds: 20));
+
+      var stalePayloadReceived = false;
+      var published = false;
+      Future<Object?>? guardedPending;
+      final revocationHolder = await Process.start('psql', [
+        '-XAtq', '-w', '-h', '127.0.0.1', '-p', '54322', '-U', 'postgres',
+        '-d', 'postgres', '-v', 'ON_ERROR_STOP=1',
+      ], environment: {'PGPASSWORD': 'postgres'});
+      final revocationOutput = StreamIterator(revocationHolder.stdout
+          .transform(utf8.decoder).transform(const LineSplitter()));
+      final revocationStderr = revocationHolder.stderr.drain<void>();
+      try {
+        try {
+          revocationHolder.stdin.writeln(
+              "SELECT pg_advisory_lock(4242, 20261209); SELECT 'R42C2B_LOCK_HELD';");
+          await revocationHolder.stdin.flush();
+          var held = false;
+          for (var i = 0; i < 3; i++) {
+            if (!await revocationOutput.moveNext()
+                .timeout(const Duration(seconds: 3))) break;
+            if (revocationOutput.current == 'R42C2B_LOCK_HELD') {
+              held = true;
+              break;
+            }
+          }
+          expect(held, isTrue);
+          guardedPending = guardedRead(() async {
+            final raw = await client.rpc('r42c2_ci_snapshot_barrier', params: {
+              'p_environment_id': _congregation, 'p_event_id': financialEvent,
+              'p_passage_id': lastPassage,
+            }).timeout(const Duration(seconds: 12));
+            expect(raw is Map, isTrue);
+            final stale = raw as Map;
+            expect(stale['before'], fresh);
+            expect(stale['after'], fresh);
+            stalePayloadReceived = true;
+            return Map<String, dynamic>.from(stale['after'] as Map);
+          }).then<Object?>((value) {
+            published = true;
+            return value;
+          }, onError: (Object error, StackTrace _) => error);
+
+          final deadline = Stopwatch()..start();
+          var blocked = false;
+          while (deadline.elapsed < const Duration(seconds: 4)) {
+            if (await _sql("SELECT count(*) FROM pg_catalog.pg_locks "
+                "WHERE locktype='advisory' AND classid=4242 AND objid=20261209 "
+                "AND objsubid=2 AND NOT granted") == '1') {
+              blocked = true;
+              break;
+            }
+            await Future<void>.delayed(const Duration(milliseconds: 40));
+          }
+          expect(blocked, isTrue);
+          await _sql("UPDATE public.congregation_members SET role='MEMBER' "
+              "WHERE congregation_id='$_congregation' AND user_id='$user'");
+          expect(SupabaseRealtimeHub.sessionStamp(client.auth.currentSession), stamp);
+          await expectLater(financialScope.requireFinance(financialEvent),
+              throwsStateError);
+          expect(await snapshot(financialEvent, root: lastPassage), isNull);
+        } finally {
+          try {
+            await revocationHolder.stdin.close();
+            await revocationHolder.exitCode.timeout(const Duration(seconds: 5));
+          } finally {
+            revocationHolder.kill();
+            await revocationOutput.cancel();
+            await revocationStderr;
+          }
+        }
+        expect(guardedPending, isNotNull);
+        expect(await guardedPending!, isA<StateError>());
+        expect(stalePayloadReceived, isTrue);
+        expect(decodedBeforeValidation, isTrue);
+        expect(published, isFalse);
+        expect(SupabaseRealtimeHub.sessionStamp(client.auth.currentSession), stamp);
+      } finally {
+        guardedLease.dispose();
+        // Dispose before restoring authority, even on assertion failure or
+        // timeout. A late underlying request cannot pass the disposed lease.
+        if (guardedPending != null) await guardedPending;
+        await _sql("UPDATE public.congregation_members SET role='ADMIN' "
+            "WHERE congregation_id='$_congregation' AND user_id='$user'");
+      }
+      final recoveryLease = OperationalReadLease(financialScope,
+          eventId: financialEvent, financial: true);
+      try {
+        final recovered = await recoveryLease.read(() async {
+          final current = (await snapshot(financialEvent, root: lastPassage))!;
+          return decode(current, financialEvent, root: lastPassage);
+        }).timeout(const Duration(seconds: 20));
+        expect(recovered.single.paidCents, 6001);
+        expect(SupabaseRealtimeHub.sessionStamp(client.auth.currentSession), stamp);
+      } finally {
+        recoveryLease.dispose();
+      }
+      stdout.writeln('PASS: R4.2-C2B revoked during snapshot, stale payload denied by lease, fresh authorized read recovered');
+
+
 
 
 

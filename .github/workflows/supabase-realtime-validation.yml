@@ -293,6 +293,8 @@ jobs:
           grep -Fq 'PASS: R4.2-C2A atomic candidate volume, cancelled history, overflow and authorization' "$RUNNER_TEMP/r33-sdk-validation.log"
           grep -Fq 'PASS: R4.2-C2A fixed snapshot across committed ABA and new payment, fresh snapshot exact' "$RUNNER_TEMP/r33-sdk-validation.log"
           echo "PASS: R4.2-C2A mandatory disposable snapshot markers verified"
+          grep -Fq 'PASS: R4.2-C2B revoked during snapshot, stale payload denied by lease, fresh authorized read recovered' "$RUNNER_TEMP/r33-sdk-validation.log"
+          echo "PASS: R4.2-C2B mandatory concurrent revocation marker verified"
       - name: Safe Realtime diagnostics on failure
         if: failure()
         run: |
