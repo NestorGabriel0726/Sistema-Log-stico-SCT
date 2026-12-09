@@ -82,7 +82,10 @@ void main() {
     };
 
     test('recupera 1205 passageiros em ordem sem truncar páginas curtas', () async {
-      final source = List.generate(1205, (i) => row(i + 1));
+      final source = List.generate(1205, (i) => {
+        ...row(i + 1),
+        if (i.isEven) 'passage_passengers': {'passage_id': id(9002)},
+      });
       final cursors = <String?>[];
       final result = await readPassengerPages(
         eventId: event, checkScope: () {},
@@ -96,6 +99,12 @@ void main() {
       );
       expect(result.map((p) => p.id), source.map((r) => r['id']));
       expect(result.length, 1205);
+      final hidden = await readPassengerPages(
+        eventId: event, checkScope: () {},
+        readPage: (cursor, _) async => cursor == null
+            ? [{...row(1), 'passage_passengers': null}] : [],
+      );
+      expect(hidden.single.passageId, isEmpty);
       expect(result.every((p) => p.dayIds.single == id(9001) &&
           p.passageId == id(9002)), isTrue);
       expect(cursors.length, 10);

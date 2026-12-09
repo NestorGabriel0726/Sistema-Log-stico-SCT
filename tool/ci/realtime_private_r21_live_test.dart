@@ -1411,9 +1411,22 @@ Future<void> _verifyPassengerPagination(String key) async {
     final repo = SupabasePassengersRepository(client, readScope: () => scope);
     final rows = await repo.listPassengers(event);
     expect(rows.map((p) => p.id), List.generate(1205, (i) => passengerId(i + 1)));
-    expect(rows.every((p) => p.eventId == event && p.passageId == passage &&
-        p.dayIds.length == 1 && p.dayIds.single == day &&
-        p.category == PassengerCategory.adult), isTrue);
+    stdout.writeln('R41 root_ids=1205 api_cap=1000');
+    final sample = await client.from('event_passengers')
+        .select('passage_passengers(passage_id), passenger_days(event_day_id)')
+        .eq('id', passengerId(1)).single();
+    final link = sample['passage_passengers'];
+    final shape = link is Map ? 'object' : link is List ? 'array' : link == null ? 'null' : 'other';
+    stdout.writeln('R41 passage_embedding_shape=$shape');
+    final eventMatches = rows.where((p) => p.eventId == event).length;
+    final passageMatches = rows.where((p) => p.passageId == passage).length;
+    final dayMatches = rows.where((p) => p.dayIds.length == 1 && p.dayIds.single == day).length;
+    final categoryMatches = rows.where((p) => p.category == PassengerCategory.adult).length;
+    stdout.writeln('R41 event_matches=$eventMatches passage_matches=$passageMatches day_matches=$dayMatches category_matches=$categoryMatches');
+    expect(eventMatches, 1205);
+    expect(passageMatches, 1205);
+    expect(dayMatches, 1205);
+    expect(categoryMatches, 1205);
     await expectLater(repo.listPassengers(_otherEvent), throwsStateError);
     current = false;
     await expectLater(repo.listPassengers(event), throwsStateError);

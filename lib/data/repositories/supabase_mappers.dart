@@ -275,7 +275,12 @@ Passenger passengerFromRow(Map<String, dynamic> row) {
   }
   var passageId = '';
   final links = row['passage_passengers'];
-  if (links is List && links.isNotEmpty && links.first is Map) {
+  // PostgREST embeds a unique foreign key as a to-one object. Preserve
+  // legacy array responses and an absent/RLS-hidden link without guessing.
+  if (links is Map) {
+    final value = links['passage_id'];
+    if (value is String) passageId = value;
+  } else if (links is List && links.isNotEmpty && links.first is Map) {
     passageId = '${(links.first as Map)['passage_id'] ?? ''}';
   }
   return Passenger(
