@@ -206,12 +206,14 @@ jobs:
             exit 1
           }
           echo "PASS: R4.2-C2A disposable STABLE invoker and ACL contracts installed"
-          psql -X -w -h 127.0.0.1 -p 54322 -U postgres -d postgres -v ON_ERROR_STOP=1 -v VERBOSITY=verbose -f supabase/ci/r42_financial_snapshot_release.sql > "$RUNNER_TEMP/r42c2-paged-install.log" 2>&1 || {
-            echo "::error::Disposable paged snapshot installation failed (raw logs withheld)"
-            grep -Eo '(ERROR|FATAL): +[0-9A-Z]{5}:' "$RUNNER_TEMP/r42c2-paged-install.log" || true
-            exit 1
-          }
-          echo "PASS: R4.2 release stable SQL names and catalog ACL installed"
+          # The release must come from the clean CLI reset above, not manual SQL.
+          migration="supabase/migrations/20261209192737_r42_financial_snapshot.sql"
+          printf '%s  %s\n' '353dd8230544f2326915f12ff9f246f6c1ce16d0ccb700ca61a5eda090a43330' "$migration" | sha256sum -c -
+          psql_local() { psql -XAtqw -h 127.0.0.1 -p 54322 -U postgres -d postgres -v ON_ERROR_STOP=1 "$@"; }
+          test "$(psql_local -c 'SELECT count(*) FROM supabase_migrations.schema_migrations')" = 70
+          test "$(psql_local -c "SELECT count(*) FROM supabase_migrations.schema_migrations WHERE version='20261209192737'")" = 1
+          test "$(psql_local -c "SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='public' AND p.proname IN ('sct_financial_snapshot_open','sct_financial_snapshot_read','sct_financial_snapshot_close') AND NOT p.prosecdef")" = 3
+          echo 'PASS: R4.2 clean reset applied all 70 migrations and installed stable invoker RPCs'
       - name: Verify actual authenticated WebSocket delivery and isolation
         run: '"$RUNNER_TEMP/r21-venv/bin/python" supabase/tests/integration/realtime_transport_r21_test.py'
       - name: Verify actual Flutter private channel and authenticated read

@@ -285,13 +285,23 @@ jobs:
           docker ps -a --format '{{.Names}} | {{.Status}}' 2>/dev/null || true
           exit "$EXIT_CODE"
 
-      - name: Reset local database and apply all migrations (no seed)
-        # Sem `env:` próprio: não herda os overrides do passo de start, então
-        # `[db.migrations] enabled = true` do config.toml vale aqui; `--no-seed` mantém
-        # `supabase/seed.sql` fora desta rodada de homologação.
-        run: supabase db reset --no-seed
+      - name: Reset local database and prepare upgrade baseline (no seed)
+        # Realtime independently tests a clean reset of all 70 migrations.
+        # This job additionally proves the upgrade of the prior 69 and advisor delta.
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "${GITHUB_ACTIONS:-}" = true
+          if [[ "$GITHUB_REF" == refs/heads/sct/android-web-windows ]]; then
+            migration="supabase/migrations/20261209192737_r42_financial_snapshot.sql"
+            printf '%s  %s\n' '353dd8230544f2326915f12ff9f246f6c1ce16d0ccb700ca61a5eda090a43330' "$migration" | sha256sum -c -
+            temporary="$(mktemp -d "$RUNNER_TEMP/r42-baseline.XXXXXX")"
+            mv "$migration" "$temporary/"
+            trap 'mv "$temporary/$(basename "$migration")" "$migration"; rmdir "$temporary"' EXIT
+          fi
+          supabase db reset --local --no-seed
 
-      - name: R4.2 generate and validate release migration on disposable baseline
+      - name: R4.2 validate checked-in release migration on disposable baseline
         if: github.ref == 'refs/heads/sct/android-web-windows'
         shell: bash
         run: |
