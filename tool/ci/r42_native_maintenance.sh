@@ -14,7 +14,8 @@ case "${1:-}" in
   start)
     test ! -e "$idfile"
     test "$(psql_local -c "SELECT (current_user='postgres' AND current_database()='postgres')::int")" = 1
-    test "$(psql_local -c "SELECT count(*) FROM supabase_migrations.schema_migrations")" = 70
+    test "$(psql_local -c "SELECT count(*) FROM supabase_migrations.schema_migrations")" = 71
+    test "$(psql_local -c "SELECT count(*) FROM supabase_migrations.schema_migrations WHERE version='20261209202749'")" = 1
     test "$(psql_local -c "SELECT count(*) FROM sct_financial_snapshot_private.capacity_slots")" = 8
     # Official installation schema; require actual runtime support, never
     # change preload configuration or restart the database to pass.

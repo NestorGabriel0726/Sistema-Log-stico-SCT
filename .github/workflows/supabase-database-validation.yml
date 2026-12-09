@@ -286,7 +286,7 @@ jobs:
           exit "$EXIT_CODE"
 
       - name: Reset local database and prepare upgrade baseline (no seed)
-        # Realtime independently tests a clean reset of all 70 migrations.
+        # Realtime independently tests a clean reset of all 71 migrations.
         # This job additionally proves the upgrade of the prior 69 and advisor delta.
         shell: bash
         run: |
@@ -295,9 +295,19 @@ jobs:
           if [[ "$GITHUB_REF" == refs/heads/sct/android-web-windows ]]; then
             migration="supabase/migrations/20261209192737_r42_financial_snapshot.sql"
             printf '%s  %s\n' '353dd8230544f2326915f12ff9f246f6c1ce16d0ccb700ca61a5eda090a43330' "$migration" | sha256sum -c -
+            capacity="supabase/migrations/20261209202749_r42_snapshot_capacity.sql"
+            printf '%s  %s\n' 'eacb83130684aa1c5978672eb598c836364f9096f15366c362b8b737878ca20b' "$capacity" | sha256sum -c -
             temporary="$(mktemp -d "$RUNNER_TEMP/r42-baseline.XXXXXX")"
-            mv "$migration" "$temporary/"
-            trap 'mv "$temporary/$(basename "$migration")" "$migration"; rmdir "$temporary"' EXIT
+            restore() {
+              for f in "$migration" "$capacity"; do
+                if test -f "$temporary/$(basename "$f")"; then
+                  mv "$temporary/$(basename "$f")" "$f"
+                fi
+              done
+              rmdir "$temporary"
+            }
+            trap restore EXIT
+            mv "$migration" "$capacity" "$temporary/"
           fi
           supabase db reset --local --no-seed
 
@@ -307,9 +317,17 @@ jobs:
         run: |
           bash -n tool/ci/r42_release_migration_preflight.sh
           python3 -m py_compile tool/ci/r42_security_advisor_delta.py
+          # The first upgrade must apply exactly version 70. Restore 71
+          # even on failure, then the next step independently upgrades it.
+          set -euo pipefail
+          capacity="supabase/migrations/20261209202749_r42_snapshot_capacity.sql"
+          printf '%s  %s\n' 'eacb83130684aa1c5978672eb598c836364f9096f15366c362b8b737878ca20b' "$capacity" | sha256sum -c -
+          temporary="$(mktemp -d "$RUNNER_TEMP/r42-upgrade70.XXXXXX")"
+          trap 'mv "$temporary/$(basename "$capacity")" "$capacity"; rmdir "$temporary"' EXIT
+          mv "$capacity" "$temporary/"
           bash tool/ci/r42_release_migration_preflight.sh
 
-      - name: R4.2 capacity candidate advisor delta and migration generation
+      - name: R4.2 validate checked-in capacity migration and advisor delta
         if: github.ref == 'refs/heads/sct/android-web-windows'
         shell: bash
         run: |
@@ -322,26 +340,9 @@ jobs:
           test "$(psql -XAtqw -v ON_ERROR_STOP=1 -c 'SELECT count(*) FROM supabase_migrations.schema_migrations')" = 70
           supabase db advisors --local --type security --level warn --fail-on none --output-format json > "$work/before.json" 2>"$work/before.err"
           python3 tool/ci/r42_security_advisor_delta.py "$work/before.json" "$work/before.json"
-          psql -Xqw -v ON_ERROR_STOP=1 -v VERBOSITY=verbose -f supabase/ci/r42_snapshot_capacity_candidate.sql > "$work/install.log" 2>&1 || {
-            echo "::error::Capacity candidate installation failed (raw SQL withheld)"
-            grep -Eo '(ERROR|FATAL): +[0-9A-Z]{5}:' "$work/install.log" || true
-            exit 1
-          }
-          supabase db advisors --local --type security --level warn --fail-on none --output-format json > "$work/after.json" 2>"$work/after.err"
-          python3 tool/ci/r42_security_advisor_delta.py "$work/before.json" "$work/after.json"
-          echo 'PASS: R4.2-C2H capacity-specific local advisor comparison without new warning/error'
-          # Generate the next version using the pinned CLI, but do not apply
-          # it again to the already patched stack or commit from CI.
-          shopt -s nullglob
-          old=(supabase/migrations/*_r42_snapshot_capacity.sql)
-          test "${#old[@]}" = 0
-          supabase migration new r42_snapshot_capacity
-          generated=(supabase/migrations/*_r42_snapshot_capacity.sql)
-          test "${#generated[@]}" = 1
-          migration="${generated[0]}"
-          name="$(basename "$migration")"
-          [[ "$name" =~ ^[0-9]{14}_r42_snapshot_capacity\.sql$ ]]
-          [[ "${name%%_*}" > 20261209192737 ]]
+          migration="supabase/migrations/20261209202749_r42_snapshot_capacity.sql"
+          git ls-files --error-unmatch "$migration" >/dev/null
+          printf '%s  %s\n' 'eacb83130684aa1c5978672eb598c836364f9096f15366c362b8b737878ca20b' "$migration" | sha256sum -c -
           python3 - "$migration" <<'PY'
           from pathlib import Path
           import sys
@@ -349,14 +350,21 @@ jobs:
           assert lines.count('BEGIN;\n')==1 and lines[-1].strip()=='COMMIT;'
           lines.remove('BEGIN;\n')
           lines.pop()
-          Path(sys.argv[1]).write_text(''.join(lines))
+          assert Path(sys.argv[1]).read_bytes()==''.join(lines).encode('utf-8')
           PY
-          echo "R42_CAPACITY_MIGRATION_GENERATED=$name"
-          echo "R42_CAPACITY_MIGRATION_SHA256=$(sha256sum "$migration" | cut -d' ' -f1)"
-          # Candidate remains installed for regressions; migration catalog
-          # and checked-in tree both remain at 70 until a later approved commit.
-          rm "$migration"
-          echo 'PASS: R4.2-C2H CLI generated capacity migration identity without changing history'
+          echo 'PASS: R4.2 checked-in capacity migration exact approved identity'
+          supabase migration up --local > "$work/install.log" 2>&1 || {
+            echo "::error::Capacity migration application failed (raw SQL withheld)"
+            grep -Eo 'SQLSTATE [0-9A-Z]{5}|At statement: [0-9]+' "$work/install.log" | sort -u || true
+            exit 1
+          }
+          supabase migration list --local
+          test "$(psql -XAtqw -v ON_ERROR_STOP=1 -c 'SELECT count(*) FROM supabase_migrations.schema_migrations')" = 71
+          test "$(psql -XAtqw -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM supabase_migrations.schema_migrations WHERE version='20261209202749'")" = 1
+          test "$(psql -XAtqw -v ON_ERROR_STOP=1 -c 'SELECT count(*) FROM sct_financial_snapshot_private.capacity_slots')" = 8
+          supabase db advisors --local --type security --level warn --fail-on none --output-format json > "$work/after.json" 2>"$work/after.err"
+          python3 tool/ci/r42_security_advisor_delta.py "$work/before.json" "$work/after.json"
+          echo 'PASS: R4.2-C2J checked-in capacity migration upgrade 70 to 71 and advisor delta approved'
 
       - name: Inspect PostgreSQL version, pgcrypto schema and ensure pgTAP
         id: database
