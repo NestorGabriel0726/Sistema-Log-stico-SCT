@@ -137,3 +137,45 @@ Baseline integral b23f6d5ce1686a0c8fb2d599f7a4152f1a1966af: Database 189 (481895
 Última lacuna concreta de TLS na ponte integrada: probe independente já cobre CA e hostname incorretos; agora a composição real recebe CA descartável incorreta, recusa ambos os papéis, verifica zero reserva e revisão de fonte inalterada, zero backends residuais e recuperação explícita com CA correta e incremento unitário da revisão. Erro sanitizado DATABASE/TLS não permite identificar o alerta TLS exato; atribuição causal apoiada pelo controle positivo e pela troca exclusiva da CA. Nenhuma alteração em adapter, bridge, certificados, verificador, migrations ou dependências. Dois marcadores adicionais obrigatórios; 28/9/4/5/3/4 preservados. CI pendente.
 
 Decisão de endpoint/custódia e condições de aceite externo detalhadas em docs/r36f4-connection-custody-review.md. R0–R10 intacto, F4 aberta, F5 não iniciada. Sem autorização para credenciais reais ou ambientes hospedados; não declarar prova definitiva.
+
+### Homologação integral local de 7d8719d — 08/12/2026 (BRT)
+
+Baseline homologada exclusivamente em CI descartável: `7d8719db6d4c7366fc38f82edcd73361441c21aa`. Seis workflows e 13 jobs concluídos com success, sem reprovações ou jobs pendentes. Evidências do SHA testado:
+
+| Workflow | Run | Jobs aprovados |
+|---|---:|---|
+| Database Validation 190 | [48191403511](https://github.com/NestorGabriel0726/Sistema-Log-stico-SCT/actions/runs/48191403511) | 147919868828 |
+| Flutter CI 260 | [48191403471](https://github.com/NestorGabriel0726/Sistema-Log-stico-SCT/actions/runs/48191403471) | 147919867899, 147919868406, 147919868414, 147919868479, 147919868480, 147919868496 |
+| Realtime Transport 148 | [48191403353](https://github.com/NestorGabriel0726/Sistema-Log-stico-SCT/actions/runs/48191403353) | 147919868368 |
+| Firebase SDK Probe 71 | [48191403437](https://github.com/NestorGabriel0726/Sistema-Log-stico-SCT/actions/runs/48191403437) | 147919868316 |
+| Session Gate Preflight 71 | [48191403328](https://github.com/NestorGabriel0726/Sistema-Log-stico-SCT/actions/runs/48191403328) | 147919867754, 147919868157, 147919868300 |
+| Secret Scan 47 | [48191403280](https://github.com/NestorGabriel0726/Sistema-Log-stico-SCT/actions/runs/48191403280) | 147919867690 |
+
+Quantitativos preservados nos logs: 69/69 migrations; 1158 pgTAP em 47 arquivos; 18 casos Deno de fontes; suites TAP 5/26/11/8/28/8 com zero falhas, cancelamentos e skips; 7/7 auditoria SQL; 103 protótipos; 1423 testes Flutter, 185 apontamentos estáticos não bloqueantes; cinco builds; 709 arquivos e zero detecções de credenciais de alta confiança, inclusive gate de histórico aprovado. Os conjuntos de testes sobrepostos não são somados como casos exclusivos. Driver 9/9, integração 4/4, atestação/cancelamento 5/5, custódia 3/3, ciclo de vida 4/4 e TLS integrado 2/2. Regressões Realtime R2/R3, isolamento, revogação, proteção financeira, anti-replay e zero destinos reais preservadas.
+
+Marcadores TLS do Database 190 confirmados nos logs:
+- `PASS: R3.6-F4 integrated bridge wrong CA denied for both roles without mutation`
+- `PASS: R3.6-F4 integrated bridge explicit verified TLS recovery`
+- `PASS: R3.6-F4 integrated TLS negative and recovery gates (2 markers; disposable only)`
+
+CA incorreta recusada por ambos os papéis sem reserva, mudança de revisão ou backend residual; recuperação somente por composição explícita com CA correta e revisão +1. Não inferir alerta TLS exato do erro sanitizado. Não equivale a endpoint real.
+
+Firebase 147919868316: lock preservado e delta fixado, export isolado, entrypoint inerte, análise sem apontamentos, dois testes aprovados, contratos compile-only register/onRegistered/unregister, builds debug/release (release 39.7 MB), manifestos com ID isolado, flags esperadas, sem permissão de rede ou initializer, checkout original inalterado (etapa success). Marcador final `PASS: R3.6-F2 mandatory offline SDK probe gates verified`.
+
+Keystore 147919868157: Bash, APKs, boot do emulador e correspondência das assinaturas aprovados; `INSTRUMENTATION_CODE: -1`; `PASS: R3.6-F4 AndroidKeyStore non-exportable key, loss, revoke, no silent regeneration`; `PASS: R3.6-F4 Android signatures accepted by unchanged F3 verifier; replacement and retired scope denied`; `PASS: R3.6-F4 I14 native pending alias signed challenge and same-key possession (diagnostic only)`; `PASS: R3.6-F4 mandatory Android Keystore and F3 interop gates verified`. Não equivale a atestação em hardware físico.
+
+#### Matriz consolidada de encerramento F4
+
+| Frente | Evidência local homologada | Pendência objetiva e classificação |
+|---|---|---|
+| Reserva, sessão, isolamento | Migrations, ACL, Auth local, quotas, fencing, anti-replay, retenção | Revisão documental/dimensionamento experimental local possível; política definitiva de volume, privacidade e retenção depende do ambiente e aceite. Quota experimental 32 emissões/24h, oito ativas, TTL 5 min, compactação após 24h, até 100 linhas; tombstones preservados. |
+| Endpoint e transporte | PostgreSQL descartável, Bind, TLS estrito, CA/hostname incorretos, recuperação, cancelamento | Externo: autorização do ambiente, hostname, porta, CA, rota IPv6/IPv4, orçamento de conexões e prova de conexão real. Pooler não aprovado por inferência. |
+| Runtime e criptografia | Node para X.509, Deno 2.5.6/Postgres.js 3.4.10 candidato de transporte isolado | Externo: escolha de runtime suportado e prova de paridade X.509, isolamento, disponibilidade e recursos. Sem prova de proveniência criptográfica da publicação npm. |
+| Identidades e custódia | Papéis separados, IPC fechado, rotação, expiração, revogação, NOLOGIN descartáveis | Externo: provedor autorizado, ACL por workload, entrega e ciclo de vida reais, auditoria; orquestrador CI mantém ambos segredos, não há prova de eliminação da memória ou isolamento de mesmo UID/privilegiado. Não inferir revogação instantânea de sessões já abertas. |
+| Atestação Android | Emulador, contratos, verificador F3, posse da mesma chave | Externo: dispositivo físico, RootOfTrust real, cadeia e condições de aceite autorizadas. |
+| CRL/JWKS | Contratos offline e fontes simuladas | Externo: compatibilidade com fontes oficiais reais sob autorização expressa; sem consultas externas nesta etapa. |
+| Operação, segurança e revisão | Kill switch, worker real desabilitado, auditoria e secret scan | Revisão documental local consolidada neste registro; revisão independente e aceite final, limites reais, indisponibilidade e riscos residuais dependem de recursos/decisões externas. |
+
+Referências complementares: [revisão de conexão e custódia](r36f4-connection-custody-review.md) e [reservas e retenção](r36f4-reservation-retention.md). Nenhuma nova lacuna local concreta de implementação demonstrada pelos critérios auditados que justifique repetir provas equivalentes. Revisões locais adicionais somente se houver requisito objetivo ainda não comprovado, sem ampliar escopo. O commit documental registra evidências do SHA acima, não constitui nova homologação de código nem autorização de produção. Não executar manualmente novos testes redundantes; qualquer CI automático subsequente permanece sujeito aos gates vigentes.
+
+**Decisão:** homologação integral do SHA no escopo local; R3.6-F4 permanece aberta por requisitos externos obrigatórios. R0–R10 e as homologações anteriores preservados. Não iniciar F5, não transferir requisitos automaticamente, não promover branches, não configurar credenciais reais, não alterar ambientes hospedados, não consultar CRL/JWKS reais e não realizar envios reais.
