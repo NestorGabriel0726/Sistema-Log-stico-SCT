@@ -298,6 +298,8 @@ jobs:
           grep -Fq 'PASS: R4.2-C2B automatic disposable cleanup cascades expired and authority-invalidated snapshots' "$RUNNER_TEMP/r33-sdk-validation.log"
           grep -Fq 'PASS: R4.2-C2B deleted Auth session denies stale signed token open read close and automatic purge' "$RUNNER_TEMP/r33-sdk-validation.log"
           echo "PASS: R4.2-C2B mandatory durable authority session least privilege and automatic cleanup markers verified"
+          grep -Fq 'PASS: R4.2-C2B independent environment epochs concurrent commit no cross invalidation durable ABA recovery' "$RUNNER_TEMP/r33-sdk-validation.log"
+          echo "PASS: R4.2-C2B mandatory environment authority concurrency marker verified"
       - name: Safe Realtime diagnostics on failure
         if: failure()
         run: |

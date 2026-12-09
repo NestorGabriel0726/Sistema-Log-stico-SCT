@@ -2152,7 +2152,7 @@ Future<void> _verifyPassengerPagination(String key) async {
         fail('Disposable automatic snapshot purge did not complete');
       }
       // Direct SQL cannot bypass the fixed RPCs even in the private schema.
-      for (final relationName in ['snapshots', 'rows', 'authority_generation']) {
+      for (final relationName in ['snapshots', 'rows', 'authority_generation', 'environment_generation']) {
         await expectLater(_sql("BEGIN; SET LOCAL ROLE authenticated; "
             "SELECT count(*) FROM r42c2_ci_stage.$relationName; ROLLBACK;"),
             throwsA(isA<_FixtureSqlFailure>().having((e) => e.state, 'state', '42501')));
@@ -2267,16 +2267,16 @@ Future<void> _verifyPassengerPagination(String key) async {
       final aba = Map<String, dynamic>.from(await openPaged(financialEvent, root: lastPassage) as Map);
       final abaSid = aba['id'] as String;
       expect(RegExp(r'^[0-9a-f-]{36}$').hasMatch(abaSid), isTrue);
-      final beforeGeneration = int.parse(await _sql("SELECT generation FROM r42c2_ci_stage.authority_generation"));
+      final beforeGeneration = int.parse(await _sql("SELECT generation FROM r42c2_ci_stage.environment_generation WHERE environment_id='$_congregation'"));
       await _sql("BEGIN; UPDATE public.congregation_members SET role='MEMBER' "
           "WHERE congregation_id='$_congregation' AND user_id='$user'; ROLLBACK;");
-      expect(await _sql("SELECT generation FROM r42c2_ci_stage.authority_generation"), '$beforeGeneration');
+      expect(await _sql("SELECT generation FROM r42c2_ci_stage.environment_generation WHERE environment_id='$_congregation'"), '$beforeGeneration');
       expect(await readPaged(client, abaSid, 0), isNotNull);
       await _sql("UPDATE public.congregation_members SET role='MEMBER' "
           "WHERE congregation_id='$_congregation' AND user_id='$user'");
       await _sql("UPDATE public.congregation_members SET role='ADMIN' "
           "WHERE congregation_id='$_congregation' AND user_id='$user'");
-      expect(int.parse(await _sql("SELECT generation FROM r42c2_ci_stage.authority_generation")),
+      expect(int.parse(await _sql("SELECT generation FROM r42c2_ci_stage.environment_generation WHERE environment_id='$_congregation'")),
           greaterThanOrEqualTo(beforeGeneration + 2));
       await financialScope.requireFinance(financialEvent);
       expect(SupabaseRealtimeHub.sessionStamp(client.auth.currentSession), stamp);
@@ -2603,6 +2603,95 @@ Future<void> _verifyPassengerPagination(String key) async {
       expect(await _sql("SELECT count(*) FROM r42c2_ci_stage.rows WHERE snapshot_id='$rootSid'"), '0');
       expect(await readPaged(client, rootSid, 0), isNull);
       stdout.writeln('PASS: R4.2-C2B real root volume 5001 passages links passengers days totals exact identities cents and cleanup');
+
+      // Two independently authorized environments and two real concurrent
+      // transactions. An uncommitted revocation holds the first epoch row;
+      // a different environment must commit while that transaction is open.
+      await _sql("INSERT INTO public.congregation_members(congregation_id,user_id,role,status) "
+          "VALUES ('$_otherCongregation','$writerId','ADMIN','ACTIVE')");
+      final scopedA = Map<String, dynamic>.from(await openPaged(financialEvent, root: lastPassage) as Map);
+      final scopedAId = scopedA['id'] as String;
+      expect(RegExp(r'^[0-9a-f-]{36}$').hasMatch(scopedAId), isTrue);
+      Future<String> openOtherEnvironment() async {
+        final m = Map<String, dynamic>.from(await writer.rpc('r42c2_ci_paged_open', params: {
+          'p_environment_id': _otherCongregation, 'p_event_id': _otherEvent,
+          'p_passage_id': null,
+        }).timeout(const Duration(seconds: 20)) as Map);
+        final id = m['id'] as String;
+        expect(RegExp(r'^[0-9a-f-]{36}$').hasMatch(id), isTrue);
+        return id;
+      }
+      Future<dynamic> readOtherEnvironment(String id) => readPaged(writer,id,0,
+          environment: _otherCongregation,eventId: _otherEvent);
+      final scopedBId = await openOtherEnvironment();
+      expect(await readPaged(client, scopedAId, 0), isNotNull);
+      expect(await readOtherEnvironment(scopedBId), isNotNull);
+      final globalBefore = await _sql("SELECT generation FROM r42c2_ci_stage.authority_generation");
+      final aBefore = int.parse(await _sql("SELECT generation FROM r42c2_ci_stage.environment_generation "
+          "WHERE environment_id='$_congregation'"));
+      final bBefore = int.parse(await _sql("SELECT generation FROM r42c2_ci_stage.environment_generation "
+          "WHERE environment_id='$_otherCongregation'"));
+      final transaction = await Process.start('psql',
+          ['-XAtq','-w','-h','127.0.0.1','-p','54322','-U','postgres','-d','postgres',
+            '-v','ON_ERROR_STOP=1'],
+          environment: {'PGPASSWORD':'postgres'});
+      final txOutput = StreamIterator(transaction.stdout.transform(utf8.decoder).transform(const LineSplitter()));
+      final txErrors = transaction.stderr.drain<void>();
+      String? recoveredB;
+      var committedA = false;
+      try {
+        transaction.stdin.writeln("BEGIN; UPDATE public.congregation_members SET role='MEMBER' "
+            "WHERE congregation_id='$_congregation' AND user_id='$user'; SELECT 'R42C2B_TX_READY';");
+        await transaction.stdin.flush();
+        expect(await txOutput.moveNext().timeout(const Duration(seconds: 10)), isTrue);
+        expect(txOutput.current, 'R42C2B_TX_READY');
+        // Independent committed B changes must complete while A holds its
+        // epoch row. A short lock timeout is a positive non-contention gate,
+        // not a relaxation of any API or statement timeout.
+        await _sql("BEGIN; SET LOCAL lock_timeout='2s'; "
+            "UPDATE public.congregation_members SET role='MEMBER' WHERE congregation_id='$_otherCongregation' AND user_id='$writerId'; "
+            "UPDATE public.congregation_members SET role='ADMIN' WHERE congregation_id='$_otherCongregation' AND user_id='$writerId'; COMMIT;");
+        expect(await _sql("SELECT generation FROM r42c2_ci_stage.authority_generation"), globalBefore);
+        expect(await _sql("SELECT generation FROM r42c2_ci_stage.environment_generation WHERE environment_id='$_congregation'"), '$aBefore');
+        expect(int.parse(await _sql("SELECT generation FROM r42c2_ci_stage.environment_generation WHERE environment_id='$_otherCongregation'")), bBefore+2);
+        expect(await readPaged(client, scopedAId, 0), isNotNull);
+        expect(await readOtherEnvironment(scopedBId), isNull);
+        await awaitPurged(scopedBId);
+        recoveredB = await openOtherEnvironment();
+        expect(await readOtherEnvironment(recoveredB), isNotNull);
+        transaction.stdin.writeln("COMMIT; SELECT 'R42C2B_TX_COMMITTED';");
+        await transaction.stdin.flush();
+        expect(await txOutput.moveNext().timeout(const Duration(seconds: 10)), isTrue);
+        expect(txOutput.current, 'R42C2B_TX_COMMITTED');
+        committedA = true;
+        expect(await readPaged(client, scopedAId, 0), isNull);
+        expect(await readOtherEnvironment(recoveredB), isNotNull);
+        await _sql("UPDATE public.congregation_members SET role='ADMIN' WHERE congregation_id='$_congregation' AND user_id='$user'");
+        expect(await readPaged(client, scopedAId, 0), isNull);
+        expect(await readOtherEnvironment(recoveredB), isNotNull);
+        await awaitPurged(scopedAId);
+        expect(await _sql("SELECT generation FROM r42c2_ci_stage.authority_generation"), globalBefore);
+        final recoveredA = Map<String,dynamic>.from(await openPaged(financialEvent,root:lastPassage) as Map);
+        final recoveredAId = recoveredA['id'] as String;
+        expect(await readPaged(client,recoveredAId,0),isNotNull);
+        expect(await closePaged(recoveredAId),isTrue);
+        stdout.writeln('PASS: R4.2-C2B independent environment epochs concurrent commit no cross invalidation durable ABA recovery');
+      } finally {
+        // Disconnect rolls back any unfinished transaction. No process leaks.
+        await transaction.stdin.close();
+        await txOutput.cancel();
+        await txErrors;
+        expect(await transaction.exitCode.timeout(const Duration(seconds: 10)),0);
+        if (committedA) {
+          await _sql("UPDATE public.congregation_members SET role='ADMIN' WHERE congregation_id='$_congregation' AND user_id='$user'");
+        }
+        if (recoveredB != null) {
+          expect(await writer.rpc('r42c2_ci_paged_close',params:{
+            'p_snapshot_id':recoveredB,'p_environment_id':_otherCongregation,'p_event_id':_otherEvent,
+          }).timeout(const Duration(seconds: 10)),isTrue);
+        }
+      }
+
 
 
 

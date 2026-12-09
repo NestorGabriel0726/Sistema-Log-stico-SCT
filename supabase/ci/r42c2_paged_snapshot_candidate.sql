@@ -12,20 +12,67 @@ GRANT r42c2_ci_executor TO postgres WITH INHERIT FALSE, SET TRUE;
 GRANT USAGE ON SCHEMA r42c2_ci_stage TO authenticated,r42c2_ci_executor;
 GRANT CREATE ON SCHEMA r42c2_ci_stage TO r42c2_ci_executor;
 
--- Conservative CI-only global generation. All authorization writes advance
--- it transactionally, including a revoke/regrant never observed by a reader.
--- This deliberately invalidates unrelated leases too; scope refinement and
--- load/concurrency evaluation are needed before any production proposal.
+-- CI-only environment generation: ordinary authority changes invalidate
+-- only leases in the affected environment. Retain a global fail-closed
+-- generation for TRUNCATE and unresolvable relationships (e.g. cascades).
+-- Epoch records are not deleted/reinitialized when membership is removed.
 CREATE TABLE r42c2_ci_stage.authority_generation (
   singleton boolean PRIMARY KEY CHECK(singleton),
   generation bigint NOT NULL CHECK(generation>0)
 );
 INSERT INTO r42c2_ci_stage.authority_generation VALUES (true,1);
+CREATE TABLE r42c2_ci_stage.environment_generation (
+  environment_id uuid PRIMARY KEY,
+  generation bigint NOT NULL CHECK(generation>0)
+);
+CREATE FUNCTION r42c2_ci_stage.authority_environment(p_table text,p_row jsonb)
+RETURNS uuid LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path='' AS $resolve$
+DECLARE env uuid;
+BEGIN
+  CASE p_table
+    WHEN 'congregation_members','access_assignments','events' THEN
+      env := (p_row->>'congregation_id')::uuid;
+    WHEN 'access_assignment_events','access_assignment_permissions' THEN
+      SELECT a.congregation_id INTO env FROM public.access_assignments a
+        WHERE a.id=(p_row->>'assignment_id')::uuid;
+    WHEN 'event_staff' THEN
+      SELECT e.congregation_id INTO env FROM public.events e
+        WHERE e.id=(p_row->>'event_id')::uuid;
+    WHEN 'event_staff_permissions' THEN
+      SELECT e.congregation_id INTO env FROM public.event_staff s
+        JOIN public.events e ON e.id=s.event_id
+        WHERE s.id=(p_row->>'event_staff_id')::uuid;
+    ELSE RETURN NULL;
+  END CASE;
+  RETURN env;
+END;
+$resolve$;
+REVOKE ALL ON FUNCTION r42c2_ci_stage.authority_environment(text,jsonb)
+  FROM PUBLIC,anon,authenticated,authenticator,service_role,r42c2_ci_executor;
 CREATE FUNCTION r42c2_ci_stage.bump_authority() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $epoch$
+DECLARE old_env uuid; new_env uuid; env uuid;
 BEGIN
-  UPDATE r42c2_ci_stage.authority_generation SET generation=generation+1
-    WHERE singleton;
+  IF TG_OP='TRUNCATE' THEN
+    UPDATE r42c2_ci_stage.authority_generation SET generation=generation+1 WHERE singleton;
+    RETURN NULL;
+  END IF;
+  IF TG_OP IN ('DELETE','UPDATE') THEN
+    old_env := r42c2_ci_stage.authority_environment(TG_TABLE_NAME,pg_catalog.to_jsonb(OLD));
+  END IF;
+  IF TG_OP IN ('INSERT','UPDATE') THEN
+    new_env := r42c2_ci_stage.authority_environment(TG_TABLE_NAME,pg_catalog.to_jsonb(NEW));
+  END IF;
+  IF (TG_OP IN ('DELETE','UPDATE') AND old_env IS NULL)
+    OR (TG_OP IN ('INSERT','UPDATE') AND new_env IS NULL) THEN
+    UPDATE r42c2_ci_stage.authority_generation SET generation=generation+1 WHERE singleton;
+    RETURN NULL;
+  END IF;
+  FOR env IN SELECT DISTINCT e FROM pg_catalog.unnest(ARRAY[old_env,new_env]) AS u(e)
+    WHERE e IS NOT NULL ORDER BY e LOOP
+    INSERT INTO r42c2_ci_stage.environment_generation AS g(environment_id,generation)
+      VALUES(env,1) ON CONFLICT(environment_id) DO UPDATE SET generation=g.generation+1;
+  END LOOP;
   RETURN NULL;
 END;
 $epoch$;
@@ -38,16 +85,22 @@ BEGIN
       'access_assignment_events','access_assignment_permissions',
       'event_staff','event_staff_permissions'] LOOP
     EXECUTE pg_catalog.format(
-      'CREATE TRIGGER r42c2_ci_authority_changed AFTER INSERT OR UPDATE OR DELETE OR TRUNCATE ON public.%I FOR EACH STATEMENT EXECUTE FUNCTION r42c2_ci_stage.bump_authority()',t);
+      'CREATE TRIGGER r42c2_ci_authority_changed AFTER INSERT OR UPDATE OR DELETE ON public.%I FOR EACH ROW EXECUTE FUNCTION r42c2_ci_stage.bump_authority()',t);
+    EXECUTE pg_catalog.format(
+      'CREATE TRIGGER r42c2_ci_authority_truncate AFTER TRUNCATE ON public.%I FOR EACH STATEMENT EXECUTE FUNCTION r42c2_ci_stage.bump_authority()',t);
   END LOOP;
 END;
 $triggers$;
 CREATE TRIGGER r42c2_ci_event_authority_changed
-  AFTER INSERT OR DELETE OR TRUNCATE ON public.events
+  AFTER INSERT OR DELETE ON public.events
+  FOR EACH ROW EXECUTE FUNCTION r42c2_ci_stage.bump_authority();
+CREATE TRIGGER r42c2_ci_event_authority_truncate
+  AFTER TRUNCATE ON public.events
   FOR EACH STATEMENT EXECUTE FUNCTION r42c2_ci_stage.bump_authority();
 CREATE TRIGGER r42c2_ci_event_scope_changed
   AFTER UPDATE OF congregation_id ON public.events
-  FOR EACH STATEMENT EXECUTE FUNCTION r42c2_ci_stage.bump_authority();
+  FOR EACH ROW WHEN (OLD.congregation_id IS DISTINCT FROM NEW.congregation_id)
+  EXECUTE FUNCTION r42c2_ci_stage.bump_authority();
 
 -- Fixed boolean lookup only; no client/reader grant on auth.sessions.
 -- Owner is the disposable installation role, not the staging executor.
@@ -78,6 +131,7 @@ CREATE TABLE r42c2_ci_stage.snapshots (
   passage_id uuid,
   expires_at timestamptz NOT NULL,
   authority_generation bigint NOT NULL,
+  environment_generation bigint NOT NULL,
   UNIQUE (owner_id, session_id)
 );
 CREATE TABLE r42c2_ci_stage.rows (
@@ -95,7 +149,7 @@ ALTER TABLE r42c2_ci_stage.rows ENABLE ROW LEVEL SECURITY;
 ALTER TABLE r42c2_ci_stage.rows FORCE ROW LEVEL SECURITY;
 REVOKE ALL ON ALL TABLES IN SCHEMA r42c2_ci_stage FROM
   PUBLIC,anon,authenticated,authenticator,service_role,r42c2_ci_executor;
-GRANT SELECT ON r42c2_ci_stage.authority_generation TO r42c2_ci_executor;
+GRANT SELECT ON r42c2_ci_stage.authority_generation,r42c2_ci_stage.environment_generation TO r42c2_ci_executor;
 GRANT SELECT, INSERT, DELETE ON r42c2_ci_stage.snapshots TO r42c2_ci_executor;
 GRANT SELECT, INSERT ON r42c2_ci_stage.rows TO r42c2_ci_executor;
 
@@ -107,6 +161,8 @@ USING (owner_id = (SELECT auth.uid())
   AND session_id::text = (SELECT auth.jwt()->>'session_id')
   AND expires_at > pg_catalog.clock_timestamp()
   AND authority_generation = (SELECT g.generation FROM r42c2_ci_stage.authority_generation g WHERE g.singleton)
+  AND environment_generation = COALESCE((SELECT g.generation FROM r42c2_ci_stage.environment_generation g
+    WHERE g.environment_id=snapshots.environment_id),0)
   AND (SELECT r42c2_ci_stage.session_is_live())
   AND public.has_event_permission(event_id, 'view_financial_data')
   AND EXISTS (SELECT 1 FROM public.events e WHERE e.id = event_id AND e.congregation_id = environment_id));
@@ -116,6 +172,8 @@ WITH CHECK (owner_id = (SELECT auth.uid())
   AND expires_at > pg_catalog.clock_timestamp()
   AND expires_at <= pg_catalog.clock_timestamp() + interval '5 minutes'
   AND authority_generation = (SELECT g.generation FROM r42c2_ci_stage.authority_generation g WHERE g.singleton)
+  AND environment_generation = COALESCE((SELECT g.generation FROM r42c2_ci_stage.environment_generation g
+    WHERE g.environment_id=snapshots.environment_id),0)
   AND (SELECT r42c2_ci_stage.session_is_live())
   AND public.has_event_permission(event_id, 'view_financial_data')
   AND EXISTS (SELECT 1 FROM public.events e WHERE e.id = event_id AND e.congregation_id = environment_id));
@@ -147,6 +205,7 @@ DECLARE
   v_counts jsonb;
   v_page_hashes jsonb;
   v_generation bigint;
+  v_environment_generation bigint;
   v_phase timestamptz;
 BEGIN
   IF NOT r42c2_ci_stage.session_is_live() OR p_environment_id IS NULL OR p_event_id IS NULL
@@ -154,12 +213,14 @@ BEGIN
     OR NOT EXISTS (SELECT 1 FROM public.events e WHERE e.id=p_event_id AND e.congregation_id=p_environment_id)
     OR NULLIF(auth.jwt()->>'session_id','') IS NULL THEN RETURN NULL; END IF;
   v_session := (auth.jwt()->>'session_id')::uuid;
-  SELECT g.generation INTO STRICT v_generation
-    FROM r42c2_ci_stage.authority_generation g WHERE g.singleton;
+  SELECT g.generation,COALESCE(e.generation,0) INTO STRICT v_generation,v_environment_generation
+    FROM r42c2_ci_stage.authority_generation g
+    LEFT JOIN r42c2_ci_stage.environment_generation e ON e.environment_id=p_environment_id
+    WHERE g.singleton;
   -- One outstanding snapshot per session. A collision fails, never replaces
   -- someone else's data or silently returns a different snapshot.
   INSERT INTO r42c2_ci_stage.snapshots VALUES
-    (v_id,auth.uid(),v_session,p_environment_id,p_event_id,p_passage_id,v_expiry,v_generation);
+    (v_id,auth.uid(),v_session,p_environment_id,p_event_id,p_passage_id,v_expiry,v_generation,v_environment_generation);
   -- All financial source projections (including event metadata) are read
   -- by ONE statement under the caller's RLS and MVCC snapshot.
   v_phase := pg_catalog.clock_timestamp();
@@ -333,6 +394,8 @@ BEGIN
     SELECT s.id FROM r42c2_ci_stage.snapshots s
     WHERE s.expires_at<=pg_catalog.clock_timestamp()
       OR s.authority_generation<>(SELECT g.generation FROM r42c2_ci_stage.authority_generation g WHERE g.singleton)
+      OR s.environment_generation<>COALESCE((SELECT g.generation FROM r42c2_ci_stage.environment_generation g
+        WHERE g.environment_id=s.environment_id),0)
       OR NOT EXISTS (SELECT 1 FROM auth.sessions a WHERE a.id=s.session_id AND a.user_id=s.owner_id
         AND (a.not_after IS NULL OR a.not_after>pg_catalog.clock_timestamp()))
     ORDER BY s.id LIMIT 100 FOR UPDATE OF s SKIP LOCKED
@@ -367,6 +430,8 @@ BEGIN
         OR pg_catalog.has_table_privilege(u.role_name,'r42c2_ci_stage.rows','SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
         OR pg_catalog.has_table_privilege(u.role_name,'r42c2_ci_stage.snapshots','SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
         OR pg_catalog.has_table_privilege(u.role_name,'r42c2_ci_stage.authority_generation','SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+        OR pg_catalog.has_table_privilege(u.role_name,'r42c2_ci_stage.environment_generation','SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+        OR pg_catalog.has_function_privilege(u.role_name,'r42c2_ci_stage.authority_environment(text,jsonb)','EXECUTE')
         OR pg_catalog.has_function_privilege(u.role_name,'r42c2_ci_stage.purge_stale()','EXECUTE')
         OR pg_catalog.has_function_privilege(u.role_name,'r42c2_ci_stage.session_is_live()','EXECUTE')
         OR pg_catalog.has_function_privilege(u.role_name,'r42c2_ci_stage.bump_authority()','EXECUTE'))
@@ -383,6 +448,8 @@ BEGIN
     OR pg_catalog.has_table_privilege('r42c2_ci_executor','r42c2_ci_stage.rows','UPDATE,DELETE,TRUNCATE')
     OR pg_catalog.has_table_privilege('r42c2_ci_executor','r42c2_ci_stage.snapshots','UPDATE,TRUNCATE')
     OR pg_catalog.has_table_privilege('r42c2_ci_executor','r42c2_ci_stage.authority_generation','INSERT,UPDATE,DELETE,TRUNCATE')
+    OR pg_catalog.has_table_privilege('r42c2_ci_executor','r42c2_ci_stage.environment_generation','INSERT,UPDATE,DELETE,TRUNCATE')
+    OR pg_catalog.has_function_privilege('r42c2_ci_executor','r42c2_ci_stage.authority_environment(text,jsonb)','EXECUTE')
     OR pg_catalog.has_table_privilege('r42c2_ci_executor','auth.sessions','SELECT,INSERT,UPDATE,DELETE,TRUNCATE')
     OR EXISTS (SELECT 1 FROM pg_catalog.pg_class c WHERE c.oid IN (
       'r42c2_ci_stage.rows'::regclass,'r42c2_ci_stage.snapshots'::regclass)
