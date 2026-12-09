@@ -147,7 +147,7 @@ Future<TransactionalFinancialRead> decodeTransactionalFinancialSnapshot(
       .map((row) => RemotePassageTotals.fromRow(row, eventId)).toList();
   requirePassageGraphPaidParity(groups, totals);
   checkScope();
-  return (groups: groups, totals: List.unmodifiable(totals));
+  return (groups: groups, totals: List<RemotePassageTotals>.unmodifiable(totals));
 }
 
 /// A fresh authority request before and after decoding. A disposed lease
