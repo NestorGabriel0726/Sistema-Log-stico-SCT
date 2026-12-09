@@ -63,6 +63,7 @@ jobs:
           umask 077
           if ! supabase db reset --local --no-seed > "$RUNNER_TEMP/r21-reset.log" 2>&1; then
             echo "::error::Local database reset failed; raw logs omitted"
+            grep -Eo 'SQLSTATE [0-9A-Z]{5}|At statement: [0-9]+' "$RUNNER_TEMP/r21-reset.log" | sort -u || true
             exit 1
           fi
       - name: Verify bounded release RPC probe contracts
@@ -214,7 +215,7 @@ jobs:
           test "$(psql_local -c "SELECT count(*) FROM supabase_migrations.schema_migrations WHERE version='20261209192737'")" = 1
           test "$(psql_local -c "SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='public' AND p.proname IN ('sct_financial_snapshot_open','sct_financial_snapshot_read','sct_financial_snapshot_close') AND NOT p.prosecdef")" = 3
           capacity="supabase/migrations/20261209202749_r42_snapshot_capacity.sql"
-          printf '%s  %s\n' 'eacb83130684aa1c5978672eb598c836364f9096f15366c362b8b737878ca20b' "$capacity" | sha256sum -c -
+          printf '%s  %s\n' '4c553ac00f85213aeca49d8038e5868d8d8820b54b9649c80d029ed3c2f186cf' "$capacity" | sha256sum -c -
           test "$(psql_local -c "SELECT count(*) FROM supabase_migrations.schema_migrations WHERE version='20261209202749'")" = 1
           test "$(psql_local -c 'SELECT count(*) FROM sct_financial_snapshot_private.capacity_slots')" = 8
           echo 'PASS: R4.2-C2J clean reset applied all 71 migrations stable invoker RPCs and capacity slots'

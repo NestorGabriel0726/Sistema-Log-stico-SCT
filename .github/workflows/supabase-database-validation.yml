@@ -296,7 +296,7 @@ jobs:
             migration="supabase/migrations/20261209192737_r42_financial_snapshot.sql"
             printf '%s  %s\n' '353dd8230544f2326915f12ff9f246f6c1ce16d0ccb700ca61a5eda090a43330' "$migration" | sha256sum -c -
             capacity="supabase/migrations/20261209202749_r42_snapshot_capacity.sql"
-            printf '%s  %s\n' 'eacb83130684aa1c5978672eb598c836364f9096f15366c362b8b737878ca20b' "$capacity" | sha256sum -c -
+            printf '%s  %s\n' '4c553ac00f85213aeca49d8038e5868d8d8820b54b9649c80d029ed3c2f186cf' "$capacity" | sha256sum -c -
             temporary="$(mktemp -d "$RUNNER_TEMP/r42-baseline.XXXXXX")"
             restore() {
               for f in "$migration" "$capacity"; do
@@ -321,7 +321,7 @@ jobs:
           # even on failure, then the next step independently upgrades it.
           set -euo pipefail
           capacity="supabase/migrations/20261209202749_r42_snapshot_capacity.sql"
-          printf '%s  %s\n' 'eacb83130684aa1c5978672eb598c836364f9096f15366c362b8b737878ca20b' "$capacity" | sha256sum -c -
+          printf '%s  %s\n' '4c553ac00f85213aeca49d8038e5868d8d8820b54b9649c80d029ed3c2f186cf' "$capacity" | sha256sum -c -
           temporary="$(mktemp -d "$RUNNER_TEMP/r42-upgrade70.XXXXXX")"
           trap 'mv "$temporary/$(basename "$capacity")" "$capacity"; rmdir "$temporary"' EXIT
           mv "$capacity" "$temporary/"
@@ -342,17 +342,41 @@ jobs:
           python3 tool/ci/r42_security_advisor_delta.py "$work/before.json" "$work/before.json"
           migration="supabase/migrations/20261209202749_r42_snapshot_capacity.sql"
           git ls-files --error-unmatch "$migration" >/dev/null
-          printf '%s  %s\n' 'eacb83130684aa1c5978672eb598c836364f9096f15366c362b8b737878ca20b' "$migration" | sha256sum -c -
+          printf '%s  %s\n' '4c553ac00f85213aeca49d8038e5868d8d8820b54b9649c80d029ed3c2f186cf' "$migration" | sha256sum -c -
           python3 - "$migration" <<'PY'
           from pathlib import Path
           import sys
-          lines=Path('supabase/ci/r42_snapshot_capacity_candidate.sql').read_text().splitlines(keepends=True)
-          assert lines.count('BEGIN;\n')==1 and lines[-1].strip()=='COMMIT;'
-          lines.remove('BEGIN;\n')
-          lines.pop()
-          assert Path(sys.argv[1]).read_bytes()==''.join(lines).encode('utf-8')
+          source=Path('supabase/ci/r42_snapshot_capacity_candidate.sql').read_bytes()
+          assert source.count(b'\nBEGIN;\n')==1 and source.endswith(b'\nCOMMIT;\n')
+          assert Path(sys.argv[1]).read_bytes()==source
           PY
-          echo 'PASS: R4.2 checked-in capacity migration exact approved identity'
+          echo 'PASS: R4.2 checked-in capacity migration exact transactional candidate identity'
+          # Prove the authored transaction really rolls back DDL under the
+          # pinned CLI. Inject one failure immediately before COMMIT in the
+          # disposable checkout only; never push the fault-injected file.
+          cp "$migration" "$work/original.sql"
+          trap 'cp "$work/original.sql" "$migration"; rm -rf "$work"' EXIT
+          python3 - "$migration" <<'PY'
+          from pathlib import Path
+          import sys
+          p=Path(sys.argv[1])
+          data=p.read_bytes()
+          assert data.endswith(b'\nCOMMIT;\n')
+          p.write_bytes(data[:-len(b'COMMIT;\n')]+b"DO $fault$ BEGIN RAISE EXCEPTION USING ERRCODE='P0001',MESSAGE='R42_CAPACITY_ROLLBACK_PROBE'; END $fault$;\nCOMMIT;\n")
+          PY
+          if supabase migration up --local > "$work/fault.log" 2>&1; then
+            echo '::error::Expected rollback probe to fail'
+            exit 1
+          fi
+          grep -Fq 'R42_CAPACITY_ROLLBACK_PROBE' "$work/fault.log"
+          grep -Fq 'SQLSTATE P0001' "$work/fault.log"
+          cp "$work/original.sql" "$migration"
+          printf '%s  %s\n' '4c553ac00f85213aeca49d8038e5868d8d8820b54b9649c80d029ed3c2f186cf' "$migration" | sha256sum -c -
+          test "$(psql -XAtqw -v ON_ERROR_STOP=1 -c 'SELECT count(*) FROM supabase_migrations.schema_migrations')" = 70
+          test "$(psql -XAtqw -v ON_ERROR_STOP=1 -c "SELECT (to_regclass('sct_financial_snapshot_private.capacity_slots') IS NULL AND to_regprocedure('sct_financial_snapshot_private.assign_capacity_slot()') IS NULL)::int")" = 1
+          test "$(psql -XAtqw -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM pg_attribute WHERE attrelid='sct_financial_snapshot_private.snapshots'::regclass AND attname='capacity_slot' AND NOT attisdropped")" = 0
+          test "$(psql -XAtqw -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM pg_trigger WHERE tgrelid='sct_financial_snapshot_private.snapshots'::regclass AND tgname='financial_snapshot_capacity_before_insert'")" = 0
+          echo 'PASS: R4.2-C2J explicit migration transaction rolls back capacity DDL and history on injected fault'
           supabase migration up --local > "$work/install.log" 2>&1 || {
             echo "::error::Capacity migration application failed (raw SQL withheld)"
             grep -Eo 'SQLSTATE [0-9A-Z]{5}|At statement: [0-9]+' "$work/install.log" | sort -u || true

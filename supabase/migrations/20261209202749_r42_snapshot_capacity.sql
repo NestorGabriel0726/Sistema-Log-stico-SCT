@@ -1,5 +1,6 @@
 -- C2H disposable capacity candidate. Not a migration or activation.
 -- Preserve the checked-in 70th migration byte for byte.
+BEGIN;
 DO $guard$
 BEGIN
   IF current_user <> 'postgres' OR current_database() <> 'postgres'
@@ -81,3 +82,4 @@ BEGIN
   THEN RAISE EXCEPTION 'R42_CAPACITY_UNSAFE_ACL'; END IF;
 END;
 $acl$;
+COMMIT;
