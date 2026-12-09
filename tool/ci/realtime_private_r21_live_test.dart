@@ -38,6 +38,7 @@ import 'package:transport_logistics/features/notifications/notification_navigati
 import 'package:transport_logistics/data/repositories/supabase_events_repository.dart';
 import 'package:transport_logistics/data/repositories/supabase_passengers_repository.dart';
 import 'package:transport_logistics/data/repositories/supabase_financial_totals_reader.dart';
+import 'package:transport_logistics/data/repositories/financial_realtime_dependencies.dart';
 import 'package:transport_logistics/data/repositories/supabase_passage_graph_reader.dart';
 import 'package:transport_logistics/data/repositories/supabase_passages_repository.dart';
 
@@ -2931,6 +2932,149 @@ Future<void> _verifyPassengerPagination(String key) async {
         sharedSub.close();
         container.dispose();
       }
+
+      // C2C: separate synthetic event, actual private CDC and Dashboard
+      // projections, no manual provider invalidation and no CI transport
+      // selected by application defaults. Preserve all large fixtures above.
+      const dashEvent = 'e4590000-0000-4000-8000-000000000001';
+      const dashDay = 'e4590000-0000-4000-8000-000000000002';
+      const dashPassage = 'e4590000-0000-4000-8000-000000000003';
+      await _sql("""
+        BEGIN;
+        INSERT INTO public.events(id,congregation_id,theme,type,start_date,end_date,daily_fare_cents,status,created_by)
+        VALUES ('$dashEvent','$_congregation','R42C2C synthetic Dashboard','REGIONAL_CONVENTION',
+          '2027-08-01','2027-08-01',10000,'OPEN','$user');
+        INSERT INTO public.event_days(id,event_id,event_date,label,sequence_order)
+        VALUES ('$dashDay','$dashEvent','2027-08-01','R42C2C day',1);
+        INSERT INTO public.event_passengers(id,event_id,person_id,full_name_snapshot,category)
+        VALUES ('e4590000-0000-4000-8000-000000000004','$dashEvent',
+          'e4420000-0000-4000-8000-000000000001','R42C2C synthetic adult','ADULT'),
+          ('e4590000-0000-4000-8000-000000000005','$dashEvent',
+          'e4420000-0000-4000-8000-000000000002','R42C2C synthetic adult two','ADULT');
+        INSERT INTO public.passages(id,event_id,buyer_person_id,buyer_name_snapshot,created_by)
+        VALUES ('$dashPassage','$dashEvent','e4420000-0000-4000-8000-000000000001','R42C2C synthetic buyer','$user');
+        INSERT INTO public.passage_passengers(passage_id,event_passenger_id)
+        SELECT '$dashPassage',id FROM public.event_passengers WHERE event_id='$dashEvent';
+        INSERT INTO public.passenger_days(event_passenger_id,event_day_id)
+        SELECT id,'$dashDay' FROM public.event_passengers WHERE event_id='$dashEvent';
+        COMMIT;
+      """);
+      Future<String> dashboardPayment(int cents, String method) async {
+        final response = await writer.rpc('record_payment', params: {
+          'p_passage_id': dashPassage, 'p_amount_cents': cents,
+          'p_payment_method': method, 'p_payment_date': '2026-12-04',
+          'p_allocations_known': false,
+          'p_payer_name_snapshot': 'R42C2C synthetic payer',
+        });
+        expect(response is Map && response['success'] == true,isTrue);
+        final id = response['payment_id'] as String;
+        expect(RegExp(r'^[0-9a-f-]{36}$').hasMatch(id),isTrue);
+        return id;
+      }
+      final dashPix = await dashboardPayment(1000,'PIX');
+      final dashContainer = ProviderContainer(overrides: [
+        backendModeProvider.overrideWithValue(BackendMode.supabase),
+        supabaseClientProvider.overrideWithValue(client),
+        operationalReadScopeProvider.overrideWithValue(financialScope),
+        financialSnapshotLoaderProvider.overrideWithValue(adapter.load),
+      ]);
+      final dashGraph = eventPassagesProvider(dashEvent);
+      final dashTotals = eventFinancialTotalsProvider(dashEvent);
+      final dashShared = eventTransactionalFinancialSnapshotProvider(dashEvent);
+      final dashDetail = eventDetailProvider(dashEvent);
+      final dashDays = eventDaysProvider(dashEvent);
+      final dashPassengers = eventPassengersProvider(dashEvent);
+      final dashVehicles = eventVehiclesProvider(dashEvent);
+      final dashAllocations = eventAllocationsProvider(dashEvent);
+      final subscriptions = [
+        dashContainer.listen(dashGraph, (_, __) {}),
+        dashContainer.listen(dashTotals, (_, __) {}),
+        dashContainer.listen(dashShared, (_, __) {}),
+        dashContainer.listen(dashDetail, (_, __) {}),
+        dashContainer.listen(dashDays, (_, __) {}),
+        dashContainer.listen(dashPassengers, (_, __) {}),
+        dashContainer.listen(dashVehicles, (_, __) {}),
+        dashContainer.listen(dashAllocations, (_, __) {}),
+      ];
+      final dashHub = SupabaseRealtimeHub(client);
+      final dashSignals = StreamIterator(dashHub.watchTables(['payments'],eventId:dashEvent));
+      bool coherentDashboard(int paid) {
+        final shared = withoutObsoleteOperationalData(dashContainer.read(dashShared)).valueOrNull;
+        final groups = withoutObsoleteOperationalData(dashContainer.read(dashGraph)).valueOrNull;
+        final sums = withoutObsoleteOperationalData(dashContainer.read(dashTotals)).valueOrNull;
+        return shared != null && groups != null && sums != null &&
+          identical(groups,shared.groups) && identical(sums,shared.totals) &&
+          groups.length == 1 && sums.length == 1 &&
+          groups.single.id == dashPassage && groups.single.paidCents == paid &&
+          sums.single.passageId == dashPassage && sums.single.expectedCents == 20000 &&
+          sums.single.paidCents == paid;
+      }
+      OverviewSnapshot dashboardProjection({List<RemotePassageTotals>? sums}) =>
+        OverviewSnapshot.fromData(
+          event: withoutObsoleteOperationalData(dashContainer.read(dashDetail)).requireValue!,
+          days: withoutObsoleteOperationalData(dashContainer.read(dashDays)).requireValue,
+          passengers: withoutObsoleteOperationalData(dashContainer.read(dashPassengers)).requireValue,
+          vehicles: withoutObsoleteOperationalData(dashContainer.read(dashVehicles)).requireValue,
+          allocations: withoutObsoleteOperationalData(dashContainer.read(dashAllocations)).requireValue,
+          passages: withoutObsoleteOperationalData(dashContainer.read(dashGraph)).requireValue,
+          serverTotals: sums ?? withoutObsoleteOperationalData(dashContainer.read(dashTotals)).requireValue,
+        );
+      Future<void> verifyDashboard(int pix, int cash) async {
+        await _until(() => coherentDashboard(pix+cash));
+        final projection = dashboardProjection();
+        expect(projection.finance.expectedCents,20000);
+        expect(projection.finance.paidCents,pix+cash);
+        expect(projection.byMethod.pixCents,pix);
+        expect(projection.byMethod.cashCents,cash);
+        expect(projection.byMethod.unknownCents,0);
+        final shared = dashContainer.read(dashShared).requireValue;
+        expect(snapshotTotalsOracle(shared),await summaryOracle(dashEvent));
+        expect(await _sql("SELECT COALESCE(sum(amount_cents) FILTER (WHERE payment_method='PIX'),0) "
+            "|| ':' || COALESCE(sum(amount_cents) FILTER (WHERE payment_method='CASH'),0) "
+            "FROM public.payments WHERE passage_id='$dashPassage' AND status='ACTIVE'"),'$pix:$cash');
+      }
+      try {
+        expect(await dashSignals.moveNext().timeout(const Duration(seconds: 30)),isTrue);
+        await Future.wait<void>([
+          dashContainer.read(dashDetail.future).then((_) {}),
+          dashContainer.read(dashDays.future).then((_) {}),
+          dashContainer.read(dashPassengers.future).then((_) {}),
+          dashContainer.read(dashVehicles.future).then((_) {}),
+          dashContainer.read(dashAllocations.future).then((_) {}),
+        ]);
+        await verifyDashboard(1000,0);
+        final oldTotals = dashContainer.read(dashTotals).requireValue;
+        final initialOpens = adapterOpens;
+        final paymentSignal = dashSignals.moveNext();
+        final cashId = await dashboardPayment(2000,'CASH');
+        expect(await paymentSignal.timeout(const Duration(seconds: 20)),isTrue);
+        await verifyDashboard(1000,2000);
+        expect(adapterOpens,greaterThan(initialOpens));
+        expect(() => dashboardProjection(sums:oldTotals),throwsFormatException);
+        final beforeReversal = adapterOpens;
+        final reversalSignal = dashSignals.moveNext();
+        final reversal = await writer.rpc('void_payment',params:{
+          'p_payment_id':cashId,'p_reason':'R42C2C synthetic Dashboard reversal',
+        });
+        expect(reversal is Map && reversal['success'] == true,isTrue);
+        expect(await reversalSignal.timeout(const Duration(seconds: 20)),isTrue);
+        await verifyDashboard(1000,0);
+        expect(adapterOpens,greaterThan(beforeReversal));
+        final group = dashContainer.read(dashGraph).requireValue.single;
+        expect(group.paymentRecords.single.id,dashPix);
+        expect(group.voidedPaymentRecords.single.id,cashId);
+        expect(group.voidedPaymentRecords.single.amountCents,2000);
+        expect(SupabaseRealtimeHub.sessionStamp(client.auth.currentSession),stamp);
+        stdout.writeln('PASS: R4.2-C2C live private CDC payment and reversal shared providers Dashboard exact cents methods and mixed revision denial');
+      } finally {
+        await dashSignals.cancel();
+        await dashHub.dispose();
+        for (final subscription in subscriptions) {
+          subscription.close();
+        }
+        dashContainer.dispose();
+      }
+
 
 
 

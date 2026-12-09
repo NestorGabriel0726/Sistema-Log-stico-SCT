@@ -307,6 +307,8 @@ jobs:
           grep -Fq 'PASS: R4.2-C2B set-based snapshot totals exact independent summary parity all roots targeted and cancelled' "$RUNNER_TEMP/r33-sdk-validation.log"
           echo "PASS: R4.2-C2B mandatory set-based totals parity marker verified"
           grep -Fq 'PASS: R4.2-C2B optimized source SELECT exact identity parity original predicates authorized and revoked' "$RUNNER_TEMP/r33-sdk-validation.log"
+          grep -Fq 'PASS: R4.2-C2C live private CDC payment and reversal shared providers Dashboard exact cents methods and mixed revision denial' "$RUNNER_TEMP/r33-sdk-validation.log"
+          echo 'PASS: R4.2-C2C mandatory live CDC and Dashboard parity marker verified'
           echo "PASS: R4.2-C2B mandatory source SELECT identity parity marker verified"
       - name: Safe Realtime diagnostics on failure
         if: failure()
