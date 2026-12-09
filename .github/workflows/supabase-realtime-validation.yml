@@ -251,6 +251,12 @@ jobs:
             exit 1
           }
           echo "PASS: R4.2-C2A disposable STABLE invoker and ACL contracts installed"
+          psql -X -w -h 127.0.0.1 -p 54322 -U postgres -d postgres -v ON_ERROR_STOP=1 -v VERBOSITY=verbose -f supabase/ci/r42c2_paged_snapshot_candidate.sql > "$RUNNER_TEMP/r42c2-paged-install.log" 2>&1 || {
+            echo "::error::Disposable paged snapshot installation failed (raw logs withheld)"
+            grep -Eo '(ERROR|FATAL): +[0-9A-Z]{5}:' "$RUNNER_TEMP/r42c2-paged-install.log" || true
+            exit 1
+          }
+          echo "PASS: R4.2-C2B paged snapshot private staging installed"
       - name: Verify actual authenticated WebSocket delivery and isolation
         run: '"$RUNNER_TEMP/r21-venv/bin/python" supabase/tests/integration/realtime_transport_r21_test.py'
       - name: Verify actual Flutter private channel and authenticated read
@@ -305,6 +311,8 @@ jobs:
           echo "PASS: R4.2-C2B mandatory concurrent revocation marker verified"
           grep -Fq 'PASS: R4.2-C2B shared reader recovered graph and totals from one authorized snapshot' "$RUNNER_TEMP/r33-sdk-validation.log"
           echo "PASS: R4.2-C2B mandatory shared reader marker verified"
+          grep -Fq 'PASS: R4.2-C2B paged snapshot manifest, committed change, isolation, expiry and cleanup verified' "$RUNNER_TEMP/r33-sdk-validation.log"
+          echo "PASS: R4.2-C2B mandatory paged snapshot marker verified"
       - name: Safe Realtime diagnostics on failure
         if: failure()
         run: |
@@ -322,4 +330,4 @@ jobs:
         if: always()
         run: |
           supabase stop --no-backup > /dev/null 2>&1 || true
-          rm -f "$RUNNER_TEMP/r42c2-install.log" "$RUNNER_TEMP/r33-sdk-validation.log" "$RUNNER_TEMP/r21-start.log" "$RUNNER_TEMP/r21-reset.log" "$RUNNER_TEMP/r21-private.log" "$RUNNER_TEMP/r21-admin.log" "$RUNNER_TEMP/r21-runtime.log"
+          rm -f "$RUNNER_TEMP/r42c2-paged-install.log" "$RUNNER_TEMP/r42c2-install.log" "$RUNNER_TEMP/r33-sdk-validation.log" "$RUNNER_TEMP/r21-start.log" "$RUNNER_TEMP/r21-reset.log" "$RUNNER_TEMP/r21-private.log" "$RUNNER_TEMP/r21-admin.log" "$RUNNER_TEMP/r21-runtime.log"

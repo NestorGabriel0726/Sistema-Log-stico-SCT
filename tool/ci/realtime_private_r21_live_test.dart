@@ -2102,6 +2102,115 @@ Future<void> _verifyPassengerPagination(String key) async {
       stdout.writeln('PASS: R4.2-C2B shared reader recovered graph and totals from one authorized snapshot');
       stdout.writeln('PASS: R4.2-C2B revoked during snapshot, stale payload denied by lease, fresh authorized read recovered');
 
+      // C2B.3: independent disposable paged transport, not app routing.
+      Future<dynamic> openPaged(String eventId, {String? root,
+          String environment = _congregation}) => client.rpc('r42c2_ci_paged_open', params: {
+        'p_environment_id': environment, 'p_event_id': eventId, 'p_passage_id': root,
+      }).timeout(const Duration(seconds: 20));
+      Future<dynamic> readPaged(SupabaseClient source, String sid, int after,
+          {String environment = _congregation, String eventId = financialEvent}) =>
+          source.rpc('r42c2_ci_paged_read', params: {
+            'p_snapshot_id': sid, 'p_environment_id': environment,
+            'p_event_id': eventId, 'p_after': after,
+          }).timeout(const Duration(seconds: 10));
+      Future<dynamic> closePaged(String sid) => client.rpc('r42c2_ci_paged_close', params: {
+        'p_snapshot_id': sid, 'p_environment_id': _congregation, 'p_event_id': financialEvent,
+      }).timeout(const Duration(seconds: 10));
+      expect(await openPaged(financialEvent, environment: _otherCongregation), isNull);
+      final manifest = Map<String, dynamic>.from(await openPaged(financialEvent) as Map);
+      final sid = manifest['id'] as String;
+      expect(RegExp(r'^[0-9a-f-]{36}$').hasMatch(sid), isTrue);
+      expect(manifest['environment_id'], _congregation);
+      expect(manifest['event_id'], financialEvent);
+      expect(manifest['passage_id'], isNull);
+      final counts = Map<String, dynamic>.from(manifest['counts'] as Map);
+      final rowCount = manifest['count'] as int;
+      expect(rowCount, greaterThan(5000));
+      expect(counts['passages'], 1205);
+      expect(counts['totals'], 1205);
+      expect(await readPaged(writer, sid, 0), isNull);
+      expect(await readPaged(client, sid, 0, environment: _otherCongregation), isNull);
+      expect(await readPaged(client, sid, 0, eventId: _otherEvent), isNull);
+      try {
+        final first = Map<String, dynamic>.from(await readPaged(client, sid, 0) as Map);
+        expect(first['count'], 100);
+        expect(first['last'], 100);
+        expect(await readPaged(client, sid, 0), first);
+        // Commit a new payment after capture, before the remaining pages.
+        final changed = await writer.rpc('record_payment', params: {
+          'p_passage_id': lastPassage, 'p_amount_cents': 1,
+          'p_payment_method': 'PIX', 'p_payment_date': '2026-12-04',
+          'p_allocations_known': false, 'p_payer_name_snapshot': 'R42 paged synthetic',
+        });
+        expect(changed is Map && changed['success'] == true, isTrue);
+        final reconstructed = <String, dynamic>{
+          for (final kind in counts.keys) if (kind != 'event') kind: <Map<String, dynamic>>[],
+        };
+        final observed = <String, int>{for (final kind in counts.keys) kind: 0};
+        final identities = <String>{};
+        var cursor = 0;
+        while (cursor < rowCount) {
+          final page = Map<String, dynamic>.from(await readPaged(client, sid, cursor) as Map);
+          expect(page['id'], sid);
+          expect(page['after'], cursor);
+          final payload = page['payload'] as String;
+          expect(RegExp(r'^[0-9a-f]{64}$').hasMatch(page['sha256'] as String), isTrue);
+          final entries = jsonDecode(payload) as List;
+          expect(entries, isNotEmpty);
+          expect(entries.length, lessThanOrEqualTo(100));
+          expect(page['count'], entries.length);
+          for (final raw in entries) {
+            final entry = Map<String, dynamic>.from(raw as Map);
+            expect(entry['ordinal'], ++cursor);
+            final kind = entry['kind'] as String;
+            expect(observed.containsKey(kind), isTrue);
+            expect(identities.add('$kind:${entry['row_id']}'), isTrue);
+            observed[kind] = observed[kind]! + 1;
+            final body = Map<String, dynamic>.from(entry['body'] as Map);
+            expect(body[kind == 'totals' ? 'passage_id' : 'id'], entry['row_id']);
+            if (kind == 'event') {
+              reconstructed[kind] = body;
+            } else {
+              (reconstructed[kind] as List<Map<String, dynamic>>).add(body);
+            }
+          }
+          expect(page['last'], cursor);
+        }
+        expect(cursor, rowCount);
+        expect(observed, counts);
+        final end = Map<String, dynamic>.from(await readPaged(client, sid, cursor) as Map);
+        expect(end['count'], 0);
+        expect(end['last'], cursor);
+        final consistent = await decodeTransactionalFinancialSnapshot(reconstructed,
+            environmentId: _congregation, eventId: financialEvent, checkScope: financialScope.check);
+        expect(consistent.groups.singleWhere((g) => g.id == lastPassage).paidCents, 6001);
+        expect(consistent.totals.singleWhere((t) => t.passageId == lastPassage).paidCents, 6001);
+        expect((await snapshot(financialEvent, root: lastPassage))!['totals'].single['total_paid_cents'], 6002);
+        await _sql("UPDATE public.congregation_members SET role='MEMBER' "
+            "WHERE congregation_id='$_congregation' AND user_id='$user'");
+        try {
+          expect(await readPaged(client, sid, 0), isNull);
+          expect(await openPaged(financialEvent), isNull);
+          expect(SupabaseRealtimeHub.sessionStamp(client.auth.currentSession), stamp);
+        } finally {
+          await _sql("UPDATE public.congregation_members SET role='ADMIN' "
+              "WHERE congregation_id='$_congregation' AND user_id='$user'");
+        }
+      } finally {
+        expect(await closePaged(sid), isTrue);
+      }
+      expect(await readPaged(client, sid, 0), isNull);
+      expect(await _sql("SELECT count(*) FROM r42c2_ci_stage.rows WHERE snapshot_id='$sid'"), '0');
+      final expiring = Map<String, dynamic>.from(await openPaged(financialEvent, root: lastPassage) as Map);
+      final expiryId = expiring['id'] as String;
+      expect(RegExp(r'^[0-9a-f-]{36}$').hasMatch(expiryId), isTrue);
+      // Fixture-only clock expiry and maintenance. No hosted scheduler.
+      await _sql("UPDATE r42c2_ci_stage.snapshots SET expires_at=clock_timestamp()-interval '1 second' WHERE id='$expiryId'");
+      expect(await readPaged(client, expiryId, 0), isNull);
+      await _sql("DELETE FROM r42c2_ci_stage.snapshots WHERE expires_at<=clock_timestamp()");
+      expect(await _sql("SELECT count(*) FROM r42c2_ci_stage.rows WHERE snapshot_id='$expiryId'"), '0');
+      stdout.writeln('PASS: R4.2-C2B paged snapshot manifest, committed change, isolation, expiry and cleanup verified');
+
 
 
 
