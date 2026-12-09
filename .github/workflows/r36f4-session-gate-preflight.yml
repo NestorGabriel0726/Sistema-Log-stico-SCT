@@ -3,6 +3,7 @@ on:
   push:
     branches:
       - sct/r36f4-preflight
+      - sct/android-web-windows
       - sct/supabase-integracao-final
 permissions:
   contents: read

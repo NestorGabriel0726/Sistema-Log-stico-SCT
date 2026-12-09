@@ -6,53 +6,8 @@ on:
       - sct/supabase-integracao-final
       - sct/r36f3-preflight
       - sct/r36f4-preflight
-    paths:
-      - 'supabase/**'
-      - 'prototypes/**'
-      - '.github/workflows/r36f4-*.yml'
-      - '.github/workflows/flutter.yml'
-      - '.github/workflows/r36f2-firebase-probe.yml'
-      - '.github/workflows/supabase-database-validation.yml'
-      - '.github/workflows/supabase-realtime-validation.yml'
-      - 'tool/ci/**'
-      - 'android/**'
-      - 'lib/data/repositories/supabase_realtime.dart'
-      - 'lib/data/repositories/supabase_passengers_repository.dart'
-      - 'lib/data/repositories/supabase_financial_totals_reader.dart'
-      - 'lib/data/repositories/supabase_passage_graph_reader.dart'
-      - 'lib/data/repositories/supabase_passages_repository.dart'
-      - 'test/unit/supabase_financial_repository_test.dart'
-      - 'test/unit/realtime_recovery_r23_test.dart'
-      - 'test/unit/supabase_passage_graph_reader_test.dart'
-      - 'test/unit/financial_realtime_r25_test.dart'
-      - 'lib/domain/repositories/repositories_provider.dart'
-      - 'test/unit/supabase_passengers_repository_test.dart'
-      - 'lib/data/repositories/supabase_notifications_repository.dart'
-      - 'lib/data/notification_providers.dart'
-      - 'lib/data/notification_device_providers.dart'
-      - 'lib/data/device_proof_providers.dart'
-      - 'lib/data/device_revocation_journal.dart'
-      - 'lib/domain/repositories/device_proof_repository.dart'
-      - 'test/unit/device_proof_r36b_test.dart'
-      - 'lib/domain/repositories/notification_devices_repository.dart'
-      - 'lib/data/repositories/supabase_auth_repository.dart'
-      - 'test/unit/notification_devices_r35_test.dart'
-      - 'lib/data/repositories/supabase_financial_*.dart'
-      - 'lib/data/repositories/supabase_passage*.dart'
-      - 'lib/data/repositories/financial_realtime_dependencies.dart'
-      - 'lib/data/repositories/supabase_mappers.dart'
-      - 'lib/data/operational_read_context.dart'
-      - 'lib/features/event/overview_snapshot.dart'
-      - 'lib/features/event/financial_receipts_query.dart'
-      - 'lib/core/utils/passage_financial_calculator.dart'
-      - 'lib/features/notifications/**'
-      - 'test/unit/notification_navigation_r34_test.dart'
-      - 'test/widget/notification_center_r34_test.dart'
-      - 'lib/domain/repositories/notifications_repository.dart'
-      - 'test/unit/notification_sync_r33_test.dart'
-      - 'test/unit/realtime_transport_r21_test.dart'
-      - 'tool/ci/realtime_private_r21_live_test.dart'
-      - '.github/workflows/supabase-realtime-validation.yml'
+      - sct/android-web-windows
+    # Nesta linha de desenvolvimento, todos os pushes executam o gate.
   workflow_dispatch:
 
 permissions:
@@ -64,7 +19,7 @@ concurrency:
 
 jobs:
   realtime-transport:
-    if: (github.ref == 'refs/heads/sct/supabase-integracao-final' || github.ref == 'refs/heads/sct/r36f3-preflight' || github.ref == 'refs/heads/sct/r36f4-preflight')
+    if: (github.ref == 'refs/heads/sct/supabase-integracao-final' || github.ref == 'refs/heads/sct/r36f3-preflight' || (github.ref == 'refs/heads/sct/r36f4-preflight' || github.ref == 'refs/heads/sct/android-web-windows'))
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
