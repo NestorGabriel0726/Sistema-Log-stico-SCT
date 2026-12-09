@@ -2950,9 +2950,9 @@ Future<void> _verifyPassengerPagination(String key) async {
         container.dispose();
       }
 
-      // C2C: separate synthetic event, actual private CDC and Dashboard
-      // projections, no manual provider invalidation and no CI transport
-      // selected by application defaults. Preserve all large fixtures above.
+      // C2G: the approved C2C scenario now uses the application's actual
+      // release selection provider, not an injected loader. Preserve every
+      // prior large-volume and security fixture, with default-off checked.
       const dashEvent = 'e4590000-0000-4000-8000-000000000001';
       const dashDay = 'e4590000-0000-4000-8000-000000000002';
       const dashPassage = 'e4590000-0000-4000-8000-000000000003';
@@ -2989,12 +2989,26 @@ Future<void> _verifyPassengerPagination(String key) async {
         return id;
       }
       final dashPix = await dashboardPayment(1000,'PIX');
+      final defaultContainer = ProviderContainer(overrides: [
+        backendModeProvider.overrideWithValue(BackendMode.supabase),
+        supabaseClientProvider.overrideWithValue(client),
+        operationalReadScopeProvider.overrideWithValue(financialScope),
+      ]);
+      try {
+        expect(defaultContainer.read(financialSnapshotEnabledProvider),isFalse);
+        expect(defaultContainer.read(financialSnapshotLoaderProvider),isNull);
+      } finally {
+        defaultContainer.dispose();
+      }
       final dashContainer = ProviderContainer(overrides: [
         backendModeProvider.overrideWithValue(BackendMode.supabase),
         supabaseClientProvider.overrideWithValue(client),
         operationalReadScopeProvider.overrideWithValue(financialScope),
-        financialSnapshotLoaderProvider.overrideWithValue(adapter.load),
+        financialSnapshotEnabledProvider.overrideWithValue(true),
       ]);
+      final selectedLoader = dashContainer.read(financialSnapshotLoaderProvider);
+      expect(selectedLoader,isNotNull);
+      expect(identical(selectedLoader,dashContainer.read(financialSnapshotLoaderProvider)),isTrue);
       final dashGraph = eventPassagesProvider(dashEvent);
       final dashTotals = eventFinancialTotalsProvider(dashEvent);
       final dashShared = eventTransactionalFinancialSnapshotProvider(dashEvent);
@@ -3061,14 +3075,15 @@ Future<void> _verifyPassengerPagination(String key) async {
         ]);
         await verifyDashboard(1000,0);
         final oldTotals = dashContainer.read(dashTotals).requireValue;
-        final initialOpens = adapterOpens;
+        final initialRevision = dashContainer.read(dashShared).requireValue;
         final paymentSignal = dashSignals.moveNext();
         final cashId = await dashboardPayment(2000,'CASH');
         expect(await paymentSignal.timeout(const Duration(seconds: 20)),isTrue);
         await verifyDashboard(1000,2000);
-        expect(adapterOpens,greaterThan(initialOpens));
+        final paymentRevision = dashContainer.read(dashShared).requireValue;
+        expect(identical(paymentRevision.groups,initialRevision.groups),isFalse);
+        expect(identical(paymentRevision.totals,initialRevision.totals),isFalse);
         expect(() => dashboardProjection(sums:oldTotals),throwsFormatException);
-        final beforeReversal = adapterOpens;
         final reversalSignal = dashSignals.moveNext();
         final reversal = await writer.rpc('void_payment',params:{
           'p_payment_id':cashId,'p_reason':'R42C2C synthetic Dashboard reversal',
@@ -3076,13 +3091,25 @@ Future<void> _verifyPassengerPagination(String key) async {
         expect(reversal is Map && reversal['success'] == true,isTrue);
         expect(await reversalSignal.timeout(const Duration(seconds: 20)),isTrue);
         await verifyDashboard(1000,0);
-        expect(adapterOpens,greaterThan(beforeReversal));
+        final reversalRevision = dashContainer.read(dashShared).requireValue;
+        expect(identical(reversalRevision.groups,paymentRevision.groups),isFalse);
+        expect(identical(reversalRevision.totals,paymentRevision.totals),isFalse);
         final group = dashContainer.read(dashGraph).requireValue.single;
         expect(group.paymentRecords.single.id,dashPix);
         expect(group.voidedPaymentRecords.single.id,cashId);
         expect(group.voidedPaymentRecords.single.amountCents,2000);
         expect(SupabaseRealtimeHub.sessionStamp(client.auth.currentSession),stamp);
+        // Actual repository provider must use the same selected adapter.
+        final releaseRepo = dashContainer.read(passagesRepositoryProvider);
+        expect(releaseRepo,isA<SupabasePassagesRepository>());
+        expect(identical((releaseRepo as SupabasePassagesRepository).snapshotLoader,selectedLoader),isTrue);
+        final detail = await releaseRepo.getPassage(dashPassage);
+        expect(detail?.id,dashPassage);
+        expect(detail?.paidCents,1000);
+        expect(detail?.voidedPaymentRecords.single.id,cashId);
+        await expectLater(releaseRepo.listPassages(_otherEvent),throwsStateError);
         stdout.writeln('PASS: R4.2-C2C live private CDC payment and reversal shared providers Dashboard exact cents methods and mixed revision denial');
+        stdout.writeln('PASS: R4.2-C2G default-off actual release selection shared adapter targeted detail CDC Dashboard exact revisions and foreign scope denial');
       } finally {
         await dashSignals.cancel();
         await dashHub.dispose();

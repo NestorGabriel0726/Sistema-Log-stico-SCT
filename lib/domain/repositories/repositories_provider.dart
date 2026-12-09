@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/config/auth_mode.dart';
+import '../../core/config/app_config.dart';
 import '../models.dart';
 import '../../core/config/backend_mode.dart';
 import '../../core/config/supabase_client.dart';
@@ -12,6 +13,7 @@ import '../../data/repositories/operational_realtime_dependencies.dart';
 import '../../data/repositories/financial_realtime_dependencies.dart';
 import '../../data/repositories/supabase_financial_totals_reader.dart';
 import '../../data/repositories/paged_financial_snapshot_reader.dart';
+import '../../data/repositories/supabase_financial_snapshot_transport.dart';
 import '../../data/repositories/supabase_passage_graph_reader.dart';
 import '../../data/repositories/supabase_realtime.dart';
 import '../../data/repositories/local_allocations_repository.dart';
@@ -238,9 +240,24 @@ final eventPassengersProvider = StreamProvider.autoDispose
       return _watchOperational(ref, () => repo.watchPassengers(eventId), eventId: eventId);
     });
 
-/// Explicit injection only. The application does not select a disposable
-/// RPC or silently enable the transactional transport in hosted environments.
-final financialSnapshotLoaderProvider = Provider<FinancialSnapshotLoader?>((ref) => null);
+/// Explicit, default-off release selection. Authorization stays in the
+/// existing operational scope and the server on every request.
+final financialSnapshotEnabledProvider = Provider<bool>(
+  (ref) => AppConfig.financialSnapshotEnabled,
+);
+
+/// One adapter per provider container/client, shared by list and detail.
+final financialSnapshotLoaderProvider = Provider<FinancialSnapshotLoader?>((ref) {
+  if (!ref.watch(financialSnapshotEnabledProvider) ||
+      ref.watch(backendModeProvider) != BackendMode.supabase) {
+    return null;
+  }
+  final client = ref.watch(supabaseClientProvider);
+  if (client == null) {
+    throw StateError('Transporte financeiro remoto indisponível.');
+  }
+  return createSupabaseFinancialSnapshotReader(client).load;
+});
 
 final passagesRepositoryProvider = Provider<PassagesRepository>((ref) {
   if (ref.watch(backendModeProvider) == BackendMode.supabase) {
@@ -255,7 +272,7 @@ final passagesRepositoryProvider = Provider<PassagesRepository>((ref) {
 });
 
 /// One financial graph and its totals per event, session and selected scope.
-/// Only the explicitly injected transport enables this stream.
+/// Only the explicitly selected (or test-injected) transport enables this stream.
 final eventTransactionalFinancialSnapshotProvider = StreamProvider.autoDispose
     .family<TransactionalFinancialRead, String>((ref, eventId) {
       final client = ref.watch(supabaseClientProvider);

@@ -18,6 +18,12 @@ class AppConfig {
     defaultValue: 'local',
   );
 
+  /// Release transport selection is deliberately off until the migration,
+  /// maintenance and rollout gates are approved. This is not authorization.
+  static const financialSnapshotEnabled = bool.fromEnvironment(
+    'SCT_FINANCIAL_SNAPSHOT', defaultValue: false,
+  );
+
   /// Optional OAuth redirect override (mobile/desktop deep link or web URL).
   /// When empty, the app derives a platform-appropriate default.
   static const authRedirectUrl = String.fromEnvironment(

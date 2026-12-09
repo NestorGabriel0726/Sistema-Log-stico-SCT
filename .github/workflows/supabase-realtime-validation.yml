@@ -313,6 +313,8 @@ jobs:
           echo 'PASS: R4.2-C2C mandatory live CDC and Dashboard parity marker verified'
           grep -Fq 'PASS: R4.2 release stable RPC contract denies non-read-committed sessions and preserves valid snapshot' "$RUNNER_TEMP/r33-sdk-validation.log"
           echo 'PASS: R4.2 mandatory release isolation marker verified'
+          grep -Fq 'PASS: R4.2-C2G default-off actual release selection shared adapter targeted detail CDC Dashboard exact revisions and foreign scope denial' "$RUNNER_TEMP/r33-sdk-validation.log"
+          echo 'PASS: R4.2-C2G mandatory actual release integration marker verified'
           echo "PASS: R4.2-C2B mandatory source SELECT identity parity marker verified"
       - name: Safe Realtime diagnostics on failure
         if: failure()
