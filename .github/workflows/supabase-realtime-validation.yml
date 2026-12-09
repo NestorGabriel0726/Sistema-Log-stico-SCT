@@ -102,6 +102,12 @@ jobs:
             echo "::error::Local database reset failed; raw logs omitted"
             exit 1
           fi
+      - name: Verify bounded release RPC probe contracts
+        run: |
+          set -euo pipefail
+          bash -n tool/ci/r21_rpc_readiness.sh
+          bash -n tool/ci/r21_rpc_readiness_test.sh
+          bash tool/ci/r21_rpc_readiness_test.sh
       - name: Enforce private-only admission in disposable Realtime tenant
         env:
           PGPASSWORD: postgres
@@ -168,6 +174,10 @@ jobs:
             exit 1
           fi
           echo "R21 runtime_health_before=healthy"
+          # A healthy HTTP endpoint alone does not establish release RPC
+          # readiness. Retry ONLY a read-only probe; never repeat a mutation.
+          source tool/ci/r21_rpc_readiness.sh
+          r21_probe_ready "$name"
           # Call the running release's own administrative update path.
           # No restart, seed, direct SQL update, exposed admin HTTP endpoint,
           # or client credentials. Check exported functions before invocation.
@@ -203,7 +213,12 @@ jobs:
           end
           ELIXIR
           )"
-          if ! timeout 60 docker exec "$name" /app/bin/realtime rpc "$rpc_code" > "$RUNNER_TEMP/r21-runtime.log" 2>&1; then
+          if timeout 60 docker exec "$name" /app/bin/realtime rpc "$rpc_code" > "$RUNNER_TEMP/r21-runtime.log" 2>&1; then
+            :
+          else
+            status=$?
+            category=$(r21_rpc_classify "$status" "$RUNNER_TEMP/r21-runtime.log")
+            printf 'R21 runtime_admin classification=%s exit=%s\n' "$category" "$status"
             echo "::error::Runtime tenant administration failed (raw logs withheld)"
             grep -xE 'R21 (release_version=[0-9A-Za-z.+_-]+|runtime_admin_api=available|runtime_before private_only=(true|false) cached=(true|false)|runtime_update=ok|cache_invalidation=ok|runtime_after private_only=true cached=true same_identity=true|runtime_admin_failed)' "$RUNNER_TEMP/r21-runtime.log" || true
             exit 1
