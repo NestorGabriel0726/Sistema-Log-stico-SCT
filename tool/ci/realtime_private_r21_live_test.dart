@@ -2096,7 +2096,7 @@ Future<void> _verifyPassengerPagination(String key) async {
           }
         }
         expect(guardedPending, isNotNull);
-        expect(await guardedPending!, isA<StateError>());
+        expect(await guardedPending, isA<StateError>());
         expect(stalePayloadReceived, isTrue);
         expect(decodedBeforeValidation, isTrue);
         expect(published, isFalse);
