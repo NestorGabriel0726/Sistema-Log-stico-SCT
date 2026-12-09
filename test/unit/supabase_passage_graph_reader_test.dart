@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:transport_logistics/data/repositories/supabase_passage_graph_reader.dart';
+import 'package:transport_logistics/data/repositories/financial_realtime_dependencies.dart';
 
 void main() {
   String id(String prefix, int n) =>
@@ -60,6 +61,17 @@ void main() {
     expect(g.paymentRecords.first.allocatedCents, 1205);
     expect(g.paymentRecords.first.allocations!.length, 1205);
     expect(g.paymentRecords.last.allocations, isNull);
+    requirePassageGraphPaidParity(groups, [
+      RemotePassageTotals(passage, 12050000, 2408),
+    ]);
+    for (final bad in <List<RemotePassageTotals>>[
+      [],
+      [RemotePassageTotals(passage, 12050000, 2409)],
+      [RemotePassageTotals(id('e4480000', 2), 12050000, 2408)],
+    ]) {
+      expect(() => requirePassageGraphPaidParity(groups, bad),
+          throwsFormatException);
+    }
   });
 
   test('R4.2B candidate rejects foreign child and repeated cursor', () async {
@@ -68,11 +80,13 @@ void main() {
         eventId: event, checkScope: () {},
         readPage: (part, parents, cursor, limit) async {
           if (part == PassageGraphPart.passages) return cursor == null ? [root()] : [];
-          if (part == PassageGraphPart.links) return [{
-            'id': id('e44b0000', 1),
-            'passage_id': foreign ? id('e4480000', 2) : passage,
-            'event_passenger_id': id('e44c0000', 1),
-          }];
+          if (part == PassageGraphPart.links) {
+            return [{
+              'id': id('e44b0000', 1),
+              'passage_id': foreign ? id('e4480000', 2) : passage,
+              'event_passenger_id': id('e44c0000', 1),
+            }];
+          }
           return [];
         },
       ), throwsFormatException);

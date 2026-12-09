@@ -3,6 +3,8 @@ import 'dart:async';
 import '../../domain/models.dart';
 import '../operational_read_context.dart';
 import 'supabase_mappers.dart';
+import 'financial_realtime_dependencies.dart';
+import 'supabase_financial_totals_reader.dart';
 
 /// Candidate for R4.2-B. Not yet selected by the production repository.
 /// All reads use the caller's authenticated client and existing RLS.
@@ -17,7 +19,21 @@ Future<List<PassageGroup>> loadSupabasePassageGraph(
   final groups = await readPassageGraph(
     eventId: eventId,
     checkScope: scope.check,
-    readPage: (part, parents, cursor, limit) async {
+    readPage: supabasePassageGraphPage(scope, eventId),
+  );
+  final totals = await loadSupabaseFinancialTotals(scope, eventId);
+  requirePassageGraphPaidParity(groups, totals);
+  await scope.requireFinance(eventId);
+  scope.check();
+  return groups;
+}
+
+/// Shared authenticated page source; the graph orchestrator checks scope
+/// on either side of every request. No privileged transport or writes.
+PassageGraphPage supabasePassageGraphPage(
+    OperationalReadScope scope, String eventId) =>
+    (part, parents, cursor, limit) async {
+      scope.check();
       final client = scope.client;
       var query = switch (part) {
         PassageGraphPart.passages => client.from('passages').select()
@@ -34,12 +50,27 @@ Future<List<PassageGroup>> loadSupabasePassageGraph(
             .inFilter('payment_id', parents),
       };
       if (cursor != null) query = query.gt('id', cursor);
-      return await query.order('id', ascending: true).limit(limit);
-    },
-  );
-  await scope.requireFinance(eventId);
-  scope.check();
-  return groups;
+      final rows = await query.order('id', ascending: true).limit(limit);
+      scope.check();
+      return rows;
+    };
+
+/// Reject observable disagreement with the authoritative totals. Equal paid
+/// totals alone are NOT a transaction snapshot or a proof of unchanged
+/// allocation metadata. The candidate remains unwired until stronger fences.
+void requirePassageGraphPaidParity(
+    List<PassageGroup> groups, List<RemotePassageTotals> totals) {
+  final byId = {for (final group in groups) group.id: group.paidCents};
+  final seen = <String>{};
+  if (byId.length != groups.length || totals.length != groups.length) {
+    throw const FormatException('Resumo financeiro e passagens divergentes.');
+  }
+  for (final total in totals) {
+    if (!seen.add(total.passageId) ||
+        byId[total.passageId] != total.paidCents) {
+      throw const FormatException('Resumo financeiro e passagens divergentes.');
+    }
+  }
 }
 
 /// Fetch each to-many relation as root pages. Parent batches bound URL size,

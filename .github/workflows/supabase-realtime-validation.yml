@@ -245,6 +245,9 @@ jobs:
           echo "PASS: R4.2A mandatory live financial summary marker verified"
           grep -Fq 'PASS: R4.2B candidate graph 1205 passages, 1206 links, exact active and voided cents, allocations and scope' "$RUNNER_TEMP/r33-sdk-validation.log"
           echo "PASS: R4.2B mandatory candidate graph marker verified"
+          grep -Fq 'PASS: R4.2B real volume 1205 payments, 1205 allocations, caps 1000, active 2408 and void 1' "$RUNNER_TEMP/r33-sdk-validation.log"
+          grep -Fq 'PASS: R4.2B concurrent reversal mixed paid total rejected and fresh graph recovered' "$RUNNER_TEMP/r33-sdk-validation.log"
+          echo "PASS: R4.2B mandatory volume and concurrent reversal markers verified"
       - name: Safe Realtime diagnostics on failure
         if: failure()
         run: |

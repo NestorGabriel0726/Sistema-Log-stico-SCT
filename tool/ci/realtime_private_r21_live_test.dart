@@ -1546,6 +1546,121 @@ Future<void> _verifyPassengerPagination(String key) async {
     await expectLater(loadSupabasePassageGraph(financialScope, _otherEvent), throwsStateError);
     stdout.writeln('PASS: R4.2B candidate graph 1205 passages, 1206 links, exact active and voided cents, allocations and scope');
 
+    // Real volume: seed only the disposable R41 passage after prior gates.
+    // All financial triggers remain enabled. 1205 active travelers, 1205
+    // payments and 1205 destinations on the first payment.
+    String volumePaymentId(int n) =>
+        'e44e0000-0000-4000-8000-${n.toString().padLeft(12, '0')}';
+    final firstVolumePayment = volumePaymentId(1);
+    final lastVolumePayment = volumePaymentId(1205);
+    await _sql("""
+      BEGIN;
+      INSERT INTO public.payments(id,passage_id,amount_cents,payment_method,
+        registered_by,payment_date,allocations_known,payer_name_snapshot)
+      SELECT ('e44e0000-0000-4000-8000-' || lpad(n::text,12,'0'))::uuid,
+        '$passage',CASE WHEN n=1 THEN 1205 ELSE 1 END,'PIX',
+        '$user','2026-12-04',n=1,'R42B volume synthetic payer'
+      FROM generate_series(1,1205) AS n;
+      INSERT INTO public.payment_allocations(payment_id,passenger_day_id,
+        amount_cents,passenger_name_snapshot,event_date_snapshot,created_by)
+      SELECT '$firstVolumePayment',pd.id,1,ep.full_name_snapshot,
+        ed.event_date,'$user'
+      FROM public.event_passengers ep
+      JOIN public.passenger_days pd ON pd.event_passenger_id=ep.id
+      JOIN public.event_days ed ON ed.id=pd.event_day_id
+      WHERE ep.event_id='$event' AND ep.status='ACTIVE' AND ed.id='$day';
+      COMMIT;
+    """);
+    final volumeReversal = await client.rpc('void_payment', params: {
+      'p_payment_id': lastVolumePayment, 'p_reason': 'R42B volume synthetic reversal',
+    });
+    expect(volumeReversal is Map && volumeReversal['success'] == true, isTrue);
+    final cappedPayments = await client.from('payments').select('id')
+        .eq('passage_id', passage).order('id');
+    final cappedAllocations = await client.from('payment_allocations').select('id')
+        .eq('payment_id', firstVolumePayment).order('id');
+    expect(cappedPayments, hasLength(1000));
+    expect(cappedAllocations, hasLength(1000));
+    final volume = (await loadSupabasePassageGraph(financialScope, event)).single;
+    expect(volume.paymentRecords.length, 1204);
+    expect(volume.voidedPaymentRecords.single.id, lastVolumePayment);
+    expect(volume.voidedPaymentRecords.single.amountCents, 1);
+    expect(volume.paidCents, 2408);
+    expect(volume.paymentRecords.map((p) => p.id).toSet(),
+        List.generate(1204, (i) => volumePaymentId(i + 1)).toSet());
+    final allocated = volume.paymentRecords.singleWhere((p) => p.id == firstVolumePayment);
+    expect(allocated.allocatedCents, 1205);
+    expect(allocated.allocations!.length, 1205);
+    expect(allocated.allocations!.map((a) => a.passengerId).toSet(),
+        List.generate(1205, (i) => passengerId(i + 1)).toSet());
+    expect(allocated.allocations!.every((a) => a.dayId == day && a.amountCents == 1), isTrue);
+    expect(await _sql("SELECT count(*) || ':' || sum(amount_cents) "
+        "FROM public.payments WHERE passage_id='$passage' AND status='ACTIVE'"), '1204:2408');
+    expect(await _sql("SELECT count(*) || ':' || sum(amount_cents) "
+        "FROM public.payment_allocations WHERE payment_id='$firstVolumePayment'"), '1205:1205');
+    stdout.writeln('PASS: R4.2B real volume 1205 payments, 1205 allocations, caps 1000, active 2408 and void 1');
+
+    // Deterministic overlapping read/write with a second authenticated account.
+    // Hold the first payment page locally after the HTTP response; the writer
+    // commits an actual reversal before the reader continues its graph.
+    final writerStorage = _MemoryPkceStorage();
+    final writer = SupabaseClient(_url, key, authOptions: AuthClientOptions(
+      authFlowType: AuthFlowType.pkce, pkceAsyncStorage: writerStorage,
+    ));
+    try {
+      final writerPassword = List.generate(40, (_) => random.nextInt(16).toRadixString(16)).join();
+      final writerEmail = 'r42b-writer-${DateTime.now().microsecondsSinceEpoch}@example.test';
+      await writer.auth.signUp(email: writerEmail, password: writerPassword);
+      if (writer.auth.currentSession == null) {
+        await writer.auth.signInWithPassword(email: writerEmail, password: writerPassword);
+      }
+      final writerId = writer.auth.currentUser!.id;
+      expect(writerId, isNot(user));
+      expect(RegExp(r'^[0-9a-f-]{36}$').hasMatch(writerId), isTrue);
+      await _sql("""
+        BEGIN;
+        INSERT INTO public.profiles(id,email,full_name)
+        SELECT id,email,'R42B synthetic writer' FROM auth.users WHERE id='$writerId'
+        ON CONFLICT (id) DO NOTHING;
+        INSERT INTO public.congregation_members(congregation_id,user_id,role,status)
+        VALUES ('$_congregation','$writerId','ADMIN','ACTIVE');
+        COMMIT;
+      """);
+      final page = supabasePassageGraphPage(financialScope, event);
+      var wrote = false;
+      final mixed = await readPassageGraph(
+        eventId: event, checkScope: financialScope.check,
+        readPage: (part, parents, cursor, limit) async {
+          final data = await page(part, parents, cursor, limit);
+          if (!wrote && part == PassageGraphPart.payments && cursor == null) {
+            expect(data.any((r) => r['id'] == firstVolumePayment && r['status'] == 'ACTIVE'), isTrue);
+            final change = await writer.rpc('void_payment', params: {
+              'p_payment_id': firstVolumePayment, 'p_reason': 'R42B concurrent synthetic reversal',
+            });
+            expect(change is Map && change['success'] == true, isTrue);
+            wrote = true;
+          }
+          return data;
+        },
+      );
+      expect(wrote, isTrue);
+      expect(mixed.single.paidCents, 2408);
+      final latest = await loadSupabaseFinancialTotals(financialScope, event);
+      expect(latest.single.paidCents, 1203);
+      expect(() => requirePassageGraphPaidParity(mixed, latest), throwsFormatException);
+      final recovered = (await loadSupabasePassageGraph(financialScope, event)).single;
+      expect(recovered.paidCents, 1203);
+      expect(recovered.paymentRecords.length, 1203);
+      expect(recovered.voidedPaymentRecords.length, 2);
+      expect(recovered.voidedPaymentRecords.singleWhere(
+          (p) => p.id == firstVolumePayment).allocatedCents, 1205);
+      stdout.writeln('PASS: R4.2B concurrent reversal mixed paid total rejected and fresh graph recovered');
+    } finally {
+      await writer.dispose();
+      writerStorage.clear();
+    }
+
+
 
   } finally {
     await client.dispose();
