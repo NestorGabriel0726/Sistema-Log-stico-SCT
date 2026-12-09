@@ -2138,6 +2138,32 @@ Future<void> _verifyPassengerPagination(String key) async {
           client.rpc('r42c2_ci_paged_close', params: {
         'p_snapshot_id': sid, 'p_environment_id': _congregation, 'p_event_id': eventId,
       }).timeout(const Duration(seconds: 10));
+      Future<void> awaitPurged(String id) async {
+        expect(RegExp(r'^[0-9a-f-]{36}$').hasMatch(id), isTrue);
+        final deadline = DateTime.now().add(const Duration(seconds: 15));
+        do {
+          final remaining = await _sql("SELECT count(*) FROM r42c2_ci_stage.snapshots WHERE id='$id'");
+          if (remaining == '0') {
+            expect(await _sql("SELECT count(*) FROM r42c2_ci_stage.rows WHERE snapshot_id='$id'"), '0');
+            return;
+          }
+          await Future<void>.delayed(const Duration(milliseconds: 250));
+        } while (DateTime.now().isBefore(deadline));
+        fail('Disposable automatic snapshot purge did not complete');
+      }
+      // Direct SQL cannot bypass the fixed RPCs even in the private schema.
+      for (final relationName in ['snapshots', 'rows', 'authority_generation']) {
+        await expectLater(_sql("BEGIN; SET LOCAL ROLE authenticated; "
+            "SELECT count(*) FROM r42c2_ci_stage.$relationName; ROLLBACK;"),
+            throwsA(isA<_FixtureSqlFailure>().having((e) => e.state, 'state', '42501')));
+      }
+      await expectLater(_sql("BEGIN; SET LOCAL ROLE authenticated; "
+          "DELETE FROM r42c2_ci_stage.rows; ROLLBACK;"),
+          throwsA(isA<_FixtureSqlFailure>().having((e) => e.state, 'state', '42501')));
+      await expectLater(_sql("BEGIN; SET LOCAL ROLE authenticated; "
+          "SELECT r42c2_ci_stage.purge_stale(); ROLLBACK;"),
+          throwsA(isA<_FixtureSqlFailure>().having((e) => e.state, 'state', '42501')));
+      stdout.writeln('PASS: R4.2-C2B private staging direct authenticated SQL denied and fixed RPC ACLs installed');
       expect(await openPaged(financialEvent, environment: _otherCongregation), isNull);
       final manifest = Map<String, dynamic>.from(await openPaged(financialEvent) as Map);
       final sid = manifest['id'] as String;
@@ -2155,6 +2181,7 @@ Future<void> _verifyPassengerPagination(String key) async {
       expect(await readPaged(writer, sid, 0), isNull);
       expect(await readPaged(client, sid, 0, environment: _otherCongregation), isNull);
       expect(await readPaged(client, sid, 0, eventId: _otherEvent), isNull);
+      var authorityChanged = false;
       try {
         final first = Map<String, dynamic>.from(await readPaged(client, sid, 0) as Map);
         expect(first['count'], 100);
@@ -2221,6 +2248,7 @@ Future<void> _verifyPassengerPagination(String key) async {
         expect((await snapshot(financialEvent, root: lastPassage))!['totals'].single['total_paid_cents'], 6002);
         await _sql("UPDATE public.congregation_members SET role='MEMBER' "
             "WHERE congregation_id='$_congregation' AND user_id='$user'");
+        authorityChanged = true;
         try {
           expect(await readPaged(client, sid, 0), isNull);
           expect(await openPaged(financialEvent), isNull);
@@ -2230,18 +2258,41 @@ Future<void> _verifyPassengerPagination(String key) async {
               "WHERE congregation_id='$_congregation' AND user_id='$user'");
         }
       } finally {
-        expect(await closePaged(sid), isTrue);
+        expect(await closePaged(sid), !authorityChanged);
       }
       expect(await readPaged(client, sid, 0), isNull);
-      expect(await _sql("SELECT count(*) FROM r42c2_ci_stage.rows WHERE snapshot_id='$sid'"), '0');
+      await awaitPurged(sid);
+      // No reader sees the intermediate denied authority. Rollback must
+      // preserve the lease; committed revoke/regrant must not revive it.
+      final aba = Map<String, dynamic>.from(await openPaged(financialEvent, root: lastPassage) as Map);
+      final abaSid = aba['id'] as String;
+      expect(RegExp(r'^[0-9a-f-]{36}$').hasMatch(abaSid), isTrue);
+      final beforeGeneration = int.parse(await _sql("SELECT generation FROM r42c2_ci_stage.authority_generation"));
+      await _sql("BEGIN; UPDATE public.congregation_members SET role='MEMBER' "
+          "WHERE congregation_id='$_congregation' AND user_id='$user'; ROLLBACK;");
+      expect(await _sql("SELECT generation FROM r42c2_ci_stage.authority_generation"), '$beforeGeneration');
+      expect(await readPaged(client, abaSid, 0), isNotNull);
+      await _sql("UPDATE public.congregation_members SET role='MEMBER' "
+          "WHERE congregation_id='$_congregation' AND user_id='$user'");
+      await _sql("UPDATE public.congregation_members SET role='ADMIN' "
+          "WHERE congregation_id='$_congregation' AND user_id='$user'");
+      expect(int.parse(await _sql("SELECT generation FROM r42c2_ci_stage.authority_generation")),
+          greaterThanOrEqualTo(beforeGeneration + 2));
+      await financialScope.requireFinance(financialEvent);
+      expect(SupabaseRealtimeHub.sessionStamp(client.auth.currentSession), stamp);
+      expect(await readPaged(client, abaSid, 0), isNull);
+      expect(await closePaged(abaSid), isFalse);
+      await awaitPurged(abaSid);
+      stdout.writeln('PASS: R4.2-C2B durable committed revoke regrant denies stale snapshot while rolled-back authority preserves it');
       final expiring = Map<String, dynamic>.from(await openPaged(financialEvent, root: lastPassage) as Map);
       final expiryId = expiring['id'] as String;
       expect(RegExp(r'^[0-9a-f-]{36}$').hasMatch(expiryId), isTrue);
-      // Fixture-only clock expiry and maintenance. No hosted scheduler.
+      // Fixture-only clock expiry. The independent disposable CI worker,
+      // not the test or an authenticated request, must purge the rows.
       await _sql("UPDATE r42c2_ci_stage.snapshots SET expires_at=clock_timestamp()-interval '1 second' WHERE id='$expiryId'");
       expect(await readPaged(client, expiryId, 0), isNull);
-      await _sql("DELETE FROM r42c2_ci_stage.snapshots WHERE expires_at<=clock_timestamp()");
-      expect(await _sql("SELECT count(*) FROM r42c2_ci_stage.rows WHERE snapshot_id='$expiryId'"), '0');
+      await awaitPurged(expiryId);
+      stdout.writeln('PASS: R4.2-C2B automatic disposable cleanup cascades expired and authority-invalidated snapshots');
       stdout.writeln('PASS: R4.2-C2B paged snapshot manifest, committed change, isolation, expiry and cleanup verified');
 
       // C2B.3 volume: extend the earlier disposable R41 event only after
@@ -2513,6 +2564,34 @@ Future<void> _verifyPassengerPagination(String key) async {
           }
           expect(await readPaged(secondClient, otherSid, 0), isNull);
           expect(await readPaged(client, rootSid, 0), isNotNull);
+          final revokedManifest = Map<String, dynamic>.from(await secondClient.rpc(
+              'r42c2_ci_paged_open', params: {
+                'p_environment_id': _congregation, 'p_event_id': financialEvent,
+                'p_passage_id': lastPassage,
+              }).timeout(const Duration(seconds: 20)) as Map);
+          final revokedSid = revokedManifest['id'] as String;
+          expect(RegExp(r'^[0-9a-f-]{36}$').hasMatch(revokedSid), isTrue);
+          final claims = jsonDecode(utf8.decode(base64Url.decode(base64Url.normalize(
+              secondClient.auth.currentSession!.accessToken.split('.')[1])))) as Map;
+          final authSid = claims['session_id'] as String;
+          expect(RegExp(r'^[0-9a-f-]{36}$').hasMatch(authSid), isTrue);
+          expect(await readPaged(secondClient, revokedSid, 0), isNotNull);
+          // Delete exactly the disposable Auth session, leaving the SDK's
+          // signed access token unchanged. Never log the token or claims.
+          expect(await _sql("DELETE FROM auth.sessions WHERE id='$authSid' AND user_id='$user' RETURNING id"), authSid);
+          expect(SupabaseRealtimeHub.sessionStamp(secondClient.auth.currentSession), secondStamp);
+          expect(await readPaged(secondClient, revokedSid, 0), isNull);
+          expect(await secondClient.rpc('r42c2_ci_paged_open', params: {
+            'p_environment_id': _congregation, 'p_event_id': financialEvent,
+            'p_passage_id': lastPassage,
+          }).timeout(const Duration(seconds: 20)), isNull);
+          expect(await secondClient.rpc('r42c2_ci_paged_close', params: {
+            'p_snapshot_id': revokedSid, 'p_environment_id': _congregation,
+            'p_event_id': financialEvent,
+          }).timeout(const Duration(seconds: 10)), isFalse);
+          await awaitPurged(revokedSid);
+          expect(await readPaged(client, rootSid, 0), isNotNull);
+          stdout.writeln('PASS: R4.2-C2B deleted Auth session denies stale signed token open read close and automatic purge');
         } finally {
           await secondClient.dispose();
           secondStorage.clear();

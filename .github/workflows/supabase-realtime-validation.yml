@@ -220,7 +220,21 @@ jobs:
         run: |
           set -o pipefail
           umask 077
+          # Only the disposable local postgres owner runs maintenance.
+          test "${GITHUB_ACTIONS:-}" = true
+          (
+            while true; do
+              PGPASSWORD=postgres psql -XAtq -w -h 127.0.0.1 -p 54322 -U postgres -d postgres -v ON_ERROR_STOP=1 -c 'SELECT r42c2_ci_stage.purge_stale()' >/dev/null 2>&1 || {
+                echo "::error::Disposable snapshot maintenance failed"
+                exit 1
+              }
+              sleep 1
+            done
+          ) &
+          cleanup_pid=$!
+          trap 'kill "$cleanup_pid" 2>/dev/null || true; wait "$cleanup_pid" 2>/dev/null || true' EXIT
           flutter test --no-pub --reporter expanded tool/ci/realtime_private_r21_live_test.dart | tee "$RUNNER_TEMP/r33-sdk-validation.log"
+          kill -0 "$cleanup_pid"
           # Fail closed if the test compiles but the R3.3 scenario is omitted.
           for marker in \
             'PASS: R3.3 two authenticated SDK sessions, paginated history, cutoff and concurrent idempotent mark-read' \
@@ -276,6 +290,11 @@ jobs:
           echo "PASS: R4.2-C2B mandatory root volume marker verified"
           grep -Fq 'PASS: R4.2-C2B same-account independent real Auth sessions deny foreign snapshot read and close' "$RUNNER_TEMP/r33-sdk-validation.log"
           echo "PASS: R4.2-C2B mandatory same-account session isolation marker verified"
+          grep -Fq 'PASS: R4.2-C2B private staging direct authenticated SQL denied and fixed RPC ACLs installed' "$RUNNER_TEMP/r33-sdk-validation.log"
+          grep -Fq 'PASS: R4.2-C2B durable committed revoke regrant denies stale snapshot while rolled-back authority preserves it' "$RUNNER_TEMP/r33-sdk-validation.log"
+          grep -Fq 'PASS: R4.2-C2B automatic disposable cleanup cascades expired and authority-invalidated snapshots' "$RUNNER_TEMP/r33-sdk-validation.log"
+          grep -Fq 'PASS: R4.2-C2B deleted Auth session denies stale signed token open read close and automatic purge' "$RUNNER_TEMP/r33-sdk-validation.log"
+          echo "PASS: R4.2-C2B mandatory durable authority session least privilege and automatic cleanup markers verified"
       - name: Safe Realtime diagnostics on failure
         if: failure()
         run: |

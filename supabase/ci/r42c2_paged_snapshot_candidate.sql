@@ -2,7 +2,72 @@
 BEGIN;
 CREATE SCHEMA r42c2_ci_stage;
 REVOKE ALL ON SCHEMA r42c2_ci_stage FROM PUBLIC, anon, authenticated, service_role;
-GRANT USAGE ON SCHEMA r42c2_ci_stage TO authenticated;
+-- Private executor inherits the existing authenticated source RLS. It is
+-- not a member of any privileged role, cannot log in, and cannot be selected
+-- by authenticated/authenticator. Only the fixed private RPCs run as it.
+CREATE ROLE r42c2_ci_executor NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE
+  INHERIT NOBYPASSRLS NOREPLICATION;
+GRANT authenticated TO r42c2_ci_executor WITH INHERIT TRUE, SET FALSE;
+GRANT r42c2_ci_executor TO postgres WITH INHERIT FALSE, SET TRUE;
+GRANT USAGE ON SCHEMA r42c2_ci_stage TO authenticated,r42c2_ci_executor;
+GRANT CREATE ON SCHEMA r42c2_ci_stage TO r42c2_ci_executor;
+
+-- Conservative CI-only global generation. All authorization writes advance
+-- it transactionally, including a revoke/regrant never observed by a reader.
+-- This deliberately invalidates unrelated leases too; scope refinement and
+-- load/concurrency evaluation are needed before any production proposal.
+CREATE TABLE r42c2_ci_stage.authority_generation (
+  singleton boolean PRIMARY KEY CHECK(singleton),
+  generation bigint NOT NULL CHECK(generation>0)
+);
+INSERT INTO r42c2_ci_stage.authority_generation VALUES (true,1);
+CREATE FUNCTION r42c2_ci_stage.bump_authority() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $epoch$
+BEGIN
+  UPDATE r42c2_ci_stage.authority_generation SET generation=generation+1
+    WHERE singleton;
+  RETURN NULL;
+END;
+$epoch$;
+REVOKE ALL ON FUNCTION r42c2_ci_stage.bump_authority()
+  FROM PUBLIC,anon,authenticated,authenticator,service_role,r42c2_ci_executor;
+DO $triggers$
+DECLARE t text;
+BEGIN
+  FOREACH t IN ARRAY ARRAY['congregation_members','access_assignments',
+      'access_assignment_events','access_assignment_permissions',
+      'event_staff','event_staff_permissions'] LOOP
+    EXECUTE pg_catalog.format(
+      'CREATE TRIGGER r42c2_ci_authority_changed AFTER INSERT OR UPDATE OR DELETE OR TRUNCATE ON public.%I FOR EACH STATEMENT EXECUTE FUNCTION r42c2_ci_stage.bump_authority()',t);
+  END LOOP;
+END;
+$triggers$;
+CREATE TRIGGER r42c2_ci_event_authority_changed
+  AFTER INSERT OR DELETE OR TRUNCATE ON public.events
+  FOR EACH STATEMENT EXECUTE FUNCTION r42c2_ci_stage.bump_authority();
+CREATE TRIGGER r42c2_ci_event_scope_changed
+  AFTER UPDATE OF congregation_id ON public.events
+  FOR EACH STATEMENT EXECUTE FUNCTION r42c2_ci_stage.bump_authority();
+
+-- Fixed boolean lookup only; no client/reader grant on auth.sessions.
+-- Owner is the disposable installation role, not the staging executor.
+CREATE FUNCTION r42c2_ci_stage.session_is_live() RETURNS boolean
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path='' AS $live$
+DECLARE sid text := auth.jwt()->>'session_id'; uid uuid := auth.uid();
+BEGIN
+  IF uid IS NULL OR (auth.jwt()->>'sub') IS DISTINCT FROM uid::text
+    OR (auth.jwt()->>'role') IS DISTINCT FROM 'authenticated'
+    OR (auth.jwt()->>'is_anonymous')='true'
+    OR sid IS NULL OR NOT pg_catalog.pg_input_is_valid(sid,'uuid')
+  THEN RETURN false; END IF;
+  RETURN EXISTS (SELECT 1 FROM auth.sessions a
+    WHERE a.id=sid::uuid AND a.user_id=uid
+      AND (a.not_after IS NULL OR a.not_after>pg_catalog.clock_timestamp()));
+END;
+$live$;
+REVOKE ALL ON FUNCTION r42c2_ci_stage.session_is_live()
+  FROM PUBLIC,anon,authenticated,authenticator,service_role,r42c2_ci_executor;
+GRANT EXECUTE ON FUNCTION r42c2_ci_stage.session_is_live() TO r42c2_ci_executor;
 
 CREATE TABLE r42c2_ci_stage.snapshots (
   id uuid PRIMARY KEY,
@@ -12,6 +77,7 @@ CREATE TABLE r42c2_ci_stage.snapshots (
   event_id uuid NOT NULL,
   passage_id uuid,
   expires_at timestamptz NOT NULL,
+  authority_generation bigint NOT NULL,
   UNIQUE (owner_id, session_id)
 );
 CREATE TABLE r42c2_ci_stage.rows (
@@ -27,37 +93,44 @@ ALTER TABLE r42c2_ci_stage.snapshots ENABLE ROW LEVEL SECURITY;
 ALTER TABLE r42c2_ci_stage.snapshots FORCE ROW LEVEL SECURITY;
 ALTER TABLE r42c2_ci_stage.rows ENABLE ROW LEVEL SECURITY;
 ALTER TABLE r42c2_ci_stage.rows FORCE ROW LEVEL SECURITY;
-REVOKE ALL ON ALL TABLES IN SCHEMA r42c2_ci_stage FROM PUBLIC, anon, authenticated, service_role;
-GRANT SELECT, INSERT, DELETE ON r42c2_ci_stage.snapshots TO authenticated;
-GRANT SELECT, INSERT ON r42c2_ci_stage.rows TO authenticated;
+REVOKE ALL ON ALL TABLES IN SCHEMA r42c2_ci_stage FROM
+  PUBLIC,anon,authenticated,authenticator,service_role,r42c2_ci_executor;
+GRANT SELECT ON r42c2_ci_stage.authority_generation TO r42c2_ci_executor;
+GRANT SELECT, INSERT, DELETE ON r42c2_ci_stage.snapshots TO r42c2_ci_executor;
+GRANT SELECT, INSERT ON r42c2_ci_stage.rows TO r42c2_ci_executor;
 
--- The private schema is NOT exposed by PostgREST. These grants support
--- SECURITY INVOKER RPCs only; direct authenticated SQL is not an API contract.
--- No UPDATE, no client-supplied rows in any RPC, no bypass of source RLS.
-CREATE POLICY snapshot_select ON r42c2_ci_stage.snapshots FOR SELECT TO authenticated
+-- The private staging tables are not directly accessible by API roles.
+-- Forced RLS applies to the non-owner, non-bypass executor; the existing
+-- financial source RLS continues to apply via inherited authenticated role.
+CREATE POLICY snapshot_select ON r42c2_ci_stage.snapshots FOR SELECT TO r42c2_ci_executor
 USING (owner_id = (SELECT auth.uid())
   AND session_id::text = (SELECT auth.jwt()->>'session_id')
   AND expires_at > pg_catalog.clock_timestamp()
+  AND authority_generation = (SELECT g.generation FROM r42c2_ci_stage.authority_generation g WHERE g.singleton)
+  AND (SELECT r42c2_ci_stage.session_is_live())
   AND public.has_event_permission(event_id, 'view_financial_data')
   AND EXISTS (SELECT 1 FROM public.events e WHERE e.id = event_id AND e.congregation_id = environment_id));
-CREATE POLICY snapshot_insert ON r42c2_ci_stage.snapshots FOR INSERT TO authenticated
+CREATE POLICY snapshot_insert ON r42c2_ci_stage.snapshots FOR INSERT TO r42c2_ci_executor
 WITH CHECK (owner_id = (SELECT auth.uid())
   AND session_id::text = (SELECT auth.jwt()->>'session_id')
   AND expires_at > pg_catalog.clock_timestamp()
   AND expires_at <= pg_catalog.clock_timestamp() + interval '5 minutes'
+  AND authority_generation = (SELECT g.generation FROM r42c2_ci_stage.authority_generation g WHERE g.singleton)
+  AND (SELECT r42c2_ci_stage.session_is_live())
   AND public.has_event_permission(event_id, 'view_financial_data')
   AND EXISTS (SELECT 1 FROM public.events e WHERE e.id = event_id AND e.congregation_id = environment_id));
-CREATE POLICY snapshot_delete ON r42c2_ci_stage.snapshots FOR DELETE TO authenticated
+CREATE POLICY snapshot_delete ON r42c2_ci_stage.snapshots FOR DELETE TO r42c2_ci_executor
 USING (owner_id = (SELECT auth.uid())
-  AND session_id::text = (SELECT auth.jwt()->>'session_id'));
-CREATE POLICY row_select ON r42c2_ci_stage.rows FOR SELECT TO authenticated
+  AND session_id::text = (SELECT auth.jwt()->>'session_id')
+  AND (SELECT r42c2_ci_stage.session_is_live()));
+CREATE POLICY row_select ON r42c2_ci_stage.rows FOR SELECT TO r42c2_ci_executor
 USING (EXISTS (SELECT 1 FROM r42c2_ci_stage.snapshots s WHERE s.id = snapshot_id));
-CREATE POLICY row_insert ON r42c2_ci_stage.rows FOR INSERT TO authenticated
+CREATE POLICY row_insert ON r42c2_ci_stage.rows FOR INSERT TO r42c2_ci_executor
 WITH CHECK (EXISTS (SELECT 1 FROM r42c2_ci_stage.snapshots s WHERE s.id = snapshot_id));
 
-CREATE FUNCTION public.r42c2_ci_paged_open(p_environment_id uuid, p_event_id uuid,
-  p_passage_id uuid DEFAULT NULL) RETURNS jsonb
-LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path = ''
+CREATE FUNCTION r42c2_ci_stage.open_snapshot(p_environment_id uuid, p_event_id uuid,
+  p_passage_id uuid) RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = ''
 AS $open$
 DECLARE
   v_id uuid := pg_catalog.gen_random_uuid();
@@ -67,16 +140,19 @@ DECLARE
   v_bytes bigint;
   v_counts jsonb;
   v_page_hashes jsonb;
+  v_generation bigint;
 BEGIN
-  IF auth.uid() IS NULL OR p_environment_id IS NULL OR p_event_id IS NULL
+  IF NOT r42c2_ci_stage.session_is_live() OR p_environment_id IS NULL OR p_event_id IS NULL
     OR NOT COALESCE(public.has_event_permission(p_event_id,'view_financial_data'),false)
     OR NOT EXISTS (SELECT 1 FROM public.events e WHERE e.id=p_event_id AND e.congregation_id=p_environment_id)
     OR NULLIF(auth.jwt()->>'session_id','') IS NULL THEN RETURN NULL; END IF;
   v_session := (auth.jwt()->>'session_id')::uuid;
+  SELECT g.generation INTO STRICT v_generation
+    FROM r42c2_ci_stage.authority_generation g WHERE g.singleton;
   -- One outstanding snapshot per session. A collision fails, never replaces
   -- someone else's data or silently returns a different snapshot.
   INSERT INTO r42c2_ci_stage.snapshots VALUES
-    (v_id,auth.uid(),v_session,p_environment_id,p_event_id,p_passage_id,v_expiry);
+    (v_id,auth.uid(),v_session,p_environment_id,p_event_id,p_passage_id,v_expiry,v_generation);
   -- All financial source projections (including event metadata) are read
   -- by ONE statement under the caller's RLS and MVCC snapshot.
   WITH ctx AS MATERIALIZED (
@@ -163,9 +239,9 @@ BEGIN
 END;
 $open$;
 
-CREATE FUNCTION public.r42c2_ci_paged_read(p_snapshot_id uuid,p_environment_id uuid,
+CREATE FUNCTION r42c2_ci_stage.read_snapshot(p_snapshot_id uuid,p_environment_id uuid,
   p_event_id uuid,p_after bigint) RETURNS jsonb
-LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=''
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=''
 AS $page$
 DECLARE v_payload text; v_count bigint; v_last bigint;
 BEGIN
@@ -191,15 +267,67 @@ BEGIN
 END;
 $page$;
 
-CREATE FUNCTION public.r42c2_ci_paged_close(p_snapshot_id uuid,p_environment_id uuid,p_event_id uuid)
-RETURNS boolean LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=''
+CREATE FUNCTION r42c2_ci_stage.close_snapshot(p_snapshot_id uuid,p_environment_id uuid,p_event_id uuid)
+RETURNS boolean LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=''
 AS $close$
 BEGIN
+  IF NOT EXISTS (SELECT 1 FROM r42c2_ci_stage.snapshots s WHERE s.id=p_snapshot_id
+     AND s.environment_id=p_environment_id AND s.event_id=p_event_id) THEN RETURN false; END IF;
   DELETE FROM r42c2_ci_stage.snapshots WHERE id=p_snapshot_id
     AND environment_id=p_environment_id AND event_id=p_event_id;
   RETURN FOUND;
 END;
 $close$;
+REVOKE ALL ON FUNCTION r42c2_ci_stage.open_snapshot(uuid,uuid,uuid),
+  r42c2_ci_stage.read_snapshot(uuid,uuid,uuid,bigint),
+  r42c2_ci_stage.close_snapshot(uuid,uuid,uuid)
+  FROM PUBLIC,anon,authenticated,authenticator,service_role;
+GRANT EXECUTE ON FUNCTION r42c2_ci_stage.open_snapshot(uuid,uuid,uuid),
+  r42c2_ci_stage.read_snapshot(uuid,uuid,uuid,bigint),
+  r42c2_ci_stage.close_snapshot(uuid,uuid,uuid) TO authenticated;
+-- Configure ACL while the installer owns the functions, then transfer.
+ALTER FUNCTION r42c2_ci_stage.open_snapshot(uuid,uuid,uuid) OWNER TO r42c2_ci_executor;
+ALTER FUNCTION r42c2_ci_stage.read_snapshot(uuid,uuid,uuid,bigint) OWNER TO r42c2_ci_executor;
+ALTER FUNCTION r42c2_ci_stage.close_snapshot(uuid,uuid,uuid) OWNER TO r42c2_ci_executor;
+REVOKE CREATE ON SCHEMA r42c2_ci_stage FROM r42c2_ci_executor;
+
+-- Only these fixed invoker RPCs are exposed. No client-supplied staging rows,
+-- generation values or session IDs; private implementations enforce RLS.
+CREATE FUNCTION public.r42c2_ci_paged_open(p_environment_id uuid,p_event_id uuid,
+  p_passage_id uuid DEFAULT NULL) RETURNS jsonb
+LANGUAGE sql VOLATILE SECURITY INVOKER SET search_path=''
+AS $wrapper$ SELECT r42c2_ci_stage.open_snapshot(p_environment_id,p_event_id,p_passage_id) $wrapper$;
+CREATE FUNCTION public.r42c2_ci_paged_read(p_snapshot_id uuid,p_environment_id uuid,
+  p_event_id uuid,p_after bigint) RETURNS jsonb
+LANGUAGE sql VOLATILE SECURITY INVOKER SET search_path=''
+AS $wrapper$ SELECT r42c2_ci_stage.read_snapshot(p_snapshot_id,p_environment_id,p_event_id,p_after) $wrapper$;
+CREATE FUNCTION public.r42c2_ci_paged_close(p_snapshot_id uuid,p_environment_id uuid,p_event_id uuid)
+RETURNS boolean LANGUAGE sql VOLATILE SECURITY INVOKER SET search_path=''
+AS $wrapper$ SELECT r42c2_ci_stage.close_snapshot(p_snapshot_id,p_environment_id,p_event_id) $wrapper$;
+
+-- Maintenance is an owner-only invoker, invoked by the disposable CI loop.
+-- No user-callable purge, no hosted scheduler, bounded batch and no waiting
+-- on a row currently in use by another transaction.
+CREATE FUNCTION r42c2_ci_stage.purge_stale() RETURNS bigint
+LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path='' AS $purge$
+DECLARE removed bigint;
+BEGIN
+  IF current_user <> 'postgres' THEN RAISE EXCEPTION USING ERRCODE='42501'; END IF;
+  WITH stale AS MATERIALIZED (
+    SELECT s.id FROM r42c2_ci_stage.snapshots s
+    WHERE s.expires_at<=pg_catalog.clock_timestamp()
+      OR s.authority_generation<>(SELECT g.generation FROM r42c2_ci_stage.authority_generation g WHERE g.singleton)
+      OR NOT EXISTS (SELECT 1 FROM auth.sessions a WHERE a.id=s.session_id AND a.user_id=s.owner_id
+        AND (a.not_after IS NULL OR a.not_after>pg_catalog.clock_timestamp()))
+    ORDER BY s.id LIMIT 100 FOR UPDATE OF s SKIP LOCKED
+  )
+  DELETE FROM r42c2_ci_stage.snapshots s USING stale WHERE s.id=stale.id;
+  GET DIAGNOSTICS removed=ROW_COUNT;
+  RETURN removed;
+END;
+$purge$;
+REVOKE ALL ON FUNCTION r42c2_ci_stage.purge_stale()
+  FROM PUBLIC,anon,authenticated,authenticator,service_role,r42c2_ci_executor;
 REVOKE ALL ON FUNCTION public.r42c2_ci_paged_open(uuid,uuid,uuid),
   public.r42c2_ci_paged_read(uuid,uuid,uuid,bigint),
   public.r42c2_ci_paged_close(uuid,uuid,uuid) FROM PUBLIC,anon,authenticated,service_role;
@@ -215,8 +343,34 @@ BEGIN
     AND (p.prosecdef OR pg_catalog.has_function_privilege('anon',p.oid,'EXECUTE')
       OR pg_catalog.has_function_privilege('service_role',p.oid,'EXECUTE')
       OR NOT pg_catalog.has_function_privilege('authenticated',p.oid,'EXECUTE')))
-    OR pg_catalog.has_table_privilege('authenticated','r42c2_ci_stage.rows','UPDATE')
-    OR pg_catalog.has_table_privilege('authenticated','r42c2_ci_stage.snapshots','UPDATE')
+    OR EXISTS (SELECT 1 FROM pg_catalog.pg_roles r WHERE r.rolname='r42c2_ci_executor'
+      AND (r.rolcanlogin OR r.rolsuper OR r.rolbypassrls OR r.rolcreaterole OR r.rolcreatedb OR r.rolreplication))
+    OR NOT pg_catalog.pg_has_role('r42c2_ci_executor','authenticated','USAGE')
+    OR EXISTS (SELECT 1 FROM pg_catalog.unnest(ARRAY['anon','authenticated','authenticator','service_role']) AS u(role_name)
+      WHERE pg_catalog.pg_has_role(u.role_name,'r42c2_ci_executor','MEMBER')
+        OR pg_catalog.has_table_privilege(u.role_name,'r42c2_ci_stage.rows','SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+        OR pg_catalog.has_table_privilege(u.role_name,'r42c2_ci_stage.snapshots','SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+        OR pg_catalog.has_table_privilege(u.role_name,'r42c2_ci_stage.authority_generation','SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+        OR pg_catalog.has_function_privilege(u.role_name,'r42c2_ci_stage.purge_stale()','EXECUTE')
+        OR pg_catalog.has_function_privilege(u.role_name,'r42c2_ci_stage.session_is_live()','EXECUTE')
+        OR pg_catalog.has_function_privilege(u.role_name,'r42c2_ci_stage.bump_authority()','EXECUTE'))
+    OR EXISTS (SELECT 1 FROM pg_catalog.pg_proc p WHERE p.oid IN (
+      'r42c2_ci_stage.open_snapshot(uuid,uuid,uuid)'::regprocedure,
+      'r42c2_ci_stage.read_snapshot(uuid,uuid,uuid,bigint)'::regprocedure,
+      'r42c2_ci_stage.close_snapshot(uuid,uuid,uuid)'::regprocedure)
+      AND (NOT p.prosecdef OR p.proowner<>'r42c2_ci_executor'::regrole
+        OR pg_catalog.has_function_privilege('anon',p.oid,'EXECUTE')
+        OR pg_catalog.has_function_privilege('service_role',p.oid,'EXECUTE')
+        OR pg_catalog.has_function_privilege('authenticator',p.oid,'EXECUTE')
+        OR NOT pg_catalog.has_function_privilege('authenticated',p.oid,'EXECUTE')))
+    OR pg_catalog.has_schema_privilege('r42c2_ci_executor','r42c2_ci_stage','CREATE')
+    OR pg_catalog.has_table_privilege('r42c2_ci_executor','r42c2_ci_stage.rows','UPDATE,DELETE,TRUNCATE')
+    OR pg_catalog.has_table_privilege('r42c2_ci_executor','r42c2_ci_stage.snapshots','UPDATE,TRUNCATE')
+    OR pg_catalog.has_table_privilege('r42c2_ci_executor','r42c2_ci_stage.authority_generation','INSERT,UPDATE,DELETE,TRUNCATE')
+    OR pg_catalog.has_table_privilege('r42c2_ci_executor','auth.sessions','SELECT,INSERT,UPDATE,DELETE,TRUNCATE')
+    OR EXISTS (SELECT 1 FROM pg_catalog.pg_class c WHERE c.oid IN (
+      'r42c2_ci_stage.rows'::regclass,'r42c2_ci_stage.snapshots'::regclass)
+      AND (NOT c.relrowsecurity OR NOT c.relforcerowsecurity OR c.relowner='r42c2_ci_executor'::regrole))
     OR pg_catalog.has_schema_privilege('anon','r42c2_ci_stage','USAGE')
     OR pg_catalog.has_schema_privilege('service_role','r42c2_ci_stage','USAGE')
   THEN RAISE EXCEPTION 'R42C2_PAGED_UNSAFE_ACL'; END IF;
