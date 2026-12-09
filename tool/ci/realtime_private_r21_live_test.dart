@@ -1655,6 +1655,75 @@ Future<void> _verifyPassengerPagination(String key) async {
       expect(recovered.voidedPaymentRecords.singleWhere(
           (p) => p.id == firstVolumePayment).allocatedCents, 1205);
       stdout.writeln('PASS: R4.2B concurrent reversal mixed paid total rejected and fresh graph recovered');
+
+      // R4.2B-3: change the destination of an existing legacy receipt
+      // without changing its amount. Mutate only after the first graph and
+      // summary have been read, through the second authenticated account.
+      final reconciledPayment = volumePaymentId(2);
+      final stablePage = supabasePassageGraphPage(financialScope, event);
+      var reconciled = false;
+      await expectLater(readVerifiedPassageGraph(
+        eventId: event,
+        checkScope: financialScope.check,
+        validateAuthority: () => financialScope.requireFinance(event),
+        readPage: stablePage,
+        loadTotals: () async {
+          final before = await loadSupabaseFinancialTotals(financialScope, event);
+          expect(before.single.paidCents, 1203);
+          final change = await writer.rpc('reconcile_payment_allocations', params: {
+            'p_payment_id': reconciledPayment,
+            'p_allocations': [{'passenger_id': passengerId(1),
+              'event_day_id': day, 'amount_cents': 1}],
+          });
+          expect(change is Map && change['success'] == true, isTrue);
+          final after = await loadSupabaseFinancialTotals(financialScope, event);
+          expect(after.single.paidCents, 1203);
+          reconciled = true;
+          return before;
+        },
+      ), throwsFormatException);
+      expect(reconciled, isTrue);
+      final sameTotal = (await loadSupabasePassageGraph(financialScope, event)).single;
+      expect(sameTotal.paidCents, 1203);
+      final destination = sameTotal.paymentRecords.singleWhere(
+          (p) => p.id == reconciledPayment).allocations!.single;
+      expect(destination.passengerId, passengerId(1));
+      expect(destination.dayId, day);
+      expect(destination.amountCents, 1);
+      stdout.writeln('PASS: R4.2B same-total reconciliation rejected and exact destination recovered');
+
+      // Keep the original SDK session; revoke only financial authority
+      // in the disposable fixture. No new privileges or JWT replacement.
+      var revoked = false;
+      try {
+        await expectLater(readVerifiedPassageGraph(
+          eventId: event,
+          checkScope: financialScope.check,
+          validateAuthority: () => financialScope.requireFinance(event),
+          readPage: stablePage,
+          loadTotals: () async {
+            final before = await loadSupabaseFinancialTotals(financialScope, event);
+            await _sql("UPDATE public.congregation_members SET role='MEMBER' "
+                "WHERE congregation_id='$_congregation' AND user_id='$user'");
+            revoked = true;
+            return before;
+          },
+        ), throwsStateError);
+        expect(revoked, isTrue);
+        expect(SupabaseRealtimeHub.sessionStamp(client.auth.currentSession), stamp);
+        expect(await client.from('payments').select('id')
+            .eq('id', reconciledPayment), isEmpty);
+        await expectLater(loadSupabasePassageGraph(financialScope, event),
+            throwsStateError);
+        stdout.writeln('PASS: R4.2B financial authority revoked between scans with original session, no graph published');
+      } finally {
+        await _sql("UPDATE public.congregation_members SET role='ADMIN' "
+            "WHERE congregation_id='$_congregation' AND user_id='$user'");
+      }
+      final authorizedAgain = (await loadSupabasePassageGraph(financialScope, event)).single;
+      expect(authorizedAgain.paidCents, 1203);
+      stdout.writeln('PASS: R4.2B fresh authorized graph recovered after fixture grant restoration');
+
     } finally {
       await writer.dispose();
       writerStorage.clear();

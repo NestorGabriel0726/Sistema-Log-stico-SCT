@@ -112,4 +112,55 @@ void main() {
     pending.complete([]);
     await rejected;
   });
+
+  test('R4.2B-3 rejects changed metadata at identical paid cents and recovers', () async {
+    var changed = false;
+    Future<List<Map<String, dynamic>>> page(
+        PassageGraphPart part, List<String> parents, String? cursor, int limit) async {
+      if (cursor != null) return [];
+      return switch (part) {
+        PassageGraphPart.passages => [root()],
+        PassageGraphPart.payments => [
+          {...pay(2), 'notes': changed ? 'updated' : 'original'},
+        ],
+        _ => [],
+      };
+    }
+    Future<List<RemotePassageTotals>> totals() async {
+      changed = true;
+      return [RemotePassageTotals(passage, 10000, 1)];
+    }
+    Future<void> authorize() async {}
+    await expectLater(readVerifiedPassageGraph(
+      eventId: event, checkScope: () {}, validateAuthority: authorize,
+      readPage: page, loadTotals: totals,
+    ), throwsFormatException);
+    final recovered = await readVerifiedPassageGraph(
+      eventId: event, checkScope: () {}, validateAuthority: authorize,
+      readPage: page, loadTotals: totals,
+    );
+    expect(recovered.single.paidCents, 1);
+    expect(recovered.single.paymentRecords.single.notes, 'updated');
+  });
+
+  test('R4.2B-3 denies authority revoked between scans before any replay', () async {
+    var allowed = true;
+    var pageCalls = 0;
+    await expectLater(readVerifiedPassageGraph(
+      eventId: event, checkScope: () {},
+      validateAuthority: () async {
+        if (!allowed) throw StateError('revoked');
+      },
+      readPage: (part, parents, cursor, limit) async {
+        pageCalls++;
+        return part == PassageGraphPart.passages && cursor == null ? [root()] : [];
+      },
+      loadTotals: () async {
+        allowed = false;
+        return [RemotePassageTotals(passage, 10000, 0)];
+      },
+    ), throwsStateError);
+    // One root page + empty confirmation + empty links and payments.
+    expect(pageCalls, 4);
+  });
 }

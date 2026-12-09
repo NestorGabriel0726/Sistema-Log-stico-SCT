@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import '../../domain/models.dart';
 import '../operational_read_context.dart';
@@ -15,17 +16,90 @@ typedef PassageGraphPage = Future<List<Map<String, dynamic>>> Function(
 
 Future<List<PassageGroup>> loadSupabasePassageGraph(
     OperationalReadScope scope, String eventId) async {
-  await scope.requireFinance(eventId);
-  final groups = await readPassageGraph(
+  return readVerifiedPassageGraph(
     eventId: eventId,
     checkScope: scope.check,
+    validateAuthority: () => scope.requireFinance(eventId),
     readPage: supabasePassageGraphPage(scope, eventId),
+    loadTotals: () => loadSupabaseFinancialTotals(scope, eventId),
   );
-  final totals = await loadSupabaseFinancialTotals(scope, eventId);
-  requirePassageGraphPaidParity(groups, totals);
-  await scope.requireFinance(eventId);
-  scope.check();
-  return groups;
+}
+
+/// Canonicalize JSON objects without depending on their key order. Array
+/// order remains significant. Keep this transcript in memory, never in logs.
+Object? _canonicalPageValue(Object? value) {
+  if (value is Map<String, dynamic>) {
+    final keys = value.keys.toList()..sort();
+    return {for (final key in keys) key: _canonicalPageValue(value[key])};
+  }
+  if (value is List) {
+    return value.map(_canonicalPageValue).toList(growable: false);
+  }
+  return value;
+}
+
+/// Bounded optimistic verification, not a PostgreSQL transaction snapshot.
+/// A second scan must agree with the first on every projected row, cursor
+/// and relationship, including changes that leave paid cents unchanged.
+/// Both scans, summary and authority checks share one wall-clock budget.
+Future<List<PassageGroup>> readVerifiedPassageGraph({
+  required String eventId,
+  required void Function() checkScope,
+  required Future<void> Function() validateAuthority,
+  required PassageGraphPage readPage,
+  required Future<List<RemotePassageTotals>> Function() loadTotals,
+}) async {
+  const budget = Duration(seconds: 20);
+  final clock = Stopwatch()..start();
+  final transcript = <String>[];
+  var replayIndex = 0;
+
+  Future<T> bounded<T>(Future<T> Function() action) async {
+    checkScope();
+    final remaining = budget - clock.elapsed;
+    if (remaining <= Duration.zero) {
+      throw TimeoutException('Tempo de verificação financeira excedido.');
+    }
+    final result = await action().timeout(remaining);
+    checkScope();
+    if (clock.elapsed >= budget) {
+      throw TimeoutException('Tempo de verificação financeira excedido.');
+    }
+    return result;
+  }
+
+  Future<List<PassageGroup>> scan({required bool replay}) => readPassageGraph(
+    eventId: eventId,
+    checkScope: checkScope,
+    readPage: (part, parents, cursor, limit) async {
+      final rows = await bounded(() => readPage(part, parents, cursor, limit));
+      final signature = jsonEncode(_canonicalPageValue([
+        part.name, parents, cursor, limit, rows,
+      ]));
+      if (replay) {
+        if (replayIndex >= transcript.length ||
+            transcript[replayIndex++] != signature) {
+          throw const FormatException('Leitura financeira alterada durante verificação.');
+        }
+      } else {
+        transcript.add(signature);
+      }
+      return rows;
+    },
+  );
+
+  await bounded(validateAuthority);
+  final first = await scan(replay: false);
+  final totals = await bounded(loadTotals);
+  requirePassageGraphPaidParity(first, totals);
+  await bounded(validateAuthority);
+  final second = await scan(replay: true);
+  if (replayIndex != transcript.length) {
+    throw const FormatException('Leitura financeira alterada durante verificação.');
+  }
+  requirePassageGraphPaidParity(second, totals);
+  await bounded(validateAuthority);
+  return second;
 }
 
 /// Shared authenticated page source; the graph orchestrator checks scope
@@ -43,7 +117,7 @@ PassageGraphPage supabasePassageGraphPage(
         PassageGraphPart.payments => client.from('payments')
             .select('id,passage_id,amount_cents,payment_method,notes,payment_date,'
                 'payer_person_id,payer_name_snapshot,allocations_known,status,'
-                'voided_at,void_reason,created_at').inFilter('passage_id', parents),
+                'voided_at,void_reason,created_at,updated_at').inFilter('passage_id', parents),
         PassageGraphPart.allocations => client.from('payment_allocations')
             .select('id,payment_id,amount_cents,passenger_name_snapshot,'
                 'event_date_snapshot,passenger_days(event_passenger_id,event_day_id)')
@@ -57,7 +131,7 @@ PassageGraphPage supabasePassageGraphPage(
 
 /// Reject observable disagreement with the authoritative totals. Equal paid
 /// totals alone are NOT a transaction snapshot or a proof of unchanged
-/// allocation metadata. The candidate remains unwired until stronger fences.
+/// allocation metadata. The candidate therefore also verifies raw pages.
 void requirePassageGraphPaidParity(
     List<PassageGroup> groups, List<RemotePassageTotals> totals) {
   final byId = {for (final group in groups) group.id: group.paidCents};
