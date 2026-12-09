@@ -390,6 +390,13 @@ jobs:
           python3 tool/ci/r42_security_advisor_delta.py "$work/before.json" "$work/after.json"
           echo 'PASS: R4.2-C2J checked-in capacity migration upgrade 70 to 71 and advisor delta approved'
 
+      - name: R4.2-C2K harden legacy helper search paths and verify zero security warnings
+        if: github.ref == 'refs/heads/sct/android-web-windows'
+        shell: bash
+        run: |
+          bash -n tool/ci/r42_helper_search_path_preflight.sh
+          bash tool/ci/r42_helper_search_path_preflight.sh
+
       - name: Inspect PostgreSQL version, pgcrypto schema and ensure pgTAP
         id: database
         env:

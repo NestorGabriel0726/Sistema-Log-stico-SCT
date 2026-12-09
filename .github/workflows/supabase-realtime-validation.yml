@@ -219,6 +219,14 @@ jobs:
           test "$(psql_local -c "SELECT count(*) FROM supabase_migrations.schema_migrations WHERE version='20261209202749'")" = 1
           test "$(psql_local -c 'SELECT count(*) FROM sct_financial_snapshot_private.capacity_slots')" = 8
           echo 'PASS: R4.2-C2J clean reset applied all 71 migrations stable invoker RPCs and capacity slots'
+      - name: R4.2-C2K apply disposable helper search-path candidate
+        env:
+          PGPASSWORD: postgres
+        run: |
+          set -euo pipefail
+          test "${GITHUB_ACTIONS:-}" = true
+          psql -Xqw -h 127.0.0.1 -p 54322 -U postgres -d postgres -v ON_ERROR_STOP=1 -f supabase/ci/r42_search_path_candidate.sql
+          psql -Xqw -h 127.0.0.1 -p 54322 -U postgres -d postgres -v ON_ERROR_STOP=1 -f supabase/ci/r42_search_path_probe.sql
       - name: Verify actual authenticated WebSocket delivery and isolation
         run: '"$RUNNER_TEMP/r21-venv/bin/python" supabase/tests/integration/realtime_transport_r21_test.py'
       - name: Verify actual Flutter private channel and authenticated read
