@@ -2869,6 +2869,105 @@ Future<void> _verifyPassengerPagination(String key) async {
 
 
 
+      // C2H: reserve seven capacity rows in an independent owner transaction.
+      // Two genuine authenticated clients contend for the last row; only one
+      // may commit, regardless of which arrives first. No global capture lock.
+      expect(await _sql("SELECT count(*) FROM sct_financial_snapshot_private.snapshots"),'0');
+      await expectLater(_sql("BEGIN; SET LOCAL ROLE authenticated; "
+          "SELECT count(*) FROM sct_financial_snapshot_private.capacity_slots; ROLLBACK;"),
+          throwsA(isA<_FixtureSqlFailure>().having((e) => e.state,'state','42501')));
+      final capacityTx = await Process.start('psql',
+          ['-XAtq','-w','-h','127.0.0.1','-p','54322','-U','postgres','-d','postgres',
+            '-v','ON_ERROR_STOP=1'],
+          environment: {'PGPASSWORD':'postgres'});
+      final capacityOutput = StreamIterator(capacityTx.stdout.transform(utf8.decoder).transform(const LineSplitter()));
+      final capacityErrors = capacityTx.stderr.drain<void>();
+      String? capacityA;
+      String? capacityB;
+      Future<String?> reserveA() async {
+        try {
+          final response = await openPaged(financialEvent,root:lastPassage);
+          expect(response,isA<Map>());
+          final id = (response as Map)['id'] as String;
+          expect(RegExp(r'^[0-9a-f-]{36}$').hasMatch(id),isTrue);
+          return capacityA = id;
+        } on PostgrestException catch (error) {
+          expect(error.code,'54000');
+          expect(error.message,'R42_CAPACITY_BUSY');
+          return null;
+        }
+      }
+      Future<String?> reserveB() async {
+        try {
+          return capacityB = await openOtherEnvironment();
+        } on PostgrestException catch (error) {
+          expect(error.code,'54000');
+          expect(error.message,'R42_CAPACITY_BUSY');
+          return null;
+        }
+      }
+      Future<void> closeCapacityA() async {
+        final id = capacityA;
+        if (id != null) {
+          expect(await closePaged(id),isTrue);
+          capacityA = null;
+        }
+      }
+      Future<void> closeCapacityB() async {
+        final id = capacityB;
+        if (id != null) {
+          expect(await writer.rpc('sct_financial_snapshot_close',params:{
+            'p_snapshot_id':id,'p_environment_id':_otherCongregation,'p_event_id':_otherEvent,
+          }).timeout(const Duration(seconds:10)),isTrue);
+          capacityB = null;
+        }
+      }
+      try {
+        capacityTx.stdin.writeln("BEGIN; SELECT slot FROM sct_financial_snapshot_private.capacity_slots "
+            "WHERE slot<=7 ORDER BY slot FOR UPDATE; SELECT 'R42_CAPACITY_READY';");
+        await capacityTx.stdin.flush();
+        for (var n=1;n<=7;n++) {
+          expect(await capacityOutput.moveNext().timeout(const Duration(seconds:10)),isTrue);
+          expect(capacityOutput.current,'$n');
+        }
+        expect(await capacityOutput.moveNext().timeout(const Duration(seconds:10)),isTrue);
+        expect(capacityOutput.current,'R42_CAPACITY_READY');
+        final results = await Future.wait([reserveA(),reserveB()]);
+        expect(results.whereType<String>(),hasLength(1));
+        expect(await _sql("SELECT count(*)||':'||min(capacity_slot) FROM sct_financial_snapshot_private.snapshots"),'1:8');
+        if (capacityA != null) {
+          expect(await readPaged(client,capacityA!,0),isNotNull);
+          await closeCapacityA();
+          expect(await reserveB(),isNotNull);
+        } else {
+          expect(await readOtherEnvironment(capacityB!),isNotNull);
+          await closeCapacityB();
+          expect(await reserveA(),isNotNull);
+        }
+        expect(await _sql("SELECT count(*)||':'||min(capacity_slot) FROM sct_financial_snapshot_private.snapshots"),'1:8');
+        await closeCapacityA();
+        await closeCapacityB();
+        expect(await _sql("SELECT count(*) FROM sct_financial_snapshot_private.snapshots"),'0');
+        capacityTx.stdin.writeln("ROLLBACK; SELECT 'R42_CAPACITY_RELEASED';");
+        await capacityTx.stdin.flush();
+        expect(await capacityOutput.moveNext().timeout(const Duration(seconds:10)),isTrue);
+        expect(capacityOutput.current,'R42_CAPACITY_RELEASED');
+        final recovered = await Future.wait([reserveA(),reserveB()]);
+        expect(recovered.whereType<String>(),hasLength(2));
+        expect(await _sql("SELECT count(*)||':'||count(DISTINCT capacity_slot) FROM sct_financial_snapshot_private.snapshots"),'2:2');
+        await closeCapacityA();
+        await closeCapacityB();
+        expect(await _sql("SELECT count(*) FROM sct_financial_snapshot_private.rows"),'0');
+        stdout.writeln('PASS: R4.2-C2H global capacity last-slot race bounded denial slot reuse independent concurrent recovery and private ACL');
+      } finally {
+        await capacityTx.stdin.close();
+        await capacityOutput.cancel();
+        await capacityErrors;
+        expect(await capacityTx.exitCode.timeout(const Duration(seconds:10)),0);
+        await closeCapacityA();
+        await closeCapacityB();
+      }
+
       // Exercise the actual repository/provider paths using only a
       // disposable transport injection. Application default stays disabled.
       var adapterOpens = 0;

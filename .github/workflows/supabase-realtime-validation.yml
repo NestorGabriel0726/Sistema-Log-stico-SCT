@@ -214,6 +214,12 @@ jobs:
           test "$(psql_local -c "SELECT count(*) FROM supabase_migrations.schema_migrations WHERE version='20261209192737'")" = 1
           test "$(psql_local -c "SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='public' AND p.proname IN ('sct_financial_snapshot_open','sct_financial_snapshot_read','sct_financial_snapshot_close') AND NOT p.prosecdef")" = 3
           echo 'PASS: R4.2 clean reset applied all 70 migrations and installed stable invoker RPCs'
+          psql -X -w -h 127.0.0.1 -p 54322 -U postgres -d postgres -v ON_ERROR_STOP=1 -v VERBOSITY=verbose -f supabase/ci/r42_snapshot_capacity_candidate.sql > "$RUNNER_TEMP/r42-capacity-install.log" 2>&1 || {
+            echo "::error::Disposable capacity candidate installation failed"
+            grep -Eo '(ERROR|FATAL): +[0-9A-Z]{5}:' "$RUNNER_TEMP/r42-capacity-install.log" || true
+            exit 1
+          }
+          echo 'PASS: R4.2-C2H disposable capacity candidate installed over exact release migration'
       - name: Verify actual authenticated WebSocket delivery and isolation
         run: '"$RUNNER_TEMP/r21-venv/bin/python" supabase/tests/integration/realtime_transport_r21_test.py'
       - name: Verify actual Flutter private channel and authenticated read
@@ -315,6 +321,8 @@ jobs:
           echo 'PASS: R4.2 mandatory release isolation marker verified'
           grep -Fq 'PASS: R4.2-C2G default-off actual release selection shared adapter targeted detail CDC Dashboard exact revisions and foreign scope denial' "$RUNNER_TEMP/r33-sdk-validation.log"
           echo 'PASS: R4.2-C2G mandatory actual release integration marker verified'
+          grep -Fq 'PASS: R4.2-C2H global capacity last-slot race bounded denial slot reuse independent concurrent recovery and private ACL' "$RUNNER_TEMP/r33-sdk-validation.log"
+          echo 'PASS: R4.2-C2H mandatory capacity concurrency marker verified'
           echo "PASS: R4.2-C2B mandatory source SELECT identity parity marker verified"
       - name: Safe Realtime diagnostics on failure
         if: failure()
