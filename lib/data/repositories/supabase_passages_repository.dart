@@ -5,21 +5,46 @@ import '../../domain/models.dart';
 import '../../domain/repositories/passages_repository.dart';
 import '../operational_read_context.dart';
 import 'supabase_passage_graph_reader.dart';
+import 'paged_financial_snapshot_reader.dart';
 import 'supabase_error_mapper.dart';
 import 'supabase_mappers.dart';
 import 'supabase_realtime.dart';
 import 'financial_realtime_dependencies.dart';
 
 class SupabasePassagesRepository implements PassagesRepository, RemotePaymentMaintenance {
-  SupabasePassagesRepository(this._client, {this.readScope});
+  SupabasePassagesRepository(this._client, {this.readScope, this.snapshotLoader});
 
   final SupabaseClient _client;
   final OperationalReadScope? Function()? readScope;
+  final FinancialSnapshotLoader? snapshotLoader;
+
+  /// Used by the single shared financial provider; no legacy fallback once
+  /// an explicit transactional transport has been selected.
+  Future<TransactionalFinancialRead> loadFinancialSnapshot(String eventId,
+      {required OperationalReadScope pinnedScope}) async {
+    final scope = _requireReadScope();
+    if (scope != pinnedScope) {
+      throw StateError('Contexto financeiro alterado.');
+    }
+    final loader = snapshotLoader;
+    if (loader == null) throw StateError('Transporte financeiro indisponível.');
+    final result = await loader(pinnedScope, eventId);
+    pinnedScope.check();
+    return result;
+  }
+
+  Future<List<PassageGroup>> _loadList(OperationalReadScope scope, String eventId) async {
+    final loader = snapshotLoader;
+    if (loader == null) return loadSupabasePassageGraph(scope, eventId);
+    final result = await loader(scope, eventId);
+    scope.check();
+    return result.groups;
+  }
 
   @override
   Future<List<PassageGroup>> listPassages(String eventId) async {
     final scope = _requireReadScope();
-    return loadSupabasePassageGraph(scope, eventId);
+    return _loadList(scope, eventId);
   }
 
   OperationalReadScope _requireReadScope() {
@@ -39,7 +64,16 @@ class SupabasePassagesRepository implements PassagesRepository, RemotePaymentMai
   @override
   Future<PassageGroup?> getPassage(String id) async {
     final scope = _requireReadScope();
-    return loadSupabasePassageById(scope, id);
+    final loader = snapshotLoader;
+    if (loader == null) return loadSupabasePassageById(scope, id);
+    final eventId = await resolveSupabasePassageEventId(scope, id);
+    if (eventId == null) return null;
+    final snapshot = await loader(scope, eventId, passageId: id);
+    scope.check();
+    if (snapshot.groups.length != 1 || snapshot.groups.single.id != id) {
+      throw const FormatException('Passagem alterada durante a leitura.');
+    }
+    return snapshot.groups.single;
   }
 
   @override
@@ -493,7 +527,7 @@ class SupabasePassagesRepository implements PassagesRepository, RemotePaymentMai
     }
     return SupabaseRealtimeHub(_client).watchSnapshots(
       FinancialRealtimeDependencies.passages,
-      () => loadSupabasePassageGraph(scope, eventId),
+      () => _loadList(scope, eventId),
       eventId: eventId,
       discardOnSignal: true,
     );

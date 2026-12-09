@@ -184,7 +184,7 @@ Future<List<PassageGroup>> loadSupabasePassageGraph(
 
 /// Resolve a root only in the selected environment. Missing or RLS-hidden
 /// roots and roots in a different selected environment return null.
-Future<PassageGroup?> loadSupabasePassageById(
+Future<String?> resolveSupabasePassageEventId(
     OperationalReadScope scope, String passageId) async {
   scope.check();
   final root = await scope.client.from('passages')
@@ -200,6 +200,13 @@ Future<PassageGroup?> loadSupabasePassageById(
       event is! Map || event['congregation_id'] != scope.environmentId) {
     throw const FormatException('Passagem fora do contexto selecionado.');
   }
+  return eventId;
+}
+
+Future<PassageGroup?> loadSupabasePassageById(
+    OperationalReadScope scope, String passageId) async {
+  final eventId = await resolveSupabasePassageEventId(scope, passageId);
+  if (eventId == null) return null;
   final groups = await readVerifiedPassageGraph(
     eventId: eventId,
     passageId: passageId,

@@ -8,6 +8,7 @@ import 'dart:math';
 
 import 'package:crypto/crypto.dart';
 import 'package:transport_logistics/data/repositories/financial_snapshot_page_verifier.dart';
+import 'package:transport_logistics/data/repositories/paged_financial_snapshot_reader.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:transport_logistics/core/config/backend_mode.dart';
@@ -2694,6 +2695,83 @@ Future<void> _verifyPassengerPagination(String key) async {
 
 
 
+      // Exercise the actual repository/provider paths using only a
+      // disposable transport injection. Application default stays disabled.
+      var adapterOpens = 0;
+      final adapter = PagedFinancialSnapshotReader(
+        open: (scope, eid, root) async {
+          adapterOpens++;
+          return await scope.client.rpc('r42c2_ci_paged_open', params: {
+            'p_environment_id': scope.environmentId, 'p_event_id': eid, 'p_passage_id': root,
+          });
+        },
+        readPage: (scope, eid, id, after) async => await scope.client.rpc(
+            'r42c2_ci_paged_read', params: {
+              'p_snapshot_id': id, 'p_environment_id': scope.environmentId,
+              'p_event_id': eid, 'p_after': after,
+            }),
+        close: (scope, eid, id) async => await scope.client.rpc(
+            'r42c2_ci_paged_close', params: {
+              'p_snapshot_id': id, 'p_environment_id': scope.environmentId, 'p_event_id': eid,
+            }),
+      );
+      final integratedRepo = SupabasePassagesRepository(client,
+          readScope: () => financialScope, snapshotLoader: adapter.load);
+      final integratedDetail = (await integratedRepo.getPassage(passage))!;
+      expect(integratedDetail.paymentRecords.length, 5203);
+      expect(integratedDetail.voidedPaymentRecords.length, 2);
+      expect(integratedDetail.paidCents, 10019);
+      final integratedCancelled = (await integratedRepo.getPassage(cancelledId))!;
+      expect(integratedCancelled.paidCents, 0);
+      expect(integratedCancelled.voidedPaymentRecords.single.id, cancelledPayment);
+      final beforeDenied = adapterOpens;
+      expect(await integratedRepo.getPassage('e4520000-0000-4000-8000-000000000001'), isNull);
+      expect(adapterOpens, beforeDenied);
+      await expectLater(integratedRepo.listPassages(_otherEvent), throwsStateError);
+      final integratedList = await integratedRepo.listPassages(event);
+      expect(integratedList.single.id, passage);
+      expect(integratedList.single.paidCents, 10019);
+      final deniedRepo = SupabasePassagesRepository(client,
+          readScope: () => financialScope,
+          snapshotLoader: (_, __, {String? passageId}) async {
+            throw StateError('Synthetic transport denial');
+          });
+      await expectLater(deniedRepo.listPassages(event), throwsStateError);
+      final container = ProviderContainer(overrides: [
+        backendModeProvider.overrideWithValue(BackendMode.supabase),
+        supabaseClientProvider.overrideWithValue(client),
+        operationalReadScopeProvider.overrideWithValue(financialScope),
+        financialSnapshotLoaderProvider.overrideWithValue(adapter.load),
+      ]);
+      final graphProvider = eventPassagesProvider(event);
+      final totalsProvider = eventFinancialTotalsProvider(event);
+      final sharedProvider = eventTransactionalFinancialSnapshotProvider(event);
+      final graphSub = container.listen(graphProvider, (_, __) {});
+      final totalsSub = container.listen(totalsProvider, (_, __) {});
+      final sharedSub = container.listen(sharedProvider, (_, __) {});
+      try {
+        await container.read(sharedProvider.future).timeout(const Duration(seconds: 25));
+        await container.read(graphProvider.future).timeout(const Duration(seconds: 25));
+        await container.read(totalsProvider.future).timeout(const Duration(seconds: 25));
+        // Compare one observed revision: a Realtime rejoin may have
+        // invalidated the initial response before the projections settled.
+        await _until(() {
+          final shared = withoutObsoleteOperationalData(container.read(sharedProvider)).valueOrNull;
+          return shared != null &&
+              identical(withoutObsoleteOperationalData(container.read(graphProvider)).valueOrNull, shared.groups) &&
+              identical(withoutObsoleteOperationalData(container.read(totalsProvider)).valueOrNull, shared.totals);
+        });
+        final shared = container.read(sharedProvider).requireValue;
+        expect(shared.groups.single.id, passage);
+        expect(shared.totals.single.passageId, passage);
+        expect(shared.totals.single.paidCents, 10019);
+        stdout.writeln('PASS: R4.2-C2B injected paged repository list targeted cancelled detail and shared provider exact graph totals no fallback');
+      } finally {
+        graphSub.close();
+        totalsSub.close();
+        sharedSub.close();
+        container.dispose();
+      }
 
 
 

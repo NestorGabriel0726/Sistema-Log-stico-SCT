@@ -300,6 +300,8 @@ jobs:
           echo "PASS: R4.2-C2B mandatory durable authority session least privilege and automatic cleanup markers verified"
           grep -Fq 'PASS: R4.2-C2B independent environment epochs concurrent commit no cross invalidation durable ABA recovery' "$RUNNER_TEMP/r33-sdk-validation.log"
           echo "PASS: R4.2-C2B mandatory environment authority concurrency marker verified"
+          grep -Fq 'PASS: R4.2-C2B injected paged repository list targeted cancelled detail and shared provider exact graph totals no fallback' "$RUNNER_TEMP/r33-sdk-validation.log"
+          echo "PASS: R4.2-C2B mandatory injected repository and shared provider integration marker verified"
       - name: Safe Realtime diagnostics on failure
         if: failure()
         run: |

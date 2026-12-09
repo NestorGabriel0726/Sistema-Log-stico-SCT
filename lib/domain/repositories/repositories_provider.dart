@@ -11,6 +11,8 @@ import '../../data/operational_read_context.dart';
 import '../../data/repositories/operational_realtime_dependencies.dart';
 import '../../data/repositories/financial_realtime_dependencies.dart';
 import '../../data/repositories/supabase_financial_totals_reader.dart';
+import '../../data/repositories/paged_financial_snapshot_reader.dart';
+import '../../data/repositories/supabase_passage_graph_reader.dart';
 import '../../data/repositories/supabase_realtime.dart';
 import '../../data/repositories/local_allocations_repository.dart';
 import '../../data/repositories/local_check_in_repository.dart';
@@ -236,16 +238,56 @@ final eventPassengersProvider = StreamProvider.autoDispose
       return _watchOperational(ref, () => repo.watchPassengers(eventId), eventId: eventId);
     });
 
+/// Explicit injection only. The application does not select a disposable
+/// RPC or silently enable the transactional transport in hosted environments.
+final financialSnapshotLoaderProvider = Provider<FinancialSnapshotLoader?>((ref) => null);
+
 final passagesRepositoryProvider = Provider<PassagesRepository>((ref) {
   if (ref.watch(backendModeProvider) == BackendMode.supabase) {
     final client = ref.watch(supabaseClientProvider);
     if (client == null) return const UnavailablePassagesRepository();
     return SupabasePassagesRepository(client,
       readScope: () => ref.read(operationalReadScopeProvider),
+      snapshotLoader: ref.watch(financialSnapshotLoaderProvider),
     );
   }
   return LocalPassagesRepository(ref.watch(localStoreProvider));
 });
+
+/// One financial graph and its totals per event, session and selected scope.
+/// Only the explicitly injected transport enables this stream.
+final eventTransactionalFinancialSnapshotProvider = StreamProvider.autoDispose
+    .family<TransactionalFinancialRead, String>((ref, eventId) {
+      final client = ref.watch(supabaseClientProvider);
+      final repo = ref.watch(passagesRepositoryProvider);
+      if (ref.watch(backendModeProvider) != BackendMode.supabase ||
+          client == null || ref.watch(financialSnapshotLoaderProvider) == null ||
+          repo is! SupabasePassagesRepository) {
+        return Stream.error(StateError('Snapshot financeiro remoto indisponível.'));
+      }
+      final scope = ref.watch(operationalReadScopeProvider);
+      if (scope == null) {
+        return Stream.error(StateError('Ambiente financeiro indisponível.'));
+      }
+      final hub = SupabaseRealtimeHub(client);
+      ref.onDispose(() => unawaited(hub.dispose()));
+      return _watchOperational(ref, () => hub.watchSnapshots(
+        FinancialRealtimeDependencies.passages,
+        () => repo.loadFinancialSnapshot(eventId, pinnedScope: scope),
+        eventId: eventId, discardOnSignal: true,
+      ), eventId: eventId, financial: true);
+    });
+
+Stream<T> _financialSnapshotProjection<T>(Ref ref, String eventId,
+    T Function(TransactionalFinancialRead) project) {
+  final provider = eventTransactionalFinancialSnapshotProvider(eventId);
+  final value = withoutObsoleteOperationalData(ref.watch(provider));
+  if (value.isLoading) {
+    return Stream.fromFuture(ref.watch(provider.future).then(project));
+  }
+  if (value.hasError) return Stream.error(value.error!, value.stackTrace!);
+  return Stream.value(project(value.requireValue));
+}
 
 // Security-invoker view already deployed by the financial migration.
 // No new publication, security-definer function or grant.
@@ -254,6 +296,9 @@ final eventFinancialTotalsProvider = StreamProvider.autoDispose
       final client = ref.watch(supabaseClientProvider);
       if (ref.watch(backendModeProvider) != BackendMode.supabase || client == null) {
         return Stream.error(StateError('Resumo financeiro remoto indisponível.'));
+      }
+      if (ref.watch(financialSnapshotLoaderProvider) != null) {
+        return _financialSnapshotProjection(ref, eventId, (snapshot) => snapshot.totals);
       }
       final scope = ref.watch(operationalReadScopeProvider);
       if (scope == null) {
@@ -273,6 +318,10 @@ final eventFinancialTotalsProvider = StreamProvider.autoDispose
 
 final eventPassagesProvider = StreamProvider.autoDispose
     .family<List<PassageGroup>, String>((ref, eventId) {
+      if (ref.watch(backendModeProvider) == BackendMode.supabase &&
+          ref.watch(financialSnapshotLoaderProvider) != null) {
+        return _financialSnapshotProjection(ref, eventId, (snapshot) => snapshot.groups);
+      }
       final repo = ref.watch(passagesRepositoryProvider);
       return _watchOperational(ref, () => repo.watchPassages(eventId), eventId: eventId, financial: true);
     });

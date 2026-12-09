@@ -86,9 +86,17 @@ class _OverviewTabState extends ConsumerState<OverviewTab> {
       final passengersData = ref.watchOperational(eventPassengersProvider(widget.eventId));
       final vehiclesData = ref.watchOperational(eventVehiclesProvider(widget.eventId));
       final allocationsData = ref.watchOperational(eventAllocationsProvider(widget.eventId));
-      final passagesData = showFinance ? ref.watchOperational(eventPassagesProvider(widget.eventId)) : null;
-      final totalsData = showFinance && ref.watch(supabaseClientProvider) != null
-          ? ref.watchOperational(eventFinancialTotalsProvider(widget.eventId)) : null;
+      // If explicitly enabled, both financial values come from the very
+      // same AsyncValue, not two independently scheduled projections.
+      final transactional = showFinance && ref.watch(financialSnapshotLoaderProvider) != null
+          ? ref.watchOperational(eventTransactionalFinancialSnapshotProvider(widget.eventId)) : null;
+      final passagesData = transactional != null
+          ? transactional.whenData((value) => value.groups)
+          : showFinance ? ref.watchOperational(eventPassagesProvider(widget.eventId)) : null;
+      final totalsData = transactional != null
+          ? transactional.whenData((value) => value.totals)
+          : showFinance && ref.watch(supabaseClientProvider) != null
+              ? ref.watchOperational(eventFinancialTotalsProvider(widget.eventId)) : null;
       final sources = <AsyncValue<dynamic>>[eventData, daysData, passengersData, vehiclesData,
         allocationsData, if (passagesData != null) passagesData,
         if (totalsData != null) totalsData];
@@ -101,6 +109,7 @@ class _OverviewTabState extends ConsumerState<OverviewTab> {
           ref.invalidate(eventVehiclesProvider(widget.eventId));
           ref.invalidate(eventAllocationsProvider(widget.eventId));
           if (showFinance) {
+            ref.invalidate(eventTransactionalFinancialSnapshotProvider(widget.eventId));
             ref.invalidate(eventPassagesProvider(widget.eventId));
             ref.invalidate(eventFinancialTotalsProvider(widget.eventId));
           }
