@@ -211,21 +211,24 @@ jobs:
           migration="supabase/migrations/20261209192737_r42_financial_snapshot.sql"
           printf '%s  %s\n' '353dd8230544f2326915f12ff9f246f6c1ce16d0ccb700ca61a5eda090a43330' "$migration" | sha256sum -c -
           psql_local() { psql -XAtqw -h 127.0.0.1 -p 54322 -U postgres -d postgres -v ON_ERROR_STOP=1 "$@"; }
-          test "$(psql_local -c 'SELECT count(*) FROM supabase_migrations.schema_migrations')" = 71
+          test "$(psql_local -c 'SELECT count(*) FROM supabase_migrations.schema_migrations')" = 72
           test "$(psql_local -c "SELECT count(*) FROM supabase_migrations.schema_migrations WHERE version='20261209192737'")" = 1
           test "$(psql_local -c "SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='public' AND p.proname IN ('sct_financial_snapshot_open','sct_financial_snapshot_read','sct_financial_snapshot_close') AND NOT p.prosecdef")" = 3
           capacity="supabase/migrations/20261209202749_r42_snapshot_capacity.sql"
           printf '%s  %s\n' '4c553ac00f85213aeca49d8038e5868d8d8820b54b9649c80d029ed3c2f186cf' "$capacity" | sha256sum -c -
           test "$(psql_local -c "SELECT count(*) FROM supabase_migrations.schema_migrations WHERE version='20261209202749'")" = 1
           test "$(psql_local -c 'SELECT count(*) FROM sct_financial_snapshot_private.capacity_slots')" = 8
-          echo 'PASS: R4.2-C2J clean reset applied all 71 migrations stable invoker RPCs and capacity slots'
-      - name: R4.2-C2K apply disposable helper search-path candidate
+          hardening="supabase/migrations/20261209212729_r42_fixed_helper_search_path.sql"
+          printf '%s  %s\n' '19cb1f012131f33c4f35208336a52d6ccdbf662951022a46ec213b89fab5f67f' "$hardening" | sha256sum -c -
+          cmp -s supabase/ci/r42_search_path_candidate.sql "$hardening"
+          test "$(psql_local -c "SELECT count(*) FROM supabase_migrations.schema_migrations WHERE version='20261209212729'")" = 1
+          echo 'PASS: R4.2-C2L clean reset applied all 72 migrations stable invoker RPCs capacity and helper hardening'
+      - name: R4.2-C2L verify migrated helper behavior and security
         env:
           PGPASSWORD: postgres
         run: |
           set -euo pipefail
           test "${GITHUB_ACTIONS:-}" = true
-          psql -Xqw -h 127.0.0.1 -p 54322 -U postgres -d postgres -v ON_ERROR_STOP=1 -f supabase/ci/r42_search_path_candidate.sql
           psql -Xqw -h 127.0.0.1 -p 54322 -U postgres -d postgres -v ON_ERROR_STOP=1 -f supabase/ci/r42_search_path_probe.sql
       - name: Verify actual authenticated WebSocket delivery and isolation
         run: '"$RUNNER_TEMP/r21-venv/bin/python" supabase/tests/integration/realtime_transport_r21_test.py'

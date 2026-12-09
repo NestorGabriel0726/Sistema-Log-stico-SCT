@@ -17,10 +17,19 @@ catalog() {
 catalog > "$work/catalog.before"
 test "$(wc -l < "$work/catalog.before")" = 4
 supabase db advisors --local --type security --level warn --fail-on none --output-format json > "$work/before.json" 2>"$work/before.err"
-psql_local -f supabase/ci/r42_search_path_candidate.sql > "$work/install.log" 2>&1 || {
-  echo '::error::Search path candidate installation failed (raw SQL withheld)'
+migration="supabase/migrations/20261209212729_r42_fixed_helper_search_path.sql"
+git ls-files --error-unmatch "$migration" >/dev/null
+printf '%s  %s\n' '19cb1f012131f33c4f35208336a52d6ccdbf662951022a46ec213b89fab5f67f' "$migration" | sha256sum -c -
+cmp -s supabase/ci/r42_search_path_candidate.sql "$migration"
+supabase migration up --local > "$work/install.log" 2>&1 || {
+  echo '::error::Search path migration application failed (raw SQL withheld)'
+  grep -Eo 'SQLSTATE [0-9A-Z]{5}|At statement: [0-9]+' "$work/install.log" | sort -u || true
   exit 1
 }
+supabase migration list --local
+test "$(psql_local -c 'SELECT count(*) FROM supabase_migrations.schema_migrations')" = 72
+test "$(psql_local -c "SELECT count(*) FROM supabase_migrations.schema_migrations WHERE version='20261209212729'")" = 1
+echo 'PASS: R4.2-C2L checked-in helper migration upgrade 71 to 72 exact identity'
 catalog > "$work/catalog.after"
 cmp -s "$work/catalog.before" "$work/catalog.after"
 echo 'PASS: R4.2-C2K function bodies ACL ownership volatility and all non-config catalog attributes unchanged'
@@ -43,16 +52,4 @@ assert {obj for (name,level,_,schema,obj,_),count in before.items() if name=='fu
 assert not after
 print('PASS: R4.2-C2K all four preexisting security warnings removed; zero WARN/ERROR')
 PY
-# Keep explicit transaction; generation does not apply or register anything.
-supabase migration new r42_fixed_helper_search_path
-shopt -s nullglob
-generated=(supabase/migrations/*_r42_fixed_helper_search_path.sql)
-test "${#generated[@]}" = 1
-migration="${generated[0]}"
-name="$(basename "$migration")"
-[[ "$name" =~ ^[0-9]{14}_r42_fixed_helper_search_path\.sql$ ]]
-[[ "${name%%_*}" > 20261209202749 ]]
-cp supabase/ci/r42_search_path_candidate.sql "$migration"
-echo "R42_HELPER_MIGRATION_GENERATED=$name"
-echo "R42_HELPER_MIGRATION_SHA256=$(sha256sum "$migration" | cut -d' ' -f1)"
-rm "$migration"
+echo 'PASS: R4.2-C2L migration 72 preserved helper behavior and zero local security warnings'

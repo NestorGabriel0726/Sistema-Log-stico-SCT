@@ -286,7 +286,7 @@ jobs:
           exit "$EXIT_CODE"
 
       - name: Reset local database and prepare upgrade baseline (no seed)
-        # Realtime independently tests a clean reset of all 71 migrations.
+        # Realtime independently tests a clean reset of all 72 migrations.
         # This job additionally proves the upgrade of the prior 69 and advisor delta.
         shell: bash
         run: |
@@ -297,9 +297,11 @@ jobs:
             printf '%s  %s\n' '353dd8230544f2326915f12ff9f246f6c1ce16d0ccb700ca61a5eda090a43330' "$migration" | sha256sum -c -
             capacity="supabase/migrations/20261209202749_r42_snapshot_capacity.sql"
             printf '%s  %s\n' '4c553ac00f85213aeca49d8038e5868d8d8820b54b9649c80d029ed3c2f186cf' "$capacity" | sha256sum -c -
+            hardening="supabase/migrations/20261209212729_r42_fixed_helper_search_path.sql"
+            printf '%s  %s\n' '19cb1f012131f33c4f35208336a52d6ccdbf662951022a46ec213b89fab5f67f' "$hardening" | sha256sum -c -
             temporary="$(mktemp -d "$RUNNER_TEMP/r42-baseline.XXXXXX")"
             restore() {
-              for f in "$migration" "$capacity"; do
+              for f in "$migration" "$capacity" "$hardening"; do
                 if test -f "$temporary/$(basename "$f")"; then
                   mv "$temporary/$(basename "$f")" "$f"
                 fi
@@ -307,7 +309,7 @@ jobs:
               rmdir "$temporary"
             }
             trap restore EXIT
-            mv "$migration" "$capacity" "$temporary/"
+            mv "$migration" "$capacity" "$hardening" "$temporary/"
           fi
           supabase db reset --local --no-seed
 
@@ -318,13 +320,23 @@ jobs:
           bash -n tool/ci/r42_release_migration_preflight.sh
           python3 -m py_compile tool/ci/r42_security_advisor_delta.py
           # The first upgrade must apply exactly version 70. Restore 71
-          # even on failure, then the next step independently upgrades it.
+          # and 72 even on failure; subsequent steps independently upgrade.
           set -euo pipefail
           capacity="supabase/migrations/20261209202749_r42_snapshot_capacity.sql"
           printf '%s  %s\n' '4c553ac00f85213aeca49d8038e5868d8d8820b54b9649c80d029ed3c2f186cf' "$capacity" | sha256sum -c -
+          hardening="supabase/migrations/20261209212729_r42_fixed_helper_search_path.sql"
+          printf '%s  %s\n' '19cb1f012131f33c4f35208336a52d6ccdbf662951022a46ec213b89fab5f67f' "$hardening" | sha256sum -c -
           temporary="$(mktemp -d "$RUNNER_TEMP/r42-upgrade70.XXXXXX")"
-          trap 'mv "$temporary/$(basename "$capacity")" "$capacity"; rmdir "$temporary"' EXIT
-          mv "$capacity" "$temporary/"
+          restore() {
+            for f in "$capacity" "$hardening"; do
+              if test -f "$temporary/$(basename "$f")"; then
+                mv "$temporary/$(basename "$f")" "$f"
+              fi
+            done
+            rmdir "$temporary"
+          }
+          trap restore EXIT
+          mv "$capacity" "$hardening" "$temporary/"
           bash tool/ci/r42_release_migration_preflight.sh
 
       - name: R4.2 validate checked-in capacity migration and advisor delta
@@ -336,7 +348,17 @@ jobs:
           test "${GITHUB_ACTIONS:-}" = true
           export PGHOST=127.0.0.1 PGPORT=54322 PGDATABASE=postgres PGUSER=postgres PGPASSWORD=postgres
           work="$(mktemp -d "$RUNNER_TEMP/r42-capacity.XXXXXX")"
-          trap 'rm -rf "$work"' EXIT
+          hardening="supabase/migrations/20261209212729_r42_fixed_helper_search_path.sql"
+          printf '%s  %s\n' '19cb1f012131f33c4f35208336a52d6ccdbf662951022a46ec213b89fab5f67f' "$hardening" | sha256sum -c -
+          restore() {
+            if test -f "$work/original.sql"; then cp "$work/original.sql" "$migration"; fi
+            if test -f "$work/$(basename "$hardening")"; then
+              mv "$work/$(basename "$hardening")" "$hardening"
+            fi
+            rm -rf "$work"
+          }
+          trap restore EXIT
+          mv "$hardening" "$work/"
           test "$(psql -XAtqw -v ON_ERROR_STOP=1 -c 'SELECT count(*) FROM supabase_migrations.schema_migrations')" = 70
           supabase db advisors --local --type security --level warn --fail-on none --output-format json > "$work/before.json" 2>"$work/before.err"
           python3 tool/ci/r42_security_advisor_delta.py "$work/before.json" "$work/before.json"
@@ -355,7 +377,6 @@ jobs:
           # pinned CLI. Inject one failure immediately before COMMIT in the
           # disposable checkout only; never push the fault-injected file.
           cp "$migration" "$work/original.sql"
-          trap 'cp "$work/original.sql" "$migration"; rm -rf "$work"' EXIT
           python3 - "$migration" <<'PY'
           from pathlib import Path
           import sys
@@ -390,7 +411,7 @@ jobs:
           python3 tool/ci/r42_security_advisor_delta.py "$work/before.json" "$work/after.json"
           echo 'PASS: R4.2-C2J checked-in capacity migration upgrade 70 to 71 and advisor delta approved'
 
-      - name: R4.2-C2K harden legacy helper search paths and verify zero security warnings
+      - name: R4.2-C2L apply checked-in helper migration and verify zero security warnings
         if: github.ref == 'refs/heads/sct/android-web-windows'
         shell: bash
         run: |
