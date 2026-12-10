@@ -2144,7 +2144,7 @@ Future<void> _measureR44Pilot(String key, String creator, String marginEvent,
   await _sql("""
     BEGIN;
     INSERT INTO public.events(id,congregation_id,theme,type,start_date,end_date,daily_fare_cents,status,created_by)
-    VALUES ('$event','$_congregation','R44 pilot synthetic','REGIONAL_CONVENTION','2029-01-01','2029-01-01',10000,'OPEN','$creator');
+    VALUES ('$event','$_congregation','R44 pilot synthetic','REGIONAL_CONVENTION','2029-01-01','2029-01-01',0,'OPEN','$creator');
     INSERT INTO public.event_days(id,event_id,event_date,label,sequence_order)
     VALUES ('$day','$event','2029-01-01','R44 pilot day',1);
     INSERT INTO public.vehicles(id,event_id,name,type,physical_capacity,local_capacity,status,created_by)
@@ -2324,11 +2324,45 @@ Future<void> _measureR44Pilot(String key, String creator, String marginEvent,
 
 /// R4.4B1: real release reads in three concurrent authorized sessions,
 /// three rounds, with two unauthorized sessions. CI-only instrumentation.
-Future<void> _measureR44Finance(String event, List<SupabaseClient> clients,
+Future<void> _measureR44Finance(String pilotEvent, List<SupabaseClient> clients,
     List<_LocalLink> links) async {
   expect(clients,hasLength(5));
   final writer=clients.first;
-  const passage='e4930000-0000-4000-8000-000000000001';
+  final creator=writer.auth.currentUser!.id;
+  expect(RegExp(r'^[0-9a-f-]{36}$').hasMatch(creator),isTrue);
+  const event='e4950000-0000-4000-8000-000000000001';
+  const day='e4950000-0000-4000-8000-000000000002';
+  const passage='e4970000-0000-4000-8000-000000000001';
+  // A paid event with outstanding fares must not inherit the zero-fare
+  // operational fixture's active vehicle allocations. Reuse only people.
+  await _sql("""
+    BEGIN;
+    INSERT INTO public.events(id,congregation_id,theme,type,start_date,end_date,daily_fare_cents,status,created_by)
+    VALUES ('$event','$_congregation','R44 finance synthetic','REGIONAL_CONVENTION','2029-01-01','2029-01-01',10000,'OPEN','$creator');
+    INSERT INTO public.event_days(id,event_id,event_date,label,sequence_order)
+    VALUES ('$day','$event','2029-01-01','R44 finance day',1);
+    INSERT INTO public.event_passengers(id,event_id,person_id,full_name_snapshot,category)
+    SELECT replace(id::text,'e4920000','e4960000')::uuid,'$event',
+      person_id,full_name_snapshot,category
+      FROM public.event_passengers WHERE event_id='$pilotEvent';
+    INSERT INTO public.passages(id,event_id,buyer_person_id,buyer_name_snapshot,created_by)
+    SELECT replace(id::text,'e4960000','e4970000')::uuid,event_id,
+      person_id,full_name_snapshot,'$creator'
+      FROM public.event_passengers WHERE event_id='$event';
+    INSERT INTO public.passage_passengers(passage_id,event_passenger_id)
+    SELECT replace(id::text,'e4960000','e4970000')::uuid,id
+      FROM public.event_passengers WHERE event_id='$event';
+    INSERT INTO public.passenger_days(event_passenger_id,event_day_id)
+    SELECT id,'$day' FROM public.event_passengers WHERE event_id='$event';
+    COMMIT;
+  """);
+  expect(await _sql("SELECT count(*) FROM public.passenger_allocations a "
+    "JOIN public.passenger_days pd ON pd.id=a.passenger_day_id "
+    "WHERE pd.event_day_id='$day'"),'0');
+  expect(await _sql("SELECT count(*) FROM public.passenger_allocations a "
+    "JOIN public.passenger_days pd ON pd.id=a.passenger_day_id "
+    "JOIN public.event_days d ON d.id=pd.event_day_id "
+    "WHERE d.event_id='$pilotEvent' AND a.status='ACTIVE'"),'100');
   Future<String> payment(int cents,String method) async {
     final result=await writer.rpc('record_payment',params:{
       'p_passage_id':passage,'p_amount_cents':cents,'p_payment_method':method,
