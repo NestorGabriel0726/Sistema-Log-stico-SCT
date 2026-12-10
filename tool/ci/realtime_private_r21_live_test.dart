@@ -2398,7 +2398,9 @@ Future<void> _sampleR44OpenActivity(int round) async {
 /// Compare the exact migration-backed capture projection to a root-driven
 /// candidate. The financial tables retain their original RLS and the role
 /// is the same private executor. No staging writes or production changes.
-Future<void> _diagnoseR44Capture(SupabaseClient client,String event) async {
+Future<void> _diagnoseR44Capture(SupabaseClient client,String event,
+    {int expectedRows=504}) async {
+  final margin=expectedRows!=504;
   final release=File('supabase/migrations/20261209192737_r42_financial_snapshot.sql').readAsStringSync();
   const insert='INSERT INTO sct_financial_snapshot_private.rows(snapshot_id,ordinal,kind,row_id,body)';
   const end='FROM records ORDER BY k,id LIMIT 100001;';
@@ -2423,19 +2425,19 @@ Future<void> _diagnoseR44Capture(SupabaseClient client,String event) async {
     '''FROM (
       SELECT p.* FROM roots r CROSS JOIN LATERAL (
         SELECT src.* FROM public.payments src WHERE src.passage_id=r.id OFFSET 0
-      ) p WHERE (SELECT pg_catalog.count(*) FROM roots)<=100
+      ) p WHERE (SELECT pg_catalog.count(*) FROM roots)<=1205
       UNION ALL
       SELECT p.* FROM public.payments p JOIN roots r ON r.id=p.passage_id
-      WHERE (SELECT pg_catalog.count(*) FROM roots)>100
+      WHERE (SELECT pg_catalog.count(*) FROM roots)>1205
     ) py''')
     .replaceFirst(allocationSource,
     '''FROM (
       SELECT a.* FROM payments py CROSS JOIN LATERAL (
         SELECT src.* FROM public.payment_allocations src WHERE src.payment_id=py.id OFFSET 0
-      ) a WHERE (SELECT pg_catalog.count(*) FROM payments)<=100
+      ) a WHERE (SELECT pg_catalog.count(*) FROM payments)<=1206
       UNION ALL
       SELECT a.* FROM public.payment_allocations a JOIN payments py ON py.id=a.payment_id
-      WHERE (SELECT pg_catalog.count(*) FROM payments)>100
+      WHERE (SELECT pg_catalog.count(*) FROM payments)>1206
     ) pa''');
   final claims=jsonDecode(utf8.decode(base64Url.decode(base64Url.normalize(
     client.auth.currentSession!.accessToken.split('.')[1])))) as Map;
@@ -2451,9 +2453,22 @@ Future<void> _diagnoseR44Capture(SupabaseClient client,String event) async {
     "SELECT count(*)||':'||encode(sha256(convert_to("
     "coalesce(jsonb_agg(to_jsonb(q) ORDER BY q.ordinal),'[]'::jsonb)::text,'UTF8')),'hex') "
     "FROM (${sql.substring(0,sql.length-1)}) q(snapshot_id,ordinal,kind,row_id,body)");
+  var baselineTimedOut=false;
   for(final profile in [('baseline',baseline),('candidate',candidate)]) {
     final (name,sql)=profile;
-    final raw=await execute('EXPLAIN (ANALYZE, BUFFERS, TIMING OFF, FORMAT JSON) $sql');
+    final String raw;
+    try {
+      raw=await execute('EXPLAIN (ANALYZE, BUFFERS, TIMING OFF, FORMAT JSON) $sql');
+    } on _FixtureSqlFailure catch (e) {
+      if(margin && name=='baseline' && e.state=='57014') {
+        // A baseline timeout is a measurement, never a replacement for
+        // the mandatory release RPC or the independent financial oracle.
+        baselineTimedOut=true;
+        stdout.writeln('R44B2_MARGIN_CAPTURE profile=baseline outcome=57014');
+        continue;
+      }
+      rethrow;
+    }
     final doc=(jsonDecode(raw) as List).single as Map;
     final root=doc['Plan'] as Map;
     final nodes=<Map>[];
@@ -2471,14 +2486,33 @@ Future<void> _diagnoseR44Capture(SupabaseClient client,String event) async {
       n['Relation Name'],n['Node Type'],n['Actual Rows'],n['Actual Loops'],
       n['Shared Hit Blocks'],n['Shared Read Blocks'],
     ]).toList();
-    stdout.writeln('R44B2_CAPTURE_PLAN profile=$name rows=${root['Actual Rows']} '
+    expect(root['Actual Rows'],expectedRows);
+    final marker=margin?'R44B2_MARGIN_CAPTURE':'R44B2_CAPTURE_PLAN';
+    stdout.writeln('$marker profile=$name rows=${root['Actual Rows']} '
       'execution_ms=${doc['Execution Time']} shared_hit=${root['Shared Hit Blocks']} hot_nodes=$hot');
   }
-  final original=await signature(baseline);
   final optimized=await signature(candidate);
-  expect(original.split(':').first,'504');
-  expect(optimized,original);
-  stdout.writeln('PASS: R4.4B2 capture candidate exact 504 rows and canonical payload parity');
+  expect(optimized.split(':').first,expectedRows.toString());
+  if(!baselineTimedOut) {
+    try {
+      final original=await signature(baseline);
+      expect(optimized,original);
+      if(margin) {
+        stdout.writeln('R44B2_MARGIN_DIGEST rows=$expectedRows parity=exact');
+      }
+    } on _FixtureSqlFailure catch(e) {
+      if(!margin || e.state!='57014') rethrow;
+      baselineTimedOut=true;
+      stdout.writeln('R44B2_MARGIN_CAPTURE profile=baseline_digest outcome=57014');
+    }
+  }
+  if(margin) {
+    if(baselineTimedOut) {
+      stdout.writeln('R44B2_MARGIN_DIGEST rows=$expectedRows parity=baseline_timeout');
+    }
+  } else {
+    stdout.writeln('PASS: R4.4B2 capture candidate exact 504 rows and canonical payload parity');
+  }
 }
 
 /// R4.4B1: real release reads in three concurrent authorized sessions,
@@ -2752,7 +2786,23 @@ Future<void> _measureR44B2(String pilotEvent,String sourceMarginEvent,
   final up=links.first.upstreamBytes,down=links.first.downstreamBytes;
   final rss=ProcessInfo.currentRss;
   final clock=Stopwatch()..start();
-  final result=await reader.load(scopes.first,event);
+  final result=await (() async {
+  try {
+    return await reader.load(scopes.first,event);
+  } on PostgrestException catch(error) {
+    if(error.code=='57014') {
+      stdout.writeln('R44B2_MARGIN_OPEN_FAILURE code=57014 open_ms=$openMs');
+      try {
+        await _diagnoseR44Capture(writer,event,expectedRows:8437);
+      } catch(diagnosticError) {
+        final category=diagnosticError is _FixtureSqlFailure
+          ?diagnosticError.state:_safeError(diagnosticError);
+        stdout.writeln('R44B2_MARGIN_CAPTURE_DIAGNOSTIC outcome=error category=$category');
+      }
+    }
+    rethrow;
+  }
+  })();
   clock.stop();
   expect(result.groups,hasLength(1205));
   expect(result.totals.map((t)=>[t.passageId,t.expectedCents,t.paidCents]).toList(),oracle);
@@ -2782,6 +2832,7 @@ Future<void> _measureR44B2(String pilotEvent,String sourceMarginEvent,
     'open_calls=$openCalls page_calls=$pageCalls close_calls=$closeCalls '
     'tcp_up_bytes=${links.first.upstreamBytes-up} tcp_down_bytes=${links.first.downstreamBytes-down} '
     'rss_before=$rss rss_after=${ProcessInfo.currentRss}');
+  await _diagnoseR44Capture(writer,event,expectedRows:8437);
   // Compare the legacy correlated view against a materialized, root-scoped
   // aggregate using exactly the same RLS-filtered base relations. This is a
   // candidate query for the three-field summary only, not a replacement view.

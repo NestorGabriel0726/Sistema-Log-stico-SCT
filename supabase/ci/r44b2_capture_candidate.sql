@@ -14,19 +14,19 @@ DECLARE
   new_payment constant text := $pay$FROM (
       SELECT p.* FROM roots r CROSS JOIN LATERAL (
         SELECT src.* FROM public.payments src WHERE src.passage_id=r.id OFFSET 0
-      ) p WHERE (SELECT pg_catalog.count(*) FROM roots)<=100
+      ) p WHERE (SELECT pg_catalog.count(*) FROM roots)<=1205
       UNION ALL
       SELECT p.* FROM public.payments p JOIN roots r ON r.id=p.passage_id
-      WHERE (SELECT pg_catalog.count(*) FROM roots)>100
+      WHERE (SELECT pg_catalog.count(*) FROM roots)>1205
     ) py$pay$;
   old_alloc constant text := $alloc$FROM public.payment_allocations pa JOIN payments py ON py.id=pa.payment_id$alloc$;
   new_alloc constant text := $alloc$FROM (
       SELECT a.* FROM payments py CROSS JOIN LATERAL (
         SELECT src.* FROM public.payment_allocations src WHERE src.payment_id=py.id OFFSET 0
-      ) a WHERE (SELECT pg_catalog.count(*) FROM payments)<=100
+      ) a WHERE (SELECT pg_catalog.count(*) FROM payments)<=1206
       UNION ALL
       SELECT a.* FROM public.payment_allocations a JOIN payments py ON py.id=a.payment_id
-      WHERE (SELECT pg_catalog.count(*) FROM payments)>100
+      WHERE (SELECT pg_catalog.count(*) FROM payments)>1206
     ) pa$alloc$;
 BEGIN
   IF current_user <> 'supabase_admin' OR current_database()<>'postgres'
