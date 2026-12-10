@@ -2642,6 +2642,10 @@ Future<void> _verifyPassengerPagination(String key) async {
               "SET LOCAL request.jwt.claims='{\"sub\":\"$user\",\"role\":\"authenticated\"}'; "
               "EXPLAIN (ANALYZE, FORMAT JSON, TIMING OFF) ${entry.value}; ROLLBACK;");
           final result = (jsonDecode(raw) as List).single as Map;
+          final jit = result['JIT'] as Map?;
+          final jitTiming = jit?['Timing'] as Map?;
+          final jitTotal = (jitTiming?['Total'] as num?) ?? 0;
+          stdout.writeln('R42C2M_SOURCE_JIT relation=${entry.key} functions=${jit?['Functions'] ?? 0} total_ms=$jitTotal');
           var hashed = 0;
           var nested = 0;
           void inspect(Map node) {
@@ -2676,15 +2680,25 @@ Future<void> _verifyPassengerPagination(String key) async {
           .replaceAll(RegExp(r'\bp_event_id\b'),r'$2')
           .replaceAll(RegExp(r'\bp_passage_id\b'),r'$3')
           .replaceAll(RegExp(r'\bv_id\b'),r'$4');
+      final jitSettings = await _sql("SELECT pg_catalog.current_setting('jit')||':'||"
+          "pg_catalog.pg_jit_available()::text||':'||pg_catalog.current_setting('jit_above_cost')");
+      expect(RegExp(r'^(on|off):(true|false):-?[0-9]+([.][0-9]+)?$').hasMatch(jitSettings),isTrue);
+      stdout.writeln('R42C2M_JIT_SETTINGS configured:available:threshold=$jitSettings');
       for (final mode in ['force_generic_plan','force_custom_plan']) {
+        for (final profile in ['baseline','disabled']) {
+        final jitOverride = profile=='disabled' ? "SET LOCAL jit=off; " : '';
         final planJson = await _sql("BEGIN; SET LOCAL ROLE sct_financial_snapshot_executor; "
-            "SET LOCAL statement_timeout='8s'; SET LOCAL plan_cache_mode='$mode'; "
+            "SET LOCAL statement_timeout='8s'; SET LOCAL plan_cache_mode='$mode'; $jitOverride"
             "SET LOCAL request.jwt.claim.sub='$user'; "
             "SET LOCAL request.jwt.claims='{\"sub\":\"$user\",\"role\":\"authenticated\"}'; "
             "PREPARE r42_capture(uuid,uuid,uuid,uuid) AS $captureSql "
             "EXPLAIN (FORMAT JSON) EXECUTE r42_capture('$_congregation','$financialEvent',"
             "NULL,'00000000-0000-4000-8000-000000000001'); ROLLBACK;");
-        final plan = (jsonDecode(planJson) as List).single['Plan'] as Map;
+        final planDocument = (jsonDecode(planJson) as List).single as Map;
+        final plan = planDocument['Plan'] as Map;
+        final jit = planDocument['JIT'] as Map?;
+        final jitFunctions = (jit?['Functions'] as num?) ?? 0;
+        if (profile=='disabled') expect(jitFunctions,0);
         var nested = 0;
         var hashes = 0;
         var nodes = 0;
@@ -2699,7 +2713,8 @@ Future<void> _verifyPassengerPagination(String key) async {
         walk(plan);
         expect(nodes,greaterThan(0));
         final cost = plan['Total Cost'] as num;
-        stdout.writeln('R42C2M_PLAN mode=$mode nodes=$nodes nested_loops=$nested hash_joins=$hashes cost=$cost');
+        stdout.writeln('R42C2M_PLAN mode=$mode profile=$profile nodes=$nodes nested_loops=$nested hash_joins=$hashes cost=$cost jit_functions=$jitFunctions');
+        }
       }
       final rootManifest = Map<String, dynamic>.from(await openPaged(financialEvent) as Map);
       final rootSid = rootManifest['id'] as String;

@@ -1,4 +1,4 @@
--- Disposable hypothesis: avoid generic plan reuse between targeted and event reads.
+-- Disposable hypothesis: avoid JIT compilation overhead in bounded financial capture.
 -- No migration or hosted activation. No privilege/role membership changes.
 BEGIN;
 DO $check$
@@ -24,7 +24,7 @@ WHERE p.oid='sct_financial_snapshot_private.open_snapshot(uuid,uuid,uuid)'::regp
 -- Execute as existing owner, then restore the original installer role.
 SET LOCAL ROLE sct_financial_snapshot_executor;
 ALTER FUNCTION sct_financial_snapshot_private.open_snapshot(uuid,uuid,uuid)
-  SET plan_cache_mode = 'force_custom_plan';
+  SET jit = 'off';
 RESET ROLE;
 DO $verify$
 BEGIN
@@ -32,9 +32,9 @@ BEGIN
     SELECT 1 FROM pg_catalog.pg_proc p CROSS JOIN pg_temp.r42_plan_before b
     WHERE p.oid='sct_financial_snapshot_private.open_snapshot(uuid,uuid,uuid)'::regprocedure
       AND (to_jsonb(p)-'proconfig')=b.attributes
-      AND p.proconfig=ARRAY['search_path=""','plan_cache_mode=force_custom_plan']::text[]
+      AND p.proconfig=ARRAY['search_path=""','jit=off']::text[]
   ) THEN RAISE EXCEPTION 'R42_PLAN_UNSAFE_DELTA'; END IF;
 END;
 $verify$;
 COMMIT;
-\echo PASS: R4.2-C2M.1 scoped custom plan candidate exact non-config catalog identity
+\echo PASS: R4.2-C2M.3 scoped jit-off candidate exact non-config catalog identity
