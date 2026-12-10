@@ -7,6 +7,7 @@ on:
       - sct/r36f3-preflight
       - sct/r36f4-preflight
       - sct/android-web-windows
+      - cursor/r36f4-native-transport-9b59
     # Nesta linha de desenvolvimento, todos os pushes executam o gate.
   workflow_dispatch:
 
@@ -19,7 +20,7 @@ concurrency:
 
 jobs:
   realtime-transport:
-    if: (github.ref == 'refs/heads/sct/supabase-integracao-final' || github.ref == 'refs/heads/sct/r36f3-preflight' || (github.ref == 'refs/heads/sct/r36f4-preflight' || github.ref == 'refs/heads/sct/android-web-windows'))
+    if: (github.ref == 'refs/heads/sct/supabase-integracao-final' || github.ref == 'refs/heads/sct/r36f3-preflight' || (github.ref == 'refs/heads/sct/r36f4-preflight' || (github.ref == 'refs/heads/sct/android-web-windows' || github.ref == 'refs/heads/cursor/r36f4-native-transport-9b59')))
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:

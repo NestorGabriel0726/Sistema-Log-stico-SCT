@@ -7,6 +7,7 @@ on:
       - sct/r36f3-preflight
       - sct/r36f4-preflight
       - sct/android-web-windows
+      - cursor/r36f4-native-transport-9b59
     # Nesta linha de desenvolvimento, todos os pushes executam o gate.
   workflow_dispatch:
 permissions:
