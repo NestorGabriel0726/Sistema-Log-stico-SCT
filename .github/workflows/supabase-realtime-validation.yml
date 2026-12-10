@@ -307,6 +307,10 @@ jobs:
           grep -Fq 'PASS: R4.3C actual consumer CDC relocation substitution withdrawal exact historical links and 1208 rows' "$RUNNER_TEMP/r33-sdk-validation.log"
           grep -Fq 'PASS: R4.3C real membership revocation unchanged session foreign scope retired lease and authorized recovery' "$RUNNER_TEMP/r33-sdk-validation.log"
           echo 'PASS: R4.3C mandatory allocation volume history consumer CDC and isolation markers verified'
+          grep -Fq 'PASS: R4.3D live 2408 records API cap 1000 exact SQL parity and independent directions' "$RUNNER_TEMP/r33-sdk-validation.log"
+          grep -Fq 'PASS: R4.3D actual consumer CDC attendance absence reversal and exact SQL parity' "$RUNNER_TEMP/r33-sdk-validation.log"
+          grep -Fq 'PASS: R4.3D real membership revocation unchanged session foreign scope retired lease and recovery' "$RUNNER_TEMP/r33-sdk-validation.log"
+          echo 'PASS: R4.3D mandatory check-in volume CDC and isolation markers verified'
           grep -Fq 'PASS: R4.2A live paginated financial summaries 1205, exact server cents and scope preserved' "$RUNNER_TEMP/r33-sdk-validation.log"
           echo "PASS: R4.2A mandatory live financial summary marker verified"
           grep -Fq 'PASS: R4.2B candidate graph 1205 passages, 1206 links, exact active and voided cents, allocations and scope' "$RUNNER_TEMP/r33-sdk-validation.log"

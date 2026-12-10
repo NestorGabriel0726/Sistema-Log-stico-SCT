@@ -38,6 +38,7 @@ import 'package:transport_logistics/features/notifications/notification_navigati
 import 'package:transport_logistics/data/repositories/supabase_events_repository.dart';
 import 'package:transport_logistics/data/repositories/supabase_vehicles_repository.dart';
 import 'package:transport_logistics/data/repositories/supabase_allocations_repository.dart';
+import 'package:transport_logistics/data/repositories/supabase_check_in_repository.dart';
 import 'package:transport_logistics/data/repositories/supabase_mappers.dart';
 import 'package:transport_logistics/data/repositories/supabase_passengers_repository.dart';
 import 'package:transport_logistics/data/repositories/supabase_financial_totals_reader.dart';
@@ -1880,6 +1881,131 @@ Future<void> _verifyCatalogPagination(String key, String creator) async {
     await verifyAllocations(await recoveredAllocationRepo.listForEvent(allocationEvent,activeOnly:false));
     await verifyAllocations(await recoveredAllocationRepo.listForVehicleDay(allocationBus,allocationDay),bus:allocationBus);
     stdout.writeln('PASS: R4.3C real membership revocation unchanged session foreign scope retired lease and authorized recovery');
+
+    // R4.3D: reuse the 1204 remaining active allocations. Owner only seeds
+    // disposable volume; all acceptance reads and mutations use the SDK.
+    await _sql("""
+      INSERT INTO public.check_ins(event_day_id,passenger_allocation_id,passenger_id,vehicle_id,trip_direction,outcome,performed_by,checked_in_at)
+      SELECT pd.event_day_id,a.id,pd.event_passenger_id,a.vehicle_id,
+        d.direction::public.trip_direction,
+        CASE WHEN d.direction='OUTBOUND' THEN 'ATTENDED' ELSE 'ABSENT' END::public.check_in_outcome,
+        '$user','2026-01-01T12:00:00Z'::timestamptz
+      FROM public.passenger_allocations a
+      JOIN public.passenger_days pd ON pd.id=a.passenger_day_id
+      CROSS JOIN (VALUES ('OUTBOUND'),('RETURN')) d(direction)
+      WHERE pd.event_day_id='$allocationDay' AND a.status='ACTIVE';
+      INSERT INTO public.check_ins(event_day_id,passenger_allocation_id,passenger_id,vehicle_id,trip_direction,outcome,performed_by,checked_in_at)
+      SELECT pd.event_day_id,a.id,pd.event_passenger_id,a.vehicle_id,
+        'OUTBOUND','ABSENT','$user','2026-01-01T12:00:00Z'
+      FROM public.passenger_allocations a JOIN public.passenger_days pd ON pd.id=a.passenger_day_id
+      WHERE a.id='$foreignAllocation';
+    """);
+    expect(await client.from('operational_checkin_records').select('id')
+        .eq('event_id',allocationEvent).order('id'),hasLength(1000));
+    expect(await client.from('operational_checkin_records').select('id')
+        .eq('event_id',foreignEvent),hasLength(1));
+    final checkScope=scope();
+    final checkRepo=SupabaseCheckInRepository(client,readScope:()=>checkScope);
+    List<Object?> checkSignature(CheckInRecord r)=>[
+      r.allocationId,r.direction,r.outcome,r.at.toUtc().microsecondsSinceEpoch,
+    ];
+    Future<void> verifyChecks(List<CheckInRecord> actual) async {
+      final rows=jsonDecode(await _sql("SELECT coalesce(jsonb_agg(to_jsonb(q) ORDER BY id),'[]'::jsonb) "
+          "FROM (SELECT * FROM public.operational_checkin_records WHERE event_id='$allocationEvent') q")) as List;
+      final expected=rows.map((r)=>checkInFromRow(Map<String,dynamic>.from(r as Map))).toList();
+      expect(actual.map(checkSignature).toList(),expected.map(checkSignature).toList());
+    }
+    final checkContainer=ProviderContainer(overrides:[
+      backendModeProvider.overrideWithValue(BackendMode.supabase),
+      supabaseClientProvider.overrideWithValue(client),
+      operationalReadScopeProvider.overrideWithValue(checkScope),
+    ]);
+    final checkProvider=eventCheckInsProvider(allocationEvent);
+    final checkSubscription=checkContainer.listen(checkProvider,(_,__){});
+    final targetCheck=allocationId(2);
+    try {
+      final initial=await checkContainer.read(checkProvider.future).timeout(const Duration(seconds:30));
+      expect(initial,hasLength(2408));
+      expect(initial.where((r)=>r.direction=='OUTBOUND' && r.isAttended),hasLength(1204));
+      expect(initial.where((r)=>r.direction=='RETURN' && r.isAbsent),hasLength(1204));
+      await verifyChecks(initial);
+      final consumerCheckRepo=checkContainer.read(checkInRepositoryProvider);
+      expect(consumerCheckRepo,isA<SupabaseCheckInRepository>());
+      expect(await consumerCheckRepo.hasCheckIn(targetCheck,'OUTBOUND'),isTrue);
+      expect(await consumerCheckRepo.hasCheckIn(targetCheck,'RETURN'),isFalse);
+      stdout.writeln('PASS: R4.3D live 2408 records API cap 1000 exact SQL parity and independent directions');
+      List<CheckInRecord> visibleChecks()=>withoutObsoleteOperationalData(
+          checkContainer.read(checkProvider)).valueOrNull??<CheckInRecord>[];
+      await allocationRpc('set_checkin_outcome',{
+        'p_allocation_id':targetCheck,'p_trip_direction':'RETURN',
+        'p_outcome':'ATTENDED','p_confirm_early':true,
+      });
+      await _until(()=>visibleChecks().any((r)=>r.allocationId==targetCheck &&
+          r.direction=='RETURN' && r.isAttended));
+      await verifyChecks(visibleChecks());
+      expect(await consumerCheckRepo.hasCheckIn(targetCheck,'RETURN'),isTrue);
+      await allocationRpc('set_checkin_outcome',{
+        'p_allocation_id':targetCheck,'p_trip_direction':'OUTBOUND',
+        'p_outcome':'ABSENT','p_confirm_early':false,
+      });
+      await _until(()=>visibleChecks().any((r)=>r.allocationId==targetCheck &&
+          r.direction=='OUTBOUND' && r.isAbsent));
+      await verifyChecks(visibleChecks());
+      expect(await consumerCheckRepo.hasCheckIn(targetCheck,'OUTBOUND'),isFalse);
+      expect(await consumerCheckRepo.hasCheckIn(targetCheck,'RETURN'),isTrue);
+      await allocationRpc('revert_checkin',{
+        'p_allocation_id':targetCheck,'p_trip_direction':'RETURN',
+      });
+      await _until(()=>visibleChecks().length==2407 &&
+          !visibleChecks().any((r)=>r.allocationId==targetCheck && r.direction=='RETURN'));
+      await verifyChecks(visibleChecks());
+      expect(await consumerCheckRepo.hasCheckIn(targetCheck,'RETURN'),isFalse);
+      expect(visibleChecks().singleWhere((r)=>r.allocationId==targetCheck &&
+          r.direction=='OUTBOUND').isAbsent,isTrue);
+      stdout.writeln('PASS: R4.3D actual consumer CDC attendance absence reversal and exact SQL parity');
+    } finally {
+      checkSubscription.close();
+      checkContainer.dispose();
+    }
+    await expectLater(checkRepo.hasCheckIn(foreignAllocation,'OUTBOUND'),throwsStateError);
+    final missingCheck=SupabaseCheckInRepository(client,readScope:()=>null);
+    await expectLater(missingCheck.hasCheckIn(targetCheck,'OUTBOUND'),throwsStateError);
+    await _sql("DELETE FROM public.congregation_members WHERE congregation_id='$_congregation' AND user_id='$user'");
+    try {
+      expect(SupabaseRealtimeHub.sessionStamp(client.auth.currentSession),stamp);
+      expect(await client.from('operational_checkin_records').select('id')
+          .eq('event_id',allocationEvent),isEmpty);
+      expect(await checkRepo.hasCheckIn(targetCheck,'OUTBOUND'),isFalse);
+      expect(await client.from('operational_checkin_records').select('id')
+          .eq('event_id',foreignEvent),hasLength(1));
+      await expectLater(client.rpc('set_checkin_outcome',params:{
+        'p_allocation_id':targetCheck,'p_trip_direction':'OUTBOUND',
+        'p_outcome':'ATTENDED','p_confirm_early':true,
+      }),throwsA(isA<PostgrestException>()));
+    } finally {
+      await _sql("INSERT INTO public.congregation_members(congregation_id,user_id,role,status) "
+          "VALUES ('$_congregation','$user','ADMIN','ACTIVE')");
+    }
+    generation++;
+    await expectLater(checkRepo.hasCheckIn(targetCheck,'OUTBOUND'),throwsStateError);
+    final recoveredCheckScope=scope();
+    final recoveredCheckContainer=ProviderContainer(overrides:[
+      backendModeProvider.overrideWithValue(BackendMode.supabase),
+      supabaseClientProvider.overrideWithValue(client),
+      operationalReadScopeProvider.overrideWithValue(recoveredCheckScope),
+    ]);
+    final recoveredCheckSubscription=recoveredCheckContainer.listen(checkProvider,(_,__){});
+    try {
+      final recovered=await recoveredCheckContainer.read(checkProvider.future)
+          .timeout(const Duration(seconds:30));
+      expect(recovered,hasLength(2407));
+      await verifyChecks(recovered);
+    } finally {
+      recoveredCheckSubscription.close();
+      recoveredCheckContainer.dispose();
+    }
+    stdout.writeln('PASS: R4.3D real membership revocation unchanged session foreign scope retired lease and recovery');
+
 
 
   } finally {
