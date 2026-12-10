@@ -3,8 +3,9 @@
 # Proves UID drop, capability clear, no_new_privs, IPv4/IPv6 deny+loopback allow,
 # unauthorized Unix socket deny (pathname + abstract; /tmp + /run + /var/run),
 # private relay dir/cleanup, bridge-path descendant reap, fail-closed residuals,
-# exclusive atomic stage dirs (concurrent + externally verified cleanup).
-# Isolation limit: only /tmp|/run|/var/run are covered; /var/tmp stages stay host-visible.
+# exclusive atomic stage dirs (concurrent + bridge reclaim after SIGKILL).
+# Isolation limit: only /tmp|/run|/var/run are covered; /var/tmp stages stay host-visible
+# for per-operation publish/reclaim — disposable CI isolation, not absolute production isolation.
 # No PostgreSQL required. Fail-closed without sudo/unshare/setpriv.
 set -euo pipefail
 umask 077
@@ -637,35 +638,94 @@ if [[ -e "$STAGE_B" ]]; then
 fi
 echo 'PASS: R3.6-F4 Node netns exclusive stage dirs concurrent isolation' | tee -a "$TMP/out.log"
 
-# SIGKILL of sudo skips supervise finally — external supervisor cleans via publish path.
-STAGE_PUB_K="$HOST_STATE/stage-kill.path"
-rm -f -- "$STAGE_PUB_K"
-sudo -n SCT_F4_STAGE_PUBLISH="$STAGE_PUB_K" SCT_F4_STAGE_TOKEN=K \
-  PATH="$PATH" HOME="$HOME" \
-  python3 "$ISOLATE" --supervise -- \
-  python3 "$HOST_STATE/stage_hold.py" \
-  >"$TMP/stage-k.out" 2>"$TMP/stage-k.err" &
-STAGE_WRAP_K=$!
-for _ in $(seq 1 100); do
-  [[ -f "$STAGE_PUB_K" ]] && break
-  sleep 0.05
-done
-test -f "$STAGE_PUB_K"
-STAGE_K="$(tr -d '[:space:]' <"$STAGE_PUB_K")"
-[[ "$STAGE_K" == /var/tmp/sct-f4-stage-* ]]
-test -d "$STAGE_K"
-# Hard kill without TERM — supervise cannot run its cleanup handler.
-kill -KILL "$STAGE_WRAP_K" 2>/dev/null || true
-wait "$STAGE_WRAP_K" 2>/dev/null || true
-STAGE_WRAP_K=""
-# Also reap orphaned unshare/isolate from the SIGKILL'd sudo.
-sudo -n pkill -9 -f "$HOST_STATE/stage_hold.py" 2>/dev/null || true
-sleep 0.2
-test -d "$STAGE_K"
-# External supervisor removes the published stage and verifies absence.
-sudo -n rm -rf -- "$STAGE_K"
+# SIGKILL of sudo skips supervise finally — reclaim must use the same bridge/harness
+# createOperationStage().reclaimSync() path (no manual rm in this proof).
+STAGE_HOLD_PY="$HOST_STATE/stage_hold.py"
+PROXY_MOD_ABS="$(cd "$ROOT/tool/ci/r36f4-driver-candidate" && pwd -P)/netns-host-proxy.mjs"
+STAGE_RESULT="$HOST_STATE/sigkill-reclaim.json"
+rm -f -- "$STAGE_RESULT"
+cat > "$HOST_STATE/bridge_sigkill_reclaim.mjs" <<JS
+import {spawn} from 'node:child_process';
+import {existsSync,writeFileSync} from 'node:fs';
+import {createOperationStage,isolatePythonPath,unshareSelftestArgs} from '${PROXY_MOD_ABS}';
+const hold=process.env.SCT_F4_STAGE_HOLD;
+const resultPath=process.env.SCT_F4_STAGE_RESULT;
+if(typeof hold!=='string'||hold.length===0){console.error('NO_HOLD');process.exit(2);}
+const stage=createOperationStage();
+const isolate=isolatePythonPath();
+// sudo argv assignments survive env_reset (same pattern as the real bridge publish assign).
+const child=spawn('sudo',['-n',stage.sudoAssign,'SCT_F4_STAGE_TOKEN=K','PATH='+process.env.PATH,'HOME='+(process.env.HOME||'/var/tmp'),'python3',isolate,'--supervise','--','python3',hold],{
+ env:{PATH:process.env.PATH,HOME:process.env.HOME,LC_ALL:'C'},
+ stdio:['ignore','ignore','ignore']
+});
+let published='';
+for(let i=0;i<100;i++){
+ published=stage.readPublished();
+ if(published)break;
+ await new Promise(r=>setTimeout(r,50));
+}
+if(!published||!existsSync(published)){
+ try{stage.reclaimSync();}catch{}
+ writeFileSync(resultPath,JSON.stringify({ok:false,reason:'PUBLISH'}));
+ process.exit(1);
+}
+// Abrupt SIGKILL of the sudo wrapper — supervise finally does not run.
+try{child.kill('SIGKILL');}catch{}
+await new Promise(resolve=>child.once('close',resolve));
+// Stage must still exist before reclaim (proves SIGKILL skipped supervise cleanup).
+if(!existsSync(published)){
+ writeFileSync(resultPath,JSON.stringify({ok:false,reason:'ALREADY_GONE',stage:published}));
+ process.exit(1);
+}
+let reclaimError=null;
+try{stage.reclaimSync();}catch(e){reclaimError=String(e?.message??e);}
+const remains=existsSync(published);
+const slotRemains=existsSync(stage.slotPath);
+writeFileSync(resultPath,JSON.stringify({
+ ok:!reclaimError&&!remains&&!slotRemains,
+ stage:published,
+ reclaimError,
+ remains,
+ slotRemains
+}));
+process.exit(reclaimError||remains||slotRemains?1:0);
+JS
+SCT_F4_STAGE_HOLD="$STAGE_HOLD_PY" SCT_F4_STAGE_RESULT="$STAGE_RESULT" \
+  "$NODE_BIN" "$HOST_STATE/bridge_sigkill_reclaim.mjs" || {
+  echo 'FAIL: bridge SIGKILL reclaim exited non-zero' >&2
+  [[ -f "$STAGE_RESULT" ]] && cat "$STAGE_RESULT" >&2 || true
+  exit 1
+}
+test -f "$STAGE_RESULT"
+python3 - "$STAGE_RESULT" <<'PY'
+import json, sys
+data = json.load(open(sys.argv[1], encoding="utf8"))
+if not data.get("ok"):
+    print("FAIL: bridge SIGKILL reclaim incomplete:", data, file=sys.stderr)
+    sys.exit(1)
+stage = data.get("stage") or ""
+if not stage.startswith("/var/tmp/sct-f4-stage-"):
+    print("FAIL: unexpected stage path", stage, file=sys.stderr)
+    sys.exit(1)
+PY
+STAGE_K="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["stage"])' "$STAGE_RESULT")"
+# Residual proof: stage gone, no FD holders, no leftover stage_hold processes for this path.
 if [[ -e "$STAGE_K" ]]; then
-  echo "FAIL: external supervisor could not remove stage after SIGKILL: $STAGE_K" >&2
+  echo "FAIL: stage remained after bridge reclaim: $STAGE_K" >&2
+  exit 1
+fi
+mapfile -t HOLDERS < <(holders_of "$STAGE_K" || true)
+if [[ ${#HOLDERS[@]} -ne 0 ]]; then
+  echo "FAIL: residual stage holders after bridge reclaim: ${HOLDERS[*]}" >&2
+  exit 1
+fi
+if pgrep -af "$STAGE_HOLD_PY" >/dev/null 2>&1; then
+  echo 'FAIL: residual stage_hold process after bridge reclaim' >&2
+  pgrep -af "$STAGE_HOLD_PY" >&2 || true
+  exit 1
+fi
+if ss -ltnp 2>/dev/null | grep -F "$STAGE_K" >/dev/null; then
+  echo 'FAIL: residual listener referencing stage after reclaim' >&2
   exit 1
 fi
 echo 'PASS: R3.6-F4 Node netns exclusive stage cleanup externally verified' | tee -a "$TMP/out.log"

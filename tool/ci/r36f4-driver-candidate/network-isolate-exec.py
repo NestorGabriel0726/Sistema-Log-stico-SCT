@@ -34,6 +34,8 @@ PR_SET_NO_NEW_PRIVS = 38
 # empty tmpfs. Paths under /var/tmp, $HOME, the repo, etc. remain shared with the
 # host. Preserve staging copies regular files/dirs from covered trees only and
 # never reifies sockets or live symlinks to locations outside those trees.
+# Stage/op slots under /var/tmp are intentionally host-visible for bridge reclaim
+# after SIGKILL; this is disposable CI isolation, not absolute production isolation.
 
 
 def libc_prctl():
@@ -217,6 +219,56 @@ def stage_root(uid, gid):
     return path
 
 
+def stage_fd_holders(stage):
+    """Host-visible PIDs that hold an open FD under this exclusive stage path."""
+    if not stage_base_ok(stage):
+        return []
+    holders = set()
+    prefix = stage.rstrip("/") + "/"
+    for entry in os.listdir("/proc"):
+        if not entry.isdigit():
+            continue
+        pid = int(entry)
+        fd_dir = f"/proc/{pid}/fd"
+        try:
+            names = os.listdir(fd_dir)
+        except OSError:
+            continue
+        for name in names:
+            try:
+                target = os.readlink(os.path.join(fd_dir, name))
+            except OSError:
+                continue
+            if target == stage or target.startswith(prefix):
+                holders.add(pid)
+                break
+    return sorted(holders)
+
+
+def stage_env_holders(stage):
+    """PIDs whose environ binds SCT_F4_STAGE_DIR to this exclusive stage (this op only)."""
+    if not stage_base_ok(stage):
+        return []
+    needle = f"SCT_F4_STAGE_DIR={stage}".encode("ascii")
+    holders = set()
+    for entry in os.listdir("/proc"):
+        if not entry.isdigit():
+            continue
+        pid = int(entry)
+        try:
+            raw = open(f"/proc/{pid}/environ", "rb").read()
+        except OSError:
+            continue
+        if needle in raw.split(b"\0"):
+            holders.add(pid)
+    return sorted(holders)
+
+
+def stage_operation_holders(stage):
+    """Union of FD holders and env-bound processes for this stage path only."""
+    return sorted(set(stage_fd_holders(stage)) | set(stage_env_holders(stage)))
+
+
 def remove_stage_verified(stage):
     """Remove the stage directory and refuse success if it still exists."""
     if not stage_base_ok(stage):
@@ -227,6 +279,39 @@ def remove_stage_verified(stage):
         except OSError as exc:
             raise SystemExit("NETNS_STAGE_CLEANUP") from exc
     if os.path.lexists(stage):
+        raise SystemExit("NETNS_STAGE_CLEANUP")
+
+
+def cleanup_stage_external(stage):
+    """External supervisor reclaim: kill only holders of THIS stage, then remove it.
+
+    Restricted to stage_base_ok paths — never sweeps unrelated /var/tmp trees.
+    Fail-closed: any leftover path or holder is NETNS_STAGE_CLEANUP.
+    """
+    if not stage_base_ok(stage):
+        raise SystemExit("NETNS_STAGE_PATH")
+    # Reap processes still attached to this operation's stage (SIGKILL of sudo can
+    # leave the unshare tree alive without running supervise finally). Match by
+    # open FDs under the stage and by SCT_F4_STAGE_DIR environ binding.
+    for _ in range(12):
+        holders = stage_operation_holders(stage)
+        if not holders:
+            break
+        for pid in holders:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
+            try:
+                os.killpg(pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError, OSError):
+                pass
+        time.sleep(0.05)
+    holders = stage_operation_holders(stage)
+    if holders:
+        raise SystemExit("NETNS_STAGE_CLEANUP")
+    remove_stage_verified(stage)
+    if stage_operation_holders(stage):
         raise SystemExit("NETNS_STAGE_CLEANUP")
 
 
@@ -703,6 +788,10 @@ def main(argv):
     if len(argv) >= 3 and argv[1] == "--host-proxy":
         run_host_proxy(argv[2])
         return 0
+    if len(argv) >= 3 and argv[1] == "--cleanup-stage":
+        # Bridge/harness external reclaim after cancel or SIGKILL of sudo/supervise.
+        cleanup_stage_external(argv[2])
+        return 0
     if len(argv) >= 2 and argv[1] == "--supervise":
         return run_supervise(os.path.realpath(argv[0]), argv[2:])
     if "--" not in argv:
@@ -710,6 +799,7 @@ def main(argv):
             "usage: network-isolate-exec.py [--pg-proxy-sock SOCK] -- command...\n"
             "       network-isolate-exec.py --supervise [--pg-proxy-sock SOCK] -- command...\n"
             "       network-isolate-exec.py --host-proxy SOCK\n"
+            "       network-isolate-exec.py --cleanup-stage STAGE_DIR\n"
         )
         return 2
     index = argv.index("--")
