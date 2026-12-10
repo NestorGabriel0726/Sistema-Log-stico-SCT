@@ -9,6 +9,7 @@ import 'dart:math';
 import 'package:crypto/crypto.dart';
 import 'package:transport_logistics/data/repositories/financial_snapshot_page_verifier.dart';
 import 'package:transport_logistics/data/repositories/paged_financial_snapshot_reader.dart';
+import 'package:transport_logistics/data/repositories/supabase_financial_snapshot_transport.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:transport_logistics/core/config/backend_mode.dart';
@@ -2143,7 +2144,7 @@ Future<void> _measureR44Pilot(String key, String creator, String marginEvent,
   await _sql("""
     BEGIN;
     INSERT INTO public.events(id,congregation_id,theme,type,start_date,end_date,daily_fare_cents,status,created_by)
-    VALUES ('$event','$_congregation','R44 pilot synthetic','REGIONAL_CONVENTION','2029-01-01','2029-01-01',0,'OPEN','$creator');
+    VALUES ('$event','$_congregation','R44 pilot synthetic','REGIONAL_CONVENTION','2029-01-01','2029-01-01',10000,'OPEN','$creator');
     INSERT INTO public.event_days(id,event_id,event_date,label,sequence_order)
     VALUES ('$day','$event','2029-01-01','R44 pilot day',1);
     INSERT INTO public.vehicles(id,event_id,name,type,physical_capacity,local_capacity,status,created_by)
@@ -2310,12 +2311,145 @@ Future<void> _measureR44Pilot(String key, String creator, String marginEvent,
         'rss_before=$marginRss rss_ready=${ProcessInfo.currentRss}');
       stdout.writeln('PASS: R4.4A authenticated synthetic margin complete operational volume and transport metrics');
     } finally { subscription.close(); }
+    marginContainer.dispose();
+    containers.clear();
+    await _measureR44Finance(event, clients, links);
   } finally {
     for(final c in containers) { c.dispose(); }
     for(final client in clients) { await client.dispose(); }
     for(final storage in storages) { storage.clear(); }
     for(final link in links) { await link.dispose(); }
   }
+}
+
+/// R4.4B1: real release reads in three concurrent authorized sessions,
+/// three rounds, with two unauthorized sessions. CI-only instrumentation.
+Future<void> _measureR44Finance(String event, List<SupabaseClient> clients,
+    List<_LocalLink> links) async {
+  expect(clients,hasLength(5));
+  final writer=clients.first;
+  const passage='e4930000-0000-4000-8000-000000000001';
+  Future<String> payment(int cents,String method) async {
+    final result=await writer.rpc('record_payment',params:{
+      'p_passage_id':passage,'p_amount_cents':cents,'p_payment_method':method,
+      'p_payment_date':'2026-12-04','p_allocations_known':false,
+      'p_payer_name_snapshot':'R44 synthetic payer',
+    });
+    expect(result is Map && result['success']==true,isTrue);
+    return result['payment_id'] as String;
+  }
+  await payment(1000,'PIX');
+  await payment(2000,'CASH');
+  final reversed=await payment(300,'PIX');
+  final reversal=await writer.rpc('void_payment',params:{
+    'p_payment_id':reversed,'p_reason':'R44 synthetic reversal',
+  });
+  expect(reversal is Map && reversal['success']==true,isTrue);
+  final stamps=clients.map((c)=>SupabaseRealtimeHub.sessionStamp(c.auth.currentSession)!).toList();
+  for(final c in clients.skip(3)) {
+    final id=c.auth.currentUser!.id;
+    expect(RegExp(r'^[0-9a-f-]{36}$').hasMatch(id),isTrue);
+    await _sql("UPDATE public.congregation_members SET role='MEMBER' "
+        "WHERE congregation_id='$_congregation' AND user_id='$id'");
+  }
+  final scopes=List.generate(5,(i){
+    final c=clients[i];
+    return OperationalReadScope(client:c,environmentId:_congregation,
+      userId:c.auth.currentUser!.id,stamp:stamps[i],generation:3,owner:Object(),
+      isCurrent:()=>SupabaseRealtimeHub.sessionStamp(c.auth.currentSession)==stamps[i]);
+  });
+  final oracle=jsonDecode(await _sql("SELECT jsonb_agg(jsonb_build_array(passage_id,total_expected_cents,total_paid_cents) "
+      "ORDER BY passage_id) FROM public.passage_financial_summary WHERE event_id='$event' "
+      "AND passage_status<>'CANCELLED'")) as List;
+  expect(oracle,hasLength(100));
+  expect(oracle.fold<int>(0,(sum,row)=>sum+((row as List)[1] as int)),1000000);
+  expect(oracle.fold<int>(0,(sum,row)=>sum+((row as List)[2] as int)),3000);
+  final reads=<PagedFinancialSnapshotReader>[];
+  final opens=List.filled(3,0),pages=List.filled(3,0),closes=List.filled(3,0);
+  final openMs=List.filled(3,0),pageMs=List.filled(3,0),closeMs=List.filled(3,0);
+  for(var i=0;i<3;i++) {
+    final real=createSupabaseFinancialSnapshotReader(clients[i]);
+    reads.add(PagedFinancialSnapshotReader(
+      open:(scope,eventId,passageId) async {
+        opens[i]++;
+        final clock=Stopwatch()..start();
+        try { return await real.open(scope,eventId,passageId); }
+        finally { openMs[i]+=clock.elapsedMilliseconds; }
+      },
+      readPage:(scope,eventId,sid,after) async {
+        pages[i]++;
+        final clock=Stopwatch()..start();
+        try { return await real.readPage(scope,eventId,sid,after); }
+        finally { pageMs[i]+=clock.elapsedMilliseconds; }
+      },
+      close:(scope,eventId,sid) async {
+        closes[i]++;
+        final clock=Stopwatch()..start();
+        try { return await real.close(scope,eventId,sid); }
+        finally { closeMs[i]+=clock.elapsedMilliseconds; }
+      },
+    ));
+  }
+  for(var round=0;round<3;round++) {
+    final up=links.map((l)=>l.upstreamBytes).toList();
+    final down=links.map((l)=>l.downstreamBytes).toList();
+    final rss=ProcessInfo.currentRss;
+    final priorOpens=List.of(opens),priorPages=List.of(pages),priorCloses=List.of(closes);
+    final priorOpenMs=List.of(openMs),priorPageMs=List.of(pageMs),priorCloseMs=List.of(closeMs);
+    final elapsed=await Future.wait(List.generate(5,(i) async {
+      final clock=Stopwatch()..start();
+      if(i>=3) {
+        final denied=createSupabaseFinancialSnapshotReader(clients[i]);
+        await expectLater(denied.load(scopes[i],event),throwsStateError);
+        expect(await clients[i].from('passage_financial_summary').select('passage_id')
+          .eq('event_id',event),isEmpty);
+      } else {
+        final result=await reads[i].load(scopes[i],event);
+        expect(result.groups,hasLength(100));
+        expect(result.totals.map((t)=>[t.passageId,t.expectedCents,t.paidCents]).toList(),oracle);
+        final group=result.groups.singleWhere((g)=>g.id==passage);
+        expect(group.paidCents,3000);
+        expect(group.paymentRecords,hasLength(2));
+        expect(group.voidedPaymentRecords.single.id,reversed);
+        expect(group.voidedPaymentRecords.single.amountCents,300);
+      }
+      expect(SupabaseRealtimeHub.sessionStamp(clients[i].auth.currentSession),stamps[i]);
+      return clock.elapsedMilliseconds;
+    }));
+    final deltaOpens=List.generate(3,(i)=>opens[i]-priorOpens[i]);
+    final deltaPages=List.generate(3,(i)=>pages[i]-priorPages[i]);
+    final deltaCloses=List.generate(3,(i)=>closes[i]-priorCloses[i]);
+    expect(deltaOpens,[1,1,1]);
+    expect(deltaCloses,[1,1,1]);
+    expect(deltaPages.every((n)=>n>=2),isTrue);
+    final upBytes=List.generate(5,(i)=>links[i].upstreamBytes-up[i]);
+    final downBytes=List.generate(5,(i)=>links[i].downstreamBytes-down[i]);
+    stdout.writeln('R44B_FINANCE round=${round+1} authorized=3 denied=2 '
+      'elapsed_ms=$elapsed open_calls=$deltaOpens page_calls=$deltaPages close_calls=$deltaCloses '
+      'open_ms=${List.generate(3,(i)=>openMs[i]-priorOpenMs[i])} '
+      'page_ms=${List.generate(3,(i)=>pageMs[i]-priorPageMs[i])} '
+      'close_ms=${List.generate(3,(i)=>closeMs[i]-priorCloseMs[i])} '
+      'tcp_up_bytes=$upBytes tcp_down_bytes=$downBytes rss_before=$rss rss_after=${ProcessInfo.currentRss}');
+  }
+  // Measure one real source query with the same authenticated role/claims,
+  // without emitting the plan, SQL arguments, user IDs or JWTs.
+  final claims=jsonDecode(utf8.decode(base64Url.decode(base64Url.normalize(
+      writer.auth.currentSession!.accessToken.split('.')[1])))) as Map;
+  final user=writer.auth.currentUser!.id,session=claims['session_id'] as String;
+  expect(RegExp(r'^[0-9a-f-]{36}$').hasMatch(user),isTrue);
+  expect(RegExp(r'^[0-9a-f-]{36}$').hasMatch(session),isTrue);
+  final plan=jsonDecode(await _sql("BEGIN; SET LOCAL ROLE authenticated; "
+    "SET LOCAL request.jwt.claim.sub='$user'; "
+    "SET LOCAL request.jwt.claims='{\"sub\":\"$user\",\"role\":\"authenticated\",\"session_id\":\"$session\"}'; "
+    "EXPLAIN (ANALYZE, BUFFERS, TIMING OFF, FORMAT JSON) "
+    "SELECT passage_id,total_expected_cents,total_paid_cents FROM public.passage_financial_summary "
+    "WHERE event_id='$event' AND passage_status<>'CANCELLED'; ROLLBACK;")) as List;
+  final measured=plan.single as Map;
+  final root=measured['Plan'] as Map;
+  expect(root['Actual Rows'],100);
+  stdout.writeln('R44B_SQL rows=100 execution_ms=${measured['Execution Time']} '
+    'shared_hit_blocks=${root['Shared Hit Blocks']} shared_read_blocks=${root['Shared Read Blocks']}');
+  stdout.writeln('PASS: R4.4B1 concurrent financial reads three rounds exact cents history original JWT and denied roles');
 }
 
  // R4.1: a separate synthetic event, seeded only after all existing live

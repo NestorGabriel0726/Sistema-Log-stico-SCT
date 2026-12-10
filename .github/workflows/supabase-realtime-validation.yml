@@ -324,6 +324,12 @@ jobs:
           grep -Fq 'R44A_PILOT_CDC users=5 all_visible_ms=' "$RUNNER_TEMP/r33-sdk-validation.log"
           grep -Fq 'R44A_MARGIN users=1 passengers=1207 histories=1208 checkins=2407 initial_ms=' "$RUNNER_TEMP/r33-sdk-validation.log"
           echo 'PASS: R4.4A mandatory pilot and margin measurements verified'
+          grep -Fq 'PASS: R4.4B1 concurrent financial reads three rounds exact cents history original JWT and denied roles' "$RUNNER_TEMP/r33-sdk-validation.log"
+          for round in 1 2 3; do
+            grep -Fq "R44B_FINANCE round=$round authorized=3 denied=2" "$RUNNER_TEMP/r33-sdk-validation.log"
+          done
+          grep -Fq 'R44B_SQL rows=100 execution_ms=' "$RUNNER_TEMP/r33-sdk-validation.log"
+          echo 'PASS: R4.4B1 mandatory concurrent financial and SQL measurements verified'
           grep -Fq 'PASS: R4.2A live paginated financial summaries 1205, exact server cents and scope preserved' "$RUNNER_TEMP/r33-sdk-validation.log"
           echo "PASS: R4.2A mandatory live financial summary marker verified"
           grep -Fq 'PASS: R4.2B candidate graph 1205 passages, 1206 links, exact active and voided cents, allocations and scope' "$RUNNER_TEMP/r33-sdk-validation.log"
