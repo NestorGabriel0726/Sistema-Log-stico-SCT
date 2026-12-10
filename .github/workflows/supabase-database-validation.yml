@@ -1171,10 +1171,10 @@ jobs:
           done
           test "$(grep -Fxc 'PASS: R3.6-F4 Node integration persisted rejection and source invalidation' "$RUNNER_TEMP/sct-f4-node-driver.log")" = 1
           echo 'PASS: R3.6-F4 restricted diagnostic Node transport integration (4 cases; fixture only)'
-          for marker in 'positive signed attestation and replay denial' 'positive persisted exact scope and source fences' 'pre-aborted operation denied' 'real lock timeout and connection closure' 'observed blocked cancellation no mutation and recovery'; do
+          for marker in 'positive signed attestation and replay denial' 'positive persisted exact scope and source fences' 'bridge acquisition failure cleanup and recovery' 'pre-aborted operation denied' 'real lock timeout and connection closure' 'observed blocked cancellation no mutation and recovery'; do
             test "$(grep -Fxc "PASS: R3.6-F4 Node $marker" "$RUNNER_TEMP/sct-f4-node-driver.log")" = 1
           done
-          echo 'PASS: R3.6-F4 Node positive and cancellation gates (5 mandatory markers; diagnostic only)'
+          echo 'PASS: R3.6-F4 Node positive and cancellation gates (6 mandatory markers; diagnostic only)'
           for marker in 'single-role credential envelope' 'immutable endpoint and closed IPC schema' 'swapped credential denied by PostgreSQL and recovery'; do
             test "$(grep -Fxc "PASS: R3.6-F4 Node $marker" "$RUNNER_TEMP/sct-f4-node-driver.log")" = 1
           done

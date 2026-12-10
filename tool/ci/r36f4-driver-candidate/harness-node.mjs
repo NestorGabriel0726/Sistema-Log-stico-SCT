@@ -7,7 +7,7 @@ import {createDisposableBridge,createDisposablePublisherBridge,createDisposableV
 import {createHostPgProxy,createOperationStage,isolatePythonPath,unshareIsolateArgs} from './netns-host-proxy.mjs';
 import {RESTRICTED_SQL as SQL} from './repo/tool/ci/r36f4_restricted_official_diagnostic.mjs';
 import {randomBytes,randomUUID} from 'node:crypto';
-import {readFileSync,realpathSync,statSync} from 'node:fs';
+import {readFileSync,realpathSync,statSync,unlinkSync} from 'node:fs';
 import {join} from 'node:path';
 const T='sct_enroll_trust_ci',V='sct_enroll_verify_ci',base='http://127.0.0.1:54321';
 const check=(v,reason='FIXTURE_ASSERTION')=>{if(v!==true)throw Error(reason);};
@@ -121,6 +121,26 @@ async function lockAuth(){
   });
   return async()=>{c.stdin.end('ROLLBACK;\n');const t=setTimeout(()=>c.kill('SIGKILL'),1500);try{await closed;}finally{clearTimeout(t);}};
  }catch(e){c.kill('SIGKILL');await closed;throw e;}
+}
+async function acquisitionLifecycleGates(f){
+ // Real bridge API: readiness/acquisition failure must deny CLOSE, free active, then recover.
+ const pub=createDisposablePublisherBridge({credential:f.publisher,ca:f.ca});
+ const ver=createDisposableVerifierBridge({credential:f.verifier,ca:f.ca});
+ const s=f.a,id={accountId:s.accountId,sessionId:s.sessionId},scope=[s.accountId,s.environmentId,s.sessionId];
+ const trustArgs=['crl','https://android.googleapis.com/attestation/status'];
+ const denied=async(p,code)=>{let e;try{await p;}catch(x){e=x;}check(e?.message==='RESTRICTED_PG_DENIED'&&e.code===code,'FIXTURE_ACQUIRE_RESULT');};
+ const gate=join(process.env.SCT_F4_DRIVER_CA_DIR,'host-proxy.ready.gate');
+ try{unlinkSync(gate);}catch{}
+ process.env.SCT_F4_HOST_PROXY_READY_GATE=gate;
+ try{
+  await denied(pub.publisherQuery(SQL.begin,trustArgs),'CLOSE');
+  // Four parallel acquire failures must recover the concurrency counter (not stick BUSY).
+  await Promise.all([0,1,2,3].map(()=>denied(pub.publisherQuery(SQL.begin,trustArgs),'CLOSE')));
+ }finally{delete process.env.SCT_F4_HOST_PROXY_READY_GATE;try{unlinkSync(gate);}catch{}}
+ check(await ver.verifierQuery(SQL.session,scope,id)==='t','FIXTURE_ACQUIRE_RECOVERY');
+ check(BigInt(await pub.publisherQuery(SQL.begin,trustArgs))>=0n,'FIXTURE_ACQUIRE_RECOVERY');
+ await waitNoConnections();
+ console.log('PASS: R3.6-F4 Node bridge acquisition failure cleanup and recovery');
 }
 async function cancelAndClose(f){
  const c=createDisposableBridge({publisher:f.publisher,verifier:f.verifier,ca:f.ca});
@@ -337,6 +357,7 @@ async function main(){
  await run({...f,positiveInstallation},[],'positive-node.mjs');
  check(owner("SELECT EXISTS(SELECT 1 FROM sct_enrollment_private.reservations r JOIN sct_enrollment_private.trust_sources c ON c.kind='crl' JOIN sct_enrollment_private.trust_sources j ON j.kind='jwks' WHERE r.installation_id="+uuid(positiveInstallation)+" AND r.account_id="+uuid(a.accountId)+" AND r.environment_id="+uuid(a.environmentId)+" AND r.session_id="+uuid(a.sessionId)+" AND r.state='DIAGNOSTIC_VERIFIED' AND r.public_key_hex IS NOT NULL AND r.attempt_id IS NOT NULL AND r.verified_at IS NOT NULL AND r.crl_revision=c.revision AND r.jwks_revision=j.revision AND r.crl_document_hash=c.document_hash AND r.jwks_document_hash=j.document_hash)")==='t','FIXTURE_POSITIVE_PERSISTENCE');
  console.log('PASS: R3.6-F4 Node positive persisted exact scope and source fences');
+ phase='ACQUIRE_LIFECYCLE';await acquisitionLifecycleGates(f);
  phase='CANCEL_AND_CLOSE';await cancelAndClose(f);
  phase='ROTATION';
  const lifecycle=lifecycleGates(f);await lifecycle.beforeRotation();

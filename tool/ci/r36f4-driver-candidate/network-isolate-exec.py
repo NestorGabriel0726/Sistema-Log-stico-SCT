@@ -189,7 +189,13 @@ def write_stage_op_binding(stage, op_id):
 
 
 def verify_stage_op_binding(stage, op_id):
-    """Fail-closed: refuse cleanup unless stage/op.id matches this operation."""
+    """Fail-closed reclaim identity for this operation's expected stage path.
+
+    - Path must equal /var/tmp/sct-f4-stage-{op_id} (no cross-op removal).
+    - Complete op.id must match op_id.
+    - Missing or empty op.id (interrupted bind-before-publish) still allows reclaim
+      of THIS expected path only — never a foreign path or a mismatched stamp.
+    """
     if not STAGE_OP_RE.fullmatch(op_id):
         raise SystemExit("NETNS_STAGE_OP")
     expected = os.path.join(STAGE_BASE, STAGE_PREFIX + op_id)
@@ -198,12 +204,16 @@ def verify_stage_op_binding(stage, op_id):
     binding = os.path.join(stage, "op.id")
     try:
         st = os.lstat(binding)
-    except FileNotFoundError as exc:
-        raise SystemExit("NETNS_STAGE_OP_MISMATCH") from exc
+    except FileNotFoundError:
+        # Interrupt during write_stage_op_binding before rename: path is still ours.
+        return
     if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
         raise SystemExit("NETNS_STAGE_OP_MISMATCH")
     with open(binding, "r", encoding="ascii") as handle:
         got = handle.read().strip()
+    if not got:
+        # Empty stamp after partial write — reclaim this expected path only.
+        return
     if got != op_id:
         raise SystemExit("NETNS_STAGE_OP_MISMATCH")
 
@@ -239,11 +249,14 @@ def create_exclusive_stage(uid, gid):
         os.chmod(preserve, 0o755)
         if op:
             write_stage_op_binding(path, op)
-    except OSError as exc:
+    except (OSError, SystemExit) as exc:
+        # Any failure after mkdir (incl. interrupted/failed op.id stamp) must not leak.
         try:
             shutil.rmtree(path)
         except OSError:
             pass
+        if isinstance(exc, SystemExit):
+            raise
         raise SystemExit("NETNS_STAGE_CREATE") from exc
     if not stage_base_ok(path):
         try:

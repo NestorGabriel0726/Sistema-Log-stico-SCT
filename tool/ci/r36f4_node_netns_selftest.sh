@@ -748,6 +748,40 @@ uid, gid = mod.target_ids()
 path = mod.create_exclusive_stage(uid, gid)
 print(path)
 PY
+cat > "$HOST_STATE/stage_bind_incomplete.py" <<'PY'
+"""Simulate interrupt during op.id stamp: stage dir exists, op.id absent (only .tmp)."""
+import importlib.util
+import os
+import sys
+spec = importlib.util.spec_from_file_location("iso", sys.argv[1])
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+uid, gid = mod.target_ids()
+op = mod.stage_op_id()
+if not op:
+    raise SystemExit("NETNS_STAGE_OP")
+path = os.path.join(mod.STAGE_BASE, mod.STAGE_PREFIX + op)
+os.mkdir(path)
+os.chown(path, 0, gid)
+os.chmod(path, 0o710)
+relay = os.path.join(path, "relay")
+preserve = os.path.join(path, "preserve")
+os.makedirs(relay, mode=0o700)
+os.makedirs(preserve, mode=0o755)
+os.chown(relay, uid, gid)
+os.chmod(relay, 0o700)
+os.chown(preserve, uid, gid)
+os.chmod(preserve, 0o755)
+# Partial stamp: write .tmp only — rename never happens (interrupt mid-bind).
+tmp = os.path.join(path, "op.id.tmp")
+with open(tmp, "w", encoding="ascii") as handle:
+    handle.write(op)
+    handle.flush()
+    os.fsync(handle.fileno())
+os.chmod(tmp, 0o600)
+os.chown(tmp, uid, gid)
+print(path)
+PY
 cat > "$HOST_STATE/lifecycle_failures.mjs" <<JS
 import {spawn,spawnSync} from 'node:child_process';
 import {existsSync,readFileSync,writeFileSync} from 'node:fs';
@@ -787,6 +821,30 @@ function assert(cond,label){if(!cond)throw Error(label);}
  assert(!existsSync(path),'INTERRUPT_STAGE_REMAINS');
  assert(!existsSync(stage.slotPath),'INTERRUPT_SLOT_REMAINS');
  results.interruptBeforePublish=true;
+}
+
+// 2b) Interrupt during op.id creation: stage at expected path, no complete op.id.
+{
+ const stage=createOperationStage();
+ const incomplete=process.env.SCT_F4_STAGE_BIND_INCOMPLETE;
+ assert(typeof incomplete==='string'&&incomplete.length>0,'BIND_INCOMPLETE_SCRIPT');
+ const created=spawnSync('sudo',['-n','SCT_F4_STAGE_OP='+stage.opId,'PATH='+process.env.PATH,'HOME='+(process.env.HOME||'/var/tmp'),
+  'python3',incomplete,isolate],{encoding:'utf8',env:{PATH:process.env.PATH,LC_ALL:'C'}});
+ assert(created.status===0,'INCOMPLETE_CREATE:'+String(created.stderr||created.stdout||''));
+ const path=(created.stdout||'').trim();
+ assert(path===stage.expectedStage,'INCOMPLETE_PATH');
+ assert(!existsSync(path+'/op.id'),'INCOMPLETE_HAS_OP');
+ assert(existsSync(path+'/op.id.tmp'),'INCOMPLETE_TMP');
+ // Owning op reclaim must succeed; foreign op-id must still fail closed.
+ const foreign=createOperationStage();
+ const cross=spawnSync('sudo',['-n','python3',isolate,'--cleanup-stage',path,'--op-id',foreign.opId],{encoding:'utf8',env:{PATH:process.env.PATH,LC_ALL:'C'}});
+ assert(cross.status!==0,'INCOMPLETE_CROSS_OK');
+ assert(existsSync(path),'INCOMPLETE_CROSS_REMOVED');
+ foreign.reclaimSync();
+ stage.reclaimSync();
+ assert(!existsSync(path),'INCOMPLETE_STAGE_REMAINS');
+ assert(!existsSync(stage.slotPath),'INCOMPLETE_SLOT_REMAINS');
+ results.interruptDuringOpId=true;
 }
 
 // 3) Privileged reclaim rejects wrong op-id (no cross-removal); correct reclaim wins.
@@ -901,6 +959,7 @@ LIFECYCLE_GATE="$HOST_STATE/host-proxy.ready.gate"
 rm -f -- "$LIFECYCLE_GATE"
 SCT_F4_STAGE_HOLD="$STAGE_HOLD_PY" SCT_F4_LIFECYCLE_RESULT="$LIFECYCLE_RESULT" \
 SCT_F4_LIFECYCLE_GATE="$LIFECYCLE_GATE" SCT_F4_STAGE_BIND="$HOST_STATE/stage_bind_only.py" \
+SCT_F4_STAGE_BIND_INCOMPLETE="$HOST_STATE/stage_bind_incomplete.py" \
   "$NODE_BIN" "$HOST_STATE/lifecycle_failures.mjs" || {
   echo 'FAIL: lifecycle failure proofs exited non-zero' >&2
   [[ -f "$LIFECYCLE_RESULT" ]] && cat "$LIFECYCLE_RESULT" >&2 || true
@@ -910,7 +969,7 @@ test -f "$LIFECYCLE_RESULT"
 python3 - "$LIFECYCLE_RESULT" <<'PY'
 import json, sys
 data = json.load(open(sys.argv[1], encoding="utf8"))
-need = ("slotOnlyReclaim", "interruptBeforePublish", "opBindingReject", "readyAndIndependentCleanup", "idempotentReclaim")
+need = ("slotOnlyReclaim", "interruptBeforePublish", "interruptDuringOpId", "opBindingReject", "readyAndIndependentCleanup", "idempotentReclaim")
 if not data.get("ok") or any(not data.get(k) for k in need):
     print("FAIL: lifecycle failure proofs incomplete:", data, file=sys.stderr)
     sys.exit(1)

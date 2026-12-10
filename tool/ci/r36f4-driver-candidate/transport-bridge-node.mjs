@@ -11,7 +11,13 @@ const codes=['CONFIG','QUERY','IDENTITY','PARAMETER','BUSY','42501','28P01','280
 const allowed={publisher:new Set([SQL.begin,SQL.publish]),verifier:new Set([SQL.session,SQL.reserve,SQL.claim,SQL.finish])};
 const resultValid=v=>typeof v==='string'&&(/^[1-9][0-9]{0,18}$/.test(v)||['t','f','DIAGNOSTIC_VERIFIED','DENIED','REJECTED','REVOKED'].includes(v));
 const here=dirname(fileURLToPath(import.meta.url));
-const stageCleanupCode=e=>e?.message==='STAGE_CLEANUP'||e?.message==='STAGE_PUBLISH_INVALID'||e?.message==='STAGE_SLOT_CLEANUP'||e?.message==='STAGE_OP_MISMATCH';
+ const stageCleanupCode=e=>e?.message==='STAGE_CLEANUP'||e?.message==='STAGE_PUBLISH_INVALID'||e?.message==='STAGE_SLOT_CLEANUP'||e?.message==='STAGE_OP_MISMATCH';
+const acquireFailCode=e=>{
+ const m=e?.message??'';
+ if(m==='RESTRICTED_PG_DENIED')return null;
+ if(stageCleanupCode(e)||m==='HOST_PROXY_CLEANUP'||m==='HOST_PROXY_DIR_MODE'||m==='HOST_PROXY_SOCK_MODE'||m==='HOST_PROXY_TIMEOUT'||/^HOST_PROXY_EXIT_/.test(m))return 'CLOSE';
+ return null;
+};
 function nodeBinary(){
  const path=process.env.SCT_F4_NODE24_BIN;
  if(typeof path!=='string'||path.length===0||path.length>512)throw deny('CONFIG');
@@ -87,7 +93,12 @@ function createRoleBridge(kind,options){
    if(reclaimErr)throw stageCleanupCode(reclaimErr)?deny('CLOSE'):reclaimErr;
    if(closeErr)throw closeErr?.message==='HOST_PROXY_CLEANUP'?deny('CLOSE'):closeErr;
   }
-  if(queryError)throw queryError;
+  if(queryError){
+   if(queryError?.message==='RESTRICTED_PG_DENIED')throw queryError;
+   const mapped=acquireFailCode(queryError);
+   if(mapped)throw deny(mapped);
+   throw queryError;
+  }
   return result;
  }
  return Object.freeze(kind==='publisher'?{publisherQuery:(s,a)=>query(s,a)}:{verifierQuery:(s,a,id,signal)=>query(s,a,id,signal)});
