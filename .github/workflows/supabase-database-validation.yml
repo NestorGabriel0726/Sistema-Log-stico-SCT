@@ -429,7 +429,7 @@ jobs:
           work="$(mktemp -d "$RUNNER_TEMP/r42-plan.XXXXXX")"
           trap 'rm -rf "$work"' EXIT
           supabase db advisors --local --type security --level warn --fail-on none --output-format json > "$work/before.json" 2>"$work/before.err"
-          psql -Xqw -v ON_ERROR_STOP=1 -f supabase/ci/r42_capture_plan_candidate.sql > "$work/install.log" 2>&1 || {
+          psql -Xqw -v ON_ERROR_STOP=1 -v VERBOSITY=verbose -f supabase/ci/r42_capture_plan_candidate.sql > "$work/install.log" 2>&1 || {
             echo '::error::Scoped planning candidate installation failed'
             grep -Eo 'R42_PLAN_[A-Z_]+|(ERROR|FATAL): +[0-9A-Z]{5}:' "$work/install.log" | sort -u || true
             exit 1

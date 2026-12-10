@@ -237,7 +237,7 @@ jobs:
           set -euo pipefail
           test "${GITHUB_ACTIONS:-}" = true
           umask 077
-          psql -Xqw -h 127.0.0.1 -p 54322 -U postgres -d postgres -v ON_ERROR_STOP=1 -f supabase/ci/r42_capture_plan_candidate.sql > "$RUNNER_TEMP/r42-plan-install.log" 2>&1 || {
+          psql -Xqw -h 127.0.0.1 -p 54322 -U postgres -d postgres -v ON_ERROR_STOP=1 -v VERBOSITY=verbose -f supabase/ci/r42_capture_plan_candidate.sql > "$RUNNER_TEMP/r42-plan-install.log" 2>&1 || {
             echo '::error::Scoped planning candidate installation failed'
             grep -Eo 'R42_PLAN_[A-Z_]+|(ERROR|FATAL): +[0-9A-Z]{5}:' "$RUNNER_TEMP/r42-plan-install.log" | sort -u || true
             exit 1
