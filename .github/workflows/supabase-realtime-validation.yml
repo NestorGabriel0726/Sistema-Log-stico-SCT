@@ -243,20 +243,72 @@ jobs:
             exit 1
           }
           grep -Fx 'PASS: R4.2-C2M.4 unchanged baseline capture catalog identity' "$RUNNER_TEMP/r42-plan-install.log"
-      - name: Install R4.4B2 measured disposable capture candidate
+      - name: R4.4B2b generate and validate release migration in disposable stack
         run: |
           set -euo pipefail
-          test "${GITHUB_ACTIONS:-}" = true
           umask 077
-          mapfile -t dbs < <(docker ps --format '{{.Names}}' | grep '^supabase_db_')
-          test "${#dbs[@]}" = 1
-          docker exec -i "${dbs[0]}" psql -XAtqw -h /var/run/postgresql -U supabase_admin -d postgres -v ON_ERROR_STOP=1 -v VERBOSITY=verbose -f - < supabase/ci/r44b2_capture_candidate.sql > "$RUNNER_TEMP/r44-capture-install.log" 2>&1 || {
-            echo '::error::Disposable capture candidate installation failed (raw output withheld)'
-            grep -Eo 'R44_CAPTURE_[A-Z_]+|(ERROR|FATAL): +[0-9A-Z]{5}:' "$RUNNER_TEMP/r44-capture-install.log" | sort -u || true
+          test "${GITHUB_ACTIONS:-}" = true
+          test "$GITHUB_REF" = refs/heads/sct/android-web-windows
+          export PGHOST=127.0.0.1 PGPORT=54322 PGDATABASE=postgres PGUSER=postgres PGPASSWORD=postgres
+          psql_local() { psql -XAtqw -v ON_ERROR_STOP=1 "$@"; }
+          test "$(psql_local -c 'SELECT count(*) FROM supabase_migrations.schema_migrations')" = 72
+          work="$(mktemp -d "$RUNNER_TEMP/r44-release.XXXXXX")"
+          trap 'rm -rf "$work"' EXIT
+          supabase migration new --help > "$work/new.help"
+          supabase migration up --help > "$work/up.help"
+          grep -q -- '--local' "$work/up.help"
+          supabase db advisors --local --type security --level warn --fail-on none --output-format json > "$work/before.json" 2>"$work/before.err"
+          shopt -s nullglob
+          existing=(supabase/migrations/*_r44b2_financial_capture.sql)
+          test "${#existing[@]}" = 0
+          supabase migration new r44b2_financial_capture > "$work/new.log" 2>&1
+          generated=(supabase/migrations/*_r44b2_financial_capture.sql)
+          test "${#generated[@]}" = 1
+          migration="${generated[0]}"
+          version="$(basename "$migration" | cut -d_ -f1)"
+          [[ "$version" =~ ^[0-9]{14}$ ]]
+          [[ "$version" > 20261209212729 ]]
+          source=supabase/ci/r44b2_capture_release.sql
+          cp "$source" "$migration"
+          # Verify rollback on the exact migration path, not an alternative
+          # superuser installer. An injected fault never leaves the runner.
+          catalog_digest() {
+            psql_local -c "SELECT encode(sha256(convert_to(jsonb_build_array((SELECT to_jsonb(p) FROM pg_proc p WHERE p.oid='sct_financial_snapshot_private.open_snapshot(uuid,uuid,uuid)'::regprocedure),(SELECT to_jsonb(n) FROM pg_namespace n WHERE n.nspname='sct_financial_snapshot_private'),(SELECT to_jsonb(r) FROM pg_roles r WHERE r.rolname='sct_financial_snapshot_executor'))::text,'UTF8')),'hex')"
+          }
+          before="$(catalog_digest)"
+          [[ "$before" =~ ^[a-f0-9]{64}$ ]]
+          python3 - "$migration" <<'PY'
+          from pathlib import Path
+          import sys
+          path=Path(sys.argv[1])
+          data=path.read_bytes()
+          assert data.endswith(b'\nCOMMIT;\n')
+          path.write_bytes(data[:-len(b'COMMIT;\n')]+b"DO $fault$ BEGIN RAISE EXCEPTION USING ERRCODE='P0001',MESSAGE='R44_CAPTURE_RELEASE_ROLLBACK'; END $fault$;\nCOMMIT;\n")
+          PY
+          if supabase migration up --local > "$work/fault.log" 2>&1; then
+            echo '::error::Expected R4.4B2b rollback fault'
+            exit 1
+          fi
+          grep -Fq 'R44_CAPTURE_RELEASE_ROLLBACK' "$work/fault.log"
+          test "$(psql_local -c 'SELECT count(*) FROM supabase_migrations.schema_migrations')" = 72
+          test "$(catalog_digest)" = "$before"
+          cp "$source" "$migration"
+          cmp -s "$source" "$migration"
+          echo 'PASS: R4.4B2b exact CLI migration rollback preserved catalog and history'
+          supabase migration up --local > "$work/install.log" 2>&1 || {
+            echo '::error::R4.4B2b release migration failed (raw logs withheld)'
+            grep -Eo 'R44_CAPTURE_[A-Z_]+|SQLSTATE [0-9A-Z]{5}|(ERROR|FATAL): +[0-9A-Z]{5}:' "$work/install.log" | sort -u || true
             exit 1
           }
-          grep -Fx 'PASS: R4.4B2 disposable capture candidate body only catalog identity preserved' "$RUNNER_TEMP/r44-capture-install.log"
-          rm -f "$RUNNER_TEMP/r44-capture-install.log"
+          test "$(psql_local -c 'SELECT count(*) FROM supabase_migrations.schema_migrations')" = 73
+          test "$(psql_local -c "SELECT count(*) FROM supabase_migrations.schema_migrations WHERE version='$version'")" = 1
+          test "$(psql_local -c "SELECT has_schema_privilege('sct_financial_snapshot_executor','sct_financial_snapshot_private','CREATE')")" = f
+          test "$(catalog_digest)" != "$before"
+          supabase db advisors --local --type security --level warn --fail-on none --output-format json > "$work/after.json" 2>"$work/after.err"
+          python3 tool/ci/r42_security_advisor_delta.py "$work/before.json" "$work/after.json"
+          printf 'R44B2_RELEASE_MIGRATION version=%s sha256=%s\n' "$version" "$(sha256sum "$migration" | cut -d' ' -f1)"
+          echo "SCT_R44_RELEASE_MIGRATION=$version" >> "$GITHUB_ENV"
+          echo 'PASS: R4.4B2b CLI upgrade 72 to 73 catalog identity and advisor delta'
       - name: Verify actual authenticated WebSocket delivery and isolation
         run: '"$RUNNER_TEMP/r21-venv/bin/python" supabase/tests/integration/realtime_transport_r21_test.py'
       - name: Verify actual Flutter private channel and authenticated read
@@ -354,7 +406,7 @@ jobs:
           done
           grep -Fq 'R44B2_FINANCE_MARGIN roots=1205 payments=1206 destinations=1205' "$RUNNER_TEMP/r33-sdk-validation.log"
           grep -Fq 'R44B2_MARGIN_CAPTURE profile=candidate rows=8437' "$RUNNER_TEMP/r33-sdk-validation.log"
-          grep -Eq 'R44B2_MARGIN_DIGEST rows=8437 parity=(exact|baseline_timeout)$' "$RUNNER_TEMP/r33-sdk-validation.log"
+          grep -Fq 'R44B2_MARGIN_DIGEST rows=8437 parity=exact' "$RUNNER_TEMP/r33-sdk-validation.log"
           grep -Fq 'R44B2_CAPTURE_PLAN profile=baseline rows=' "$RUNNER_TEMP/r33-sdk-validation.log"
           grep -Fq 'R44B2_CAPTURE_PLAN profile=candidate rows=' "$RUNNER_TEMP/r33-sdk-validation.log"
           grep -Fq 'PASS: R4.4B2 capture candidate exact 504 rows and canonical payload parity' "$RUNNER_TEMP/r33-sdk-validation.log"
