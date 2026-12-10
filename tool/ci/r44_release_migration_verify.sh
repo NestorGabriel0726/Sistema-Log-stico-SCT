@@ -3,7 +3,8 @@
 set -euo pipefail
 umask 077
 test "${GITHUB_ACTIONS:-}" = true
-test "$GITHUB_REF" = refs/heads/sct/android-web-windows
+# Exact two-branch allowlist; identity control retained, no wildcards.
+. "$(cd "$(dirname "$0")" && pwd -P)/sct_authorized_github_ref.sh"
 export PGHOST=127.0.0.1 PGPORT=54322 PGDATABASE=postgres PGUSER=postgres PGPASSWORD=postgres
 migration="supabase/migrations/20261210161937_r44b2_financial_capture.sql"
 source="supabase/ci/r44b2_capture_release.sql"

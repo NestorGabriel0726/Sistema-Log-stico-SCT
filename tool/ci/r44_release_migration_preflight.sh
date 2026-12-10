@@ -3,7 +3,8 @@
 set -euo pipefail
 umask 077
 test "${GITHUB_ACTIONS:-}" = true
-test "$GITHUB_REF" = refs/heads/sct/android-web-windows
+# Exact two-branch allowlist; identity control retained, no wildcards.
+. "$(cd "$(dirname "$0")" && pwd -P)/sct_authorized_github_ref.sh"
 export PGHOST=127.0.0.1 PGPORT=54322 PGDATABASE=postgres PGUSER=postgres PGPASSWORD=postgres
 psql_local() { psql -XAtqw -v ON_ERROR_STOP=1 "$@"; }
 test "$(psql_local -c 'SELECT count(*) FROM supabase_migrations.schema_migrations')" = 72

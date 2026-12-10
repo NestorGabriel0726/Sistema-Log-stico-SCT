@@ -246,6 +246,9 @@ jobs:
           grep -Fx 'PASS: R4.2-C2M.4 unchanged baseline capture catalog identity' "$RUNNER_TEMP/r42-plan-install.log"
       - name: R4.4B2b verify exact checked-in migration after clean reset
         run: |
+          bash -n tool/ci/sct_authorized_github_ref.sh
+          bash -n tool/ci/sct_authorized_github_ref_test.sh
+          bash tool/ci/sct_authorized_github_ref_test.sh
           bash -n tool/ci/r44_release_migration_verify.sh
           bash tool/ci/r44_release_migration_verify.sh
           echo "SCT_R44_RELEASE_MIGRATION=20261210161937" >> "$GITHUB_ENV"

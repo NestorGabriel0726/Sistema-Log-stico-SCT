@@ -4,7 +4,8 @@
 set -Eeuo pipefail
 umask 077
 test "${GITHUB_ACTIONS:-}" = true
-test "${GITHUB_REF:-}" = refs/heads/sct/android-web-windows
+# Exact two-branch allowlist; identity control retained, no wildcards.
+. "$(cd "$(dirname "$0")" && pwd -P)/sct_authorized_github_ref.sh"
 test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
 test "$(pwd -P)" = "$(cd "$GITHUB_WORKSPACE" && pwd -P)"
 export PGHOST=127.0.0.1 PGPORT=54322 PGDATABASE=postgres PGUSER=postgres PGPASSWORD=postgres

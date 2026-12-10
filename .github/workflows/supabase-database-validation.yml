@@ -320,6 +320,9 @@ jobs:
         if: (github.ref == 'refs/heads/sct/android-web-windows' || github.ref == 'refs/heads/cursor/r36f4-native-transport-9b59')
         shell: bash
         run: |
+          bash -n tool/ci/sct_authorized_github_ref.sh
+          bash -n tool/ci/sct_authorized_github_ref_test.sh
+          bash tool/ci/sct_authorized_github_ref_test.sh
           bash -n tool/ci/r42_release_migration_preflight.sh
           python3 -m py_compile tool/ci/r42_security_advisor_delta.py
           # The first upgrade must apply exactly version 70. Restore 71
