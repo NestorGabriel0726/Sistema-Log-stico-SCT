@@ -1,4 +1,4 @@
-# R4.2 — contrato operacional e runbook (C2M, candidato)
+# R4.2 — contrato operacional e runbook (C2M.4 homologada; C2N candidata)
 
 **Não executar em Supabase hospedado nesta etapa.** SCT_FINANCIAL_SNAPSHOT permanece false por padrão. Este documento não autoriza implantação. F4 suspensa, F5 não iniciada, sem cobrança.
 
@@ -14,8 +14,8 @@
 
 - Job sct-r42-financial-purge, owner postgres, database postgres, comando SELECT sct_financial_snapshot_private.purge_stale(), intervalo proposto de um minuto. TTL e revogação negam leitura imediatamente; a remoção pode atrasar por locks, falhas ou indisponibilidade. Dois segundos só no CI.
 - Purge homologado, no máximo 100 snapshots/run, SKIP LOCKED. Oito slots cabem no lote; nenhum grant novo.
-- Retenção diária proposta de sete dias: sct-r42-financial-history-retention, owner postgres, instrução em supabase/ci/r42_cron_retention_candidate.sql, retirar nome descartável sob revisão antes de implantação. Limite 2000 registros terminais por lote, identidades reservadas SCT, owner/database/jobid/comando coincidentes; nunca apagar outros jobs, runs recentes, não terminais, sem end_time, dados financeiros ou passageiros. 1440 runs/dia + 1 de retenção em regime nominal; investigar backlog. Histórico de jobs removidos ou modificados exige revisão específica de IDs antigos, não exclusão abrangente.
-- CI prova 2001 registros sintéticos antigos sobre pg_cron real, remoção em lotes 2000+1, proteção de três registros e outro job, rollback completo das fixtures. Sem scheduler permanente.
+- Retenção diária proposta de sete dias: sct-r42-financial-history-retention, owner postgres, instrução operacional versionada em `supabase/ops/r42_financial_history_retention.sql`, fora das migrations; somente os dois nomes reservados futuros, sem o nome descartável. C2N exige prova do SQL exato antes de homologação. A instalação dos dois agendamentos permanece bloqueada até autorização explícita, revisão do alvo, capacidade, credenciais e horários. Não incluir agendamento automático nas migrations. Limite 2000 registros terminais por lote, identidades reservadas SCT, owner/database/jobid/comando coincidentes; nunca apagar outros jobs, runs recentes, não terminais, sem end_time, dados financeiros ou passageiros. 1440 runs/dia + 1 de retenção em regime nominal; investigar backlog. Histórico de jobs removidos ou modificados exige revisão específica de IDs antigos, não exclusão abrangente.
+- CI prova 2001 registros sintéticos antigos sobre pg_cron real, remoção em lotes 2000+1, proteção de três registros e outro job, rollback completo das fixtures. Sem scheduler permanente. Prova adicional C2N: 2001 registros divididos entre os dois jobs reservados, dois lotes, proteção do job descartável e de controle, rollback dos nomes reservados; execução de DELETE como postgres, fixtures somente via admin local.
 - Monitoramento owner-only agregado: último sucesso do purge, falhas, slots ocupados, expirados e idade mais antiga, bytes de relações e crescimento, 54000, latência, backlog de retenção. Propor alerta de ausência de sucesso ou snapshot expirado há mais de 3 min no perfil 1/min; bloquear expansão e investigar. Sem publicar payloads, identidades ou mensagens brutas.
 - Referências: https://supabase.com/docs/guides/cron ; https://supabase.com/docs/guides/cron/quickstart ; https://supabase.com/kb/troubleshooting/supabase_troubleshooting_cron ; https://github.com/citusdata/pg_cron .
 
@@ -29,4 +29,4 @@
 
 ## Fechamento técnico R4.2
 
-Exigir 72 migrations, seis workflows/11 jobs, 1456 Flutter, 1158 pgTAP, 18 Deno, 103 protótipos, caches exatos, zero WARN/ERROR local, marcadores acumulados C2A–L e novos gates C2M de capacidade e retenção. Riscos de infraestrutura real e necessidade de autorização registrados. Homologação do código não equivale a implantação. Sem serviço hospedado, credenciais reais, push, cobrança ou F5.
+Exigir 72 migrations, seis workflows/11 jobs, 1456 Flutter, 1158 pgTAP, 18 Deno, 103 protótipos, caches exatos, zero WARN/ERROR local, marcadores acumulados C2A–L e gates C2M de capacidade e retenção e marcador C2N do SQL operacional exato. Riscos de infraestrutura real e necessidade de autorização registrados. Homologação do código não equivale a implantação. Sem serviço hospedado, credenciais reais, push, cobrança ou F5.

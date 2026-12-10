@@ -64,6 +64,19 @@ case "${1:-}" in
     }
     grep -Fx 'PASS: R4.2-C2M bounded 2000-run retention terminal-only exact job scope protected history and rollback' "$RUNNER_TEMP/r42-retention-probe.log"
     rm -f "$RUNNER_TEMP/r42-retention-probe.log"
+    # Exact versioned operational SQL: separately prove both reserved names,
+    # and prove the still-running disposable job is excluded. No hosted action.
+    test -s supabase/ops/r42_financial_history_retention.sql
+    awk -v candidate=supabase/ops/r42_financial_history_retention.sql \
+      '/^\\\\ir r42_financial_history_retention[.]sql$/ { while ((rc=getline line < candidate) > 0) print line; if (rc<0) exit 1; close(candidate); n++; next } { print } END { if (n!=2) exit 1 }' \
+      supabase/ci/r42_cron_retention_release_probe.sql | \
+      docker exec -i "${dbs[0]}" psql -XAtqw -h /var/run/postgresql -U supabase_admin -d postgres -v ON_ERROR_STOP=1 -v VERBOSITY=verbose -f - > "$RUNNER_TEMP/r42-retention-release.log" 2>&1 || {
+      echo '::error::Versioned retention regression failed (raw output withheld)'
+      grep -Eo 'R42_RETENTION_[A-Z_]+|(ERROR|FATAL): +[0-9A-Z]{5}:' "$RUNNER_TEMP/r42-retention-release.log" | sort -u || true
+      exit 1
+    }
+    grep -Fx 'PASS: R4.2-C2N exact versioned operational retention both reserved jobs disposable exclusion protected history and rollback' "$RUNNER_TEMP/r42-retention-release.log"
+    rm -f "$RUNNER_TEMP/r42-retention-release.log"
     ;;
   stop)
     if test -f "$idfile"; then
