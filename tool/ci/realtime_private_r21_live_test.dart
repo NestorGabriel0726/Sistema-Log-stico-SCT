@@ -23,6 +23,8 @@ import 'package:transport_logistics/domain/repositories/repositories_provider.da
 import 'package:transport_logistics/domain/models.dart';
 import 'package:transport_logistics/data/repositories/supabase_receipts_repository.dart';
 import 'package:transport_logistics/features/event/overview_snapshot.dart';
+import 'package:transport_logistics/features/event/passengers_query.dart';
+import 'package:transport_logistics/features/event/vehicle_operational_query.dart';
 import 'package:transport_logistics/features/event/financial_receipts_query.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:transport_logistics/data/repositories/supabase_realtime.dart';
@@ -1945,6 +1947,39 @@ Future<void> _verifyCatalogPagination(String key, String creator) async {
       expect(combined.segmentStatus(targetCheck,'OUTBOUND'),CheckInSegmentStatus.attended);
       expect(combined.segmentStatus(targetCheck,'RETURN'),CheckInSegmentStatus.absent);
       stdout.writeln('PASS: R4.3E four real providers complete history occupation and independent segments');
+      // Exercise the exact pure projections called by Dashboard, Vehicles and
+      // Passengers using the same four authenticated provider results.
+      final event=await checkContainer.read(eventDetailProvider(allocationEvent).future)
+          .timeout(const Duration(seconds:30));
+      final days=await checkContainer.read(eventDaysProvider(allocationEvent).future)
+          .timeout(const Duration(seconds:30));
+      expect(event,isNotNull);
+      final dashboard=OverviewSnapshot.fromData(event:event!,days:days,
+        passengers:combined.passengers,vehicles:combined.vehicles,
+        allocations:combined.allocations,passages:null);
+      expect(dashboard.perDay.single.passengers,1207);
+      final query=VehicleOperationalQuery(combined.allocations);
+      for(final v in combined.vehicles) {
+        final rows=query.rows(v.id,allocationDay);
+        final expected=await allocationOracle(bus:v.id);
+        expect(rows.map(signature).toList(),expected.map(signature).toList());
+        final count=query.occupancy(v.id,allocationDay,combined.passengerById);
+        final sqlCount=int.parse(await _sql("SELECT count(*) FROM public.operational_allocation_history "
+          "WHERE event_id='$allocationEvent' AND vehicle_id='${v.id}' AND event_day_id='$allocationDay' AND status='ACTIVE'"));
+        expect(count.occupiedSeats,sqlCount);
+        expect(dashboard.stats.singleWhere((x)=>x.vehicleId==v.id).occupied,sqlCount);
+      }
+      final scoped=PassengersQuery.forVehicleScope(passengers:combined.passengers,
+        allocations:combined.allocations,authorizedVehicleIds:{allocationBus});
+      final scopedIds=jsonDecode(await _sql("SELECT coalesce(jsonb_agg(id ORDER BY id),'[]'::jsonb) FROM "
+        "(SELECT DISTINCT event_passenger_id AS id FROM public.operational_allocation_history "
+        "WHERE event_id='$allocationEvent' AND vehicle_id='$allocationBus') q")) as List;
+      expect(scoped.map((p)=>p.id).toList()..sort(),scopedIds);
+      final counts=PassengersQuery.countByFilter(passengers:combined.passengers,
+        event:event,financialStatusOfPassage:(_)=>null);
+      expect(counts.all,1207);
+      expect(counts.unpaid,0);
+      stdout.writeln('PASS: R4.3E Dashboard Vehicles Passengers shared projections exact SQL history and occupation');
       final consumerCheckRepo=checkContainer.read(checkInRepositoryProvider);
       expect(consumerCheckRepo,isA<SupabaseCheckInRepository>());
       expect(await consumerCheckRepo.hasCheckIn(targetCheck,'OUTBOUND'),isTrue);
@@ -1989,6 +2024,26 @@ Future<void> _verifyCatalogPagination(String key, String creator) async {
       await verifyChecks(reconciled.records);
       await verifyAllocations(reconciled.allocations);
       stdout.writeln('PASS: R4.3E combined consumer CDC reconciles reversal without dropping histories');
+      // Owner writes are synthetic fixture changes only. The readers remain
+      // authenticated, and no provider is manually invalidated.
+      await _sql("BEGIN; UPDATE public.vehicles SET name='R43E CDC bus' WHERE id='$allocationBus'; "
+          "UPDATE public.event_passengers SET full_name_snapshot='R43E CDC passenger' WHERE id='${allocationPassenger(2)}'; COMMIT;");
+      await _until((){
+        final current=checkContainer.read(combinedProvider).valueOrNull;
+        return current!=null && current.vehicleById(allocationBus)?.name=='R43E CDC bus' &&
+            current.passengerById(allocationPassenger(2))?.name=='R43E CDC passenger';
+      });
+      final updated=checkContainer.read(combinedProvider).requireValue;
+      final updatedDashboard=OverviewSnapshot.fromData(event:event,days:days,
+        passengers:updated.passengers,vehicles:updated.vehicles,allocations:updated.allocations,passages:null);
+      expect(updatedDashboard.stats.singleWhere((x)=>x.vehicleId==allocationBus).vehicleName,'R43E CDC bus');
+      expect(PassengersQuery.applyFilter(passengers:updated.passengers.where((p)=>
+        PassengersQuery.matchesSearch(p,'R43E CDC passenger')),filter:PassengersStatusFilter.all,
+        event:event,financialStatusOfPassage:(_)=>null).single.id,allocationPassenger(2));
+      expect(updated.allocations,hasLength(1208));
+      await verifyAllocations(updated.allocations);
+      await verifyChecks(updated.records);
+      stdout.writeln('PASS: R4.3E real vehicle passenger CDC reconciles Dashboard and search without invalidation');
     } finally {
       combinedSubscription.close();
       checkSubscription.close();

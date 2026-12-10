@@ -1,7 +1,7 @@
 import '../../domain/models.dart';
 import '../../data/repositories/financial_realtime_dependencies.dart';
 import '../../core/utils/passage_financial_calculator.dart';
-import '../../core/utils/allocation_seat_occupancy.dart';
+import 'vehicle_operational_query.dart';
 
 /// Read-only projection of the local Dashboard rules over authenticated data.
 /// Null passages means no financial permission, not zero receipts.
@@ -72,11 +72,11 @@ class OverviewSnapshot {
       if (linked.length != pax.length) throw const FormatException('Passagens incompletas.');
       expected = passengers.fold<int>(0, (sum,p) => sum + PassageFinancialCalculator.expectedCentsForPassenger(p,event));
     }
+    final operationalQuery = VehicleOperationalQuery(allocations);
     final stats = <VehicleDayStats>[];
     for (final v in vehicles) {
       for (final d in days) {
-        final count = countSeatOccupancy(activeAllocations: allocations.where((a) =>
-          a.vehicleId == v.id && a.dayId == d.id), resolvePassenger: (id)=>pax[id]);
+        final count = operationalQuery.occupancy(v.id, d.id, (id) => pax[id]);
         stats.add(VehicleDayStats(vehicleId:v.id,vehicleName:v.name,dayId:d.id,dayLabel:d.label,
           occupied:count.occupiedSeats,capacity:v.localCapacity,peopleTransported:count.peopleTransported,
           coloCount:count.coloCount));

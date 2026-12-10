@@ -57,6 +57,18 @@ abstract class PassengersQuery {
     return out;
   }
 
+  /// Preserve the existing vehicle-scoped historical passenger list.
+  /// An inactive allocation is still a historical link, not an active seat.
+  static List<Passenger> forVehicleScope({
+    required Iterable<Passenger> passengers,
+    required Iterable<Allocation> allocations,
+    required Set<String> authorizedVehicleIds,
+  }) {
+    final ids = allocations.where((a) => authorizedVehicleIds.contains(a.vehicleId))
+        .map((a) => a.passengerId).toSet();
+    return passengers.where((p) => ids.contains(p.id)).toList();
+  }
+
   static bool matchesSearch(Passenger passenger, String query) {
     final q = query.trim().toLowerCase();
     if (q.isEmpty) return true;

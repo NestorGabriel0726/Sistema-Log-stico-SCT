@@ -157,11 +157,9 @@ class _PassengersTabState extends ConsumerState<PassengersTab> {
     var base = allPassengers;
     if (access.hasVehicleScopeRestriction) {
       final authorizedVehicles = access.authorizedVehicleIds.toSet();
-      final myVehiclePaxIds = allocationsAsync!.requireValue
-          .where((a) => authorizedVehicles.contains(a.vehicleId))
-          .map((a) => a.passengerId)
-          .toSet();
-      base = base.where((p) => myVehiclePaxIds.contains(p.id)).toList();
+      base = PassengersQuery.forVehicleScope(passengers: base,
+        allocations: allocationsAsync!.requireValue,
+        authorizedVehicleIds: authorizedVehicles);
     }
 
     // Pesquisa antes do filtro de categoria — mesma base dos contadores.

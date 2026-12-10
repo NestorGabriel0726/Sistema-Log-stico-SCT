@@ -11,6 +11,7 @@ import '../../../data/providers.dart';
 import '../../../domain/models.dart';
 import '../../../domain/repositories/repositories_provider.dart';
 import '../colo_responsible_display.dart';
+import '../vehicle_operational_query.dart';
 import '../export/passenger_list_export_sheet.dart';
 import 'vehicle_sheet.dart';
 import 'remote_allocation_flows.dart';
@@ -668,6 +669,7 @@ class _VehiclesTabState extends ConsumerState<VehiclesTab> {
     final days = daysAsync.requireValue;
     final allVehicles = vehiclesAsync.requireValue;
     final allAllocations = allocationsAsync.requireValue;
+    final operationalQuery = VehicleOperationalQuery(allAllocations);
     final allPassengers = passengersAsync.requireValue;
 
     final selectedDayId = (_dayId != null && days.any((d) => d.id == _dayId))
@@ -756,20 +758,12 @@ class _VehiclesTabState extends ConsumerState<VehiclesTab> {
               final dayId = selectedDayId;
               final rows = dayId == null
                   ? <Allocation>[]
-                  : (allAllocations
-                        .where((a) => a.vehicleId == v.id && a.dayId == dayId)
-                        .toList()
-                      ..sort((a, b) => a.position.compareTo(b.position)));
-              final activeRows = rows.where((a) => a.isActive).toList();
-              final occupiedSeats = activeRows.where((a) {
-                final p = passengersById[a.passengerId];
-                return p != null && p.occupiesSeat;
-              }).length;
-              final peopleTransported = activeRows.length;
-              final coloCount = activeRows.where((a) {
-                final p = passengersById[a.passengerId];
-                return p?.category == PassengerCategory.colo;
-              }).length;
+                  : operationalQuery.rows(v.id, dayId);
+              final occupancy = operationalQuery.occupancy(v.id, dayId ?? '',
+                  (id) => passengersById[id]);
+              final occupiedSeats = occupancy.occupiedSeats;
+              final peopleTransported = occupancy.peopleTransported;
+              final coloCount = occupancy.coloCount;
               final availableSeats = v.localCapacity <= occupiedSeats
                   ? 0
                   : v.localCapacity - occupiedSeats;
