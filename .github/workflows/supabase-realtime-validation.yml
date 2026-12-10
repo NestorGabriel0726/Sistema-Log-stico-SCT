@@ -253,11 +253,24 @@ jobs:
           psql_local() { psql -XAtqw -v ON_ERROR_STOP=1 "$@"; }
           test "$(psql_local -c 'SELECT count(*) FROM supabase_migrations.schema_migrations')" = 72
           work="$(mktemp -d "$RUNNER_TEMP/r44-release.XXXXXX")"
-          trap 'rm -rf "$work"' EXIT
-          supabase migration new --help > "$work/new.help"
-          supabase migration up --help > "$work/up.help"
-          grep -q -- '--local' "$work/up.help"
+          phase=cli_help
+          trap 'rc=$?; if ((rc!=0)); then printf "R44B2_RELEASE_FAILURE phase=%s exit=%s\n" "$phase" "$rc"; for log in "$work"/{new,up,before,after,fault,install}.log "$work"/{before,after}.err; do if test -f "$log"; then grep -Eo "R44_CAPTURE_[A-Z_]+|SQLSTATE [0-9A-Z]{5}|(ERROR|FATAL): +[0-9A-Z]{5}:|unknown flag: --local|permission denied|must be owner" "$log" | sort -u || true; fi; done; fi; rm -rf "$work"; exit "$rc"' EXIT
+          supabase migration new --help > "$work/new.help" 2>&1
+          supabase migration up --help > "$work/up.help" 2>&1
+          # CLI v3 keeps --local as a deprecated compatibility flag, not
+          # necessarily visible in help. Require execution of the explicitly
+          # local command and verify the exact local catalog instead.
+          phase=local_context
+          test "$(psql_local -c "SELECT (current_user='postgres' AND current_database()='postgres')::int")" = 1
+          test "$(psql_local -c "SELECT count(*) FROM supabase_migrations.schema_migrations WHERE version='20261209212729'")" = 1
+          mapfile -t dbs < <(docker ps --format '{{.Names}}' | grep '^supabase_db_')
+          test "${#dbs[@]}" = 1
+          echo 'R44B2_RELEASE_STAGE local_context=ok'
+          phase=baseline_advisor
           supabase db advisors --local --type security --level warn --fail-on none --output-format json > "$work/before.json" 2>"$work/before.err"
+          python3 tool/ci/r42_security_advisor_delta.py "$work/before.json" "$work/before.json"
+          echo 'R44B2_RELEASE_STAGE baseline_advisor=ok'
+          phase=generate
           shopt -s nullglob
           existing=(supabase/migrations/*_r44b2_financial_capture.sql)
           test "${#existing[@]}" = 0
@@ -270,6 +283,8 @@ jobs:
           [[ "$version" > 20261209212729 ]]
           source=supabase/ci/r44b2_capture_release.sql
           cp "$source" "$migration"
+          echo "R44B2_RELEASE_STAGE generated_version=$version"
+          phase=rollback_prepare
           # Verify rollback on the exact migration path, not an alternative
           # superuser installer. An injected fault never leaves the runner.
           catalog_digest() {
@@ -285,30 +300,37 @@ jobs:
           assert data.endswith(b'\nCOMMIT;\n')
           path.write_bytes(data[:-len(b'COMMIT;\n')]+b"DO $fault$ BEGIN RAISE EXCEPTION USING ERRCODE='P0001',MESSAGE='R44_CAPTURE_RELEASE_ROLLBACK'; END $fault$;\nCOMMIT;\n")
           PY
+          phase=rollback_execute
           if supabase migration up --local > "$work/fault.log" 2>&1; then
             echo '::error::Expected R4.4B2b rollback fault'
             exit 1
           fi
+          phase=rollback_verify
           grep -Fq 'R44_CAPTURE_RELEASE_ROLLBACK' "$work/fault.log"
+          grep -Fq 'SQLSTATE P0001' "$work/fault.log"
           test "$(psql_local -c 'SELECT count(*) FROM supabase_migrations.schema_migrations')" = 72
           test "$(catalog_digest)" = "$before"
           cp "$source" "$migration"
           cmp -s "$source" "$migration"
           echo 'PASS: R4.4B2b exact CLI migration rollback preserved catalog and history'
+          phase=release_install
           supabase migration up --local > "$work/install.log" 2>&1 || {
             echo '::error::R4.4B2b release migration failed (raw logs withheld)'
             grep -Eo 'R44_CAPTURE_[A-Z_]+|SQLSTATE [0-9A-Z]{5}|(ERROR|FATAL): +[0-9A-Z]{5}:' "$work/install.log" | sort -u || true
             exit 1
           }
+          phase=release_catalog
           test "$(psql_local -c 'SELECT count(*) FROM supabase_migrations.schema_migrations')" = 73
           test "$(psql_local -c "SELECT count(*) FROM supabase_migrations.schema_migrations WHERE version='$version'")" = 1
           test "$(psql_local -c "SELECT has_schema_privilege('sct_financial_snapshot_executor','sct_financial_snapshot_private','CREATE')")" = f
           test "$(catalog_digest)" != "$before"
+          phase=release_advisor
           supabase db advisors --local --type security --level warn --fail-on none --output-format json > "$work/after.json" 2>"$work/after.err"
           python3 tool/ci/r42_security_advisor_delta.py "$work/before.json" "$work/after.json"
           printf 'R44B2_RELEASE_MIGRATION version=%s sha256=%s\n' "$version" "$(sha256sum "$migration" | cut -d' ' -f1)"
           echo "SCT_R44_RELEASE_MIGRATION=$version" >> "$GITHUB_ENV"
           echo 'PASS: R4.4B2b CLI upgrade 72 to 73 catalog identity and advisor delta'
+          phase=complete
       - name: Verify actual authenticated WebSocket delivery and isolation
         run: '"$RUNNER_TEMP/r21-venv/bin/python" supabase/tests/integration/realtime_transport_r21_test.py'
       - name: Verify actual Flutter private channel and authenticated read
