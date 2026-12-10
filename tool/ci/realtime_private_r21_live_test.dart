@@ -2270,6 +2270,8 @@ Future<void> _measureR44Pilot(String key, String creator, String marginEvent,
     // Retire the pilot consumers before measuring the larger fixture.
     for(final c in containers) { c.dispose(); }
     containers.clear();
+    await Future.wait(clients.map((c)=>_awaitChannelCount(c,0)));
+    stdout.writeln('R44B2_DRAIN phase=pilot channels=0');
     final marginClient=clients.first;
     final marginLink=links.first;
     final stamp=SupabaseRealtimeHub.sessionStamp(marginClient.auth.currentSession)!;
@@ -2337,12 +2339,59 @@ Future<void> _measureR44Pilot(String key, String creator, String marginEvent,
     }
     marginContainer.dispose();
     containers.clear();
+    await Future.wait(clients.map((c)=>_awaitChannelCount(c,0)));
+    stdout.writeln('R44B2_DRAIN phase=margin channels=0');
     await _measureR44Finance(event, marginEvent, clients, links);
   } finally {
     for(final c in containers) { c.dispose(); }
     for(final client in clients) { await client.dispose(); }
     for(final storage in storages) { storage.clear(); }
     for(final link in links) { await link.dispose(); }
+  }
+}
+
+/// Explicit benchmark preparation on the disposable database only.
+/// Bulk fixture inserts may outrun asynchronous autoanalyze. Record the
+/// statistics first, then normalize them before the timed workload.
+/// This is not a runtime tuning change or proof of stale-stat causality.
+Future<void> _prepareR44Stats(String scenario) async {
+  const relations=['events','event_days','passages','passage_passengers',
+    'event_passengers','passenger_days','payments','payment_allocations',
+    'congregation_members'];
+  final names=relations.map((n)=>"'$n'").join(',');
+  Future<dynamic> statistics() async => jsonDecode(await _sql(
+    "SELECT coalesce(jsonb_agg(jsonb_build_array(relname,n_live_tup,"
+    "n_mod_since_analyze,last_analyze IS NOT NULL,last_autoanalyze IS NOT NULL) "
+    "ORDER BY relname),'[]'::jsonb) FROM pg_stat_user_tables "
+    "WHERE schemaname='public' AND relname IN ($names)"));
+  final before=await statistics();
+  expect(before,hasLength(relations.length));
+  final timer=Stopwatch()..start();
+  await _sql("ANALYZE ${relations.map((n)=>'public.$n').join(',')}");
+  timer.stop();
+  final after=await statistics();
+  expect(after,hasLength(relations.length));
+  stdout.writeln('R44B2_PREP_STATS scenario=$scenario analyze_ms=${timer.elapsedMilliseconds} '
+    'before=$before after=$after');
+}
+
+/// Sample only aggregate database activity, never SQL text or identifiers.
+/// The snapshot statement is recognized locally; its arguments are not logged.
+Future<void> _sampleR44OpenActivity(int round) async {
+  await Future<void>.delayed(const Duration(seconds:1));
+  try {
+    final counts=await _sql("SELECT coalesce(jsonb_agg(jsonb_build_array("
+      "wait_type,wait_name,n,blocked) ORDER BY wait_type,wait_name),'[]'::jsonb) "
+      "FROM (SELECT coalesce(wait_event_type,'CPU_OR_RUNNABLE') AS wait_type,"
+      "coalesce(wait_event,'none') AS wait_name,count(*) AS n,"
+      "count(*) FILTER (WHERE cardinality(pg_blocking_pids(pid))>0) AS blocked "
+      "FROM pg_stat_activity WHERE datname=current_database() "
+      "AND pid<>pg_backend_pid() AND state='active' "
+      "AND query ILIKE '%sct_financial_snapshot_open%' GROUP BY 1,2) q");
+    stdout.writeln('R44B2_OPEN_ACTIVITY round=$round groups=$counts');
+  } catch (_) {
+    // Diagnostic failure cannot replace the original workload result.
+    stdout.writeln('R44B2_OPEN_ACTIVITY round=$round unavailable');
   }
 }
 
@@ -2422,6 +2471,7 @@ Future<void> _measureR44Finance(String pilotEvent, String sourceMarginEvent, Lis
   expect(oracle,hasLength(100));
   expect(oracle.fold<int>(0,(sum,row)=>sum+((row as List)[1] as int)),1000000);
   expect(oracle.fold<int>(0,(sum,row)=>sum+((row as List)[2] as int)),3000);
+  await _prepareR44Stats('pilot_finance');
   final reads=<PagedFinancialSnapshotReader>[];
   final opens=List.filled(3,0),pages=List.filled(3,0),closes=List.filled(3,0);
   final openMs=List.filled(3,0),pageMs=List.filled(3,0),closeMs=List.filled(3,0);
@@ -2432,6 +2482,11 @@ Future<void> _measureR44Finance(String pilotEvent, String sourceMarginEvent, Lis
         opens[i]++;
         final clock=Stopwatch()..start();
         try { return await real.open(scope,eventId,passageId); }
+        on PostgrestException catch (e) {
+          final code=e.code=='57014'?'57014':'other';
+          stdout.writeln('R44B2_OPEN_FAILURE reader=${i+1} code=$code elapsed_ms=${clock.elapsedMilliseconds}');
+          rethrow;
+        }
         finally { openMs[i]+=clock.elapsedMilliseconds; }
       },
       readPage:(scope,eventId,sid,after) async {
@@ -2454,7 +2509,10 @@ Future<void> _measureR44Finance(String pilotEvent, String sourceMarginEvent, Lis
     final rss=ProcessInfo.currentRss;
     final priorOpens=List.of(opens),priorPages=List.of(pages),priorCloses=List.of(closes);
     final priorOpenMs=List.of(openMs),priorPageMs=List.of(pageMs),priorCloseMs=List.of(closeMs);
-    final elapsed=await Future.wait(List.generate(5,(i) async {
+    final activity=_sampleR44OpenActivity(round+1);
+    final List<int> elapsed;
+    try {
+      elapsed=await Future.wait(List.generate(5,(i) async {
       final clock=Stopwatch()..start();
       if(i>=3) {
         final denied=createSupabaseFinancialSnapshotReader(clients[i]);
@@ -2473,7 +2531,10 @@ Future<void> _measureR44Finance(String pilotEvent, String sourceMarginEvent, Lis
       }
       expect(SupabaseRealtimeHub.sessionStamp(clients[i].auth.currentSession),stamps[i]);
       return clock.elapsedMilliseconds;
-    }));
+      }));
+    } finally {
+      await activity;
+    }
     final deltaOpens=List.generate(3,(i)=>opens[i]-priorOpens[i]);
     final deltaPages=List.generate(3,(i)=>pages[i]-priorPages[i]);
     final deltaCloses=List.generate(3,(i)=>closes[i]-priorCloses[i]);
@@ -2570,6 +2631,7 @@ Future<void> _measureR44B2(String pilotEvent,String sourceMarginEvent,
     "AND passage_status<>'CANCELLED'")) as List;
   expect(oracle,hasLength(1205));
   expect(oracle.every((r)=>(r as List)[1]==10000 && r[2]==1000),isTrue);
+  await _prepareR44Stats('margin_finance');
   final transport=createSupabaseFinancialSnapshotReader(writer);
   var openCalls=0,pageCalls=0,closeCalls=0,openMs=0,pageMs=0,closeMs=0;
   final reader=PagedFinancialSnapshotReader(

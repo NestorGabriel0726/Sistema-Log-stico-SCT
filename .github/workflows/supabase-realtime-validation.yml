@@ -331,6 +331,13 @@ jobs:
           grep -Fq 'R44B_SQL rows=100 execution_ms=' "$RUNNER_TEMP/r33-sdk-validation.log"
           echo 'PASS: R4.4B1 mandatory concurrent financial and SQL measurements verified'
           grep -Fq 'R44B2_OPERATIONAL_FEEDS vehicles_ms=' "$RUNNER_TEMP/r33-sdk-validation.log"
+          grep -Fq 'R44B2_DRAIN phase=pilot channels=0' "$RUNNER_TEMP/r33-sdk-validation.log"
+          grep -Fq 'R44B2_DRAIN phase=margin channels=0' "$RUNNER_TEMP/r33-sdk-validation.log"
+          grep -Fq 'R44B2_PREP_STATS scenario=pilot_finance analyze_ms=' "$RUNNER_TEMP/r33-sdk-validation.log"
+          grep -Fq 'R44B2_PREP_STATS scenario=margin_finance analyze_ms=' "$RUNNER_TEMP/r33-sdk-validation.log"
+          for round in 1 2 3; do
+            grep -Fq "R44B2_OPEN_ACTIVITY round=$round groups=" "$RUNNER_TEMP/r33-sdk-validation.log"
+          done
           grep -Fq 'R44B2_FINANCE_MARGIN roots=1205 payments=1206 destinations=1205' "$RUNNER_TEMP/r33-sdk-validation.log"
           for roots in 100 1205; do
             for round in 1 2; do
