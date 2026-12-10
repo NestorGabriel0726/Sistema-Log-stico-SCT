@@ -243,6 +243,20 @@ jobs:
             exit 1
           }
           grep -Fx 'PASS: R4.2-C2M.4 unchanged baseline capture catalog identity' "$RUNNER_TEMP/r42-plan-install.log"
+      - name: Install R4.4B2 measured disposable capture candidate
+        run: |
+          set -euo pipefail
+          test "${GITHUB_ACTIONS:-}" = true
+          umask 077
+          mapfile -t dbs < <(docker ps --format '{{.Names}}' | grep '^supabase_db_')
+          test "${#dbs[@]}" = 1
+          docker exec -i "${dbs[0]}" psql -XAtqw -h /var/run/postgresql -U supabase_admin -d postgres -v ON_ERROR_STOP=1 -v VERBOSITY=verbose -f - < supabase/ci/r44b2_capture_candidate.sql > "$RUNNER_TEMP/r44-capture-install.log" 2>&1 || {
+            echo '::error::Disposable capture candidate installation failed (raw output withheld)'
+            grep -Eo 'R44_CAPTURE_[A-Z_]+|(ERROR|FATAL): +[0-9A-Z]{5}:' "$RUNNER_TEMP/r44-capture-install.log" | sort -u || true
+            exit 1
+          }
+          grep -Fx 'PASS: R4.4B2 disposable capture candidate body only catalog identity preserved' "$RUNNER_TEMP/r44-capture-install.log"
+          rm -f "$RUNNER_TEMP/r44-capture-install.log"
       - name: Verify actual authenticated WebSocket delivery and isolation
         run: '"$RUNNER_TEMP/r21-venv/bin/python" supabase/tests/integration/realtime_transport_r21_test.py'
       - name: Verify actual Flutter private channel and authenticated read

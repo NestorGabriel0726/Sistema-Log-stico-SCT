@@ -2420,11 +2420,23 @@ Future<void> _diagnoseR44Capture(SupabaseClient client,String event) async {
   // Prevent an unrelated full financial-table scan before joining the small
   // authorized root set. Explicit outer projection remains byte-identical.
   final candidate=baseline.replaceFirst(paymentSource,
-    'FROM roots r CROSS JOIN LATERAL (SELECT p.* FROM public.payments p '
-    'WHERE p.passage_id=r.id OFFSET 0) py')
+    '''FROM (
+      SELECT p.* FROM roots r CROSS JOIN LATERAL (
+        SELECT src.* FROM public.payments src WHERE src.passage_id=r.id OFFSET 0
+      ) p WHERE (SELECT pg_catalog.count(*) FROM roots)<=100
+      UNION ALL
+      SELECT p.* FROM public.payments p JOIN roots r ON r.id=p.passage_id
+      WHERE (SELECT pg_catalog.count(*) FROM roots)>100
+    ) py''')
     .replaceFirst(allocationSource,
-    'FROM payments py CROSS JOIN LATERAL (SELECT a.* FROM public.payment_allocations a '
-    'WHERE a.payment_id=py.id OFFSET 0) pa');
+    '''FROM (
+      SELECT a.* FROM payments py CROSS JOIN LATERAL (
+        SELECT src.* FROM public.payment_allocations src WHERE src.payment_id=py.id OFFSET 0
+      ) a WHERE (SELECT pg_catalog.count(*) FROM payments)<=100
+      UNION ALL
+      SELECT a.* FROM public.payment_allocations a JOIN payments py ON py.id=a.payment_id
+      WHERE (SELECT pg_catalog.count(*) FROM payments)>100
+    ) pa''');
   final claims=jsonDecode(utf8.decode(base64Url.decode(base64Url.normalize(
     client.auth.currentSession!.accessToken.split('.')[1])))) as Map;
   final uid=client.auth.currentUser!.id,sid=claims['session_id'] as String;
