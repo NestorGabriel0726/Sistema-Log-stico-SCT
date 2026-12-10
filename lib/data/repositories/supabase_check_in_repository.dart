@@ -2,15 +2,40 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../domain/models.dart';
 import '../../domain/repositories/check_in_repository.dart';
+import '../operational_read_context.dart';
+import 'operational_checkin_pages.dart';
 import 'supabase_error_mapper.dart';
 import 'supabase_mappers.dart';
 import 'supabase_realtime.dart';
 import 'operational_realtime_dependencies.dart';
 
 class SupabaseCheckInRepository implements CheckInRepository {
-  SupabaseCheckInRepository(this._client);
+  SupabaseCheckInRepository(this._client, {this.readScope});
 
   final SupabaseClient _client;
+  final OperationalReadScope? Function()? readScope;
+
+  OperationalReadScope? _captureScope() {
+    final scope = readScope?.call();
+    if (readScope != null && scope == null) {
+      throw StateError('Contexto operacional indisponível.');
+    }
+    if (scope != null && !identical(scope.client, _client)) {
+      throw StateError('Cliente operacional alterado.');
+    }
+    scope?.check();
+    return scope;
+  }
+
+  void Function() _guard(OperationalReadScope? scope) {
+    final stamp = SupabaseRealtimeHub.sessionStamp(_client.auth.currentSession);
+    return () {
+      scope?.check();
+      if (SupabaseRealtimeHub.sessionStamp(_client.auth.currentSession) != stamp) {
+        throw StateError('Sessão remota alterada.');
+      }
+    };
+  }
 
   String _direction(String raw) => switch(raw.trim().toUpperCase()) {
     'OUTBOUND' || 'IDA' => 'OUTBOUND',
@@ -30,13 +55,37 @@ class SupabaseCheckInRepository implements CheckInRepository {
 
   @override
   Future<bool> hasCheckIn(String allocationId, String direction) async {
-    final row = await _client
-        .from('check_ins')
-        .select('id, outcome')
+    final scope = _captureScope();
+    final check = _guard(scope);
+    final segment = _direction(direction);
+    check();
+    String? eventId;
+    if (scope != null) {
+      final allocation = await _client.from('operational_allocation_history')
+          .select('id,event_id').eq('id', allocationId).maybeSingle();
+      check();
+      if (allocation == null) return false;
+      if (allocation['id'] != allocationId || allocation['event_id'] is! String) {
+        throw const FormatException('Contexto de check-in inválido.');
+      }
+      eventId = allocation['event_id'] as String;
+      await scope.requireEvent(eventId);
+    }
+    var query = _client.from('operational_checkin_records')
+        .select('id,outcome,event_id,passenger_allocation_id,trip_direction')
         .eq('passenger_allocation_id', allocationId)
-        .eq('trip_direction', _direction(direction))
-        .maybeSingle();
+        .eq('trip_direction', segment);
+    if (eventId != null) query = query.eq('event_id', eventId);
+    final row = await query.maybeSingle();
+    if (scope != null && eventId != null) await scope.requireEvent(eventId);
+    check();
     if (row == null) return false;
+    if (row['id'] is! String || row['passenger_allocation_id'] != allocationId ||
+        row['trip_direction'] != segment ||
+        (eventId != null && row['event_id'] != eventId) ||
+        !const ['ATTENDED','ABSENT'].contains(row['outcome'])) {
+      throw const FormatException('Registro de check-in remoto inválido.');
+    }
     return checkInOutcomeFromPg(row['outcome']) == CheckInOutcome.attended;
   }
 
@@ -107,18 +156,21 @@ class SupabaseCheckInRepository implements CheckInRepository {
   Stream<List<CheckInRecord>> watchCheckIns(String eventId) => SupabaseRealtimeHub(_client).watchSnapshots(OperationalRealtimeDependencies.checkIns, () => _list(eventId), eventId: eventId);
 
   Future<List<CheckInRecord>> _list(String eventId) async {
-    final rows = await _client
-        .from('operational_checkin_records')
-        .select()
-        .eq('event_id',eventId);
-    return (rows as List).map((row) {
-      if (row is! Map<String,dynamic> || row['passenger_allocation_id'] is! String ||
-          !const ['OUTBOUND','RETURN'].contains(row['trip_direction']) ||
-          !const ['ATTENDED','ABSENT'].contains(row['outcome']) ||
-          DateTime.tryParse(row['checked_in_at']?.toString()??'')==null) {
-        throw const FormatException('Registro de check-in remoto inválido.');
-      }
-      return checkInFromRow(row);
-    }).toList(growable:false);
+    final scope = _captureScope();
+    final check = _guard(scope);
+    check();
+    if (scope != null) await scope.requireEvent(eventId);
+    final rows = await readOperationalCheckInPages(
+      eventId: eventId, checkScope: check,
+      readPage: (cursor, limit) async {
+        var query = _client.from('operational_checkin_records')
+            .select().eq('event_id', eventId);
+        if (cursor != null) query = query.gt('id', cursor);
+        return await query.order('id', ascending: true).limit(limit);
+      },
+    );
+    if (scope != null) await scope.requireEvent(eventId);
+    check();
+    return rows.map(checkInFromRow).toList(growable: false);
   }
 }

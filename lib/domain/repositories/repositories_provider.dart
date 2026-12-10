@@ -366,7 +366,9 @@ final checkInRepositoryProvider = Provider<CheckInRepository>((ref) {
   if (ref.watch(backendModeProvider) == BackendMode.supabase) {
     final client = ref.watch(supabaseClientProvider);
     if (client == null) return const UnavailableCheckInRepository();
-    return SupabaseCheckInRepository(client);
+    return SupabaseCheckInRepository(client,
+      readScope: () => ref.read(operationalReadScopeProvider),
+    );
   }
   return LocalCheckInRepository(ref.watch(localStoreProvider));
 });
