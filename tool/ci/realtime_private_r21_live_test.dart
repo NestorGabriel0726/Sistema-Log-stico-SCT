@@ -1359,6 +1359,133 @@ Future<void> _verifyNotificationSync(String key, String email, String password) 
   }
 }
 
+// R4.3A: real catalog pagination after the existing financial volume gates.
+// Owner SQL creates only disposable fixtures; the repository reads through Auth/RLS.
+Future<void> _verifyCatalogPagination(String key, String creator) async {
+  expect(RegExp(r'^[0-9a-f-]{36}$').hasMatch(creator),isTrue);
+  const longEvent = 'e4610000-0000-4000-8000-000000000001';
+  const archivedEvent = 'e4610000-0000-4000-8000-000000001206';
+  final storage = _MemoryPkceStorage();
+  final client = SupabaseClient(_url,key,authOptions:AuthClientOptions(
+    authFlowType:AuthFlowType.pkce,pkceAsyncStorage:storage,
+  ));
+  try {
+    final random = Random.secure();
+    final password = List.generate(40, (_) => random.nextInt(16).toRadixString(16)).join();
+    final email = 'r43-reader-${DateTime.now().microsecondsSinceEpoch}@example.test';
+    await client.auth.signUp(email:email,password:password);
+    if (client.auth.currentSession == null) {
+      await client.auth.signInWithPassword(email:email,password:password);
+    }
+    final user = client.auth.currentUser!.id;
+    expect(RegExp(r'^[0-9a-f-]{36}$').hasMatch(user),isTrue);
+    expect(user,isNot(creator));
+    await _sql("""
+      BEGIN;
+      INSERT INTO public.profiles(id,email,full_name)
+      SELECT id,email,'R43 synthetic reader' FROM auth.users WHERE id='$user'
+      ON CONFLICT (id) DO NOTHING;
+      INSERT INTO public.congregation_members(congregation_id,user_id,role,status)
+      VALUES ('$_congregation','$user','ADMIN','ACTIVE'),
+        ('$_otherCongregation','$user','MEMBER','ACTIVE');
+      INSERT INTO public.events(id,congregation_id,theme,type,start_date,end_date,daily_fare_cents,status,created_by)
+      SELECT ('e4610000-0000-4000-8000-' || lpad(n::text,12,'0'))::uuid,
+        '$_congregation','R43 catalog synthetic ' || n,'REGIONAL_CONVENTION',
+        date '2029-01-01'+(1206-n),
+        date '2029-01-01'+(1206-n)+CASE WHEN n=1 THEN 1204 ELSE 0 END,
+        10000,'OPEN','$creator'
+      FROM generate_series(1,1206) AS n;
+      INSERT INTO public.event_days(id,event_id,event_date,label,sequence_order)
+      SELECT ('e4620000-0000-4000-8000-' || lpad(n::text,12,'0'))::uuid,
+        '$longEvent',date '2029-01-01'+1205+(1205-n),
+        'R43 synthetic day ' || (1206-n),1206-n
+      FROM generate_series(1,1205) AS n;
+      UPDATE public.events SET status='ARCHIVED' WHERE id='$archivedEvent';
+      COMMIT;
+    """);
+    expect(await _sql("SELECT count(*) FROM public.events WHERE "
+        "congregation_id='$_congregation' AND id::text LIKE 'e4610000-%' AND status<>'ARCHIVED'"),'1205');
+    expect(await _sql("SELECT count(*) FROM public.event_days WHERE event_id='$longEvent'"),'1205');
+    expect(await client.from('events').select('id')
+        .eq('congregation_id',_congregation).neq('status','ARCHIVED').order('id'),hasLength(1000));
+    expect(await client.from('event_days').select('id')
+        .eq('event_id',longEvent).order('id'),hasLength(1000));
+    expect((await client.from('events').select('id')
+        .eq('id',_otherEvent).maybeSingle())?['id'],_otherEvent);
+    final stamp = SupabaseRealtimeHub.sessionStamp(client.auth.currentSession)!;
+    var generation = 1;
+    final owner = Object();
+    OperationalReadScope scope() {
+      final captured = generation;
+      return OperationalReadScope(client:client,environmentId:_congregation,
+        userId:user,stamp:stamp,generation:captured,owner:owner,
+        isCurrent:() => generation==captured &&
+          SupabaseRealtimeHub.sessionStamp(client.auth.currentSession)==stamp);
+    }
+    final selected = scope();
+    final repo = SupabaseEventsRepository(client,readScope:()=>selected);
+    Future<List<String>> oracle(bool includeArchived) async {
+      final filter = includeArchived ? '' : " AND status<>'ARCHIVED'";
+      return (jsonDecode(await _sql("SELECT COALESCE(jsonb_agg(id ORDER BY start_date,id),'[]'::jsonb) "
+          "FROM public.events WHERE congregation_id='$_congregation'$filter")) as List).cast<String>();
+    }
+    final expectedActive = await oracle(false);
+    final expectedAll = await oracle(true);
+    final active = await repo.listEvents();
+    final all = await repo.listEvents(includeDeleted:true);
+    expect(active.map((e)=>e.id).toList(),expectedActive);
+    expect(all.map((e)=>e.id).toList(),expectedAll);
+    expect(active.where((e)=>e.id.startsWith('e4610000-')),hasLength(1205));
+    expect(all.where((e)=>e.id.startsWith('e4610000-')),hasLength(1206));
+    expect(active.any((e)=>e.id==archivedEvent),isFalse);
+    expect(all.singleWhere((e)=>e.id==archivedEvent).isDeleted,isTrue);
+    expect(await repo.getEvent(archivedEvent),isNull);
+    expect((await repo.getEvent(archivedEvent,includeDeleted:true))?.isDeleted,isTrue);
+    final expectedDays = (jsonDecode(await _sql("SELECT jsonb_agg(id ORDER BY sequence_order,id) "
+        "FROM public.event_days WHERE event_id='$longEvent'")) as List).cast<String>();
+    final days = await repo.daysForEvent(longEvent);
+    expect(days.map((day)=>day.id).toList(),expectedDays);
+    expect(days,hasLength(1205));
+    expect(days.every((day)=>day.eventId==longEvent),isTrue);
+    expect(days.first.id,'e4620000-0000-4000-8000-000000001205');
+    expect(days.last.id,'e4620000-0000-4000-8000-000000000001');
+    stdout.writeln('PASS: R4.3A live catalog 1205 active 1206 including archived and 1205 days API cap 1000 exact identities ordering');
+    expect(active.any((e)=>e.id==_otherEvent),isFalse);
+    expect(all.any((e)=>e.id==_otherEvent),isFalse);
+    expect(await repo.getEvent(_otherEvent),isNull);
+    await expectLater(repo.daysForEvent(_otherEvent),throwsStateError);
+    final missing = SupabaseEventsRepository(client,readScope:()=>null);
+    await expectLater(missing.listEvents(),throwsStateError);
+    await expectLater(missing.daysForEvent(longEvent),throwsStateError);
+    // Real committed membership removal, original session, other membership intact.
+    await _sql("DELETE FROM public.congregation_members "
+        "WHERE congregation_id='$_congregation' AND user_id='$user'");
+    try {
+      expect(SupabaseRealtimeHub.sessionStamp(client.auth.currentSession),stamp);
+      expect(await client.from('events').select('id').eq('id',longEvent),isEmpty);
+      expect(await repo.listEvents(),isEmpty);
+      expect(await repo.listEvents(includeDeleted:true),isEmpty);
+      expect(await repo.getEvent(longEvent),isNull);
+      await expectLater(repo.daysForEvent(longEvent),throwsStateError);
+      expect((await client.from('events').select('id').eq('id',_otherEvent).maybeSingle())?['id'],_otherEvent);
+    } finally {
+      await _sql("INSERT INTO public.congregation_members(congregation_id,user_id,role,status) "
+          "VALUES ('$_congregation','$user','ADMIN','ACTIVE')");
+    }
+    generation++;
+    await expectLater(repo.listEvents(),throwsStateError);
+    await expectLater(repo.daysForEvent(longEvent),throwsStateError);
+    final restored = scope();
+    final recovered = SupabaseEventsRepository(client,readScope:()=>restored);
+    expect((await recovered.listEvents()).map((e)=>e.id).toList(),expectedActive);
+    expect((await recovered.daysForEvent(longEvent)).map((day)=>day.id).toList(),expectedDays);
+    stdout.writeln('PASS: R4.3A selected environment real membership revocation unchanged session retired scope denial and authorized recovery');
+  } finally {
+    await client.dispose();
+    storage.clear();
+  }
+}
+
  // R4.1: a separate synthetic event, seeded only after all existing live
  // regressions. Real authenticated SDK read, not an owner REST request.
 Future<void> _verifyPassengerPagination(String key) async {
@@ -3577,6 +3704,9 @@ void main() {
       step('r41_passenger_pagination');
       await _verifyPassengerPagination(key);
       step('r41_verified');
+      step('r43_catalog_pagination');
+      await _verifyCatalogPagination(key,id);
+      step('r43_catalog_verified');
     } catch (error, stack) {
       final line = RegExp(r'realtime_private_r21_live_test\.dart:(\d+):\d+')
           .firstMatch(stack.toString())?.group(1) ?? 'unavailable';

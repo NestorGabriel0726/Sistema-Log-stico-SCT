@@ -295,6 +295,9 @@ jobs:
           echo "PASS: R3.6-E mandatory SDK client marker verified"
           grep -Fq 'PASS: R4.1 live passenger pagination 1205 of 1205, API cap 1000, links and scope preserved' "$RUNNER_TEMP/r33-sdk-validation.log"
           echo "PASS: R4.1 mandatory live pagination marker verified"
+          grep -Fq 'PASS: R4.3A live catalog 1205 active 1206 including archived and 1205 days API cap 1000 exact identities ordering' "$RUNNER_TEMP/r33-sdk-validation.log"
+          grep -Fq 'PASS: R4.3A selected environment real membership revocation unchanged session retired scope denial and authorized recovery' "$RUNNER_TEMP/r33-sdk-validation.log"
+          echo 'PASS: R4.3A mandatory live catalog volume ordering and isolation markers verified'
           grep -Fq 'PASS: R4.2A live paginated financial summaries 1205, exact server cents and scope preserved' "$RUNNER_TEMP/r33-sdk-validation.log"
           echo "PASS: R4.2A mandatory live financial summary marker verified"
           grep -Fq 'PASS: R4.2B candidate graph 1205 passages, 1206 links, exact active and voided cents, allocations and scope' "$RUNNER_TEMP/r33-sdk-validation.log"
