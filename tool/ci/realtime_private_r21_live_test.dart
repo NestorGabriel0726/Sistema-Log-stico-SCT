@@ -1496,7 +1496,7 @@ Future<void> _verifyCatalogPagination(String key, String creator) async {
       WHERE congregation_id='$_otherCongregation' AND user_id='$user';
       INSERT INTO public.vehicles(id,event_id,name,type,physical_capacity,local_capacity,status,created_by)
       SELECT ('e4710000-0000-4000-8000-'||lpad(n::text,12,'0'))::uuid,
-        '$longEvent','R43 vehicle '||lpad((1206-n)::text,4,'0'),
+        '$longEvent',CASE WHEN n<=250 THEN 'Ônibus, "Água"' WHEN n=251 THEN 'Águia' WHEN n=252 THEN 'Zebra' WHEN n=253 THEN 'Árvore' WHEN n=254 THEN 'onibus' ELSE 'R43 vehicle '||lpad((1206-n)::text,4,'0') END,
         'BUS',40,35,'ACTIVE','$creator'
       FROM generate_series(1,1205) AS n;
       INSERT INTO public.vehicles(id,event_id,name,type,physical_capacity,local_capacity,status,created_by)
@@ -1553,6 +1553,8 @@ Future<void> _verifyCatalogPagination(String key, String creator) async {
     }
     final vehicleRepo = SupabaseVehiclesRepository(client,readScope:()=>restored);
     verifyVehicleGraph(await vehicleRepo.listVehicles(longEvent));
+    expect(await _sql("SELECT count(*) FROM public.vehicles WHERE event_id='$longEvent' AND name LIKE 'Ônibus,%'"),'250');
+    stdout.writeln('PASS: R4.3B server collation exact accent punctuation and 250 equal name ties across pages');
     final targeted = (await vehicleRepo.getVehicle(primaryBus))!;
     expect(targeted.stops.map((s)=>s.id).toList(),expectedStops);
     expect(targeted.remoteDepartureSchedules.map((s)=>s.dayId).toList(),expectedSchedules);

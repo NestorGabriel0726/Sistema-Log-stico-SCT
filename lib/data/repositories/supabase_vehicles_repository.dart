@@ -33,12 +33,24 @@ class SupabaseVehiclesRepository implements VehiclesRepository, RemoteVehicleDep
     if (scope != null) await scope.requireEvent(eventId);
     final rows = await readOperationalVehicleGraph(
       eventId: eventId, activeOnly: targeted == null, checkScope: check,
-      readRoots: (cursor, limit) async {
-        if (targeted != null) return cursor == null ? [targeted] : [];
-        var query = _client.from('vehicles').select()
+      readRoots: (nameCursor, idCursor, limit) async {
+        if (targeted != null) return idCursor == null ? [targeted] : [];
+        final query = _client.from('vehicles').select()
             .eq('event_id', eventId).neq('status', 'INACTIVE');
-        if (cursor != null) query = query.gt('id', cursor);
-        return await query.order('id', ascending: true).limit(limit);
+        if (nameCursor != null) {
+          // Finish equal-name ties first, then advance using server collation.
+          // Use typed filters, never interpolate arbitrary names into .or().
+          final tied = await _client.from('vehicles').select()
+              .eq('event_id', eventId).neq('status', 'INACTIVE')
+              .eq('name', nameCursor).gt('id', idCursor!)
+              .order('id', ascending: true).limit(limit);
+          check();
+          if (tied.isNotEmpty) return tied;
+          return await query.gt('name', nameCursor)
+              .order('name', ascending: true).order('id', ascending: true).limit(limit);
+        }
+        return await query.order('name', ascending: true)
+            .order('id', ascending: true).limit(limit);
       },
       readStops: (parents, cursor, limit) async {
         var query = _client.from('vehicle_stops').select()

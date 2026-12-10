@@ -11,7 +11,7 @@ List<Map<String,dynamic>> after(List<Map<String,dynamic>> rows,String? cursor) =
 
 void main() {
   test('R4.3B paginates roots and independently capped children',() async {
-    final roots=List.generate(1205,(i)=>root(i+1));
+    final roots=List.generate(1205,(i)=>root(1205-i));
     final stops=List.generate(1205,(i)=><String,dynamic>{
       'id':uid(i+1),'vehicle_id':uid(1),'name':'Stop','sequence':1205-i,
     });
@@ -20,7 +20,7 @@ void main() {
     })..add({'vehicle_id':uid(2),'event_day_id':uid(1),'departure_minutes':420});
     final graph=await readOperationalVehicleGraph(
       eventId:event,activeOnly:true,checkScope:(){},
-      readRoots:(cursor,limit) async=>after(roots,cursor),
+      readRoots:(name,cursor,limit) async=>roots.skip(cursor==null?0:roots.indexWhere((r)=>r['id']==cursor)+1).take(137).toList(),
       readStops:(parents,cursor,limit) async {
         expect(parents.length,lessThanOrEqualTo(100));
         return after(stops.where((r)=>parents.contains(r['vehicle_id'])).toList(),cursor);
@@ -46,7 +46,7 @@ void main() {
     for(final foreign in [true,false]) {
       await expectLater(readOperationalVehicleGraph(
         eventId:event,activeOnly:true,checkScope:(){},
-        readRoots:(cursor,limit) async=>cursor==null?[root(1)]:[],
+        readRoots:(name,cursor,limit) async=>cursor==null?[root(1)]:[],
         readStops:(parents,cursor,limit) async=>foreign?
             [{'id':uid(1),'vehicle_id':uid(2),'name':'Stop','sequence':1}]:[],
         readSchedules:(parents,v,d,limit) async=>[
@@ -61,7 +61,7 @@ void main() {
     await expectLater(readOperationalVehicleGraph(
       eventId:event,activeOnly:true,
       checkScope:(){if(!current) throw StateError('retired');},
-      readRoots:(cursor,limit) async=>cursor==null?[root(1)]:[],
+      readRoots:(name,cursor,limit) async=>cursor==null?[root(1)]:[],
       readStops:(parents,cursor,limit) async {current=false;return [];},
       readSchedules:(parents,v,d,limit) async=>[],
     ),throwsStateError);
@@ -72,7 +72,7 @@ void main() {
     for(final activeOnly in [true,false]) {
       final future=readOperationalVehicleGraph(
         eventId:event,activeOnly:activeOnly,checkScope:(){},
-        readRoots:(cursor,limit) async=>cursor==null?[inactive]:[],
+        readRoots:(name,cursor,limit) async=>cursor==null?[inactive]:[],
         readStops:(parents,cursor,limit) async=>[],
         readSchedules:(parents,v,d,limit) async=>[],
       );
@@ -83,4 +83,25 @@ void main() {
       }
     }
   });
+  test('R4.3B preserves server collation and same-name ties without local sort',() async {
+    // Deliberately model a server ordering that differs from Dart compareTo.
+    final serverOrder=[
+      root(3)..['name']='Água',
+      root(1)..['name']='Ônibus, "A"',
+      root(2)..['name']='Ônibus, "A"',
+      root(4)..['name']='Zebra',
+    ];
+    final graph=await readOperationalVehicleGraph(
+      eventId:event,activeOnly:true,checkScope:(){},
+      readRoots:(name,cursor,limit) async {
+        final offset=cursor==null?0:serverOrder.indexWhere((r)=>r['id']==cursor)+1;
+        if(offset>0) expect(name,serverOrder[offset-1]['name']);
+        return serverOrder.skip(offset).take(1).toList();
+      },
+      readStops:(parents,cursor,limit) async=>[],
+      readSchedules:(parents,v,d,limit) async=>[],
+    );
+    expect(graph.map((r)=>r['id']),serverOrder.map((r)=>r['id']));
+  });
+
 }

@@ -2,8 +2,8 @@ import 'dart:async';
 
 import 'operational_id_pages.dart';
 
-typedef VehicleIdPage = Future<List<Map<String, dynamic>>> Function(
-    String? cursor, int limit);
+typedef VehicleRootPage = Future<List<Map<String, dynamic>>> Function(
+    String? nameCursor, String? idCursor, int limit);
 typedef VehicleChildPage = Future<List<Map<String, dynamic>>> Function(
     List<String> parents, String? cursor, int limit);
 typedef VehicleSchedulePage = Future<List<Map<String, dynamic>>> Function(
@@ -18,7 +18,7 @@ Future<List<Map<String, dynamic>>> readOperationalVehicleGraph({
   required String eventId,
   required bool activeOnly,
   required void Function() checkScope,
-  required VehicleIdPage readRoots,
+  required VehicleRootPage readRoots,
   required VehicleChildPage readStops,
   required VehicleSchedulePage readSchedules,
 }) async {
@@ -37,13 +37,35 @@ Future<List<Map<String, dynamic>>> readOperationalVehicleGraph({
     return result;
   }
 
-  final roots = await readOperationalIdPages(
-    checkScope: checkScope,
-    accepts: (row) => row['event_id'] == eventId &&
-        row['name'] is String && row['status'] is String &&
-        (!activeOnly || row['status'] != 'INACTIVE'),
-    readPage: (cursor, limit) => bounded(() => readRoots(cursor, limit)),
-  );
+  // Preserve the server's collation, not Dart's Unicode code-unit ordering.
+  // Validate unique identities and same-name tie advancement, but do not
+  // compare different names locally: the database owns that order.
+  final roots = <Map<String, dynamic>>[];
+  final seenRoots = <String>{};
+  String? nameCursor;
+  String? idCursor;
+  while (true) {
+    final page = await bounded(() => readRoots(nameCursor, idCursor, pageSize));
+    if (page.length > pageSize) {
+      throw const FormatException('Página de veículos inválida.');
+    }
+    if (page.isEmpty) break;
+    for (final row in page) {
+      final id = row['id'];
+      final name = row['name'];
+      if (id is! String || !_uuid.hasMatch(id) || name is! String ||
+          row['event_id'] != eventId || row['status'] is! String ||
+          (activeOnly && row['status'] == 'INACTIVE') ||
+          !seenRoots.add(id) ||
+          (name == nameCursor && idCursor != null &&
+              id.compareTo(idCursor!) <= 0)) {
+        throw const FormatException('Veículo remoto fora do contexto ou cursor inválido.');
+      }
+      roots.add(row);
+      nameCursor = name;
+      idCursor = id;
+    }
+  }
   final result = <Map<String, dynamic>>[
     for (final row in roots)
       {...row, 'vehicle_stops': <Map<String, dynamic>>[],
@@ -99,10 +121,6 @@ Future<List<Map<String, dynamic>>> readOperationalVehicleGraph({
       return order != 0 ? order : (a['id'] as String).compareTo(b['id'] as String);
     });
   }
-  result.sort((a,b) {
-    final order = (a['name'] as String).compareTo(b['name'] as String);
-    return order != 0 ? order : (a['id'] as String).compareTo(b['id'] as String);
-  });
   checkScope();
   return result;
 }

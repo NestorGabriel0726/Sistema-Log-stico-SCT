@@ -301,6 +301,7 @@ jobs:
           grep -Fq 'PASS: R4.3B live vehicle roots 1205 stops 1205 schedules 1205 independent API caps 1000 exact identities order inactive detail' "$RUNNER_TEMP/r33-sdk-validation.log"
           grep -Fq 'PASS: R4.3B actual provider and repository consumer stop and schedule CDC complete graph parity' "$RUNNER_TEMP/r33-sdk-validation.log"
           grep -Fq 'PASS: R4.3B real membership revocation unchanged session foreign scope retired lease and recovery' "$RUNNER_TEMP/r33-sdk-validation.log"
+          grep -Fq 'PASS: R4.3B server collation exact accent punctuation and 250 equal name ties across pages' "$RUNNER_TEMP/r33-sdk-validation.log"
           echo 'PASS: R4.3B mandatory vehicle volume consumer CDC and isolation markers verified'
           grep -Fq 'PASS: R4.2A live paginated financial summaries 1205, exact server cents and scope preserved' "$RUNNER_TEMP/r33-sdk-validation.log"
           echo "PASS: R4.2A mandatory live financial summary marker verified"
