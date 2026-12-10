@@ -663,3 +663,8 @@ Auditoria: SupabaseCheckInRepository._list consulta operational_checkin_records 
 #### R4.3D — prova integrada candidata
 
 Reutiliza fixture R4.3C após 1204 alocações ativas: 2408 registros ida/volta, teto real 1000, oracle SQL, consumidor real CDC, comparecimento/ausência/reversão, controle estrangeiro, revogação com JWT original, lease aposentado e recuperação. Três marcadores obrigatórios novos. CI pendente; não homologar antecipadamente. Nenhuma alteração de runtime, migrations, RLS, timeout ou ambientes hospedados. F4 suspensa, F5 não iniciada, cb4b99e e R0–R10 preservados.
+
+
+#### R4.3D — homologação oficial
+
+SHA 5ed639da289615d6b47954b4295dd54b91f82477: 6/6 workflows, 11/11 jobs aprovados; Flutter 1472 testes, 186 apontamentos; pgTAP suíte principal 1158, 927 execuções complementares (não necessariamente distintas). Realtime run 48537919576/job 149122081687: três marcadores R4.3D e gate obrigatório PASS, 2408 registros, cap 1000, 2407 após reversão, paridade SQL, CDC, ausência/comparecimento, isolamento, revogação e recuperação. Gates acumulados aprovados, Keystore -1/SCT_AM_EXIT:0, builds Android/Web/Windows, Secret Scan 749/0. R4.3D homologada. R4.3E autorizada, ainda pendente de implementação e prova. F4 suspensa, F5 não iniciada; R0–R10 e cb4b99e preservados.
