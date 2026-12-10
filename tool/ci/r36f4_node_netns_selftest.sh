@@ -42,8 +42,10 @@ cleanup() {
   if [[ -n "${SIBLING_PID}" ]]; then kill -KILL "$SIBLING_PID" 2>/dev/null || true; fi
   if [[ -n "${RUN_DECOY_PID}" ]]; then sudo -n kill -KILL "$RUN_DECOY_PID" 2>/dev/null || true; fi
   if [[ -n "${ABSTRACT_PID}" ]]; then kill -KILL "$ABSTRACT_PID" 2>/dev/null || true; fi
+  # Reap orphaned sudo children that may have been reparented after sudo was killed.
+  sudo -n pkill -9 -f 'python3 - /run/sct-f4-audit/decoy.sock' 2>/dev/null || true
   sudo -n rm -rf -- /run/sct-f4-audit 2>/dev/null || true
-  rm -rf -- "$TMP" "$HOST_STATE"
+  rm -rf -- "$TMP" "$HOST_STATE" 2>/dev/null || true
 }
 trap cleanup EXIT
 
@@ -54,7 +56,8 @@ sudo -n true
 # ---------------------------------------------------------------------------
 DECOY="/tmp/sct-f4-decoy-$$.sock"
 rm -f -- "$DECOY"
-python3 - "$DECOY" <<'PY' &
+# Redirect stdio so background listeners cannot keep a pipeline (selftest | tee) open.
+python3 - "$DECOY" <<'PY' >/dev/null 2>&1 &
 import os, socket, sys, time
 path = sys.argv[1]
 try:
@@ -100,7 +103,7 @@ PY
 ABSTRACT_NAME="sct-f4-abs-$$"
 ABSTRACT_READY="$HOST_STATE/abstract.ready"
 rm -f -- "$ABSTRACT_READY"
-python3 - "$ABSTRACT_NAME" "$ABSTRACT_READY" <<'PY' &
+python3 - "$ABSTRACT_NAME" "$ABSTRACT_READY" <<'PY' >/dev/null 2>&1 &
 import os, socket, sys, time
 name = sys.argv[1]
 ready = sys.argv[2]
@@ -147,7 +150,7 @@ sudo -n chmod 755 /run/sct-f4-audit
 RUN_DECOY="/run/sct-f4-audit/decoy.sock"
 # /var/run is usually a symlink to /run; use an explicit path for the negative probe.
 VAR_RUN_DECOY="/var/run/sct-f4-audit/decoy.sock"
-sudo -n python3 - "$RUN_DECOY" <<'PY' &
+sudo -n python3 - "$RUN_DECOY" <<'PY' >/dev/null 2>&1 &
 import os, socket, sys, time
 path = sys.argv[1]
 try:
@@ -193,7 +196,7 @@ PY
 
 # Sibling socket beside a preserved regular file must not reappear via preserve mounts.
 PRESERVE_SIBLING_SOCK="$TMP/sibling-decoy.sock"
-python3 - "$PRESERVE_SIBLING_SOCK" <<'PY' &
+python3 - "$PRESERVE_SIBLING_SOCK" <<'PY' >/dev/null 2>&1 &
 import os, socket, sys, time
 path = sys.argv[1]
 try:
@@ -208,8 +211,6 @@ while True:
     time.sleep(60)
 PY
 SIBLING_PID=$!
-# Track under DECOY cleanup path by extending trap via kill list in cleanup — reuse DECOY pattern:
-# fold into DECOY_PID chain by killing explicitly in cleanup through TMP scan.
 for _ in $(seq 1 50); do
   [[ -S "$PRESERVE_SIBLING_SOCK" ]] && break
   sleep 0.05

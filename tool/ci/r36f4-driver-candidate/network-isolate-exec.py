@@ -458,18 +458,43 @@ class ChildSupervisor:
         return sorted(set(found))
 
 
+def port_closed(host, port, attempts=40, delay=0.025):
+    for _ in range(attempts):
+        probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        probe.settimeout(0.1)
+        try:
+            if probe.connect_ex((host, port)) != 0:
+                return True
+        finally:
+            probe.close()
+        time.sleep(delay)
+    return False
+
+
+def stop_relay(server, stop_event):
+    if stop_event is not None:
+        stop_event.set()
+    if server is None:
+        return
+    try:
+        server.shutdown(socket.SHUT_RDWR)
+    except OSError:
+        pass
+    try:
+        server.close()
+    except OSError:
+        pass
+    # Refuse to proceed while the netns relay still accepts connections.
+    if not port_closed(PG_HOST, PG_PORT):
+        raise SystemExit("NETNS_LISTENER_RESIDUAL")
+
+
 def assert_no_residuals(supervisor, expect_relay_closed):
     residual = supervisor.residual_descendants() if supervisor is not None else []
     if residual:
         raise SystemExit("NETNS_ORPHAN_RESIDUAL")
-    if expect_relay_closed:
-        probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        probe.settimeout(0.2)
-        try:
-            if probe.connect_ex((PG_HOST, PG_PORT)) == 0:
-                raise SystemExit("NETNS_LISTENER_RESIDUAL")
-        finally:
-            probe.close()
+    if expect_relay_closed and not port_closed(PG_HOST, PG_PORT, attempts=8, delay=0.025):
+        raise SystemExit("NETNS_LISTENER_RESIDUAL")
 
 
 def run_supervise(script_path, forward_argv):
@@ -688,14 +713,10 @@ def main(argv):
         failure = exc
     finally:
         supervisor.kill_tree(signal.SIGKILL)
-        if stop_event is not None:
-            stop_event.set()
-        if relay is not None:
-            try:
-                relay.close()
-            except OSError:
-                pass
-        time.sleep(0.05)
+        try:
+            stop_relay(relay, stop_event)
+        except SystemExit as exc:
+            failure = exc
         try:
             assert_no_residuals(supervisor, expect_relay_closed=True)
         except SystemExit as exc:
