@@ -2716,7 +2716,44 @@ Future<void> _verifyPassengerPagination(String key) async {
         stdout.writeln('R42C2M_PLAN mode=$mode profile=$profile nodes=$nodes nested_loops=$nested hash_joins=$hashes cost=$cost jit_functions=$jitFunctions');
         }
       }
-      final rootManifest = Map<String, dynamic>.from(await openPaged(financialEvent) as Map);
+      Future<dynamic> openRootWithFailureDiagnostics() async {
+        try {
+          return await openPaged(financialEvent);
+        } on PostgrestException catch (error) {
+          if (error.code == '57014') {
+            // Diagnose only after the real mandatory RPC has already failed.
+            // Run the exact source projection without the staging INSERT, under
+            // the same executor/subject and the unchanged 8s statement budget.
+            // This is not a retry, fallback, or replacement acceptance gate.
+            try {
+              const insert = 'INSERT INTO sct_financial_snapshot_private.rows(snapshot_id,ordinal,kind,row_id,body)';
+              expect(captureSql.split(insert).length,2);
+              final projection = captureSql.replaceFirst(insert,'');
+              final raw = await _sql("BEGIN; SET LOCAL ROLE sct_financial_snapshot_executor; "
+                  "SET LOCAL statement_timeout='8s'; SET LOCAL request.jwt.claim.sub='$user'; "
+                  "SET LOCAL request.jwt.claims='{\"sub\":\"$user\",\"role\":\"authenticated\"}'; "
+                  "PREPARE r42_projection(uuid,uuid,uuid,uuid) AS $projection "
+                  "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON, TIMING OFF) EXECUTE r42_projection("
+                  "'$_congregation','$financialEvent',NULL,'00000000-0000-4000-8000-000000000001'); ROLLBACK;");
+              final document = (jsonDecode(raw) as List).single as Map;
+              final plan = document['Plan'] as Map;
+              final rows = plan['Actual Rows'] as num;
+              final ms = document['Execution Time'] as num;
+              final hits = (plan['Shared Hit Blocks'] as num?) ?? 0;
+              final reads = (plan['Shared Read Blocks'] as num?) ?? 0;
+              final tempReads = (plan['Temp Read Blocks'] as num?) ?? 0;
+              final tempWrites = (plan['Temp Written Blocks'] as num?) ?? 0;
+              stdout.writeln('R42C2N_PROJECTION_DIAGNOSTIC rows=$rows execution_ms=$ms shared_hits=$hits shared_reads=$reads temp_reads=$tempReads temp_writes=$tempWrites');
+            } catch (diagnosticError) {
+              final category = diagnosticError is _FixtureSqlFailure
+                  ? diagnosticError.state : _safeError(diagnosticError);
+              stdout.writeln('R42C2N_PROJECTION_DIAGNOSTIC outcome=error category=$category');
+            }
+          }
+          rethrow;
+        }
+      }
+      final rootManifest = Map<String, dynamic>.from(await openRootWithFailureDiagnostics() as Map);
       final rootSid = rootManifest['id'] as String;
       expect(RegExp(r'^[0-9a-f-]{36}$').hasMatch(rootSid), isTrue);
       try {

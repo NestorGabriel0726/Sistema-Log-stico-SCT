@@ -64,6 +64,13 @@ case "${1:-}" in
     }
     grep -Fx 'PASS: R4.2-C2M bounded 2000-run retention terminal-only exact job scope protected history and rollback' "$RUNNER_TEMP/r42-retention-probe.log"
     rm -f "$RUNNER_TEMP/r42-retention-probe.log"
+    ;;
+  verify-release)
+    id="$(cat "$idfile")"
+    [[ "$id" =~ ^[0-9]+$ ]]
+    test "$(psql_local -c "SELECT count(*) FROM cron.job WHERE jobid=$id AND jobname='$job' AND active")" = 1
+    mapfile -t dbs < <(docker ps --format '{{.Names}}' | grep '^supabase_db_')
+    test "${#dbs[@]}" = 1
     # Exact versioned operational SQL: separately prove both reserved names,
     # and prove the still-running disposable job is excluded. No hosted action.
     test -s supabase/ops/r42_financial_history_retention.sql

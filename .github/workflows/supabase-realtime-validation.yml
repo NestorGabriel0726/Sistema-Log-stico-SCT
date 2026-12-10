@@ -256,6 +256,9 @@ jobs:
           bash -n tool/ci/r42_native_maintenance.sh
           trap 'bash tool/ci/r42_native_maintenance.sh stop' EXIT
           bash tool/ci/r42_native_maintenance.sh start
+          # Prove the independent versioned SQL before the expensive SDK suite.
+          # The original retention and all SDK gates still run afterward.
+          bash tool/ci/r42_native_maintenance.sh verify-release
           flutter test --no-pub --reporter expanded tool/ci/realtime_private_r21_live_test.dart | tee "$RUNNER_TEMP/r33-sdk-validation.log"
           bash tool/ci/r42_native_maintenance.sh verify
           # Require plan comparison as well as unchanged actual performance gates.
