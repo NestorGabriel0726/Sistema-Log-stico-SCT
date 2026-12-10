@@ -1,5 +1,13 @@
 -- Real pg_cron catalog; disposable fixture only, rolled back.
 BEGIN;
+DO $native$
+BEGIN
+  IF session_user<>'supabase_admin' OR current_user<>'supabase_admin'
+    OR inet_server_addr() IS NOT NULL OR current_database()<>'postgres'
+  THEN RAISE EXCEPTION 'R42_RETENTION_NATIVE_CONTEXT'; END IF;
+END;
+$native$;
+SET LOCAL ROLE postgres;
 DO $guard$
 BEGIN
   IF current_user<>'postgres' OR current_database()<>'postgres'
@@ -11,9 +19,15 @@ BEGIN
     OR EXISTS (SELECT 1 FROM cron.job WHERE jobname IN
       ('sct-r42-financial-purge','sct-r42-financial-history-retention','sct-r42-retention-control'))
   THEN RAISE EXCEPTION 'R42_RETENTION_CONTEXT'; END IF;
+  IF NOT pg_catalog.has_table_privilege(current_user,'cron.job_run_details','SELECT')
+    OR NOT pg_catalog.has_table_privilege(current_user,'cron.job_run_details','DELETE')
+  THEN RAISE EXCEPTION 'R42_RETENTION_OWNER_ACL'; END IF;
 END;
 $guard$;
+\echo R42_RETENTION_OWNER_CONTEXT_OK
 SELECT cron.schedule('sct-r42-retention-control','0 0 1 1 *','SELECT 1') AS control_id \gset
+RESET ROLE;
+\echo R42_RETENTION_FIXTURE_ADMIN
 INSERT INTO cron.job_run_details(jobid,database,username,command,status,return_message,start_time,end_time)
 SELECT j.jobid,j.database,j.username,j.command,
   CASE WHEN n=2001 THEN 'failed' ELSE 'succeeded' END,
@@ -32,6 +46,8 @@ INSERT INTO cron.job_run_details(jobid,database,username,command,status,return_m
 SELECT j.jobid,j.database,j.username,j.command,'succeeded','R42_C2M_CONTROL',
   now()-interval '9 days',now()-interval '8 days'
 FROM cron.job j WHERE j.jobid=:control_id;
+SET LOCAL ROLE postgres;
+\echo R42_RETENTION_FIXTURE_INSERTED
 DO $before$
 BEGIN
   IF (SELECT count(*) FROM cron.job_run_details WHERE return_message='R42_C2M_FIXTURE')<>2001
@@ -40,6 +56,7 @@ BEGIN
   THEN RAISE EXCEPTION 'R42_RETENTION_FIXTURE'; END IF;
 END;
 $before$;
+\echo R42_RETENTION_OWNER_DELETE_FIRST
 \ir r42_cron_retention_candidate.sql
 DO $bounded$
 BEGIN
@@ -49,6 +66,7 @@ BEGIN
   THEN RAISE EXCEPTION 'R42_RETENTION_BOUND'; END IF;
 END;
 $bounded$;
+\echo R42_RETENTION_OWNER_DELETE_SECOND
 \ir r42_cron_retention_candidate.sql
 DO $done$
 BEGIN
@@ -59,6 +77,7 @@ BEGIN
 END;
 $done$;
 ROLLBACK;
+SET ROLE postgres;
 DO $cleanup$
 BEGIN
   IF EXISTS (SELECT 1 FROM cron.job_run_details WHERE return_message IN
@@ -67,4 +86,5 @@ BEGIN
   THEN RAISE EXCEPTION 'R42_RETENTION_RESIDUE'; END IF;
 END;
 $cleanup$;
+RESET ROLE;
 \echo PASS: R4.2-C2M bounded 2000-run retention terminal-only exact job scope protected history and rollback

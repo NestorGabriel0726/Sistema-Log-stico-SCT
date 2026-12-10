@@ -49,7 +49,15 @@ case "${1:-}" in
     test "$(psql_local -c "SELECT count(*) FROM cron.job WHERE jobid=$id AND jobname='$job' AND active")" = 1
     echo "R42_CRON succeeded:failed=$counts"
     echo 'PASS: R4.2-C2I native scheduler completed repeated maintenance without failed runs'
-    psql_local -v VERBOSITY=verbose -f supabase/ci/r42_cron_retention_probe.sql > "$RUNNER_TEMP/r42-retention-probe.log" 2>&1 || {
+    # Only synthetic fixture insertion uses the pre-existing native local admin.
+    # The SQL switches to postgres for scheduling, both retention deletes and checks.
+    mapfile -t dbs < <(docker ps --format '{{.Names}}' | grep '^supabase_db_')
+    test "${#dbs[@]}" = 1
+    test -s supabase/ci/r42_cron_retention_candidate.sql
+    awk -v candidate=supabase/ci/r42_cron_retention_candidate.sql \
+      '/^\\ir r42_cron_retention_candidate[.]sql$/ { while ((rc=getline line < candidate) > 0) print line; if (rc<0) exit 1; close(candidate); n++; next } { print } END { if (n!=2) exit 1 }' \
+      supabase/ci/r42_cron_retention_probe.sql | \
+      docker exec -i "${dbs[0]}" psql -XAtqw -h /var/run/postgresql -U supabase_admin -d postgres -v ON_ERROR_STOP=1 -v VERBOSITY=verbose -f - > "$RUNNER_TEMP/r42-retention-probe.log" 2>&1 || {
       echo '::error::Cron retention regression failed (raw output withheld)'
       grep -Eo 'R42_RETENTION_[A-Z_]+|(ERROR|FATAL): +[0-9A-Z]{5}:' "$RUNNER_TEMP/r42-retention-probe.log" | sort -u || true
       exit 1
