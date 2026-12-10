@@ -1140,7 +1140,15 @@ jobs:
             'PASS: R3.6-F4 Node netns private relay socket directory permissions' \
             'PASS: R3.6-F4 Node netns relay socket cleanup verified' \
             'PASS: R3.6-F4 Node netns descendant cleanup on cancel' \
+            'PASS: R3.6-F4 Node netns residual detection fail-closed' \
             'PASS: R3.6-F4 Node netns hardening gates complete'
+          do
+            test "$(grep -Fxc "$marker" "$RUNNER_TEMP/sct-f4-node-netns.log")" = 1
+          done
+          for marker in \
+            'PASS: R3.6-F4 Node netns host pathname decoy Unix socket reachable' \
+            'PASS: R3.6-F4 Node netns host abstract Unix socket reachable' \
+            'PASS: R3.6-F4 Node netns host /run Unix decoy socket reachable'
           do
             test "$(grep -Fxc "$marker" "$RUNNER_TEMP/sct-f4-node-netns.log")" = 1
           done

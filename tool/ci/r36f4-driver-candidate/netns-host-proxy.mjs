@@ -1,13 +1,20 @@
 // Host-netns Unix→TCP proxy for disposable Node children in empty netns.
-// Private 0700 directory + 0600 socket; verified cleanup on close.
+// Private 0700 directory + 0600 socket under /var/tmp (survives netns /tmp cover).
 import {spawn} from 'node:child_process';
-import {chmodSync,existsSync,rmSync,unlinkSync,realpathSync,mkdtempSync,statSync} from 'node:fs';
-import {tmpdir} from 'node:os';
+import {chmodSync,existsSync,mkdirSync,rmSync,unlinkSync,realpathSync,mkdtempSync,statSync} from 'node:fs';
 import {join,dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 const isolateScript=join(dirname(fileURLToPath(import.meta.url)),'network-isolate-exec.py');
+function relayBaseDir(){
+ // Prefer /var/tmp so the live socket dir is not under the netns /tmp tmpfs cover.
+ const preferred='/var/tmp';
+ try{
+  if(existsSync(preferred)){mkdirSync(preferred,{recursive:true});return preferred;}
+ }catch{}
+ return '/tmp';
+}
 export function createHostPgProxy(){
- const dir=mkdtempSync(join(tmpdir(),'sct-f4-relay-'));
+ const dir=mkdtempSync(join(relayBaseDir(),'sct-f4-relay-'));
  chmodSync(dir,0o700);
  const st=statSync(dir);
  if((st.mode & 0o777)!==0o700)throw Error('HOST_PROXY_DIR_MODE');
@@ -52,10 +59,9 @@ export function createHostPgProxy(){
 }
 export function isolatePythonPath(){return realpathSync(isolateScript);}
 export function unshareIsolateArgs(isolatePath,sockPath,innerArgs){
- // -n network, -m mount (hide host /tmp sockets).
- // --kill-child=SIGTERM lets isolate reap setsid grandchildren before exit.
- return ['-n','unshare','-n','-m','--kill-child=SIGTERM','--','python3',isolatePath,'--pg-proxy-sock',sockPath,'--',...innerArgs];
+ // sudo → isolate --supervise → unshare -n -m -p (signalable cancel path for the bridge).
+ return ['-n','python3',isolatePath,'--supervise','--pg-proxy-sock',sockPath,'--',...innerArgs];
 }
 export function unshareSelftestArgs(isolatePath,innerArgs){
- return ['-n','unshare','-n','-m','--kill-child=SIGTERM','--','python3',isolatePath,'--',...innerArgs];
+ return ['-n','python3',isolatePath,'--supervise','--',...innerArgs];
 }

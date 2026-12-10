@@ -73,7 +73,7 @@ async function run(f,expected,script='probe-node.mjs'){
   proxy=createHostPgProxy();
   await proxy.ready();
   try{
-   r=spawnSync('sudo',unshareIsolateArgs(isolatePythonPath(),proxy.sockPath,[node,'--permission','--allow-fs-read='+process.cwd(),'--allow-fs-read='+join(process.cwd(),'node_modules'),'--allow-fs-read='+join(process.cwd(),'repo'),script]),{
+   r=spawnSync('sudo',unshareIsolateArgs(isolatePythonPath(),proxy.sockPath,[node,'--permission','--allow-fs-read='+process.cwd(),'--allow-fs-read='+join(process.cwd(),'node_modules'),'--allow-fs-read='+join(process.cwd(),'repo'),'--allow-fs-read=/proc',script]),{
     env:{PATH:process.env.PATH,HOME:process.env.HOME,NO_COLOR:'1',LC_ALL:'C',SCT_F4_NODE24_BIN:node},input:JSON.stringify(f),encoding:'utf8',timeout:45000,maxBuffer:16384,killSignal:'SIGTERM'});
   }finally{await proxy.close();}
  }else{
@@ -186,7 +186,7 @@ async function custodyGates(f){
   await proxy.ready();
   let r;
   try{
-   r=spawnSync('sudo',unshareIsolateArgs(isolatePythonPath(),proxy.sockPath,[node,'--permission','--allow-fs-read='+process.cwd(),'--allow-fs-read='+join(process.cwd(),'node_modules'),'--allow-fs-read='+join(process.cwd(),'repo'),'transport-child-node.mjs']),{
+   r=spawnSync('sudo',unshareIsolateArgs(isolatePythonPath(),proxy.sockPath,[node,'--permission','--allow-fs-read='+process.cwd(),'--allow-fs-read='+join(process.cwd(),'node_modules'),'--allow-fs-read='+join(process.cwd(),'repo'),'--allow-fs-read=/proc','transport-child-node.mjs']),{
     env:{PATH:process.env.PATH,HOME:process.env.HOME,LC_ALL:'C',NO_COLOR:'1',SCT_F4_NODE24_BIN:node},input:JSON.stringify(v),encoding:'utf8',timeout:10000,maxBuffer:4096,killSignal:'SIGTERM'});
   }finally{await proxy.close();}
   check(r.status===0&&!r.signal,'FIXTURE_CUSTODY_CHILD');

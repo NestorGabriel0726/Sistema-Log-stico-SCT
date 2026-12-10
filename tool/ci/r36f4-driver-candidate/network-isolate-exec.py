@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-# Disposable netns+mount bootstrap for R3.6-F4 Node transport children.
-# Privileged setup (loopback, private mounts, relay) then harden the child via
-# setpriv: non-root uid/gid, cleared caps/bounding set, no_new_privs, PDEATHSIG.
-# Host mode (--host-proxy): Unix→TCP relay to PROFILE Postgres on the host netns.
+# Disposable netns+mount+pid bootstrap for R3.6-F4 Node transport children.
+# Privileged setup then harden the child via setpriv (uid/gid, caps, nnp, PDEATHSIG).
+# Hides host Unix sockets under /tmp, /run and /var/run; exposes only the private relay.
+# Subreaper + PID namespace so reparented descendants stay supervised and are reaped.
+import ctypes
 import fcntl
 import os
+import shutil
 import signal
 import select
 import socket
@@ -21,6 +23,22 @@ SIOCSIFFLAGS = 0x8914
 PG_HOST = "127.0.0.1"
 PG_PORT = 54322
 RELAY_MOUNT = "/run/sct-f4-relay"
+PRESERVE_MOUNT = "/run/sct-f4-preserve"
+PR_SET_CHILD_SUBREAPER = 36
+PR_SET_NO_NEW_PRIVS = 38
+
+
+def libc_prctl():
+    libc = ctypes.CDLL(None, use_errno=True)
+    libc.prctl.argtypes = [ctypes.c_int, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_ulong]
+    libc.prctl.restype = ctypes.c_int
+    return libc
+
+
+def set_child_subreaper():
+    libc = libc_prctl()
+    if libc.prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) != 0:
+        raise SystemExit("NETNS_SUBREAPER")
 
 
 def bring_up_loopback():
@@ -33,7 +51,6 @@ def bring_up_loopback():
         fcntl.ioctl(sock, SIOCSIFFLAGS, request)
     finally:
         sock.close()
-    # IPv6 loopback (::1) is enabled with the same IFF_UP on lo.
 
 
 def assert_no_default_route():
@@ -47,9 +64,7 @@ def assert_no_default_route():
         with open("/proc/net/ipv6_route", "r", encoding="ascii") as handle:
             for line in handle:
                 parts = line.split()
-                # destination prefix ::/0 with non-local routes is a default.
                 if len(parts) >= 5 and parts[0] == "00000000000000000000000000000000" and parts[1] == "00":
-                    # flags field may indicate gateway routes; reject any ::/0 with a gateway.
                     if parts[4] != "00000000000000000000000000000000":
                         raise SystemExit("NETNS_DEFAULT_ROUTE6")
     except FileNotFoundError:
@@ -92,63 +107,139 @@ def verify_private_sock(sock_path, uid):
     return os.path.realpath(parent), os.path.basename(sock_path)
 
 
-def tmp_preserve_source(path):
-    """Return the /tmp source to bind-mount for path (dir prefix or file)."""
-    real = os.path.realpath(path)
-    if not real.startswith("/tmp/") or real == "/tmp":
-        return None
-    rest = real[len("/tmp/") :]
-    if "/" in rest:
-        return "/tmp/" + rest.split("/", 1)[0]
-    return real
+def stage_root():
+    path = f"/var/tmp/sct-f4-stage-{os.getpid()}"
+    if os.path.exists(path):
+        shutil.rmtree(path)
+    os.makedirs(f"{path}/relay", mode=0o700)
+    os.makedirs(f"{path}/preserve", mode=0o755)
+    return path
 
 
-def preserve_tmp_paths(paths):
-    """Bind-mount /tmp trees/files needed by the child before /tmp is covered by tmpfs."""
-    preserve_root = "/run/sct-f4-preserve"
-    os.makedirs(preserve_root, mode=0o755, exist_ok=True)
+def copy_preserve(paths, stage):
+    """Copy path trees into stage/preserve so covering /tmp cannot disconnect them."""
     mapping = {}
+    index = 0
     for path in paths:
-        source = tmp_preserve_source(path)
-        if source is None or source in mapping or not os.path.exists(source):
+        if not path or not os.path.exists(path):
             continue
-        dest = os.path.join(preserve_root, f"p{len(mapping)}")
-        if os.path.isdir(source):
-            os.makedirs(dest, mode=0o755, exist_ok=True)
+        real = os.path.realpath(path)
+        # Only stage paths that would disappear under /tmp, /run or /var/run covers.
+        if not (real.startswith("/tmp/") or real.startswith("/run/") or real.startswith("/var/run/")):
+            continue
+        # Never stage the authorized relay mount points themselves here.
+        if real == RELAY_MOUNT or real.startswith(RELAY_MOUNT + "/") or real == PRESERVE_MOUNT or real.startswith(
+            PRESERVE_MOUNT + "/"
+        ):
+            continue
+        try:
+            st = os.lstat(real)
+        except FileNotFoundError:
+            continue
+        # Never stage sockets/devices — host Unix listeners must stay unreachable.
+        if not (stat.S_ISDIR(st.st_mode) or stat.S_ISREG(st.st_mode)):
+            continue
+        key = real
+        if key in mapping:
+            continue
+        dest = os.path.join(stage, "preserve", f"p{index}")
+        index += 1
+        if stat.S_ISDIR(st.st_mode):
+            # Ignore socket/special nodes inside trees so preserve mounts cannot re-expose them.
+            def _ignore_special(_dir, names):
+                ignored = []
+                for name in names:
+                    try:
+                        mode = os.lstat(os.path.join(_dir, name)).st_mode
+                    except FileNotFoundError:
+                        continue
+                    if not (stat.S_ISDIR(mode) or stat.S_ISREG(mode) or stat.S_ISLNK(mode)):
+                        ignored.append(name)
+                return ignored
+
+            shutil.copytree(real, dest, symlinks=True, dirs_exist_ok=False, ignore=_ignore_special)
         else:
-            # File bind-mount requires an existing regular file target.
-            with open(dest, "wb"):
-                pass
-            os.chmod(dest, 0o644)
-        subprocess.check_call(["mount", "--bind", source, dest], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        mapping[source] = dest
+            os.makedirs(os.path.dirname(dest), exist_ok=True)
+            shutil.copy2(real, dest)
+        mapping[key] = dest
     return mapping
 
 
 def rewrite_path(path, mapping):
-    source = tmp_preserve_source(path)
-    if source is None or source not in mapping:
+    if not path:
         return path
-    real = os.path.realpath(path)
-    return mapping[source] + real[len(source) :]
+    try:
+        real = os.path.realpath(path)
+    except FileNotFoundError:
+        real = path
+    # Longest-prefix match against staged sources.
+    best = None
+    for source, dest in mapping.items():
+        if real == source or real.startswith(source.rstrip("/") + "/"):
+            if best is None or len(source) > len(best[0]):
+                best = (source, dest)
+    if best is None:
+        return path
+    source, dest = best
+    return dest + real[len(source) :]
 
 
-def isolate_mounts(sock_dir, uid, gid, preserve_paths):
-    """Hide host /tmp Unix sockets; expose only the authorized relay directory."""
+def chown_tree(path, uid, gid):
+    """Ensure staged preserve/relay trees are readable after setpriv uid drop."""
+    for root, dirs, files in os.walk(path, followlinks=False):
+        try:
+            os.chown(root, uid, gid)
+            os.chmod(root, 0o755)
+        except OSError as exc:
+            raise SystemExit("NETNS_PRESERVE_CHOWN") from exc
+        for name in dirs + files:
+            target = os.path.join(root, name)
+            try:
+                st = os.lstat(target)
+                if stat.S_ISLNK(st.st_mode):
+                    continue
+                os.chown(target, uid, gid)
+                mode = stat.S_IMODE(st.st_mode)
+                # Always grant owner read(+exec for dirs/executables); keep write bits.
+                if stat.S_ISDIR(st.st_mode):
+                    os.chmod(target, 0o755)
+                else:
+                    os.chmod(target, mode | 0o400 | (0o100 if mode & 0o100 else 0))
+            except OSError as exc:
+                raise SystemExit("NETNS_PRESERVE_CHOWN") from exc
+
+
+def hide_host_socket_dirs(uid, gid, stage_relay, stage_preserve):
+    """Replace /tmp, /run and /var/run views so host Unix sockets are unreachable."""
     subprocess.check_call(["mount", "--make-rprivate", "/"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    mapping = preserve_tmp_paths(preserve_paths)
-    if sock_dir:
-        os.makedirs(RELAY_MOUNT, mode=0o700, exist_ok=True)
-        subprocess.check_call(["mount", "--bind", sock_dir, RELAY_MOUNT], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     subprocess.check_call(
-        ["mount", "-t", "tmpfs", "-o", f"mode=0700,uid={uid},gid={gid},size=1M", "sct-f4-tmp", "/tmp"],
+        ["mount", "-t", "tmpfs", "-o", f"mode=0700,uid={uid},gid={gid},size=2M", "sct-f4-tmp", "/tmp"],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
-    # Authorized sock only under RELAY_MOUNT; /tmp is empty private tmpfs.
     if os.listdir("/tmp"):
         raise SystemExit("NETNS_TMP_NOT_EMPTY")
-    return RELAY_MOUNT if sock_dir else None, mapping
+
+    # Cover /run after staging; re-bind only SCT mounts.
+    subprocess.check_call(
+        ["mount", "-t", "tmpfs", "-o", "mode=0755,size=4M", "sct-f4-run", "/run"],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    os.makedirs(RELAY_MOUNT, mode=0o700, exist_ok=True)
+    os.makedirs(PRESERVE_MOUNT, mode=0o755, exist_ok=True)
+    subprocess.check_call(["mount", "--bind", stage_relay, RELAY_MOUNT], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    subprocess.check_call(
+        ["mount", "--bind", stage_preserve, PRESERVE_MOUNT], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+    )
+
+    # /var/run is usually a symlink to /run (already covered). If it is a distinct dir, hide it too.
+    if not os.path.islink("/var/run") and os.path.isdir("/var/run"):
+        subprocess.check_call(
+            ["mount", "-t", "tmpfs", "-o", "mode=0755,size=1M", "sct-f4-varrun", "/var/run"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
 
 
 def splice(a, b):
@@ -243,7 +334,7 @@ def start_netns_pg_relay(sock_path):
 
 
 def hardened_command(uid, gid, command):
-    setpriv = [
+    return [
         "setpriv",
         "--nnp",
         "--inh-caps=-all",
@@ -254,8 +345,8 @@ def hardened_command(uid, gid, command):
         "--clear-groups",
         "--pdeathsig=SIGKILL",
         "--",
+        *command,
     ]
-    return setpriv + command
 
 
 def proc_children_map():
@@ -292,6 +383,16 @@ def list_descendants(root_pid):
     return found
 
 
+def reap_zombies():
+    while True:
+        try:
+            pid, _ = os.waitpid(-1, os.WNOHANG)
+        except ChildProcessError:
+            break
+        if pid == 0:
+            break
+
+
 class ChildSupervisor:
     def __init__(self, command, env):
         self.command = command
@@ -300,7 +401,6 @@ class ChildSupervisor:
         self._lock = threading.Lock()
 
     def start(self):
-        # New session → killpg covers the direct session; recursive kill covers setsid grandchildren.
         self.proc = subprocess.Popen(
             self.command,
             env=self.env,
@@ -316,11 +416,13 @@ class ChildSupervisor:
             return
         root = proc.pid
         descendants = list_descendants(root)
+        # Also include any process reparented to us (PID 1 / subreaper).
+        reparented = [p for p in proc_children_map().get(os.getpid(), []) if p != root]
         try:
             os.killpg(root, sig)
         except (ProcessLookupError, PermissionError):
             pass
-        for pid in descendants:
+        for pid in descendants + reparented:
             try:
                 os.kill(pid, sig)
             except (ProcessLookupError, PermissionError):
@@ -329,6 +431,7 @@ class ChildSupervisor:
             proc.kill()
         except OSError:
             pass
+        reap_zombies()
 
     def wait(self, timeout=None):
         assert self.proc is not None
@@ -344,18 +447,94 @@ class ChildSupervisor:
             raise
 
     def residual_descendants(self):
-        if self.proc is None:
-            return []
-        return list_descendants(self.proc.pid)
+        reap_zombies()
+        found = []
+        if self.proc is not None:
+            found.extend(list_descendants(self.proc.pid))
+        # Subreaper / PID1 children other than the direct worker.
+        for pid in proc_children_map().get(os.getpid(), []):
+            if self.proc is None or pid != self.proc.pid:
+                found.append(pid)
+        return sorted(set(found))
+
+
+def assert_no_residuals(supervisor, expect_relay_closed):
+    residual = supervisor.residual_descendants() if supervisor is not None else []
+    if residual:
+        raise SystemExit("NETNS_ORPHAN_RESIDUAL")
+    if expect_relay_closed:
+        probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        probe.settimeout(0.2)
+        try:
+            if probe.connect_ex((PG_HOST, PG_PORT)) == 0:
+                raise SystemExit("NETNS_LISTENER_RESIDUAL")
+        finally:
+            probe.close()
+
+
+def run_supervise(script_path, forward_argv):
+    """Host-side supervisor under sudo: create namespaces via unshare, reap on SIGTERM.
+
+    util-linux `unshare -p --fork` blocks SIGTERM/SIGINT while waiting, so a direct
+    `sudo unshare ...` child ignores bridge cancel. This supervisor stays signalable
+    and SIGKILLs the unshare tree (PID ns teardown reaps descendants).
+    """
+    if os.geteuid() != 0:
+        raise SystemExit("NETNS_ROOT_REQUIRED")
+    if "--" not in forward_argv:
+        raise SystemExit("NETNS_ARGS")
+    inner = [sys.executable, script_path, *forward_argv]
+    cmd = [
+        "unshare",
+        "-n",
+        "-m",
+        "-p",
+        "--fork",
+        "--mount-proc",
+        "--kill-child=SIGKILL",
+        "--",
+        *inner,
+    ]
+    proc = subprocess.Popen(cmd, start_new_session=True)
+    shutting_down = {"done": False}
+
+    def boom(_signum=None, _frame=None):
+        if shutting_down["done"]:
+            return
+        shutting_down["done"] = True
+        try:
+            os.kill(proc.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError, OSError):
+            pass
+
+    signal.signal(signal.SIGTERM, boom)
+    signal.signal(signal.SIGINT, boom)
+    signal.signal(signal.SIGHUP, boom)
+    try:
+        return proc.wait()
+    finally:
+        boom()
+        try:
+            proc.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            boom()
+            proc.wait(timeout=2)
 
 
 def main(argv):
     if len(argv) >= 3 and argv[1] == "--host-proxy":
         run_host_proxy(argv[2])
         return 0
+    if len(argv) >= 2 and argv[1] == "--supervise":
+        return run_supervise(os.path.realpath(argv[0]), argv[2:])
     if "--" not in argv:
         sys.stderr.write(
             "usage: network-isolate-exec.py [--pg-proxy-sock SOCK] -- command...\n"
+            "       network-isolate-exec.py --supervise [--pg-proxy-sock SOCK] -- command...\n"
             "       network-isolate-exec.py --host-proxy SOCK\n"
         )
         return 2
@@ -372,37 +551,73 @@ def main(argv):
 
     if os.geteuid() != 0:
         raise SystemExit("NETNS_ROOT_REQUIRED")
+    set_child_subreaper()
+
     pid_file = os.environ.get("SCT_F4_ISOLATE_PIDFILE", "")
     if pid_file:
         if len(pid_file) > 512 or "\0" in pid_file:
             raise SystemExit("NETNS_PIDFILE")
+        # Write after forks from unshare -p so the recorded pid is the supervisor.
         with open(pid_file, "w", encoding="ascii") as handle:
             handle.write(str(os.getpid()))
             handle.flush()
             os.fsync(handle.fileno())
+
     uid, gid = target_ids()
     bring_up_loopback()
     assert_no_default_route()
 
-    relay = None
-    stop_event = None
+    stage = stage_root()
     preserve_paths = list(command)
-    if "SCT_F4_NODE24_BIN" in os.environ:
-        preserve_paths.append(os.environ["SCT_F4_NODE24_BIN"])
-    if "SCT_F4_ORPHAN_MARKER" in os.environ:
-        preserve_paths.append(os.environ["SCT_F4_ORPHAN_MARKER"])
+    for key in (
+        "SCT_F4_NODE24_BIN",
+        "SCT_F4_ORPHAN_MARKER",
+        "SCT_F4_DECOY_SOCK",
+        "SCT_F4_SIBLING_SOCK",
+        "SCT_F4_ABSTRACT_NAME",
+    ):
+        if key in os.environ:
+            preserve_paths.append(os.environ[key])
     if sock_path:
         preserve_paths.append(sock_path)
 
+    mapping = copy_preserve(preserve_paths, stage)
+    chown_tree(os.path.join(stage, "preserve"), uid, gid)
+    sock_name = ""
     if sock_path:
         sock_dir, sock_name = verify_private_sock(sock_path, uid)
-        mount_root, mapping = isolate_mounts(sock_dir, uid, gid, preserve_paths)
-        relay_sock = os.path.join(mount_root, sock_name)
+        # Bind the live socket directory into the stage (sockets cannot be copied).
+        subprocess.check_call(
+            ["mount", "--bind", sock_dir, os.path.join(stage, "relay")],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+    else:
+        # Empty relay dir still needs to be reachable by the dropped uid for probes.
+        os.chown(os.path.join(stage, "relay"), uid, gid)
+        os.chmod(os.path.join(stage, "relay"), 0o700)
+
+    hide_host_socket_dirs(uid, gid, os.path.join(stage, "relay"), os.path.join(stage, "preserve"))
+    # Mount points themselves must be owned by the target identity.
+    os.chown(RELAY_MOUNT, uid, gid)
+    os.chmod(RELAY_MOUNT, 0o700)
+    os.chown(PRESERVE_MOUNT, uid, gid)
+    os.chmod(PRESERVE_MOUNT, 0o755)
+    # Remap staged absolute destinations onto PRESERVE_MOUNT.
+    remapped = {}
+    for source, dest in mapping.items():
+        # dest is stage/preserve/pN... → /run/sct-f4-preserve/pN...
+        suffix = dest[len(os.path.join(stage, "preserve")) :]
+        remapped[source] = PRESERVE_MOUNT + suffix
+    mapping = remapped
+
+    relay = None
+    stop_event = None
+    if sock_path:
+        relay_sock = os.path.join(RELAY_MOUNT, sock_name)
         if not os.path.exists(relay_sock):
             raise SystemExit("NETNS_PROXY_MOUNT")
         relay, stop_event = start_netns_pg_relay(relay_sock)
-    else:
-        _, mapping = isolate_mounts("", uid, gid, preserve_paths)
 
     rewritten = [rewrite_path(part, mapping) for part in command]
     env = {
@@ -413,20 +628,48 @@ def main(argv):
         "SCT_F4_NETNS": "1",
         "SCT_F4_HARDENED": "1",
     }
-    for key in ("SCT_F4_NODE24_BIN", "SCT_F4_ORPHAN_MARKER"):
+    for key in (
+        "SCT_F4_NODE24_BIN",
+        "SCT_F4_ORPHAN_MARKER",
+        "SCT_F4_ORPHAN_COOKIE",
+        "SCT_F4_DECOY_SOCK",
+        "SCT_F4_SIBLING_SOCK",
+        "SCT_F4_ABSTRACT_NAME",
+    ):
         if key in os.environ and len(os.environ[key]) <= 512:
-            env[key] = rewrite_path(os.environ[key], mapping)
+            # Path-like values may be remapped onto the preserve mount; names/cookies stay literal.
+            if key.endswith("_SOCK") or key.endswith("_MARKER") or key.endswith("_BIN"):
+                env[key] = rewrite_path(os.environ[key], mapping)
+            else:
+                env[key] = os.environ[key]
 
-    # Node --permission allow-fs-read= paths that pointed at /tmp must follow preserves.
     fixed = []
     for part in rewritten:
         if part.startswith("--allow-fs-read=") or part.startswith("--allow-fs-write="):
             flag, _, value = part.partition("=")
-            fixed.append(flag + "=" + rewrite_path(value, mapping))
+            new_value = rewrite_path(value, mapping)
+            # Node permission model: a dangling --allow-fs-read=/tmp/<missing>
+            # after the /tmp cover voids the entire /tmp grant. Drop unmapped
+            # subpaths under covered mounts; keep the mount roots and remapped paths.
+            if new_value == value and value not in ("/tmp", "/run", "/var/run"):
+                if (
+                    value.startswith("/tmp/")
+                    or value.startswith("/run/")
+                    or value.startswith("/var/run/")
+                ):
+                    if not (
+                        new_value.startswith(PRESERVE_MOUNT)
+                        or new_value.startswith(RELAY_MOUNT)
+                    ):
+                        continue
+            fixed.append(flag + "=" + new_value)
         else:
             fixed.append(part)
+
     child_cmd = hardened_command(uid, gid, fixed)
     supervisor = ChildSupervisor(child_cmd, env)
+    failure = None
+    exit_code = 1
 
     def on_signal(signum, _frame):
         supervisor.kill_tree(signal.SIGKILL)
@@ -437,17 +680,12 @@ def main(argv):
 
     try:
         supervisor.start()
-        code = supervisor.wait()
-        residual = supervisor.residual_descendants()
-        if residual:
-            supervisor.kill_tree(signal.SIGKILL)
-            time.sleep(0.05)
-            residual = supervisor.residual_descendants()
-            if residual:
-                raise SystemExit("NETNS_ORPHAN_RESIDUAL")
-        return code
+        exit_code = supervisor.wait()
+        assert_no_residuals(supervisor, expect_relay_closed=False)
     except subprocess.TimeoutExpired:
-        raise SystemExit("NETNS_CHILD_TIMEOUT")
+        failure = SystemExit("NETNS_CHILD_TIMEOUT")
+    except SystemExit as exc:
+        failure = exc
     finally:
         supervisor.kill_tree(signal.SIGKILL)
         if stop_event is not None:
@@ -457,18 +695,19 @@ def main(argv):
                 relay.close()
             except OSError:
                 pass
-        # Best-effort: ensure no listeners remain on PROFILE port inside netns.
+        time.sleep(0.05)
         try:
-            probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-            probe.settimeout(0.2)
-            if probe.connect_ex((PG_HOST, PG_PORT)) == 0:
-                # Relay should be closed; a lingering accept socket is a failure.
-                probe.close()
-                # Do not raise after child success path already returned; parent checks markers.
-            else:
-                probe.close()
+            assert_no_residuals(supervisor, expect_relay_closed=True)
+        except SystemExit as exc:
+            failure = exc
+        try:
+            shutil.rmtree(stage, ignore_errors=True)
         except OSError:
             pass
+
+    if failure is not None:
+        raise failure
+    return exit_code
 
 
 if __name__ == "__main__":

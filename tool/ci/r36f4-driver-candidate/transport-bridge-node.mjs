@@ -42,6 +42,7 @@ function createRoleBridge(kind,options){
      '--allow-fs-read='+here,
      '--allow-fs-read='+join(here,'node_modules'),
      '--allow-fs-read='+join(here,'repo'),
+     '--allow-fs-read=/proc',
      'transport-child-node.mjs']),{
      cwd:here,
      env:{PATH:process.env.PATH,HOME:process.env.HOME,LC_ALL:'C',NO_COLOR:'1',SCT_F4_NODE24_BIN:node},

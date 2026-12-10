@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Local/CI self-test: effective hardened network isolation for Node 24.24.0 children.
 # Proves UID drop, capability clear, no_new_privs, IPv4/IPv6 deny+loopback allow,
-# unauthorized Unix socket deny, private relay dir/cleanup, and descendant reap.
+# unauthorized Unix socket deny (pathname + abstract; /tmp + /run + /var/run),
+# private relay dir/cleanup, bridge-path descendant reap, and fail-closed residuals.
 # No PostgreSQL required. Fail-closed without sudo/unshare/setpriv.
 set -euo pipefail
 umask 077
@@ -24,16 +25,33 @@ test "$("$NODE_BIN" --version)" = 'v24.24.0'
 
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/sct-f4-netns.XXXXXX")"
 chmod 700 "$TMP"
+# Host-visible state outside the netns /tmp|/run covers.
+HOST_STATE="$(mktemp -d /var/tmp/sct-f4-netns-host.XXXXXX)"
+chmod 700 "$HOST_STATE"
+
 DECOY_PID=""
+SIBLING_PID=""
+RUN_DECOY_PID=""
+ABSTRACT_PID=""
 ORPHAN_WRAPPER=""
+FAILCLOSED_WRAPPER=""
 cleanup() {
   if [[ -n "${ORPHAN_WRAPPER}" ]]; then kill -KILL "$ORPHAN_WRAPPER" 2>/dev/null || true; fi
+  if [[ -n "${FAILCLOSED_WRAPPER}" ]]; then kill -KILL "$FAILCLOSED_WRAPPER" 2>/dev/null || true; fi
   if [[ -n "${DECOY_PID}" ]]; then kill -KILL "$DECOY_PID" 2>/dev/null || true; fi
-  rm -rf -- "$TMP"
+  if [[ -n "${SIBLING_PID}" ]]; then kill -KILL "$SIBLING_PID" 2>/dev/null || true; fi
+  if [[ -n "${RUN_DECOY_PID}" ]]; then sudo -n kill -KILL "$RUN_DECOY_PID" 2>/dev/null || true; fi
+  if [[ -n "${ABSTRACT_PID}" ]]; then kill -KILL "$ABSTRACT_PID" 2>/dev/null || true; fi
+  sudo -n rm -rf -- /run/sct-f4-audit 2>/dev/null || true
+  rm -rf -- "$TMP" "$HOST_STATE"
 }
 trap cleanup EXIT
 
-# Host-side decoy Unix socket under /tmp — must be invisible after netns remounts /tmp.
+sudo -n true
+
+# ---------------------------------------------------------------------------
+# 1) Pathname decoy under /tmp — same path for host positive + netns negative
+# ---------------------------------------------------------------------------
 DECOY="/tmp/sct-f4-decoy-$$.sock"
 rm -f -- "$DECOY"
 python3 - "$DECOY" <<'PY' &
@@ -48,7 +66,12 @@ server.bind(path)
 os.chmod(path, 0o600)
 server.listen(1)
 while True:
-    time.sleep(60)
+    try:
+        conn, _ = server.accept()
+        conn.sendall(b"DECOY_OK")
+        conn.close()
+    except Exception:
+        time.sleep(0.05)
 PY
 DECOY_PID=$!
 for _ in $(seq 1 50); do
@@ -57,7 +80,143 @@ for _ in $(seq 1 50); do
 done
 test -S "$DECOY"
 
-cat > "$TMP/child.mjs" <<'JS'
+# Positive control: host must connect to the exact decoy path.
+python3 - "$DECOY" <<'PY'
+import socket, sys
+path = sys.argv[1]
+sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+sock.settimeout(2)
+sock.connect(path)
+data = sock.recv(64)
+sock.close()
+if data != b"DECOY_OK":
+    raise SystemExit("HOST_DECOY_POSITIVE")
+print("PASS: R3.6-F4 Node netns host pathname decoy Unix socket reachable")
+PY
+
+# ---------------------------------------------------------------------------
+# 2) Real abstract Unix listener — host positive + netns negative
+# ---------------------------------------------------------------------------
+ABSTRACT_NAME="sct-f4-abs-$$"
+ABSTRACT_READY="$HOST_STATE/abstract.ready"
+rm -f -- "$ABSTRACT_READY"
+python3 - "$ABSTRACT_NAME" "$ABSTRACT_READY" <<'PY' &
+import os, socket, sys, time
+name = sys.argv[1]
+ready = sys.argv[2]
+server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+server.bind("\0" + name)
+server.listen(1)
+with open(ready, "w", encoding="ascii") as handle:
+    handle.write("1")
+    handle.flush()
+    os.fsync(handle.fileno())
+while True:
+    try:
+        conn, _ = server.accept()
+        conn.sendall(b"ABS_OK")
+        conn.close()
+    except Exception:
+        time.sleep(0.05)
+PY
+ABSTRACT_PID=$!
+for _ in $(seq 1 50); do
+  [[ -f "$ABSTRACT_READY" ]] && break
+  sleep 0.05
+done
+test -f "$ABSTRACT_READY"
+python3 - "$ABSTRACT_NAME" <<'PY'
+import socket, sys
+name = sys.argv[1]
+sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+sock.settimeout(2)
+sock.connect("\0" + name)
+data = sock.recv(64)
+sock.close()
+if data != b"ABS_OK":
+    raise SystemExit("HOST_ABSTRACT_POSITIVE")
+print("PASS: R3.6-F4 Node netns host abstract Unix socket reachable")
+PY
+
+# ---------------------------------------------------------------------------
+# 3) Pathname decoys under /run and /var/run (beyond /tmp-only coverage)
+# ---------------------------------------------------------------------------
+sudo -n rm -rf -- /run/sct-f4-audit
+sudo -n mkdir -p /run/sct-f4-audit
+sudo -n chmod 755 /run/sct-f4-audit
+RUN_DECOY="/run/sct-f4-audit/decoy.sock"
+# /var/run is usually a symlink to /run; use an explicit path for the negative probe.
+VAR_RUN_DECOY="/var/run/sct-f4-audit/decoy.sock"
+sudo -n python3 - "$RUN_DECOY" <<'PY' &
+import os, socket, sys, time
+path = sys.argv[1]
+try:
+    os.unlink(path)
+except FileNotFoundError:
+    pass
+server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+server.bind(path)
+os.chmod(path, 0o666)
+server.listen(1)
+while True:
+    try:
+        conn, _ = server.accept()
+        conn.sendall(b"RUN_OK")
+        conn.close()
+    except Exception:
+        time.sleep(0.05)
+PY
+RUN_DECOY_PID=$!
+for _ in $(seq 1 50); do
+  [[ -S "$RUN_DECOY" ]] && break
+  sleep 0.05
+done
+test -S "$RUN_DECOY"
+# Host positive against /run (and /var/run when it resolves to the same inode).
+python3 - "$RUN_DECOY" "$VAR_RUN_DECOY" <<'PY'
+import os, socket, sys
+for path in sys.argv[1:]:
+    if not os.path.exists(path) and not os.path.lexists(path):
+        # /var/run may be a symlink; require the /run listener at minimum.
+        if path.startswith("/var/run/"):
+            continue
+        raise SystemExit("RUN_DECOY_MISSING")
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    sock.settimeout(2)
+    sock.connect(path)
+    data = sock.recv(64)
+    sock.close()
+    if data != b"RUN_OK":
+        raise SystemExit("HOST_RUN_DECOY_POSITIVE")
+print("PASS: R3.6-F4 Node netns host /run Unix decoy socket reachable")
+PY
+
+# Sibling socket beside a preserved regular file must not reappear via preserve mounts.
+PRESERVE_SIBLING_SOCK="$TMP/sibling-decoy.sock"
+python3 - "$PRESERVE_SIBLING_SOCK" <<'PY' &
+import os, socket, sys, time
+path = sys.argv[1]
+try:
+    os.unlink(path)
+except FileNotFoundError:
+    pass
+server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+server.bind(path)
+os.chmod(path, 0o600)
+server.listen(1)
+while True:
+    time.sleep(60)
+PY
+SIBLING_PID=$!
+# Track under DECOY cleanup path by extending trap via kill list in cleanup — reuse DECOY pattern:
+# fold into DECOY_PID chain by killing explicitly in cleanup through TMP scan.
+for _ in $(seq 1 50); do
+  [[ -S "$PRESERVE_SIBLING_SOCK" ]] && break
+  sleep 0.05
+done
+test -S "$PRESERVE_SIBLING_SOCK"
+
+cat > "$TMP/child.mjs" <<JS
 import net from 'node:net';
 import fs from 'node:fs';
 import assert from 'node:assert/strict';
@@ -70,7 +229,7 @@ assert.notEqual(process.getgid(), 0);
 
 const status = fs.readFileSync('/proc/self/status', 'utf8');
 const field = (name) => {
-  const line = status.split('\n').find((l) => l.startsWith(name + ':'));
+  const line = status.split('\\n').find((l) => l.startsWith(name + ':'));
   assert.ok(line, name);
   return line.split(':')[1].trim();
 };
@@ -123,6 +282,21 @@ function expectLoopback(host, family, label) {
   });
 }
 
+function expectUnixDenied(pathOrAbstract, label) {
+  return new Promise((resolve, reject) => {
+    const socket = net.connect(pathOrAbstract);
+    socket.once('connect', () => {
+      socket.destroy();
+      reject(Error(label + ':CONNECTED'));
+    });
+    socket.once('error', (error) => {
+      socket.destroy();
+      if (['ENOENT', 'ECONNREFUSED', 'EACCES', 'EPERM'].includes(error?.code)) resolve(error.code);
+      else reject(Error(label + ':' + (error?.code || 'ERROR')));
+    });
+  });
+}
+
 await expectUnreachable('1.1.1.1', 443, 4, 'IPV4_EXT');
 console.log('PASS: R3.6-F4 Node netns IPv4 external egress denied');
 await expectUnreachable('2001:4860:4860::8888', 443, 6, 'IPV6_EXT');
@@ -133,37 +307,58 @@ await expectLoopback('::1', 6, 'IPV6_LO');
 console.log('PASS: R3.6-F4 Node netns IPv6 loopback allowed');
 
 assert.deepEqual(fs.readdirSync('/tmp'), []);
-await new Promise((resolve, reject) => {
-  const socket = net.connect('/tmp/sct-f4-decoy.sock');
-  socket.once('connect', () => {
-    socket.destroy();
-    reject(Error('DECOY_UNIX_CONNECTED'));
-  });
-  socket.once('error', (error) => {
-    socket.destroy();
-    if (['ENOENT', 'ECONNREFUSED', 'EACCES', 'EPERM'].includes(error?.code)) resolve();
-    else reject(Error('DECOY_UNIX:' + (error?.code || 'ERROR')));
-  });
-});
-await new Promise((resolve, reject) => {
-  const socket = net.connect('\0sct-f4-host-abstract-should-miss');
-  socket.once('connect', () => {
-    socket.destroy();
-    reject(Error('ABSTRACT_CONNECTED'));
-  });
-  socket.once('error', (error) => {
-    socket.destroy();
-    if (['ECONNREFUSED', 'ENOENT', 'EACCES', 'EPERM'].includes(error?.code)) resolve();
-    else reject(Error('ABSTRACT_UNIX:' + (error?.code || 'ERROR')));
-  });
-});
+const runEntries = fs.readdirSync('/run').sort();
+// Empty tmpfs cover may still expose util-linux's /run/mount; forbid host audit trees.
+for (const name of runEntries) {
+  assert.ok(name === 'mount' || name.startsWith('sct-f4-'), 'unexpected /run entry ' + name);
+}
+assert.ok(!runEntries.includes('sct-f4-audit'));
+assert.ok(runEntries.includes('sct-f4-relay'));
+assert.ok(runEntries.includes('sct-f4-preserve'));
+assert.equal(fs.readdirSync('/run/sct-f4-relay').length, 0);
+// Preserve mount must not re-expose the sibling host Unix socket beside the staged file.
+const preserveRoot = '/run/sct-f4-preserve';
+for (const entry of fs.readdirSync(preserveRoot)) {
+  const full = preserveRoot + '/' + entry;
+  const st = fs.lstatSync(full);
+  assert.ok(st.isFile() || st.isDirectory(), 'preserve special node ' + entry);
+  if (st.isDirectory()) {
+    for (const nested of fs.readdirSync(full)) {
+      assert.notEqual(nested, 'sibling-decoy.sock');
+      assert.ok(!nested.endsWith('.sock'), 'preserve leaked socket ' + nested);
+    }
+  } else {
+    assert.ok(!entry.endsWith('.sock'), 'preserve leaked socket file ' + entry);
+  }
+}
+
+const decoy = process.env.SCT_F4_DECOY_SOCK;
+assert.equal(typeof decoy, 'string');
+assert.ok(decoy.length > 0);
+const sibling = process.env.SCT_F4_SIBLING_SOCK;
+assert.equal(typeof sibling, 'string');
+assert.ok(sibling.length > 0);
+await expectUnixDenied(decoy, 'DECOY_UNIX');
+await expectUnixDenied('/run/sct-f4-audit/decoy.sock', 'RUN_DECOY_UNIX');
+await expectUnixDenied('/var/run/sct-f4-audit/decoy.sock', 'VAR_RUN_DECOY_UNIX');
+await expectUnixDenied(sibling, 'SIBLING_DECOY_UNIX');
+const abstractName = process.env.SCT_F4_ABSTRACT_NAME;
+assert.equal(typeof abstractName, 'string');
+assert.ok(abstractName.length > 0);
+await expectUnixDenied('\\0' + abstractName, 'ABSTRACT_UNIX');
 console.log('PASS: R3.6-F4 Node netns unauthorized Unix sockets denied');
 console.log('PASS: R3.6-F4 Node netns child loopback-only egress');
 JS
 
-sudo -n true
-sudo -n unshare -n -m --kill-child=SIGTERM -- python3 "$ISOLATE" -- \
-  "$NODE_BIN" --permission --allow-fs-read="$TMP" --allow-fs-read=/proc --allow-fs-read=/tmp "$TMP/child.mjs" \
+# Same supervise→unshare shape as the real bridge (net + mount + pid).
+# sudo VAR=value keeps the supervise python as the direct signalable child (no env(1) wrapper).
+sudo -n SCT_F4_DECOY_SOCK="$DECOY" SCT_F4_SIBLING_SOCK="$PRESERVE_SIBLING_SOCK" \
+  SCT_F4_ABSTRACT_NAME="$ABSTRACT_NAME" \
+  PATH="$PATH" HOME="$HOME" \
+  python3 "$ISOLATE" --supervise -- \
+  "$NODE_BIN" --permission --allow-fs-read=/proc --allow-fs-read=/tmp --allow-fs-read=/run \
+  --allow-fs-read=/run/sct-f4-preserve --allow-fs-read=/run/sct-f4-relay \
+  "$TMP/child.mjs" \
   | tee "$TMP/out.log"
 
 for marker in \
@@ -180,7 +375,7 @@ do
   test "$(grep -Fxc "$marker" "$TMP/out.log")" = 1
 done
 
-# Private relay directory permissions + verified cleanup (host proxy).
+# Private relay directory permissions + verified cleanup (host proxy under /var/tmp).
 PROXY_IMPORT="$("$NODE_BIN" -e 'console.log(JSON.stringify("file://"+require("path").resolve(process.argv[1])))' "$PROXY_MOD")"
 cat > "$TMP/proxy_probe.mjs" <<JS
 import { createHostPgProxy } from ${PROXY_IMPORT};
@@ -191,6 +386,7 @@ const dir = statSync(proxy.dirPath);
 const sock = statSync(proxy.sockPath);
 if ((dir.mode & 0o777) !== 0o700) throw Error('DIR_MODE');
 if ((sock.mode & 0o777) !== 0o600) throw Error('SOCK_MODE');
+if (!proxy.dirPath.startsWith('/var/tmp/')) throw Error('RELAY_NOT_VARTMP');
 console.log('PASS: R3.6-F4 Node netns private relay socket directory permissions');
 const dirPath = proxy.dirPath;
 const sockPath = proxy.sockPath;
@@ -202,68 +398,145 @@ JS
 test "$(grep -Fxc 'PASS: R3.6-F4 Node netns private relay socket directory permissions' "$TMP/out.log")" = 1
 test "$(grep -Fxc 'PASS: R3.6-F4 Node netns relay socket cleanup verified' "$TMP/out.log")" = 1
 
-# Descendant cleanup on cancel (hardened setpriv child + detached grandchild).
-ORPHAN_MARKER="$TMP/orphan.pid"
-cat > "$TMP/orphan_child.py" <<'PY'
+# ---------------------------------------------------------------------------
+# 4) Descendant cleanup via the same cancel path as transport-bridge-node stop()
+#    (SIGTERM then SIGKILL on the sudo/unshare wrapper — not sudo kill of isolate)
+# ---------------------------------------------------------------------------
+ORPHAN_MARKER="$HOST_STATE/orphan.alive"
+# Host-visible holders of a path kept open inside the PID namespace (NSpid is ns-local with --mount-proc).
+holders_of() {
+  local target="$1" pid fd link
+  for fd in /proc/[0-9]*/fd/*; do
+    link="$(readlink "$fd" 2>/dev/null || true)"
+    if [[ "$link" == "$target" ]]; then
+      pid="${fd#/proc/}"
+      pid="${pid%%/*}"
+      printf '%s\n' "$pid"
+    fi
+  done 2>/dev/null | sort -u
+}
+
+cat > "$HOST_STATE/orphan_child.py" <<'PY'
 import os, time
 marker = os.environ["SCT_F4_ORPHAN_MARKER"]
 grand = os.fork()
 if grand == 0:
     os.setsid()
-    time.sleep(60)
-    os._exit(0)
-with open(marker, "w", encoding="ascii") as handle:
-    handle.write(str(grand))
+    # Keep the marker file open so the host can resolve our host-visible PID via /proc/*/fd.
+    fd = os.open(marker, os.O_CREAT | os.O_RDWR | os.O_TRUNC, 0o600)
+    os.write(fd, b"alive\n")
+    os.fsync(fd)
+    while True:
+        time.sleep(60)
 while True:
     time.sleep(60)
 PY
 
-ISOLATE_PIDFILE="$TMP/isolate.pid"
-sudo -n env SCT_F4_ORPHAN_MARKER="$ORPHAN_MARKER" SCT_F4_ISOLATE_PIDFILE="$ISOLATE_PIDFILE" \
+# Bridge-equivalent spawn: sudo is the process Node would c.kill(); supervise is sudo's child.
+sudo -n SCT_F4_ORPHAN_MARKER="$ORPHAN_MARKER" \
   PATH="$PATH" HOME="$HOME" \
-  unshare -n -m --kill-child=SIGTERM -- python3 "$ISOLATE" -- \
-  python3 "$TMP/orphan_child.py" \
+  python3 "$ISOLATE" --supervise -- \
+  python3 "$HOST_STATE/orphan_child.py" \
   >"$TMP/orphan.out" 2>"$TMP/orphan.err" &
 ORPHAN_WRAPPER=$!
+GRAND_HOST_PID=""
 for _ in $(seq 1 100); do
-  [[ -f "$ORPHAN_MARKER" && -f "$ISOLATE_PIDFILE" ]] && break
+  mapfile -t HOLDERS < <(holders_of "$ORPHAN_MARKER" || true)
+  if [[ ${#HOLDERS[@]} -ge 1 ]]; then
+    GRAND_HOST_PID="${HOLDERS[0]}"
+    break
+  fi
   sleep 0.05
 done
-test -f "$ORPHAN_MARKER"
-test -f "$ISOLATE_PIDFILE"
-GRAND_PID="$(cat "$ORPHAN_MARKER")"
-ISOLATE_PID="$(cat "$ISOLATE_PIDFILE")"
-test -d "/proc/$GRAND_PID"
-test -d "/proc/$ISOLATE_PID"
-# Isolate runs as root inside sudo/unshare — signal it with sudo (TERM then KILL),
-# matching the bridge stop() pattern so the supervisor can reap setsid grandchildren.
-sudo -n kill -TERM "$ISOLATE_PID" 2>/dev/null || true
-for _ in $(seq 1 100); do
-  if ! sudo -n kill -0 "$ISOLATE_PID" 2>/dev/null; then break; fi
-  sleep 0.05
-done
-sudo -n kill -KILL "$ISOLATE_PID" 2>/dev/null || true
-sudo -n kill -KILL "$ORPHAN_WRAPPER" 2>/dev/null || true
+[[ -n "$GRAND_HOST_PID" ]]
+[[ "$GRAND_HOST_PID" =~ ^[1-9][0-9]*$ ]]
+test -d "/proc/$GRAND_HOST_PID"
+test -d "/proc/$ORPHAN_WRAPPER"
+# Must not confuse the sudo wrapper with the setsid grandchild.
+[[ "$GRAND_HOST_PID" != "$ORPHAN_WRAPPER" ]]
+
+# Exact bridge stop() sequence against the sudo wrapper (TERM, then KILL after ~250ms).
+kill -TERM "$ORPHAN_WRAPPER" 2>/dev/null || true
+sleep 0.25
+kill -KILL "$ORPHAN_WRAPPER" 2>/dev/null || true
 wait "$ORPHAN_WRAPPER" 2>/dev/null || true
 ORPHAN_WRAPPER=""
+
+# Fail-closed: grandchild must be gone. Do not kill leftovers and still PASS.
 for _ in $(seq 1 100); do
-  if [[ ! -d "/proc/$GRAND_PID" ]]; then break; fi
+  if [[ ! -d "/proc/$GRAND_HOST_PID" ]]; then break; fi
   sleep 0.05
 done
-if [[ -d "/proc/$GRAND_PID" ]]; then
-  sudo -n kill -KILL "$GRAND_PID" 2>/dev/null || true
-  echo 'FAIL: orphan grandchild remained after isolate cancel' >&2
+if [[ -d "/proc/$GRAND_HOST_PID" ]]; then
+  echo "FAIL: residual orphan host-pid $GRAND_HOST_PID after bridge-path cancel" >&2
   exit 1
 fi
-# No residual listeners/sockets from the cancelled tree in the host namespace.
-! ss -ltnp 2>/dev/null | grep -F "pid=$GRAND_PID" >/dev/null || { echo 'FAIL: residual listener'; >&2; exit 1; }
+mapfile -t HOLDERS < <(holders_of "$ORPHAN_MARKER" || true)
+if [[ ${#HOLDERS[@]} -ne 0 ]]; then
+  echo "FAIL: residual marker holders after bridge-path cancel: ${HOLDERS[*]}" >&2
+  exit 1
+fi
+if ss -ltnp 2>/dev/null | grep -E "pid=$GRAND_HOST_PID([^0-9]|$)" >/dev/null; then
+  echo 'FAIL: residual listener after bridge-path cancel' >&2
+  exit 1
+fi
 echo 'PASS: R3.6-F4 Node netns descendant cleanup on cancel' | tee -a "$TMP/out.log"
 test "$(grep -Fxc 'PASS: R3.6-F4 Node netns descendant cleanup on cancel' "$TMP/out.log")" = 1
 
+# ---------------------------------------------------------------------------
+# 5) Residual detection must fail the isolate (fail-closed) — not succeed
+# ---------------------------------------------------------------------------
+FAILCLOSED_MARKER="$HOST_STATE/failclosed.alive"
+cat > "$HOST_STATE/exit_with_orphan.py" <<'PY'
+import os, time
+marker = os.environ["SCT_F4_ORPHAN_MARKER"]
+if os.fork() == 0:
+    os.setsid()
+    fd = os.open(marker, os.O_CREAT | os.O_RDWR | os.O_TRUNC, 0o600)
+    os.write(fd, b"alive\n")
+    os.fsync(fd)
+    while True:
+        time.sleep(60)
+# Brief settle so the setsid grandchild is observable by the subreaper before exit.
+time.sleep(0.2)
+os._exit(0)
+PY
+set +e
+sudo -n SCT_F4_ORPHAN_MARKER="$FAILCLOSED_MARKER" PATH="$PATH" HOME="$HOME" \
+  python3 "$ISOLATE" --supervise -- \
+  python3 "$HOST_STATE/exit_with_orphan.py" \
+  >"$TMP/failclosed.out" 2>"$TMP/failclosed.err"
+FAILCLOSED_RC=$?
+set -e
+if [[ "$FAILCLOSED_RC" -eq 0 ]]; then
+  echo 'FAIL: isolate succeeded despite residual descendant' >&2
+  exit 1
+fi
+grep -Fq 'NETNS_ORPHAN_RESIDUAL' "$TMP/failclosed.err" \
+  || grep -Fq 'NETNS_ORPHAN_RESIDUAL' "$TMP/failclosed.out" \
+  || { echo 'FAIL: missing NETNS_ORPHAN_RESIDUAL marker on residual failure' >&2; cat "$TMP/failclosed.err" >&2; exit 1; }
+# After fail-closed teardown, no process may still hold the marker open.
+mapfile -t HOLDERS < <(holders_of "$FAILCLOSED_MARKER" || true)
+if [[ ${#HOLDERS[@]} -ne 0 ]]; then
+  echo "FAIL: residual marker holders after fail-closed isolate: ${HOLDERS[*]}" >&2
+  exit 1
+fi
+echo 'PASS: R3.6-F4 Node netns residual detection fail-closed' | tee -a "$TMP/out.log"
+
+# Stop decoy listeners (success path only reaches here).
+kill -KILL "$SIBLING_PID" 2>/dev/null || true
+wait "$SIBLING_PID" 2>/dev/null || true
 kill -KILL "$DECOY_PID" 2>/dev/null || true
 wait "$DECOY_PID" 2>/dev/null || true
 DECOY_PID=""
-rm -f -- "$DECOY"
+sudo -n kill -KILL "$RUN_DECOY_PID" 2>/dev/null || true
+wait "$RUN_DECOY_PID" 2>/dev/null || true
+RUN_DECOY_PID=""
+kill -KILL "$ABSTRACT_PID" 2>/dev/null || true
+wait "$ABSTRACT_PID" 2>/dev/null || true
+ABSTRACT_PID=""
+rm -f -- "$DECOY" "$PRESERVE_SIBLING_SOCK"
+sudo -n rm -rf -- /run/sct-f4-audit
 
 echo 'PASS: R3.6-F4 Node effective network isolation self-test (disposable netns; no PostgreSQL)'
 echo 'PASS: R3.6-F4 Node netns hardening gates complete'
