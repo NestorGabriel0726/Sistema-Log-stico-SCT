@@ -2287,6 +2287,23 @@ Future<void> _measureR44Pilot(String key, String creator, String marginEvent,
     final marginRss=ProcessInfo.currentRss;
     final marginClock=Stopwatch()..start();
     final subscription=marginContainer.listen(margin,(_,__){});
+    final firstReady=<String,int>{};
+    void markReady(String feed, AsyncValue<dynamic> value) {
+      if(value.hasValue && !value.isLoading && !value.hasError) {
+        firstReady.putIfAbsent(feed,()=>marginClock.elapsedMilliseconds);
+      }
+    }
+    // Watch the already shared providers, not extra repository streams.
+    final feedSubscriptions=[
+      marginContainer.listen(eventVehiclesProvider(marginEvent),
+        (_,value)=>markReady('vehicles',value),fireImmediately:true),
+      marginContainer.listen(eventPassengersProvider(marginEvent),
+        (_,value)=>markReady('passengers',value),fireImmediately:true),
+      marginContainer.listen(eventAllocationsProvider(marginEvent),
+        (_,value)=>markReady('allocations',value),fireImmediately:true),
+      marginContainer.listen(eventCheckInsProvider(marginEvent),
+        (_,value)=>markReady('checkins',value),fireImmediately:true),
+    ];
     try {
       await _until((){
         final value=marginContainer.read(margin);
@@ -2310,10 +2327,17 @@ Future<void> _measureR44Pilot(String key, String creator, String marginEvent,
         'initial_ms=${marginClock.elapsedMilliseconds} tcp_up_bytes=$up tcp_down_bytes=$down '
         'rss_before=$marginRss rss_ready=${ProcessInfo.currentRss}');
       stdout.writeln('PASS: R4.4A authenticated synthetic margin complete operational volume and transport metrics');
-    } finally { subscription.close(); }
+      expect(firstReady.keys.toSet(),{'vehicles','passengers','allocations','checkins'});
+      stdout.writeln('R44B2_OPERATIONAL_FEEDS vehicles_ms=${firstReady['vehicles']} '
+        'passengers_ms=${firstReady['passengers']} allocations_ms=${firstReady['allocations']} '
+        'checkins_ms=${firstReady['checkins']} combined_ms=${marginClock.elapsedMilliseconds}');
+    } finally {
+      for(final feed in feedSubscriptions) { feed.close(); }
+      subscription.close();
+    }
     marginContainer.dispose();
     containers.clear();
-    await _measureR44Finance(event, clients, links);
+    await _measureR44Finance(event, marginEvent, clients, links);
   } finally {
     for(final c in containers) { c.dispose(); }
     for(final client in clients) { await client.dispose(); }
@@ -2324,7 +2348,7 @@ Future<void> _measureR44Pilot(String key, String creator, String marginEvent,
 
 /// R4.4B1: real release reads in three concurrent authorized sessions,
 /// three rounds, with two unauthorized sessions. CI-only instrumentation.
-Future<void> _measureR44Finance(String pilotEvent, List<SupabaseClient> clients,
+Future<void> _measureR44Finance(String pilotEvent, String sourceMarginEvent, List<SupabaseClient> clients,
     List<_LocalLink> links) async {
   expect(clients,hasLength(5));
   final writer=clients.first;
@@ -2484,6 +2508,206 @@ Future<void> _measureR44Finance(String pilotEvent, List<SupabaseClient> clients,
   stdout.writeln('R44B_SQL rows=100 execution_ms=${measured['Execution Time']} '
     'shared_hit_blocks=${root['Shared Hit Blocks']} shared_read_blocks=${root['Shared Read Blocks']}');
   stdout.writeln('PASS: R4.4B1 concurrent financial reads three rounds exact cents history original JWT and denied roles');
+  await _measureR44B2(event,sourceMarginEvent,clients,links,scopes,oracle);
+}
+
+/// R4.4B2a: isolate the correlated legacy summary cost without changing
+/// production SQL, RLS, ACLs or the already homologated snapshot contract.
+Future<void> _measureR44B2(String pilotEvent,String sourceMarginEvent,
+    List<SupabaseClient> clients,List<_LocalLink> links,
+    List<OperationalReadScope> scopes,List<dynamic> pilotOracle) async {
+  final writer=clients.first;
+  final creator=writer.auth.currentUser!.id;
+  const event='e4980000-0000-4000-8000-000000000001';
+  const day='e4980000-0000-4000-8000-000000000002';
+  const passage='e49a0000-0000-4000-8000-000000000001';
+  await _sql("""
+    BEGIN;
+    INSERT INTO public.events(id,congregation_id,theme,type,start_date,end_date,daily_fare_cents,status,created_by)
+    VALUES ('$event','$_congregation','R44 finance margin synthetic','REGIONAL_CONVENTION','2029-01-01','2029-01-01',10000,'OPEN','$creator');
+    INSERT INTO public.event_days(id,event_id,event_date,label,sequence_order)
+    VALUES ('$day','$event','2029-01-01','R44 finance margin day',1);
+    INSERT INTO public.event_passengers(id,event_id,person_id,full_name_snapshot,category)
+    SELECT ('e4990000-0000-4000-8000-'||lpad(row_number() OVER (ORDER BY id)::text,12,'0'))::uuid,
+      '$event',person_id,full_name_snapshot,'ADULT'
+      FROM (SELECT DISTINCT ON (person_id) id,person_id,full_name_snapshot
+        FROM public.event_passengers WHERE event_id='$sourceMarginEvent'
+          AND person_id IS NOT NULL ORDER BY person_id,id LIMIT 1205) q;
+    INSERT INTO public.passages(id,event_id,buyer_person_id,buyer_name_snapshot,created_by)
+    SELECT replace(id::text,'e4990000','e49a0000')::uuid,event_id,person_id,full_name_snapshot,'$creator'
+      FROM public.event_passengers WHERE event_id='$event';
+    INSERT INTO public.passage_passengers(passage_id,event_passenger_id)
+    SELECT replace(id::text,'e4990000','e49a0000')::uuid,id
+      FROM public.event_passengers WHERE event_id='$event';
+    INSERT INTO public.passenger_days(event_passenger_id,event_day_id)
+    SELECT id,'$day' FROM public.event_passengers WHERE event_id='$event';
+    INSERT INTO public.payments(id,passage_id,amount_cents,payment_method,
+      registered_by,payment_date,allocations_known,payer_name_snapshot)
+    SELECT replace(id::text,'e49a0000','e49b0000')::uuid,id,1000,'PIX',
+      '$creator','2026-12-04',true,'R44 margin synthetic payer'
+      FROM public.passages WHERE event_id='$event';
+    INSERT INTO public.payment_allocations(payment_id,passenger_day_id,
+      amount_cents,passenger_name_snapshot,event_date_snapshot,created_by)
+    SELECT replace(ep.id::text,'e4990000','e49b0000')::uuid,pd.id,1000,
+      ep.full_name_snapshot,ed.event_date,'$creator'
+      FROM public.event_passengers ep JOIN public.passenger_days pd ON pd.event_passenger_id=ep.id
+      JOIN public.event_days ed ON ed.id=pd.event_day_id WHERE ep.event_id='$event';
+    COMMIT;
+  """);
+  final payment=await writer.rpc('record_payment',params:{
+    'p_passage_id':passage,'p_amount_cents':300,'p_payment_method':'CASH',
+    'p_payment_date':'2026-12-04','p_allocations_known':false,
+    'p_payer_name_snapshot':'R44 margin synthetic reversal',
+  });
+  expect(payment is Map && payment['success']==true,isTrue);
+  final reversed=payment['payment_id'] as String;
+  final reversal=await writer.rpc('void_payment',params:{
+    'p_payment_id':reversed,'p_reason':'R44 margin synthetic reversal',
+  });
+  expect(reversal is Map && reversal['success']==true,isTrue);
+  final oracle=jsonDecode(await _sql("SELECT jsonb_agg(jsonb_build_array(passage_id,total_expected_cents,total_paid_cents) "
+    "ORDER BY passage_id) FROM public.passage_financial_summary WHERE event_id='$event' "
+    "AND passage_status<>'CANCELLED'")) as List;
+  expect(oracle,hasLength(1205));
+  expect(oracle.every((r)=>(r as List)[1]==10000 && r[2]==1000),isTrue);
+  final transport=createSupabaseFinancialSnapshotReader(writer);
+  var openCalls=0,pageCalls=0,closeCalls=0,openMs=0,pageMs=0,closeMs=0;
+  final reader=PagedFinancialSnapshotReader(
+    open:(scope,e,p) async {
+      openCalls++; final clock=Stopwatch()..start();
+      try { return await transport.open(scope,e,p); }
+      finally { openMs+=clock.elapsedMilliseconds; }
+    },
+    readPage:(scope,e,id,after) async {
+      pageCalls++; final clock=Stopwatch()..start();
+      try { return await transport.readPage(scope,e,id,after); }
+      finally { pageMs+=clock.elapsedMilliseconds; }
+    },
+    close:(scope,e,id) async {
+      closeCalls++; final clock=Stopwatch()..start();
+      try { return await transport.close(scope,e,id); }
+      finally { closeMs+=clock.elapsedMilliseconds; }
+    },
+  );
+  final up=links.first.upstreamBytes,down=links.first.downstreamBytes;
+  final rss=ProcessInfo.currentRss;
+  final clock=Stopwatch()..start();
+  final result=await reader.load(scopes.first,event);
+  clock.stop();
+  expect(result.groups,hasLength(1205));
+  expect(result.totals.map((t)=>[t.passageId,t.expectedCents,t.paidCents]).toList(),oracle);
+  for(final g in result.groups) {
+    expect(g.passengerIds,hasLength(1));
+    final p=g.paymentRecords.single;
+    expect(p.amountCents,1000);
+    expect(p.id,g.id.replaceFirst('e49a0000','e49b0000'));
+    expect(p.allocations!.single.passengerId,g.passengerIds.single);
+    expect(p.allocations!.single.dayId,day);
+    expect(p.allocations!.single.amountCents,1000);
+    if(g.id==passage) {
+      expect(g.voidedPaymentRecords.single.id,reversed);
+      expect(g.voidedPaymentRecords.single.amountCents,300);
+    } else {
+      expect(g.voidedPaymentRecords,isEmpty);
+    }
+  }
+  expect(openCalls,1);
+  expect(closeCalls,1);
+  expect(pageCalls,greaterThan(10));
+  expect(await _sql("SELECT count(*) FROM sct_financial_snapshot_private.snapshots "
+    "WHERE event_id='$event'"),'0');
+  stdout.writeln('R44B2_FINANCE_MARGIN roots=1205 payments=1206 destinations=1205 '
+    'expected_cents=12050000 paid_cents=1205000 voided_cents=300 '
+    'elapsed_ms=${clock.elapsedMilliseconds} open_ms=$openMs page_ms=$pageMs close_ms=$closeMs '
+    'open_calls=$openCalls page_calls=$pageCalls close_calls=$closeCalls '
+    'tcp_up_bytes=${links.first.upstreamBytes-up} tcp_down_bytes=${links.first.downstreamBytes-down} '
+    'rss_before=$rss rss_after=${ProcessInfo.currentRss}');
+  // Compare the legacy correlated view against a materialized, root-scoped
+  // aggregate using exactly the same RLS-filtered base relations. This is a
+  // candidate query for the three-field summary only, not a replacement view.
+  String baseline(String eid) =>
+    "SELECT passage_id,total_expected_cents,total_paid_cents FROM public.passage_financial_summary "
+    "WHERE event_id='$eid' AND passage_status<>'CANCELLED'";
+  String candidate(String eid) => """
+    WITH roots AS MATERIALIZED (
+      SELECT p.id,e.start_date,e.minimum_paying_age,e.daily_fare_cents
+        FROM public.passages p JOIN public.events e ON e.id=p.event_id
+        WHERE p.event_id='$eid' AND p.status<>'CANCELLED'
+    ), links AS MATERIALIZED (
+      SELECT r.id AS passage_id,ep.id AS passenger_id,ep.category,ep.birth_date_snapshot,
+        r.start_date,r.minimum_paying_age,r.daily_fare_cents
+        FROM roots r LEFT JOIN public.passage_passengers pp ON pp.passage_id=r.id
+        LEFT JOIN public.event_passengers ep ON ep.id=pp.event_passenger_id
+    ), people AS MATERIALIZED (
+      SELECT DISTINCT passenger_id FROM links WHERE passenger_id IS NOT NULL
+    ), days AS MATERIALIZED (
+      SELECT pd.event_passenger_id,count(pd.id) AS n
+        FROM public.passenger_days pd JOIN people ep ON ep.passenger_id=pd.event_passenger_id
+        GROUP BY pd.event_passenger_id
+    ), expected AS (
+      SELECT l.passage_id,sum(CASE WHEN l.passenger_id IS NULL THEN 0::bigint
+        WHEN NOT public.is_paying_passenger(l.category,l.birth_date_snapshot,
+          l.start_date,l.minimum_paying_age) THEN 0::bigint
+        ELSE coalesce(d.n,0::bigint)*l.daily_fare_cents END) AS cents
+        FROM links l LEFT JOIN days d ON d.event_passenger_id=l.passenger_id
+        GROUP BY l.passage_id
+    ), paid AS (
+      SELECT py.passage_id,sum(py.amount_cents) AS cents
+        FROM public.payments py JOIN roots r ON r.id=py.passage_id
+        WHERE py.status='ACTIVE' GROUP BY py.passage_id
+    )
+    SELECT r.id AS passage_id,coalesce(x.cents,0)::integer AS total_expected_cents,
+      coalesce(p.cents,0)::integer AS total_paid_cents
+      FROM roots r LEFT JOIN expected x ON x.passage_id=r.id
+      LEFT JOIN paid p ON p.passage_id=r.id
+  """;
+  Future<String> asReader(int i,String statement) async {
+    final c=clients[i];
+    final claims=jsonDecode(utf8.decode(base64Url.decode(base64Url.normalize(
+      c.auth.currentSession!.accessToken.split('.')[1])))) as Map;
+    final uid=c.auth.currentUser!.id, sid=claims['session_id'] as String;
+    expect(RegExp(r'^[0-9a-f-]{36}$').hasMatch(uid),isTrue);
+    expect(RegExp(r'^[0-9a-f-]{36}$').hasMatch(sid),isTrue);
+    return _sql("BEGIN; SET LOCAL ROLE authenticated; SET LOCAL request.jwt.claim.sub='$uid'; "
+      "SET LOCAL request.jwt.claims='{\"sub\":\"$uid\",\"role\":\"authenticated\",\"session_id\":\"$sid\"}'; "
+      "$statement; ROLLBACK;");
+  }
+  Future<List<dynamic>> rows(int i,String query) async => jsonDecode(await asReader(i,
+    "SELECT coalesce(jsonb_agg(jsonb_build_array(passage_id,total_expected_cents,total_paid_cents) "
+    "ORDER BY passage_id),'[]'::jsonb) FROM ($query) q")) as List;
+  Future<Map> plan(String query,int n) async {
+    final output=jsonDecode(await asReader(0,
+      "EXPLAIN (ANALYZE, BUFFERS, TIMING OFF, FORMAT JSON) $query")) as List;
+    final data=output.single as Map;
+    expect((data['Plan'] as Map)['Actual Rows'],n);
+    return data;
+  }
+  for(final scenario in [(pilotEvent,pilotOracle,100),(event,oracle,1205)]) {
+    final (eid,expected,n)=scenario;
+    expect(await rows(0,baseline(eid)),expected);
+    expect(await rows(0,candidate(eid)),expected);
+    expect(await rows(3,baseline(eid)),isEmpty);
+    expect(await rows(3,candidate(eid)),isEmpty);
+    expect(await rows(4,candidate(eid)),isEmpty);
+    // Alternating order avoids assigning all warm-up benefit to one query.
+    for(var round=1;round<=2;round++) {
+      final Map a,b;
+      if(round==1) {
+        a=await plan(baseline(eid),n); b=await plan(candidate(eid),n);
+      } else {
+        b=await plan(candidate(eid),n); a=await plan(baseline(eid),n);
+      }
+      final ap=a['Plan'] as Map,bp=b['Plan'] as Map;
+      stdout.writeln('R44B2_SQL_COMPARE roots=$n round=$round '
+        'baseline_ms=${a['Execution Time']} candidate_ms=${b['Execution Time']} '
+        'baseline_hit=${ap['Shared Hit Blocks']} candidate_hit=${bp['Shared Hit Blocks']} '
+        'baseline_read=${ap['Shared Read Blocks']} candidate_read=${bp['Shared Read Blocks']}');
+    }
+  }
+  for(var i=3;i<5;i++) {
+    await expectLater(createSupabaseFinancialSnapshotReader(clients[i]).load(scopes[i],event),throwsStateError);
+  }
+  stdout.writeln('PASS: R4.4B2a financial margin exact destinations history cleanup and authenticated SQL candidate parity');
 }
 
  // R4.1: a separate synthetic event, seeded only after all existing live
