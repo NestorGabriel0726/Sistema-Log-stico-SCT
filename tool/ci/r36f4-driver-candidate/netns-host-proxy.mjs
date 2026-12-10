@@ -104,9 +104,12 @@ export function createOperationStage(){
   if(stage){
    if(!stagePathOk(stage))throw Error('STAGE_PUBLISH_INVALID');
    if(stage!==expectedStage)throw Error('STAGE_OP_MISMATCH');
-   const r=spawnSync('sudo',['-n','python3',isolateScript,'--cleanup-stage',stage,'--op-id',opId],{
-    encoding:'utf8',env:{PATH:process.env.PATH,LC_ALL:'C'}});
-   if(r.status!==0||existsSync(stage))throw Error('STAGE_CLEANUP');
+   // Idempotent: supervise finally may already have removed the stage on clean exit.
+   if(existsSync(stage)){
+    const r=spawnSync('sudo',['-n','python3',isolateScript,'--cleanup-stage',stage,'--op-id',opId],{
+     encoding:'utf8',env:{PATH:process.env.PATH,LC_ALL:'C'}});
+    if(r.status!==0||existsSync(stage))throw Error('STAGE_CLEANUP');
+   }
   }
   try{rmSync(slot,{recursive:true,force:true});}catch{}
   if(existsSync(slot))throw Error('STAGE_SLOT_CLEANUP');

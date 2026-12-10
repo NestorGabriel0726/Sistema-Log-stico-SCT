@@ -355,10 +355,13 @@ def cleanup_stage_external(stage, op_id=""):
     Restricted to stage_base_ok paths — never sweeps unrelated /var/tmp trees.
     When op_id is provided, refuse unless path and stage/op.id bind to that operation
     (prevents cross-removal via a forged publish path).
+    Idempotent when the stage is already gone (supervise finally may have removed it).
     Fail-closed: any leftover path or holder is NETNS_STAGE_CLEANUP.
     """
     if not stage_base_ok(stage):
         raise SystemExit("NETNS_STAGE_PATH")
+    if not os.path.lexists(stage):
+        return
     if op_id:
         verify_stage_op_binding(stage, op_id)
     # Reap processes still attached to this operation's stage (SIGKILL of sudo can

@@ -881,6 +881,19 @@ function assert(cond,label){if(!cond)throw Error(label);}
  results.readyAndIndependentCleanup=true;
 }
 
+// 5) Idempotent reclaim after clean supervise exit (stage already removed by finally).
+{
+ const stage=createOperationStage();
+ const finished=spawnSync('sudo',['-n',...stage.sudoAssigns,'PATH='+process.env.PATH,'HOME='+(process.env.HOME||'/var/tmp'),
+  'python3',isolate,'--supervise','--','/bin/true'],{encoding:'utf8',env:{PATH:process.env.PATH,HOME:process.env.HOME,LC_ALL:'C'}});
+ assert(finished.status===0,'CLEAN_SUPERVISE');
+ assert(stage.readPublished()===stage.expectedStage,'CLEAN_PUBLISH');
+ assert(!existsSync(stage.expectedStage),'CLEAN_STAGE_GONE');
+ stage.reclaimSync();
+ assert(!existsSync(stage.slotPath),'CLEAN_SLOT_REMAINS');
+ results.idempotentReclaim=true;
+}
+
 writeFileSync(process.env.SCT_F4_LIFECYCLE_RESULT,JSON.stringify({ok:true,...results}));
 process.exit(0);
 JS
@@ -897,7 +910,7 @@ test -f "$LIFECYCLE_RESULT"
 python3 - "$LIFECYCLE_RESULT" <<'PY'
 import json, sys
 data = json.load(open(sys.argv[1], encoding="utf8"))
-need = ("slotOnlyReclaim", "interruptBeforePublish", "opBindingReject", "readyAndIndependentCleanup")
+need = ("slotOnlyReclaim", "interruptBeforePublish", "opBindingReject", "readyAndIndependentCleanup", "idempotentReclaim")
 if not data.get("ok") or any(not data.get(k) for k in need):
     print("FAIL: lifecycle failure proofs incomplete:", data, file=sys.stderr)
     sys.exit(1)
