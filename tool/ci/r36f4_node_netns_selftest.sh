@@ -2,7 +2,9 @@
 # Local/CI self-test: effective hardened network isolation for Node 24.24.0 children.
 # Proves UID drop, capability clear, no_new_privs, IPv4/IPv6 deny+loopback allow,
 # unauthorized Unix socket deny (pathname + abstract; /tmp + /run + /var/run),
-# private relay dir/cleanup, bridge-path descendant reap, and fail-closed residuals.
+# private relay dir/cleanup, bridge-path descendant reap, fail-closed residuals,
+# exclusive atomic stage dirs (concurrent + externally verified cleanup).
+# Isolation limit: only /tmp|/run|/var/run are covered; /var/tmp stages stay host-visible.
 # No PostgreSQL required. Fail-closed without sudo/unshare/setpriv.
 set -euo pipefail
 umask 077
@@ -35,16 +37,32 @@ RUN_DECOY_PID=""
 ABSTRACT_PID=""
 ORPHAN_WRAPPER=""
 FAILCLOSED_WRAPPER=""
+STAGE_WRAP_A=""
+STAGE_WRAP_B=""
+STAGE_WRAP_K=""
 cleanup() {
   if [[ -n "${ORPHAN_WRAPPER}" ]]; then kill -KILL "$ORPHAN_WRAPPER" 2>/dev/null || true; fi
   if [[ -n "${FAILCLOSED_WRAPPER}" ]]; then kill -KILL "$FAILCLOSED_WRAPPER" 2>/dev/null || true; fi
+  if [[ -n "${STAGE_WRAP_A}" ]]; then kill -KILL "$STAGE_WRAP_A" 2>/dev/null || true; fi
+  if [[ -n "${STAGE_WRAP_B}" ]]; then kill -KILL "$STAGE_WRAP_B" 2>/dev/null || true; fi
+  if [[ -n "${STAGE_WRAP_K}" ]]; then kill -KILL "$STAGE_WRAP_K" 2>/dev/null || true; fi
   if [[ -n "${DECOY_PID}" ]]; then kill -KILL "$DECOY_PID" 2>/dev/null || true; fi
   if [[ -n "${SIBLING_PID}" ]]; then kill -KILL "$SIBLING_PID" 2>/dev/null || true; fi
   if [[ -n "${RUN_DECOY_PID}" ]]; then sudo -n kill -KILL "$RUN_DECOY_PID" 2>/dev/null || true; fi
   if [[ -n "${ABSTRACT_PID}" ]]; then kill -KILL "$ABSTRACT_PID" 2>/dev/null || true; fi
   # Reap orphaned sudo children that may have been reparented after sudo was killed.
   sudo -n pkill -9 -f 'python3 - /run/sct-f4-audit/decoy.sock' 2>/dev/null || true
+  sudo -n pkill -9 -f "$HOST_STATE/stage_hold.py" 2>/dev/null || true
   sudo -n rm -rf -- /run/sct-f4-audit 2>/dev/null || true
+  # Best-effort sweep of any leaked exclusive stages from this host-state publish list.
+  for pub in "$HOST_STATE"/stage-*.path; do
+    if [[ -f "$pub" ]]; then
+      staged="$(tr -d '[:space:]' <"$pub" 2>/dev/null || true)"
+      if [[ "$staged" == /var/tmp/sct-f4-stage-* ]]; then
+        sudo -n rm -rf -- "$staged" 2>/dev/null || true
+      fi
+    fi
+  done
   rm -rf -- "$TMP" "$HOST_STATE" 2>/dev/null || true
 }
 trap cleanup EXIT
@@ -524,9 +542,138 @@ if [[ ${#HOLDERS[@]} -ne 0 ]]; then
 fi
 echo 'PASS: R3.6-F4 Node netns residual detection fail-closed' | tee -a "$TMP/out.log"
 
+# ---------------------------------------------------------------------------
+# Exclusive stage dirs: concurrent isolation + external cleanup verification
+# ---------------------------------------------------------------------------
+cat > "$HOST_STATE/stage_hold.py" <<'PY'
+import os, time
+token = os.environ["SCT_F4_STAGE_TOKEN"]
+# Stage lives on the shared /var/tmp host path; record our token inside it.
+stage = os.environ["SCT_F4_STAGE_DIR"]
+marker = os.path.join(stage, "preserve", "token")
+with open(marker, "w", encoding="ascii") as handle:
+    handle.write(token)
+    handle.flush()
+    os.fsync(handle.fileno())
+while True:
+    time.sleep(60)
+PY
+
+STAGE_PUB_A="$HOST_STATE/stage-a.path"
+STAGE_PUB_B="$HOST_STATE/stage-b.path"
+rm -f -- "$STAGE_PUB_A" "$STAGE_PUB_B"
+sudo -n SCT_F4_STAGE_PUBLISH="$STAGE_PUB_A" SCT_F4_STAGE_TOKEN=A \
+  PATH="$PATH" HOME="$HOME" \
+  python3 "$ISOLATE" --supervise -- \
+  python3 "$HOST_STATE/stage_hold.py" \
+  >"$TMP/stage-a.out" 2>"$TMP/stage-a.err" &
+STAGE_WRAP_A=$!
+sudo -n SCT_F4_STAGE_PUBLISH="$STAGE_PUB_B" SCT_F4_STAGE_TOKEN=B \
+  PATH="$PATH" HOME="$HOME" \
+  python3 "$ISOLATE" --supervise -- \
+  python3 "$HOST_STATE/stage_hold.py" \
+  >"$TMP/stage-b.out" 2>"$TMP/stage-b.err" &
+STAGE_WRAP_B=$!
+for _ in $(seq 1 100); do
+  [[ -f "$STAGE_PUB_A" && -f "$STAGE_PUB_B" ]] && break
+  sleep 0.05
+done
+test -f "$STAGE_PUB_A"
+test -f "$STAGE_PUB_B"
+STAGE_A="$(tr -d '[:space:]' <"$STAGE_PUB_A")"
+STAGE_B="$(tr -d '[:space:]' <"$STAGE_PUB_B")"
+[[ "$STAGE_A" == /var/tmp/sct-f4-stage-* ]]
+[[ "$STAGE_B" == /var/tmp/sct-f4-stage-* ]]
+[[ "$STAGE_A" != "$STAGE_B" ]]
+test -d "$STAGE_A"
+test -d "$STAGE_B"
+# Wait for each isolated child to stamp its own preserve token (identity per op).
+for _ in $(seq 1 100); do
+  if [[ -f "$STAGE_A/preserve/token" && -f "$STAGE_B/preserve/token" ]]; then
+    break
+  fi
+  sleep 0.05
+done
+# Distinct operations must not share or cross-remove stage trees while both run.
+test -f "$STAGE_A/preserve/token"
+test -f "$STAGE_B/preserve/token"
+test "$(cat "$STAGE_A/preserve/token")" = A
+test "$(cat "$STAGE_B/preserve/token")" = B
+[[ ! -e "$STAGE_A/preserve/token-b" ]]
+# Isolation limit (documented): stage under /var/tmp stays host-visible so an
+# external supervisor can publish/cleanup; only /tmp|/run|/var/run are covered.
+# Preserve copies never reify sockets/symlinks from covered trees.
+test -d "$STAGE_A/preserve"
+test -d "$STAGE_B/preserve"
+# Bridge-path cancel (TERM then KILL) — supervise must remove its own stage only.
+kill -TERM "$STAGE_WRAP_A" 2>/dev/null || true
+sleep 0.25
+kill -KILL "$STAGE_WRAP_A" 2>/dev/null || true
+wait "$STAGE_WRAP_A" 2>/dev/null || true
+STAGE_WRAP_A=""
+for _ in $(seq 1 100); do
+  if [[ ! -e "$STAGE_A" ]]; then break; fi
+  sleep 0.05
+done
+if [[ -e "$STAGE_A" ]]; then
+  echo "FAIL: stage A remained after supervise cancel: $STAGE_A" >&2
+  exit 1
+fi
+# Peer stage B must survive A's cleanup (no cross-removal).
+test -d "$STAGE_B"
+test "$(cat "$STAGE_B/preserve/token")" = B
+kill -TERM "$STAGE_WRAP_B" 2>/dev/null || true
+sleep 0.25
+kill -KILL "$STAGE_WRAP_B" 2>/dev/null || true
+wait "$STAGE_WRAP_B" 2>/dev/null || true
+STAGE_WRAP_B=""
+for _ in $(seq 1 100); do
+  if [[ ! -e "$STAGE_B" ]]; then break; fi
+  sleep 0.05
+done
+if [[ -e "$STAGE_B" ]]; then
+  echo "FAIL: stage B remained after supervise cancel: $STAGE_B" >&2
+  exit 1
+fi
+echo 'PASS: R3.6-F4 Node netns exclusive stage dirs concurrent isolation' | tee -a "$TMP/out.log"
+
+# SIGKILL of sudo skips supervise finally — external supervisor cleans via publish path.
+STAGE_PUB_K="$HOST_STATE/stage-kill.path"
+rm -f -- "$STAGE_PUB_K"
+sudo -n SCT_F4_STAGE_PUBLISH="$STAGE_PUB_K" SCT_F4_STAGE_TOKEN=K \
+  PATH="$PATH" HOME="$HOME" \
+  python3 "$ISOLATE" --supervise -- \
+  python3 "$HOST_STATE/stage_hold.py" \
+  >"$TMP/stage-k.out" 2>"$TMP/stage-k.err" &
+STAGE_WRAP_K=$!
+for _ in $(seq 1 100); do
+  [[ -f "$STAGE_PUB_K" ]] && break
+  sleep 0.05
+done
+test -f "$STAGE_PUB_K"
+STAGE_K="$(tr -d '[:space:]' <"$STAGE_PUB_K")"
+[[ "$STAGE_K" == /var/tmp/sct-f4-stage-* ]]
+test -d "$STAGE_K"
+# Hard kill without TERM — supervise cannot run its cleanup handler.
+kill -KILL "$STAGE_WRAP_K" 2>/dev/null || true
+wait "$STAGE_WRAP_K" 2>/dev/null || true
+STAGE_WRAP_K=""
+# Also reap orphaned unshare/isolate from the SIGKILL'd sudo.
+sudo -n pkill -9 -f "$HOST_STATE/stage_hold.py" 2>/dev/null || true
+sleep 0.2
+test -d "$STAGE_K"
+# External supervisor removes the published stage and verifies absence.
+sudo -n rm -rf -- "$STAGE_K"
+if [[ -e "$STAGE_K" ]]; then
+  echo "FAIL: external supervisor could not remove stage after SIGKILL: $STAGE_K" >&2
+  exit 1
+fi
+echo 'PASS: R3.6-F4 Node netns exclusive stage cleanup externally verified' | tee -a "$TMP/out.log"
+
 # Stop decoy listeners (success path only reaches here).
 kill -KILL "$SIBLING_PID" 2>/dev/null || true
 wait "$SIBLING_PID" 2>/dev/null || true
+SIBLING_PID=""
 kill -KILL "$DECOY_PID" 2>/dev/null || true
 wait "$DECOY_PID" 2>/dev/null || true
 DECOY_PID=""

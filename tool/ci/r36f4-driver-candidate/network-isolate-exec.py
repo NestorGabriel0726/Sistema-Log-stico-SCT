@@ -14,6 +14,7 @@ import stat
 import struct
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 
@@ -24,8 +25,15 @@ PG_HOST = "127.0.0.1"
 PG_PORT = 54322
 RELAY_MOUNT = "/run/sct-f4-relay"
 PRESERVE_MOUNT = "/run/sct-f4-preserve"
+STAGE_BASE = "/var/tmp"
+STAGE_PREFIX = "sct-f4-stage-"
 PR_SET_CHILD_SUBREAPER = 36
 PR_SET_NO_NEW_PRIVS = 38
+
+# Isolation limit (pathname Unix): only /tmp, /run and /var/run are covered with
+# empty tmpfs. Paths under /var/tmp, $HOME, the repo, etc. remain shared with the
+# host. Preserve staging copies regular files/dirs from covered trees only and
+# never reifies sockets or live symlinks to locations outside those trees.
 
 
 def libc_prctl():
@@ -107,13 +115,119 @@ def verify_private_sock(sock_path, uid):
     return os.path.realpath(parent), os.path.basename(sock_path)
 
 
-def stage_root():
-    path = f"/var/tmp/sct-f4-stage-{os.getpid()}"
-    if os.path.exists(path):
-        shutil.rmtree(path)
-    os.makedirs(f"{path}/relay", mode=0o700)
-    os.makedirs(f"{path}/preserve", mode=0o755)
+def stage_base_ok(path):
+    if not path or len(path) > 512 or "\0" in path or ".." in path.split("/"):
+        return False
+    if not path.startswith(STAGE_BASE + "/" + STAGE_PREFIX):
+        return False
+    try:
+        real = os.path.realpath(path)
+    except OSError:
+        return False
+    return real == path and real.startswith(STAGE_BASE + "/" + STAGE_PREFIX)
+
+
+def publish_stage_path(path):
+    """Atomically publish the host-visible stage path for external supervisors."""
+    dest = os.environ.get("SCT_F4_STAGE_PUBLISH", "")
+    if not dest:
+        return
+    if len(dest) > 512 or "\0" in dest:
+        raise SystemExit("NETNS_STAGE_PUBLISH")
+    parent = os.path.dirname(dest)
+    if parent and not os.path.isdir(parent):
+        raise SystemExit("NETNS_STAGE_PUBLISH")
+    tmp = dest + ".tmp"
+    with open(tmp, "w", encoding="ascii") as handle:
+        handle.write(path)
+        handle.flush()
+        os.fsync(handle.fileno())
+    os.chmod(tmp, 0o600)
+    # Own as the invoking (non-root) identity so the external supervisor can read it.
+    if os.geteuid() == 0:
+        uid, gid = target_ids()
+        os.chown(tmp, uid, gid)
+    os.rename(tmp, dest)
+
+
+def create_exclusive_stage(uid, gid):
+    """Atomically create a per-operation stage dir (not keyed by namespaced PID)."""
+    if not os.path.isdir(STAGE_BASE):
+        raise SystemExit("NETNS_STAGE_BASE")
+    # mkdtemp is O_EXCL-atomic; name includes random entropy, never os.getpid().
+    path = tempfile.mkdtemp(prefix=STAGE_PREFIX, dir=STAGE_BASE)
+    try:
+        # Root-owned stage root with group=target and 0710: only root lists/deletes,
+        # but the operation identity can traverse into relay/preserve for stamps and
+        # external supervisor verification without world-executable stage roots.
+        os.chown(path, 0, gid)
+        os.chmod(path, 0o710)
+        relay = os.path.join(path, "relay")
+        preserve = os.path.join(path, "preserve")
+        os.makedirs(relay, mode=0o700, exist_ok=False)
+        os.makedirs(preserve, mode=0o755, exist_ok=False)
+        os.chown(relay, uid, gid)
+        os.chmod(relay, 0o700)
+        os.chown(preserve, uid, gid)
+        os.chmod(preserve, 0o755)
+    except OSError as exc:
+        try:
+            shutil.rmtree(path)
+        except OSError:
+            pass
+        raise SystemExit("NETNS_STAGE_CREATE") from exc
+    if not stage_base_ok(path):
+        try:
+            shutil.rmtree(path)
+        except OSError:
+            pass
+        raise SystemExit("NETNS_STAGE_PATH")
     return path
+
+
+def adopt_stage(path, uid, gid):
+    """Use a stage directory prepared by the host supervisor (SCT_F4_STAGE_DIR)."""
+    if not stage_base_ok(path):
+        raise SystemExit("NETNS_STAGE_PATH")
+    st = os.lstat(path)
+    if not stat.S_ISDIR(st.st_mode) or stat.S_ISLNK(st.st_mode):
+        raise SystemExit("NETNS_STAGE_PATH")
+    if st.st_uid != 0 or st.st_gid != gid or stat.S_IMODE(st.st_mode) != 0o710:
+        raise SystemExit("NETNS_STAGE_OWNER")
+    relay = os.path.join(path, "relay")
+    preserve = os.path.join(path, "preserve")
+    if not os.path.isdir(relay):
+        os.makedirs(relay, mode=0o700, exist_ok=False)
+    if not os.path.isdir(preserve):
+        os.makedirs(preserve, mode=0o755, exist_ok=False)
+    os.chown(relay, uid, gid)
+    os.chmod(relay, 0o700)
+    os.chown(preserve, uid, gid)
+    os.chmod(preserve, 0o755)
+    return path
+
+
+def stage_root(uid, gid):
+    prepared = os.environ.get("SCT_F4_STAGE_DIR", "")
+    if prepared:
+        path = adopt_stage(prepared, uid, gid)
+    else:
+        path = create_exclusive_stage(uid, gid)
+    publish_stage_path(path)
+    return path
+
+
+def remove_stage_verified(stage):
+    """Remove the stage directory and refuse success if it still exists."""
+    if not stage_base_ok(stage):
+        raise SystemExit("NETNS_STAGE_PATH")
+    if os.path.lexists(stage):
+        try:
+            shutil.rmtree(stage)
+        except OSError as exc:
+            raise SystemExit("NETNS_STAGE_CLEANUP") from exc
+    if os.path.lexists(stage):
+        raise SystemExit("NETNS_STAGE_CLEANUP")
 
 
 def copy_preserve(paths, stage):
@@ -123,7 +237,22 @@ def copy_preserve(paths, stage):
     for path in paths:
         if not path or not os.path.exists(path):
             continue
-        real = os.path.realpath(path)
+        # Refuse to stage through a symlink at the path root — resolve only for coverage test.
+        try:
+            root_st = os.lstat(path)
+        except FileNotFoundError:
+            continue
+        if stat.S_ISLNK(root_st.st_mode):
+            # Symlink roots are not re-materialized; only their covered regular targets may stage.
+            try:
+                real = os.path.realpath(path)
+                root_st = os.lstat(real)
+            except FileNotFoundError:
+                continue
+            if stat.S_ISLNK(root_st.st_mode):
+                continue
+        else:
+            real = os.path.realpath(path)
         # Only stage paths that would disappear under /tmp, /run or /var/run covers.
         if not (real.startswith("/tmp/") or real.startswith("/run/") or real.startswith("/var/run/")):
             continue
@@ -136,7 +265,7 @@ def copy_preserve(paths, stage):
             st = os.lstat(real)
         except FileNotFoundError:
             continue
-        # Never stage sockets/devices — host Unix listeners must stay unreachable.
+        # Never stage sockets/devices/symlinks — host Unix listeners must stay unreachable.
         if not (stat.S_ISDIR(st.st_mode) or stat.S_ISREG(st.st_mode)):
             continue
         key = real
@@ -145,7 +274,8 @@ def copy_preserve(paths, stage):
         dest = os.path.join(stage, "preserve", f"p{index}")
         index += 1
         if stat.S_ISDIR(st.st_mode):
-            # Ignore socket/special nodes inside trees so preserve mounts cannot re-expose them.
+            # Skip sockets, devices and symlinks so preserve mounts cannot re-expose
+            # host listeners via live links to paths outside the covered mounts.
             def _ignore_special(_dir, names):
                 ignored = []
                 for name in names:
@@ -153,11 +283,11 @@ def copy_preserve(paths, stage):
                         mode = os.lstat(os.path.join(_dir, name)).st_mode
                     except FileNotFoundError:
                         continue
-                    if not (stat.S_ISDIR(mode) or stat.S_ISREG(mode) or stat.S_ISLNK(mode)):
+                    if stat.S_ISLNK(mode) or not (stat.S_ISDIR(mode) or stat.S_ISREG(mode)):
                         ignored.append(name)
                 return ignored
 
-            shutil.copytree(real, dest, symlinks=True, dirs_exist_ok=False, ignore=_ignore_special)
+            shutil.copytree(real, dest, symlinks=False, dirs_exist_ok=False, ignore=_ignore_special)
         else:
             os.makedirs(os.path.dirname(dest), exist_ok=True)
             shutil.copy2(real, dest)
@@ -503,11 +633,20 @@ def run_supervise(script_path, forward_argv):
     util-linux `unshare -p --fork` blocks SIGTERM/SIGINT while waiting, so a direct
     `sudo unshare ...` child ignores bridge cancel. This supervisor stays signalable
     and SIGKILLs the unshare tree (PID ns teardown reaps descendants).
+
+    The exclusive stage directory is allocated here on the host (atomic mkdtemp) so
+    its identity does not depend on a PID-namespace-local getpid(), and so cancel /
+    failure / SIGKILL paths can still verify cleanup from outside the netns.
     """
     if os.geteuid() != 0:
         raise SystemExit("NETNS_ROOT_REQUIRED")
     if "--" not in forward_argv:
         raise SystemExit("NETNS_ARGS")
+    uid, gid = target_ids()
+    stage = create_exclusive_stage(uid, gid)
+    publish_stage_path(stage)
+    env = os.environ.copy()
+    env["SCT_F4_STAGE_DIR"] = stage
     inner = [sys.executable, script_path, *forward_argv]
     cmd = [
         "unshare",
@@ -520,8 +659,9 @@ def run_supervise(script_path, forward_argv):
         "--",
         *inner,
     ]
-    proc = subprocess.Popen(cmd, start_new_session=True)
+    proc = subprocess.Popen(cmd, start_new_session=True, env=env)
     shutting_down = {"done": False}
+    failure = None
 
     def boom(_signum=None, _frame=None):
         if shutting_down["done"]:
@@ -547,7 +687,16 @@ def run_supervise(script_path, forward_argv):
             proc.wait(timeout=2)
         except subprocess.TimeoutExpired:
             boom()
-            proc.wait(timeout=2)
+            try:
+                proc.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                failure = SystemExit("NETNS_SUPERVISE_TIMEOUT")
+        try:
+            remove_stage_verified(stage)
+        except SystemExit as exc:
+            failure = exc
+        if failure is not None:
+            raise failure
 
 
 def main(argv):
@@ -592,7 +741,7 @@ def main(argv):
     bring_up_loopback()
     assert_no_default_route()
 
-    stage = stage_root()
+    stage = stage_root(uid, gid)
     preserve_paths = list(command)
     for key in (
         "SCT_F4_NODE24_BIN",
@@ -660,10 +809,15 @@ def main(argv):
         "SCT_F4_DECOY_SOCK",
         "SCT_F4_SIBLING_SOCK",
         "SCT_F4_ABSTRACT_NAME",
+        "SCT_F4_STAGE_DIR",
+        "SCT_F4_STAGE_TOKEN",
     ):
         if key in os.environ and len(os.environ[key]) <= 512:
             # Path-like values may be remapped onto the preserve mount; names/cookies stay literal.
-            if key.endswith("_SOCK") or key.endswith("_MARKER") or key.endswith("_BIN"):
+            # SCT_F4_STAGE_DIR stays on the host-visible /var/tmp path (not under a cover).
+            if key in ("SCT_F4_STAGE_DIR", "SCT_F4_STAGE_TOKEN"):
+                env[key] = os.environ[key]
+            elif key.endswith("_SOCK") or key.endswith("_MARKER") or key.endswith("_BIN"):
                 env[key] = rewrite_path(os.environ[key], mapping)
             else:
                 env[key] = os.environ[key]
@@ -721,10 +875,13 @@ def main(argv):
             assert_no_residuals(supervisor, expect_relay_closed=True)
         except SystemExit as exc:
             failure = exc
-        try:
-            shutil.rmtree(stage, ignore_errors=True)
-        except OSError:
-            pass
+        # When supervise prepared SCT_F4_STAGE_DIR, the host supervisor owns final
+        # removal after PID-ns teardown. Otherwise this process must clean up here.
+        if not os.environ.get("SCT_F4_STAGE_DIR"):
+            try:
+                remove_stage_verified(stage)
+            except SystemExit as exc:
+                failure = exc
 
     if failure is not None:
         raise failure

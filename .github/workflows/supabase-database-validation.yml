@@ -1141,6 +1141,8 @@ jobs:
             'PASS: R3.6-F4 Node netns relay socket cleanup verified' \
             'PASS: R3.6-F4 Node netns descendant cleanup on cancel' \
             'PASS: R3.6-F4 Node netns residual detection fail-closed' \
+            'PASS: R3.6-F4 Node netns exclusive stage dirs concurrent isolation' \
+            'PASS: R3.6-F4 Node netns exclusive stage cleanup externally verified' \
             'PASS: R3.6-F4 Node netns hardening gates complete'
           do
             test "$(grep -Fxc "$marker" "$RUNNER_TEMP/sct-f4-node-netns.log")" = 1
