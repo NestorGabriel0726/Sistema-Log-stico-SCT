@@ -287,7 +287,7 @@ jobs:
           exit "$EXIT_CODE"
 
       - name: Reset local database and prepare upgrade baseline (no seed)
-        # Realtime independently tests a clean reset of all 73 migrations.
+        # Realtime independently tests a clean reset of all 74 migrations.
         # This job additionally proves the upgrade of the prior 69 and advisor delta.
         shell: bash
         run: |

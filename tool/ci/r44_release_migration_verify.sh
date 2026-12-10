@@ -7,23 +7,34 @@ test "${GITHUB_ACTIONS:-}" = true
 . "$(cd "$(dirname "$0")" && pwd -P)/sct_authorized_github_ref.sh"
 export PGHOST=127.0.0.1 PGPORT=54322 PGDATABASE=postgres PGUSER=postgres PGPASSWORD=postgres
 migration="supabase/migrations/20261210161937_r44b2_financial_capture.sql"
+nestloop="supabase/migrations/20261210234500_r44b2_capture_nestloop.sql"
 source="supabase/ci/r44b2_capture_release.sql"
 version="20261210161937"
+nest_version="20261210234500"
 cmp -s "$source" "$migration"
 printf '%s  %s\n' '0d96f0db07b877f2603750d2e5b9209cd68a676f624c163773d81360598e71b9' "$migration" | sha256sum -c -
+test -f "$nestloop"
 psql_local() { psql -XAtqw -v ON_ERROR_STOP=1 "$@"; }
-test "$(psql_local -c 'SELECT count(*) FROM supabase_migrations.schema_migrations')" = 73
+test "$(psql_local -c 'SELECT count(*) FROM supabase_migrations.schema_migrations')" = 74
 test "$(psql_local -c "SELECT count(*) FROM supabase_migrations.schema_migrations WHERE version='$version'")" = 1
-expected="$(python3 - "$migration" <<'PY'
+test "$(psql_local -c "SELECT count(*) FROM supabase_migrations.schema_migrations WHERE version='$nest_version'")" = 1
+expected="$(python3 - "$migration" "$nestloop" <<'PY'
 from pathlib import Path
 import sys, hashlib
 s=Path(sys.argv[1]).read_text()
+n=Path(sys.argv[2]).read_text()
 original=s.split('$original$')[1]
 pay=s.split('$pay$')
 alloc=s.split('$alloc$')
 assert len(pay)==5 and len(alloc)==5
 assert original.count(pay[1])==1 and original.count(alloc[1])==1
 body=original.replace(pay[1],pay[3]).replace(alloc[1],alloc[3])
+for tag in ('roots','links','passengers','days'):
+  old=n.split(f'$old_{tag}$')[1]
+  new=n.split(f'$new_{tag}$')[1]
+  assert body.count(old)==1, tag
+  body=body.replace(old,new)
+assert body.count('CROSS JOIN LATERAL')==6
 print(hashlib.sha256(body.encode('utf-8')).hexdigest())
 PY
 )"
@@ -38,5 +49,4 @@ sys.path.insert(0,'tool/ci')
 from r42_security_advisor_delta import load
 assert not load(sys.argv[1])
 PY
-printf 'R44B2_RELEASE_MIGRATION version=%s sha256=%s\n' "$version" '0d96f0db07b877f2603750d2e5b9209cd68a676f624c163773d81360598e71b9'
-echo 'PASS: R4.4B2b checked-in migration applied exact body restricted catalog and zero security warnings'
+echo 'PASS: R4.4B2c nest-loop capture body catalog identity verified'

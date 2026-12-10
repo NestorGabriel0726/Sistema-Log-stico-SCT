@@ -212,7 +212,7 @@ jobs:
           migration="supabase/migrations/20261209192737_r42_financial_snapshot.sql"
           printf '%s  %s\n' '353dd8230544f2326915f12ff9f246f6c1ce16d0ccb700ca61a5eda090a43330' "$migration" | sha256sum -c -
           psql_local() { psql -XAtqw -h 127.0.0.1 -p 54322 -U postgres -d postgres -v ON_ERROR_STOP=1 "$@"; }
-          test "$(psql_local -c 'SELECT count(*) FROM supabase_migrations.schema_migrations')" = 73
+          test "$(psql_local -c 'SELECT count(*) FROM supabase_migrations.schema_migrations')" = 74
           test "$(psql_local -c "SELECT count(*) FROM supabase_migrations.schema_migrations WHERE version='20261209192737'")" = 1
           test "$(psql_local -c "SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='public' AND p.proname IN ('sct_financial_snapshot_open','sct_financial_snapshot_read','sct_financial_snapshot_close') AND NOT p.prosecdef")" = 3
           capacity="supabase/migrations/20261209202749_r42_snapshot_capacity.sql"
@@ -223,7 +223,8 @@ jobs:
           printf '%s  %s\n' '19cb1f012131f33c4f35208336a52d6ccdbf662951022a46ec213b89fab5f67f' "$hardening" | sha256sum -c -
           cmp -s supabase/ci/r42_search_path_candidate.sql "$hardening"
           test "$(psql_local -c "SELECT count(*) FROM supabase_migrations.schema_migrations WHERE version='20261209212729'")" = 1
-          echo 'PASS: R4.2-C2L clean reset preserved all 72 baseline migrations within 73 stable invoker RPCs capacity and helper hardening'
+          test "$(psql_local -c "SELECT count(*) FROM supabase_migrations.schema_migrations WHERE version='20261210234500'")" = 1
+          echo 'PASS: R4.2-C2L clean reset preserved all 72 baseline migrations within 74 stable invoker RPCs capacity helper and nest-loop capture'
       - name: R4.2-C2L verify migrated helper behavior and security
         env:
           PGPASSWORD: postgres
@@ -252,7 +253,7 @@ jobs:
           bash -n tool/ci/r44_release_migration_verify.sh
           bash tool/ci/r44_release_migration_verify.sh
           echo "SCT_R44_RELEASE_MIGRATION=20261210161937" >> "$GITHUB_ENV"
-          echo 'PASS: R4.4B2b clean reset applied all 73 migrations without manual installation'
+          echo 'PASS: R4.4B2b/c clean reset applied all 74 migrations without manual installation'
       - name: Verify actual authenticated WebSocket delivery and isolation
         run: '"$RUNNER_TEMP/r21-venv/bin/python" supabase/tests/integration/realtime_transport_r21_test.py'
       - name: Verify actual Flutter private channel and authenticated read
