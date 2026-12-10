@@ -36,6 +36,7 @@ import '../../test/support/simulated_push_adapter.dart';
 import 'package:transport_logistics/data/repositories/supabase_auth_repository.dart';
 import 'package:transport_logistics/features/notifications/notification_navigation.dart';
 import 'package:transport_logistics/data/repositories/supabase_events_repository.dart';
+import 'package:transport_logistics/data/repositories/supabase_vehicles_repository.dart';
 import 'package:transport_logistics/data/repositories/supabase_passengers_repository.dart';
 import 'package:transport_logistics/data/repositories/supabase_financial_totals_reader.dart';
 import 'package:transport_logistics/data/repositories/financial_realtime_dependencies.dart';
@@ -1480,6 +1481,146 @@ Future<void> _verifyCatalogPagination(String key, String creator) async {
     expect((await recovered.listEvents()).map((e)=>e.id).toList(),expectedActive);
     expect((await recovered.daysForEvent(longEvent)).map((day)=>day.id).toList(),expectedDays);
     stdout.writeln('PASS: R4.3A selected environment real membership revocation unchanged session retired scope denial and authorized recovery');
+
+    // R4.3B: reuse the long event only after both catalog markers. All
+    // source data are synthetic, and the independent SQL oracle is owner-only.
+    const primaryBus = 'e4710000-0000-4000-8000-000000000001';
+    const secondBus = 'e4710000-0000-4000-8000-000000000002';
+    const inactiveBus = 'e4710000-0000-4000-8000-000000001206';
+    const otherBus = 'e4710000-0000-4000-8000-000000001207';
+    const firstStop = 'e4720000-0000-4000-8000-000000000001';
+    const firstDay = 'e4620000-0000-4000-8000-000000000001';
+    await _sql("""
+      BEGIN;
+      UPDATE public.congregation_members SET role='ADMIN'
+      WHERE congregation_id='$_otherCongregation' AND user_id='$user';
+      INSERT INTO public.vehicles(id,event_id,name,type,physical_capacity,local_capacity,status,created_by)
+      SELECT ('e4710000-0000-4000-8000-'||lpad(n::text,12,'0'))::uuid,
+        '$longEvent','R43 vehicle '||lpad((1206-n)::text,4,'0'),
+        'BUS',40,35,'ACTIVE','$creator'
+      FROM generate_series(1,1205) AS n;
+      INSERT INTO public.vehicles(id,event_id,name,type,physical_capacity,local_capacity,status,created_by)
+      VALUES ('$inactiveBus','$longEvent','R43 inactive','BUS',40,35,'INACTIVE','$creator'),
+        ('$otherBus','$_otherEvent','R43 foreign','BUS',40,35,'ACTIVE','$creator');
+      INSERT INTO public.vehicle_stops(id,vehicle_id,name,sequence)
+      SELECT ('e4720000-0000-4000-8000-'||lpad(n::text,12,'0'))::uuid,
+        '$primaryBus','R43 stop '||n,1206-n
+      FROM generate_series(1,1205) AS n;
+      INSERT INTO public.vehicle_stops(id,vehicle_id,name,sequence)
+      VALUES ('e4720000-0000-4000-8000-000000001206','$inactiveBus','R43 inactive stop',1),
+        ('e4720000-0000-4000-8000-000000001207','$secondBus','R43 second stop',1),
+        ('e4720000-0000-4000-8000-000000001208','$otherBus','R43 foreign stop',1);
+      INSERT INTO public.vehicle_day_schedules(vehicle_id,event_day_id,departure_minutes)
+      SELECT '$primaryBus',id,360 FROM public.event_days WHERE event_id='$longEvent';
+      INSERT INTO public.vehicle_day_schedules(vehicle_id,event_day_id,departure_minutes)
+      VALUES ('$secondBus','$firstDay',420),('$inactiveBus','$firstDay',480);
+      COMMIT;
+    """);
+    expect(await client.from('vehicles').select('id')
+        .eq('event_id',longEvent).neq('status','INACTIVE').order('id'),hasLength(1000));
+    expect(await client.from('vehicle_stops').select('id')
+        .eq('vehicle_id',primaryBus).order('id'),hasLength(1000));
+    expect(await client.from('vehicle_day_schedules').select('event_day_id')
+        .eq('vehicle_id',primaryBus).order('event_day_id'),hasLength(1000));
+    // Both environments are authorized by RLS, but the selected environment
+    // must reject the foreign vehicle before assembling any child relation.
+    expect((await client.from('vehicles').select('id').eq('id',otherBus).maybeSingle())?['id'],otherBus);
+    final expectedVehicles = (jsonDecode(await _sql("SELECT jsonb_agg(id ORDER BY name,id) "
+        "FROM public.vehicles WHERE event_id='$longEvent' AND status<>'INACTIVE'")) as List).cast<String>();
+    final expectedStops = (jsonDecode(await _sql("SELECT jsonb_agg(id ORDER BY sequence,id) "
+        "FROM public.vehicle_stops WHERE vehicle_id='$primaryBus'")) as List).cast<String>();
+    final expectedSchedules = (jsonDecode(await _sql("SELECT jsonb_agg(event_day_id ORDER BY event_day_id) "
+        "FROM public.vehicle_day_schedules WHERE vehicle_id='$primaryBus'")) as List).cast<String>();
+    expect(expectedVehicles,hasLength(1205));
+    expect(expectedStops,hasLength(1205));
+    expect(expectedSchedules,hasLength(1205));
+    void verifyVehicleGraph(List<Vehicle> values,{int firstMinutes=360,String stopName='R43 stop 1'}) {
+      expect(values.map((v)=>v.id).toList(),expectedVehicles);
+      expect(values.every((v)=>v.eventId==longEvent),isTrue);
+      expect(values.every((v)=>v.physicalCapacity==40 && v.localCapacity==35),isTrue);
+      final primary = values.singleWhere((v)=>v.id==primaryBus);
+      expect(primary.stops.map((s)=>s.id).toList(),expectedStops);
+      expect(primary.stops.singleWhere((s)=>s.id==firstStop).name,stopName);
+      expect(primary.remoteDepartureSchedules.map((s)=>s.dayId).toList(),expectedSchedules);
+      expect(primary.remoteDepartureSchedules.every((s)=>s.vehicleId==primaryBus &&
+          s.departureMinutes==(s.dayId==firstDay?firstMinutes:360)),isTrue);
+      final second=values.singleWhere((v)=>v.id==secondBus);
+      expect(second.stops,hasLength(1));
+      expect(second.remoteDepartureSchedules.single.dayId,firstDay);
+      expect(second.remoteDepartureSchedules.single.departureMinutes,420);
+      expect(values.where((v)=>v.id!=primaryBus && v.id!=secondBus)
+          .every((v)=>v.stops.isEmpty && v.remoteDepartureSchedules.isEmpty),isTrue);
+    }
+    final vehicleRepo = SupabaseVehiclesRepository(client,readScope:()=>restored);
+    verifyVehicleGraph(await vehicleRepo.listVehicles(longEvent));
+    final targeted = (await vehicleRepo.getVehicle(primaryBus))!;
+    expect(targeted.stops.map((s)=>s.id).toList(),expectedStops);
+    expect(targeted.remoteDepartureSchedules.map((s)=>s.dayId).toList(),expectedSchedules);
+    final inactive = (await vehicleRepo.getVehicle(inactiveBus))!;
+    expect(inactive.id,inactiveBus);
+    expect(inactive.stops.single.name,'R43 inactive stop');
+    expect(inactive.remoteDepartureSchedules.single.departureMinutes,480);
+    stdout.writeln('PASS: R4.3B live vehicle roots 1205 stops 1205 schedules 1205 independent API caps 1000 exact identities order inactive detail');
+    await expectLater(vehicleRepo.listVehicles(_otherEvent),throwsStateError);
+    await expectLater(vehicleRepo.getVehicle(otherBus),throwsStateError);
+    final missingVehicles=SupabaseVehiclesRepository(client,readScope:()=>null);
+    await expectLater(missingVehicles.listVehicles(longEvent),throwsStateError);
+    await expectLater(missingVehicles.getVehicle(primaryBus),throwsStateError);
+    // The actual Riverpod consumer, with real CDC dependencies, must refresh
+    // complete graphs on a stop-only and a schedule-only change.
+    final vehicleContainer=ProviderContainer(overrides:[
+      backendModeProvider.overrideWithValue(BackendMode.supabase),
+      supabaseClientProvider.overrideWithValue(client),
+      operationalReadScopeProvider.overrideWithValue(restored),
+    ]);
+    final vehicleProvider=eventVehiclesProvider(longEvent);
+    final vehicleSubscription=vehicleContainer.listen(vehicleProvider,(_,__){});
+    try {
+      verifyVehicleGraph(await vehicleContainer.read(vehicleProvider.future)
+          .timeout(const Duration(seconds:30)));
+      final providerRepo=vehicleContainer.read(vehiclesRepositoryProvider);
+      expect(providerRepo,isA<SupabaseVehiclesRepository>());
+      expect((await providerRepo.getVehicle(primaryBus))?.stops.length,1205);
+      List<Vehicle>? visible()=>withoutObsoleteOperationalData(
+          vehicleContainer.read(vehicleProvider)).valueOrNull;
+      await _sql("UPDATE public.vehicle_stops SET name='R43 CDC stop' WHERE id='$firstStop'");
+      await _until(()=>visible()?.any((v)=>v.id==primaryBus &&
+          v.stops.any((s)=>s.id==firstStop && s.name=='R43 CDC stop'))??false);
+      verifyVehicleGraph(visible()!,stopName:'R43 CDC stop');
+      final changed=await client.rpc('set_vehicle_day_departure',params:{
+        'p_vehicle_id':primaryBus,'p_event_day_id':firstDay,'p_departure_minutes':375,
+      });
+      expect(changed is Map && changed['success']==true,isTrue);
+      await _until(()=>visible()?.any((v)=>v.id==primaryBus &&
+          v.remoteDepartureSchedules.any((s)=>s.dayId==firstDay && s.departureMinutes==375))??false);
+      verifyVehicleGraph(visible()!,firstMinutes:375,stopName:'R43 CDC stop');
+    } finally {
+      vehicleSubscription.close();
+      vehicleContainer.dispose();
+    }
+    stdout.writeln('PASS: R4.3B actual provider and repository consumer stop and schedule CDC complete graph parity');
+    await _sql("DELETE FROM public.congregation_members "
+        "WHERE congregation_id='$_congregation' AND user_id='$user'");
+    try {
+      expect(SupabaseRealtimeHub.sessionStamp(client.auth.currentSession),stamp);
+      expect(await client.from('vehicles').select('id').eq('id',primaryBus),isEmpty);
+      expect(await client.from('vehicle_stops').select('id').eq('vehicle_id',primaryBus),isEmpty);
+      expect(await client.from('vehicle_day_schedules').select('event_day_id').eq('vehicle_id',primaryBus),isEmpty);
+      await expectLater(vehicleRepo.listVehicles(longEvent),throwsStateError);
+      expect(await vehicleRepo.getVehicle(primaryBus),isNull);
+      expect((await client.from('vehicles').select('id').eq('id',otherBus).maybeSingle())?['id'],otherBus);
+    } finally {
+      await _sql("INSERT INTO public.congregation_members(congregation_id,user_id,role,status) "
+          "VALUES ('$_congregation','$user','ADMIN','ACTIVE')");
+    }
+    generation++;
+    await expectLater(vehicleRepo.listVehicles(longEvent),throwsStateError);
+    await expectLater(vehicleRepo.getVehicle(primaryBus),throwsStateError);
+    final vehicleRecoveredScope=scope();
+    final vehicleRecovered=SupabaseVehiclesRepository(client,readScope:()=>vehicleRecoveredScope);
+    verifyVehicleGraph(await vehicleRecovered.listVehicles(longEvent),firstMinutes:375,stopName:'R43 CDC stop');
+    stdout.writeln('PASS: R4.3B real membership revocation unchanged session foreign scope retired lease and recovery');
+
   } finally {
     await client.dispose();
     storage.clear();
