@@ -1710,7 +1710,77 @@ Future<void> _verifyCatalogPagination(String key, String creator) async {
     }
     final activeAllocations=await allocationRepo.listForEvent(allocationEvent);
     final allocationHistory=await allocationRepo.listForEvent(allocationEvent,activeOnly:false);
-    final vehicleHistory=await allocationRepo.listForVehicleDay(allocationBus,allocationDay);
+    // Diagnose the previously cancelled vehicle/day path under the same
+    // authenticated role and session claims. No bypass or retry of the gate.
+    final allocationClaims=jsonDecode(utf8.decode(base64Url.decode(base64Url.normalize(
+        client.auth.currentSession!.accessToken.split('.')[1])))) as Map;
+    final allocationSession=allocationClaims['session_id'] as String;
+    expect(RegExp(r'^[0-9a-f-]{36}$').hasMatch(allocationSession),isTrue);
+    final allocationFilters="vehicle_id='$allocationBus' AND event_day_id='$allocationDay'";
+    final allocationOrder=" ORDER BY id LIMIT 200";
+    final diagnosticQueries=<String,String>{
+      'full_first':"SELECT * FROM public.operational_allocation_history WHERE $allocationFilters AND event_id='$allocationEvent'$allocationOrder",
+      'full_later':"SELECT * FROM public.operational_allocation_history WHERE $allocationFilters AND event_id='$allocationEvent' AND id>'${allocationId(1000)}'$allocationOrder",
+      'id_only':"SELECT id FROM public.operational_allocation_history WHERE $allocationFilters AND event_id='$allocationEvent'$allocationOrder",
+      'without_redundant_event':"SELECT * FROM public.operational_allocation_history WHERE $allocationFilters$allocationOrder",
+      'scope_day':"SELECT id,event_id FROM public.event_days WHERE id='$allocationDay' AND event_id='$allocationEvent'",
+      'scope_vehicle':"SELECT id,event_id FROM public.vehicles WHERE id='$allocationBus'",
+    };
+    Future<void> allocationPlan(String label,String query,{bool analyze=false}) async {
+      final timer=Stopwatch()..start();
+      try {
+        final mode=analyze?'ANALYZE, BUFFERS, TIMING OFF, FORMAT JSON':'FORMAT JSON';
+        // Shorter diagnostic cap; the actual API and repository budgets are
+        // unchanged. Only safe node counts/timings are printed.
+        final raw=await _sql("BEGIN; SET LOCAL ROLE authenticated; "
+            "SET LOCAL statement_timeout='3s'; SET LOCAL request.jwt.claim.sub='$user'; "
+            "SET LOCAL request.jwt.claims='{\"sub\":\"$user\",\"role\":\"authenticated\",\"session_id\":\"$allocationSession\"}'; "
+            "EXPLAIN ($mode) $query; ROLLBACK;");
+        final result=(jsonDecode(raw) as List).single as Map;
+        final plan=result['Plan'] as Map;
+        final types=<String,int>{};
+        var hashedFilters=0;
+        var subplans=0;
+        var maximumLoops=0;
+        void inspect(Map node) {
+          final type=node['Node Type']?.toString()??'unknown';
+          types.update(type,(count)=>count+1,ifAbsent:()=>1);
+          if ((node['Filter']?.toString()??'').contains('hashed SubPlan')) {
+            hashedFilters++;
+          }
+          if (node['Parent Relationship']=='SubPlan') subplans++;
+          final loops=(node['Actual Loops'] as num?)?.toInt()??0;
+          if (loops>maximumLoops) maximumLoops=loops;
+          for(final child in (node['Plans'] as List? ?? const [])) {
+            inspect(child as Map);
+          }
+        }
+        inspect(plan);
+        stdout.writeln('R43C_PLAN label=$label analyze=$analyze nodes=$types '
+            'subplans=$subplans hashed_filters=$hashedFilters max_loops=$maximumLoops '
+            'estimated_cost=${plan['Total Cost']} rows=${plan['Actual Rows']??plan['Plan Rows']} '
+            'execution_ms=${result['Execution Time']??0} elapsed_ms=${timer.elapsedMilliseconds}');
+      } catch(error) {
+        final category=error is _FixtureSqlFailure?error.state:_safeError(error);
+        stdout.writeln('R43C_PLAN label=$label analyze=$analyze outcome=error category=$category elapsed_ms=${timer.elapsedMilliseconds}');
+      } finally {
+        timer.stop();
+      }
+    }
+    for(final entry in diagnosticQueries.entries) {
+      await allocationPlan(entry.key,entry.value);
+    }
+    late final List<Allocation> vehicleHistory;
+    try {
+      vehicleHistory=await allocationRepo.listForVehicleDay(allocationBus,allocationDay);
+    } on PostgrestException catch(error) {
+      if(error.code=='57014') {
+        for(final label in ['full_first','full_later','id_only','without_redundant_event']) {
+          await allocationPlan(label,diagnosticQueries[label]!,analyze:true);
+        }
+      }
+      rethrow;
+    }
     expect(activeAllocations,hasLength(1205));
     expect(allocationHistory,hasLength(1206));
     expect(vehicleHistory,hasLength(1206));
