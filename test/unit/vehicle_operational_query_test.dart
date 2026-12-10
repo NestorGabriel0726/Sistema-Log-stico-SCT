@@ -11,6 +11,21 @@ Allocation row(int n, {String vehicle = 'bus', AllocationStatus status = Allocat
       dayId: 'day', position: n+1, status: status);
 
 void main() {
+  test('R4.3E position ties use canonical id order including inactive history', () {
+    final input = [
+      row(2, status: AllocationStatus.desisted).copyWith(position: 1),
+      row(0).copyWith(position: 1),
+      row(1, status: AllocationStatus.relocated).copyWith(position: 1),
+      row(3).copyWith(position: 2),
+    ];
+    final query = VehicleOperationalQuery(input);
+    expect(query.rows('bus','day').map((a)=>a.id).toList(),
+        ['a0','a1','a2','a3']);
+    expect(query.rows('bus','day').where((a)=>!a.isActive),hasLength(2));
+    expect(VehicleOperationalQuery(input.reversed).rows('bus','day')
+        .map((a)=>a.id).toList(), ['a0','a1','a2','a3']);
+  });
+
   test('R4.3E vehicle and Dashboard occupancy retain full paginated history', () {
     final passengers = {for (var i=0; i<1205; i++) 'p$i': pax(i)};
     passengers['p1204'] = pax(1204, category: PassengerCategory.colo);

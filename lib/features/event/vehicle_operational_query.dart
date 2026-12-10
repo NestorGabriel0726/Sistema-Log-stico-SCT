@@ -14,7 +14,10 @@ class VehicleOperationalQuery {
 
   List<Allocation> rows(String vehicleId, String dayId) =>
       [...(_rows[(vehicleId, dayId)] ?? const <Allocation>[])]
-        ..sort((a, b) => a.position.compareTo(b.position));
+        ..sort((a, b) {
+          final position = a.position.compareTo(b.position);
+          return position != 0 ? position : a.id.compareTo(b.id);
+        });
 
   SeatOccupancyCount occupancy(String vehicleId, String dayId,
       Passenger? Function(String) passengerById) =>
