@@ -349,7 +349,9 @@ final allocationsRepositoryProvider = Provider<AllocationsRepository>((ref) {
   if (ref.watch(backendModeProvider) == BackendMode.supabase) {
     final client = ref.watch(supabaseClientProvider);
     if (client == null) return const UnavailableAllocationsRepository();
-    return SupabaseAllocationsRepository(client);
+    return SupabaseAllocationsRepository(client,
+      readScope: () => ref.read(operationalReadScopeProvider),
+    );
   }
   return LocalAllocationsRepository(ref.watch(localStoreProvider));
 });

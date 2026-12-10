@@ -3,15 +3,64 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../domain/models.dart';
 import '../../core/utils/document_type_codec.dart';
 import '../../domain/repositories/allocations_repository.dart';
+import '../operational_read_context.dart';
+import 'operational_allocation_pages.dart';
 import 'supabase_error_mapper.dart';
 import 'supabase_mappers.dart';
 import 'supabase_realtime.dart';
 import 'operational_realtime_dependencies.dart';
 
 class SupabaseAllocationsRepository implements AllocationsRepository, RemoteAllocationSubstitution {
-  SupabaseAllocationsRepository(this._client);
+  SupabaseAllocationsRepository(this._client, {this.readScope});
 
   final SupabaseClient _client;
+  final OperationalReadScope? Function()? readScope;
+
+  OperationalReadScope? _captureScope() {
+    final scope = readScope?.call();
+    if (readScope != null && scope == null) {
+      throw StateError('Contexto operacional indisponível.');
+    }
+    if (scope != null && !identical(scope.client, _client)) {
+      throw StateError('Cliente operacional alterado.');
+    }
+    scope?.check();
+    return scope;
+  }
+
+  void Function() _guard(OperationalReadScope? scope) {
+    final stamp = SupabaseRealtimeHub.sessionStamp(_client.auth.currentSession);
+    return () {
+      scope?.check();
+      if (SupabaseRealtimeHub.sessionStamp(_client.auth.currentSession) != stamp) {
+        throw StateError('Sessão remota alterada.');
+      }
+    };
+  }
+
+  // Resolve the pair using normal RLS, never the allocation view as proof
+  // of environment access. A caller authorized in two environments still
+  // cannot read a foreign vehicle/day through the selected scope.
+  Future<String> _requireVehicleDay(OperationalReadScope scope,
+      String vehicleId, String dayId, void Function() check) async {
+    check();
+    final vehicle = await _client.from('vehicles').select('id,event_id')
+        .eq('id', vehicleId).maybeSingle();
+    check();
+    if (vehicle == null || vehicle['id'] != vehicleId ||
+        vehicle['event_id'] is! String) {
+      throw StateError('Veículo indisponível no contexto operacional.');
+    }
+    final eventId = vehicle['event_id'] as String;
+    await scope.requireEvent(eventId);
+    final day = await _client.from('event_days').select('id,event_id')
+        .eq('id', dayId).eq('event_id', eventId).maybeSingle();
+    check();
+    if (day == null || day['id'] != dayId || day['event_id'] != eventId) {
+      throw StateError('Dia indisponível no contexto operacional.');
+    }
+    return eventId;
+  }
 
   static List<Allocation> _readRows(dynamic rows) {
     if (rows is! List) throw const FormatException('Lista remota inválida.');
@@ -77,14 +126,22 @@ class SupabaseAllocationsRepository implements AllocationsRepository, RemoteAllo
     String eventId, {
     bool activeOnly = true,
   }) async {
-    var query = _client
-        .from('operational_allocation_history')
-        .select()
-        .eq('event_id', eventId);
-    if (activeOnly) {
-      query = query.eq('status', 'ACTIVE');
-    }
-    final rows = await query;
+    final scope = _captureScope();
+    final check = _guard(scope);
+    check();
+    if (scope != null) await scope.requireEvent(eventId);
+    final rows = await readOperationalAllocationHistory(
+      eventId: eventId, activeOnly: activeOnly, checkScope: check,
+      readPage: (cursor, limit) async {
+        var query = _client.from('operational_allocation_history').select()
+            .eq('event_id', eventId);
+        if (activeOnly) query = query.eq('status', 'ACTIVE');
+        if (cursor != null) query = query.gt('id', cursor);
+        return await query.order('id', ascending: true).limit(limit);
+      },
+    );
+    if (scope != null) await scope.requireEvent(eventId);
+    check();
     return _readRows(rows);
   }
 
@@ -93,12 +150,28 @@ class SupabaseAllocationsRepository implements AllocationsRepository, RemoteAllo
     String vehicleId,
     String dayId,
   ) async {
-    final rows = await _client
-        .from('operational_allocation_history')
-        .select()
-        .eq('vehicle_id', vehicleId)
-        .eq('event_day_id', dayId)
-        .order('position');
+    final scope = _captureScope();
+    final check = _guard(scope);
+    final eventId = scope == null ? null :
+        await _requireVehicleDay(scope, vehicleId, dayId, check);
+    final rows = await readOperationalAllocationHistory(
+      eventId: eventId, vehicleId: vehicleId, dayId: dayId,
+      activeOnly: false, checkScope: check,
+      readPage: (cursor, limit) async {
+        var query = _client.from('operational_allocation_history').select()
+            .eq('vehicle_id', vehicleId).eq('event_day_id', dayId);
+        if (eventId != null) query = query.eq('event_id', eventId);
+        if (cursor != null) query = query.gt('id', cursor);
+        return await query.order('id', ascending: true).limit(limit);
+      },
+    );
+    if (scope != null) {
+      final verifiedEvent = await _requireVehicleDay(scope, vehicleId, dayId, check);
+      if (verifiedEvent != eventId) {
+        throw StateError('Contexto de alocação alterado.');
+      }
+    }
+    check();
     return _readRows(rows);
   }
 
