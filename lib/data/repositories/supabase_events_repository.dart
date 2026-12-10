@@ -7,6 +7,7 @@ import 'supabase_error_mapper.dart';
 import 'supabase_mappers.dart';
 import 'supabase_realtime.dart';
 import 'operational_realtime_dependencies.dart';
+import 'operational_id_pages.dart';
 
 class SupabaseEventsRepository implements EventsRepository, RemoteEventCheckinSettings {
   SupabaseEventsRepository(this._client, {this.readScope});
@@ -25,18 +26,35 @@ class SupabaseEventsRepository implements EventsRepository, RemoteEventCheckinSe
   @override
   Future<List<TransportEvent>> listEvents({bool includeDeleted = false}) async {
     final scope = _captureReadScope();
-    var query = _client.from('events').select();
-    if (scope != null) query = query.eq('congregation_id', scope.environmentId);
-    if (!includeDeleted) {
-      query = query.neq('status', 'ARCHIVED');
+    final stamp = SupabaseRealtimeHub.sessionStamp(_client.auth.currentSession);
+    void check() {
+      scope?.check();
+      if (SupabaseRealtimeHub.sessionStamp(_client.auth.currentSession) != stamp) {
+        throw StateError('Sessão remota alterada.');
+      }
     }
-    final rows = await query.order('start_date');
-    scope?.check();
-    return (rows as List)
-        .whereType<Map<String, dynamic>>()
-        .where((row) => scope == null || row['congregation_id'] == scope.environmentId)
-        .map(eventFromRow)
-        .toList();
+
+    final rows = await readOperationalIdPages(
+      checkScope: check,
+      accepts: (row) =>
+          (scope == null || row['congregation_id'] == scope.environmentId) &&
+          row['status'] is String &&
+          (includeDeleted || row['status'] != 'ARCHIVED') &&
+          row['start_date'] is String,
+      readPage: (cursor, limit) async {
+        var query = _client.from('events').select();
+        if (scope != null) query = query.eq('congregation_id', scope.environmentId);
+        if (!includeDeleted) query = query.neq('status', 'ARCHIVED');
+        if (cursor != null) query = query.gt('id', cursor);
+        return await query.order('id', ascending: true).limit(limit);
+      },
+    );
+    rows.sort((a, b) {
+      final order = (a['start_date'] as String).compareTo(b['start_date'] as String);
+      return order != 0 ? order : (a['id'] as String).compareTo(b['id'] as String);
+    });
+    check();
+    return rows.map(eventFromRow).toList();
   }
 
   @override
@@ -58,17 +76,32 @@ class SupabaseEventsRepository implements EventsRepository, RemoteEventCheckinSe
   @override
   Future<List<EventDay>> daysForEvent(String eventId) async {
     final scope = _captureReadScope();
+    final stamp = SupabaseRealtimeHub.sessionStamp(_client.auth.currentSession);
+    void check() {
+      scope?.check();
+      if (SupabaseRealtimeHub.sessionStamp(_client.auth.currentSession) != stamp) {
+        throw StateError('Sessão remota alterada.');
+      }
+    }
+
+    check();
     if (scope != null) await scope.requireEvent(eventId);
-    final rows = await _client
-        .from('event_days')
-        .select()
-        .eq('event_id', eventId)
-        .order('sequence_order');
+    final rows = await readOperationalIdPages(
+      checkScope: check,
+      accepts: (row) => row['event_id'] == eventId && row['sequence_order'] is int,
+      readPage: (cursor, limit) async {
+        var query = _client.from('event_days').select().eq('event_id', eventId);
+        if (cursor != null) query = query.gt('id', cursor);
+        return await query.order('id', ascending: true).limit(limit);
+      },
+    );
+    rows.sort((a, b) {
+      final order = (a['sequence_order'] as int).compareTo(b['sequence_order'] as int);
+      return order != 0 ? order : (a['id'] as String).compareTo(b['id'] as String);
+    });
     if (scope != null) await scope.requireEvent(eventId);
-    return (rows as List)
-        .whereType<Map<String, dynamic>>()
-        .map(eventDayFromRow)
-        .toList();
+    check();
+    return rows.map(eventDayFromRow).toList();
   }
 
   @override

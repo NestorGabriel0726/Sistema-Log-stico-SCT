@@ -1,0 +1,56 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:transport_logistics/data/repositories/operational_id_pages.dart';
+
+String id(int n) => 'e4110000-0000-4000-8000-${n.toString().padLeft(12, '0')}';
+
+void main() {
+  test('R4.3A collects 1205 IDs under a smaller server cap until empty', () async {
+    final source = List.generate(1205, (i) => <String, dynamic>{
+      'id': id(i + 1), 'scope': 'selected',
+    });
+    var requests = 0;
+    final result = await readOperationalIdPages(
+      checkScope: () {},
+      accepts: (row) => row['scope'] == 'selected',
+      readPage: (cursor, limit) async {
+        requests++;
+        expect(limit, 200);
+        return source.where((r) => cursor == null ||
+            (r['id'] as String).compareTo(cursor) > 0).take(137).toList();
+      },
+    );
+    expect(result, source);
+    expect(requests, 10);
+  });
+
+  test('R4.3A rejects a repeated cursor and a foreign row', () async {
+    for (final foreign in [false, true]) {
+      await expectLater(readOperationalIdPages(
+        checkScope: () {},
+        accepts: (row) => row['scope'] == 'selected',
+        readPage: (cursor, limit) async => [
+          {'id': id(1), 'scope': cursor != null && foreign ? 'foreign' : 'selected'},
+        ],
+      ), throwsFormatException);
+    }
+    await expectLater(readOperationalIdPages(
+      checkScope: () {},
+      accepts: (row) => row['scope'] == 'selected',
+      readPage: (cursor, limit) async => [{'id': id(1), 'scope': 'foreign'}],
+    ), throwsFormatException);
+  });
+
+  test('R4.3A rejects retired context instead of returning a partial list', () async {
+    var current = true;
+    await expectLater(readOperationalIdPages(
+      checkScope: () {
+        if (!current) throw StateError('retired');
+      },
+      accepts: (_) => true,
+      readPage: (cursor, limit) async {
+        if (cursor != null) current = false;
+        return [{'id': id(cursor == null ? 1 : 2)}];
+      },
+    ), throwsStateError);
+  });
+}
