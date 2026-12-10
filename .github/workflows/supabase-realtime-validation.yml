@@ -303,6 +303,10 @@ jobs:
           grep -Fq 'PASS: R4.3B real membership revocation unchanged session foreign scope retired lease and recovery' "$RUNNER_TEMP/r33-sdk-validation.log"
           grep -Fq 'PASS: R4.3B server collation exact accent punctuation and 250 equal name ties across pages' "$RUNNER_TEMP/r33-sdk-validation.log"
           echo 'PASS: R4.3B mandatory vehicle volume consumer CDC and isolation markers verified'
+          grep -Fq 'PASS: R4.3C live 1205 active 1206 history vehicle day API cap 1000 exact identities positions ties and cancelled history' "$RUNNER_TEMP/r33-sdk-validation.log"
+          grep -Fq 'PASS: R4.3C actual consumer CDC relocation substitution withdrawal exact historical links and 1208 rows' "$RUNNER_TEMP/r33-sdk-validation.log"
+          grep -Fq 'PASS: R4.3C real membership revocation unchanged session foreign scope retired lease and authorized recovery' "$RUNNER_TEMP/r33-sdk-validation.log"
+          echo 'PASS: R4.3C mandatory allocation volume history consumer CDC and isolation markers verified'
           grep -Fq 'PASS: R4.2A live paginated financial summaries 1205, exact server cents and scope preserved' "$RUNNER_TEMP/r33-sdk-validation.log"
           echo "PASS: R4.2A mandatory live financial summary marker verified"
           grep -Fq 'PASS: R4.2B candidate graph 1205 passages, 1206 links, exact active and voided cents, allocations and scope' "$RUNNER_TEMP/r33-sdk-validation.log"

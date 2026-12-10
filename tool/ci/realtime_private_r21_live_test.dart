@@ -37,6 +37,8 @@ import 'package:transport_logistics/data/repositories/supabase_auth_repository.d
 import 'package:transport_logistics/features/notifications/notification_navigation.dart';
 import 'package:transport_logistics/data/repositories/supabase_events_repository.dart';
 import 'package:transport_logistics/data/repositories/supabase_vehicles_repository.dart';
+import 'package:transport_logistics/data/repositories/supabase_allocations_repository.dart';
+import 'package:transport_logistics/data/repositories/supabase_mappers.dart';
 import 'package:transport_logistics/data/repositories/supabase_passengers_repository.dart';
 import 'package:transport_logistics/data/repositories/supabase_financial_totals_reader.dart';
 import 'package:transport_logistics/data/repositories/financial_realtime_dependencies.dart';
@@ -1622,6 +1624,183 @@ Future<void> _verifyCatalogPagination(String key, String creator) async {
     final vehicleRecovered=SupabaseVehiclesRepository(client,readScope:()=>vehicleRecoveredScope);
     verifyVehicleGraph(await vehicleRecovered.listVehicles(longEvent),firstMinutes:375,stopName:'R43 CDC stop');
     stdout.writeln('PASS: R4.3B real membership revocation unchanged session foreign scope retired lease and recovery');
+
+    // R4.3C: only disposable data, after every prior gate. Zero fare is a
+    // valid domain case (not a bypass); the ordinary RPC financial gate remains.
+    // The deliberately oversized synthetic vehicle exercises one vehicle/day
+    // beyond the API cap, not a real-world capacity recommendation.
+    const allocationEvent='e4800000-0000-4000-8000-000000000001';
+    const allocationDay='e4800000-0000-4000-8000-000000000002';
+    const allocationBus='e4800000-0000-4000-8000-000000000003';
+    const transferBus='e4800000-0000-4000-8000-000000000004';
+    const allocationStop='e4800000-0000-4000-8000-000000000005';
+    const foreignEvent='e4800000-0000-4000-8000-000000000006';
+    const foreignDay='e4800000-0000-4000-8000-000000000007';
+    const foreignBus='e4800000-0000-4000-8000-000000000008';
+    const foreignAllocation='e4840000-0000-4000-8000-000000001208';
+    String allocationId(int n)=>'e4840000-0000-4000-8000-${n.toString().padLeft(12,'0')}';
+    String allocationPassenger(int n)=>'e4820000-0000-4000-8000-${n.toString().padLeft(12,'0')}';
+    await _sql("""
+      BEGIN;
+      INSERT INTO public.events(id,congregation_id,theme,type,start_date,end_date,daily_fare_cents,status,created_by)
+      VALUES ('$allocationEvent','$_congregation','R43C synthetic allocations','REGIONAL_CONVENTION','2029-01-01','2029-01-01',0,'OPEN','$user'),
+        ('$foreignEvent','$_otherCongregation','R43C foreign allocation control','REGIONAL_CONVENTION','2029-01-01','2029-01-01',0,'OPEN','$user');
+      INSERT INTO public.event_days(id,event_id,event_date,label,sequence_order)
+      VALUES ('$allocationDay','$allocationEvent','2029-01-01','R43C day',1),
+        ('$foreignDay','$foreignEvent','2029-01-01','R43C foreign day',1);
+      INSERT INTO public.vehicles(id,event_id,name,type,physical_capacity,local_capacity,status,created_by)
+      VALUES ('$allocationBus','$allocationEvent','R43C synthetic capacity','BUS',1300,1300,'ACTIVE','$user'),
+        ('$transferBus','$allocationEvent','R43C transfer','BUS',40,40,'ACTIVE','$user'),
+        ('$foreignBus','$foreignEvent','R43C foreign','BUS',40,40,'ACTIVE','$user');
+      INSERT INTO public.vehicle_stops(id,vehicle_id,name,sequence)
+      VALUES ('$allocationStop','$allocationBus','R43C stop',1);
+      INSERT INTO public.people(id,congregation_id,full_name,normalized_name)
+      SELECT ('e4810000-0000-4000-8000-'||lpad(n::text,12,'0'))::uuid,
+        CASE WHEN n=1208 THEN '$_otherCongregation'::uuid ELSE '$_congregation'::uuid END,
+        'R43C traveler '||n,'r43c traveler '||n
+      FROM generate_series(1,1208) AS n;
+      INSERT INTO public.event_passengers(id,event_id,person_id,full_name_snapshot,category)
+      SELECT ('e4820000-0000-4000-8000-'||lpad(n::text,12,'0'))::uuid,
+        CASE WHEN n=1208 THEN '$foreignEvent'::uuid ELSE '$allocationEvent'::uuid END,
+        ('e4810000-0000-4000-8000-'||lpad(n::text,12,'0'))::uuid,'R43C traveler '||n,'ADULT'
+      FROM generate_series(1,1208) AS n;
+      INSERT INTO public.passages(id,event_id,buyer_person_id,buyer_name_snapshot,created_by)
+      SELECT replace(id::text,'e4820000','e4830000')::uuid,event_id,person_id,full_name_snapshot,'$user'
+      FROM public.event_passengers WHERE event_id IN ('$allocationEvent','$foreignEvent');
+      INSERT INTO public.passage_passengers(passage_id,event_passenger_id)
+      SELECT replace(id::text,'e4820000','e4830000')::uuid,id
+      FROM public.event_passengers WHERE event_id IN ('$allocationEvent','$foreignEvent');
+      INSERT INTO public.passenger_days(event_passenger_id,event_day_id)
+      SELECT id,CASE WHEN event_id='$foreignEvent' THEN '$foreignDay'::uuid ELSE '$allocationDay'::uuid END
+      FROM public.event_passengers WHERE event_id IN ('$allocationEvent','$foreignEvent');
+      INSERT INTO public.passenger_allocations(id,passenger_day_id,vehicle_id,position,status,stop_id)
+      SELECT replace(pd.event_passenger_id::text,'e4820000','e4840000')::uuid,pd.id,
+        '$allocationBus',1206-right(pd.event_passenger_id::text,12)::integer,'ACTIVE','$allocationStop'
+      FROM public.passenger_days pd JOIN public.event_passengers ep ON ep.id=pd.event_passenger_id
+      WHERE ep.event_id='$allocationEvent' AND right(ep.id::text,12)::integer<=1205;
+      INSERT INTO public.passenger_allocations(id,passenger_day_id,vehicle_id,position,status)
+      SELECT replace(pd.event_passenger_id::text,'e4820000','e4840000')::uuid,pd.id,
+        CASE WHEN ep.event_id='$foreignEvent' THEN '$foreignBus'::uuid ELSE '$allocationBus'::uuid END,
+        1,'CANCELLED'
+      FROM public.passenger_days pd JOIN public.event_passengers ep ON ep.id=pd.event_passenger_id
+      WHERE ep.id IN ('${allocationPassenger(1206)}','${allocationPassenger(1208)}');
+      COMMIT;
+    """);
+    expect(await client.from('operational_allocation_history').select('id')
+        .eq('event_id',allocationEvent).eq('status','ACTIVE').order('id'),hasLength(1000));
+    expect(await client.from('operational_allocation_history').select('id')
+        .eq('vehicle_id',allocationBus).eq('event_day_id',allocationDay).order('id'),hasLength(1000));
+    expect((await client.from('operational_allocation_history').select('id')
+        .eq('id',foreignAllocation).maybeSingle())?['id'],foreignAllocation);
+    final allocationScope=scope();
+    final allocationRepo=SupabaseAllocationsRepository(client,readScope:()=>allocationScope);
+    List<Object?> signature(Allocation x)=>[x.id,x.passengerId,x.vehicleId,x.dayId,x.position,
+      x.status,x.stopId,x.relocatedToVehicleId,x.substitutePassengerId,x.replacedPassengerId];
+    Future<List<Allocation>> allocationOracle({bool activeOnly=false,String? bus}) async {
+      final active=activeOnly?" AND status='ACTIVE'":'';
+      final vehicle=bus==null?'':" AND vehicle_id='$bus' AND event_day_id='$allocationDay'";
+      final order=bus==null?'id':'position,id';
+      final rows=jsonDecode(await _sql("SELECT coalesce(jsonb_agg(to_jsonb(q) ORDER BY $order),'[]'::jsonb) "
+          "FROM (SELECT * FROM public.operational_allocation_history WHERE event_id='$allocationEvent'$active$vehicle) q")) as List;
+      return rows.map((r)=>allocationFromRow(Map<String,dynamic>.from(r as Map))).toList();
+    }
+    Future<void> verifyAllocations(List<Allocation> actual,{bool activeOnly=false,String? bus}) async {
+      final expected=await allocationOracle(activeOnly:activeOnly,bus:bus);
+      expect(actual.map(signature).toList(),expected.map(signature).toList());
+    }
+    final activeAllocations=await allocationRepo.listForEvent(allocationEvent);
+    final allocationHistory=await allocationRepo.listForEvent(allocationEvent,activeOnly:false);
+    final vehicleHistory=await allocationRepo.listForVehicleDay(allocationBus,allocationDay);
+    expect(activeAllocations,hasLength(1205));
+    expect(allocationHistory,hasLength(1206));
+    expect(vehicleHistory,hasLength(1206));
+    await verifyAllocations(activeAllocations,activeOnly:true);
+    await verifyAllocations(allocationHistory);
+    await verifyAllocations(vehicleHistory,bus:allocationBus);
+    expect(vehicleHistory.where((x)=>x.position==1),hasLength(2));
+    expect(allocationHistory.singleWhere((x)=>x.id==allocationId(1206)).status,AllocationStatus.cancelled);
+    stdout.writeln('PASS: R4.3C live 1205 active 1206 history vehicle day API cap 1000 exact identities positions ties and cancelled history');
+    await expectLater(allocationRepo.listForEvent(foreignEvent),throwsStateError);
+    await expectLater(allocationRepo.listForVehicleDay(foreignBus,foreignDay),throwsStateError);
+    await expectLater(allocationRepo.listForVehicleDay(allocationBus,foreignDay),throwsStateError);
+    final missingAllocation=SupabaseAllocationsRepository(client,readScope:()=>null);
+    await expectLater(missingAllocation.listForEvent(allocationEvent),throwsStateError);
+    final allocationContainer=ProviderContainer(overrides:[
+      backendModeProvider.overrideWithValue(BackendMode.supabase),
+      supabaseClientProvider.overrideWithValue(client),
+      operationalReadScopeProvider.overrideWithValue(allocationScope),
+    ]);
+    final allocationProvider=eventAllocationsProvider(allocationEvent);
+    final allocationSubscription=allocationContainer.listen(allocationProvider,(_,__){});
+    Future<Map<String,dynamic>> allocationRpc(String name,Map<String,dynamic> params) async {
+      final result=await client.rpc(name,params:params);
+      expect(result is Map && result['success']==true,isTrue,reason:'R43C authorized RPC: $name');
+      return Map<String,dynamic>.from(result as Map);
+    }
+    try {
+      await verifyAllocations(await allocationContainer.read(allocationProvider.future)
+          .timeout(const Duration(seconds:30)));
+      final consumerRepo=allocationContainer.read(allocationsRepositoryProvider);
+      await verifyAllocations(await consumerRepo.listForVehicleDay(allocationBus,allocationDay),bus:allocationBus);
+      List<Allocation> visibleAllocations()=>withoutObsoleteOperationalData(
+          allocationContainer.read(allocationProvider)).valueOrNull??<Allocation>[];
+      final original=allocationId(1);
+      final traveler=allocationPassenger(1);
+      final substitute=allocationPassenger(1207);
+      await allocationRpc('relocate_travel_group',{
+        'p_allocation_ids':[original],'p_target_vehicle_id':transferBus,'p_stop_id':null,
+      });
+      await _until(()=>visibleAllocations().any((x)=>x.id==original &&
+          x.status==AllocationStatus.relocated && x.relocatedToVehicleId==transferBus) &&
+          visibleAllocations().any((x)=>x.passengerId==traveler && x.isActive && x.vehicleId==transferBus));
+      await verifyAllocations(visibleAllocations());
+      final relocated=visibleAllocations().singleWhere((x)=>x.passengerId==traveler && x.isActive).id;
+      final replaced=await allocationRpc('substitute_allocated_passenger',{
+        'p_allocation_id':relocated,'p_substitute_passenger_id':substitute,'p_stop_id':null,
+      });
+      final replacement=replaced['allocation_id'] as String;
+      await _until(()=>visibleAllocations().any((x)=>x.id==relocated && !x.isActive &&
+          x.substitutePassengerId==substitute) &&
+          visibleAllocations().any((x)=>x.id==replacement && x.isActive &&
+            x.passengerId==substitute && x.replacedPassengerId==traveler));
+      await verifyAllocations(visibleAllocations());
+      await allocationRpc('mark_passenger_desisted',{
+        'p_allocation_id':replacement,'p_reason':'R43C synthetic withdrawal',
+      });
+      await _until(()=>visibleAllocations().any((x)=>x.id==replacement &&
+          x.status==AllocationStatus.desisted));
+      expect(visibleAllocations(),hasLength(1208));
+      await verifyAllocations(visibleAllocations());
+      await verifyAllocations(await consumerRepo.listForEvent(allocationEvent),activeOnly:true);
+      await verifyAllocations(await consumerRepo.listForVehicleDay(transferBus,allocationDay),bus:transferBus);
+      expect(await _sql("SELECT count(*) FROM public.operational_allocation_history WHERE event_id='$allocationEvent' AND status='ACTIVE'"),'1204');
+    } finally {
+      allocationSubscription.close();
+      allocationContainer.dispose();
+    }
+    stdout.writeln('PASS: R4.3C actual consumer CDC relocation substitution withdrawal exact historical links and 1208 rows');
+    await _sql("DELETE FROM public.congregation_members WHERE congregation_id='$_congregation' AND user_id='$user'");
+    try {
+      expect(SupabaseRealtimeHub.sessionStamp(client.auth.currentSession),stamp);
+      expect(await client.from('operational_allocation_history').select('id')
+          .eq('event_id',allocationEvent),isEmpty);
+      await expectLater(allocationRepo.listForEvent(allocationEvent,activeOnly:false),throwsStateError);
+      await expectLater(allocationRepo.listForVehicleDay(allocationBus,allocationDay),throwsStateError);
+      expect((await client.from('operational_allocation_history').select('id')
+          .eq('id',foreignAllocation).maybeSingle())?['id'],foreignAllocation);
+    } finally {
+      await _sql("INSERT INTO public.congregation_members(congregation_id,user_id,role,status) "
+          "VALUES ('$_congregation','$user','ADMIN','ACTIVE')");
+    }
+    generation++;
+    await expectLater(allocationRepo.listForEvent(allocationEvent),throwsStateError);
+    await expectLater(allocationRepo.listForVehicleDay(allocationBus,allocationDay),throwsStateError);
+    final recoveredAllocationScope=scope();
+    final recoveredAllocationRepo=SupabaseAllocationsRepository(client,readScope:()=>recoveredAllocationScope);
+    await verifyAllocations(await recoveredAllocationRepo.listForEvent(allocationEvent,activeOnly:false));
+    await verifyAllocations(await recoveredAllocationRepo.listForVehicleDay(allocationBus,allocationDay),bus:allocationBus);
+    stdout.writeln('PASS: R4.3C real membership revocation unchanged session foreign scope retired lease and authorized recovery');
+
 
   } finally {
     await client.dispose();
