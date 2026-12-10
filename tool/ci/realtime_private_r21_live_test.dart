@@ -1922,6 +1922,8 @@ Future<void> _verifyCatalogPagination(String key, String creator) async {
     ]);
     final checkProvider=eventCheckInsProvider(allocationEvent);
     final checkSubscription=checkContainer.listen(checkProvider,(_,__){});
+    final combinedProvider=eventOperationalCheckInProvider(allocationEvent);
+    final combinedSubscription=checkContainer.listen(combinedProvider,(_,__){});
     final targetCheck=allocationId(2);
     try {
       final initial=await checkContainer.read(checkProvider.future).timeout(const Duration(seconds:30));
@@ -1929,6 +1931,20 @@ Future<void> _verifyCatalogPagination(String key, String creator) async {
       expect(initial.where((r)=>r.direction=='OUTBOUND' && r.isAttended),hasLength(1204));
       expect(initial.where((r)=>r.direction=='RETURN' && r.isAbsent),hasLength(1204));
       await verifyChecks(initial);
+      await _until(()=>checkContainer.read(combinedProvider).hasValue);
+      final combined=checkContainer.read(combinedProvider).requireValue;
+      expect(combined.vehicles,hasLength(2));
+      expect(combined.passengers,hasLength(1207));
+      expect(combined.allocations,hasLength(1208));
+      expect(combined.records,hasLength(2408));
+      await verifyAllocations(combined.allocations);
+      await verifyChecks(combined.records);
+      final occupied=combined.occupancy(allocationBus,allocationDay).occupiedSeats+
+          combined.occupancy(transferBus,allocationDay).occupiedSeats;
+      expect(occupied,1204);
+      expect(combined.segmentStatus(targetCheck,'OUTBOUND'),CheckInSegmentStatus.attended);
+      expect(combined.segmentStatus(targetCheck,'RETURN'),CheckInSegmentStatus.absent);
+      stdout.writeln('PASS: R4.3E four real providers complete history occupation and independent segments');
       final consumerCheckRepo=checkContainer.read(checkInRepositoryProvider);
       expect(consumerCheckRepo,isA<SupabaseCheckInRepository>());
       expect(await consumerCheckRepo.hasCheckIn(targetCheck,'OUTBOUND'),isTrue);
@@ -1963,7 +1979,18 @@ Future<void> _verifyCatalogPagination(String key, String creator) async {
       expect(visibleChecks().singleWhere((r)=>r.allocationId==targetCheck &&
           r.direction=='OUTBOUND').isAbsent,isTrue);
       stdout.writeln('PASS: R4.3D actual consumer CDC attendance absence reversal and exact SQL parity');
+      await _until((){
+        final current=checkContainer.read(combinedProvider).valueOrNull;
+        return current!=null && current.records.length==2407 &&
+            current.segmentStatus(targetCheck,'OUTBOUND')==CheckInSegmentStatus.absent &&
+            current.segmentStatus(targetCheck,'RETURN')==CheckInSegmentStatus.pending;
+      });
+      final reconciled=checkContainer.read(combinedProvider).requireValue;
+      await verifyChecks(reconciled.records);
+      await verifyAllocations(reconciled.allocations);
+      stdout.writeln('PASS: R4.3E combined consumer CDC reconciles reversal without dropping histories');
     } finally {
+      combinedSubscription.close();
       checkSubscription.close();
       checkContainer.dispose();
     }
@@ -1976,6 +2003,20 @@ Future<void> _verifyCatalogPagination(String key, String creator) async {
       expect(await client.from('operational_checkin_records').select('id')
           .eq('event_id',allocationEvent),isEmpty);
       expect(await checkRepo.hasCheckIn(targetCheck,'OUTBOUND'),isFalse);
+      final deniedContainer=ProviderContainer(overrides:[
+        backendModeProvider.overrideWithValue(BackendMode.supabase),
+        supabaseClientProvider.overrideWithValue(client),
+        operationalReadScopeProvider.overrideWithValue(checkScope),
+      ]);
+      final deniedSubscription=deniedContainer.listen(combinedProvider,(_,__){});
+      try {
+        await _until(()=>deniedContainer.read(combinedProvider).hasError);
+        expect(deniedContainer.read(combinedProvider).valueOrNull,isNull);
+      } finally {
+        deniedSubscription.close();
+        deniedContainer.dispose();
+      }
+      stdout.writeln('PASS: R4.3E combined consumer rejects revoked membership with original session');
       expect(await client.from('operational_checkin_records').select('id')
           .eq('event_id',foreignEvent),hasLength(1));
       await expectLater(client.rpc('set_checkin_outcome',params:{

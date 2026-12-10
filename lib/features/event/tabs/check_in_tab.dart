@@ -421,11 +421,8 @@ class _CheckInTabState extends ConsumerState<CheckInTab> {
       final access=ref.watch(eventEffectiveAccessProvider(widget.eventId));
       final eventAsync=ref.watchOperational(eventDetailProvider(widget.eventId));
       final dayAsync=ref.watchOperational(eventDaysProvider(widget.eventId));
-      final vehicleAsync=ref.watchOperational(eventVehiclesProvider(widget.eventId));
-      final passengerAsync=ref.watchOperational(eventPassengersProvider(widget.eventId));
-      final allocationAsync=ref.watchOperational(eventAllocationsProvider(widget.eventId));
-      final checkAsync=ref.watchOperational(eventCheckInsProvider(widget.eventId));
-      final sources=<AsyncValue<dynamic>>[eventAsync,dayAsync,vehicleAsync,passengerAsync,allocationAsync,checkAsync];
+      final operational=ref.watchOperational(eventOperationalCheckInProvider(widget.eventId));
+      final sources=<AsyncValue<dynamic>>[eventAsync,dayAsync,operational];
       if (access.hasError || sources.any((s)=>s.hasError)) {
         return EmptyState(icon:Icons.cloud_off_outlined,title:'Check-in indisponível',
           subtitle:'Não foi possível confirmar os dados remotos.',
@@ -448,10 +445,9 @@ class _CheckInTabState extends ConsumerState<CheckInTab> {
       }
       event=loadedEvent;
       days=dayAsync.requireValue;
-      final allVehicles=vehicleAsync.requireValue;
-      final allPassengers=passengerAsync.requireValue;
-      allAllocations=allocationAsync.requireValue;
-      final records=checkAsync.requireValue;
+      final snapshot=operational.requireValue;
+      final allVehicles=snapshot.vehicles;
+      allAllocations=snapshot.allocations;
       vehicleAuthorized=(id)=>_enabledOperation(access,event,id,SctPermission.performCheckIn) ||
           _enabledOperation(access,event,id,SctPermission.performCheckOut);
       vehicles=allVehicles.where((v)=>v.eventId==widget.eventId && vehicleAuthorized(v.id)).toList();
@@ -463,10 +459,10 @@ class _CheckInTabState extends ConsumerState<CheckInTab> {
           subtitle:'O coordenador ainda não liberou o check-in para o seu perfil.');
       }
       scoped=access.hasVehicleScopeRestriction;
-      passengerById=(id)=>allPassengers.where((p)=>p.id==id && p.eventId==widget.eventId).firstOrNull;
-      vehicleById=(id)=>allVehicles.where((v)=>v.id==id && v.eventId==widget.eventId).firstOrNull;
-      allocationsForVehicleDay=(vehicleId,dayId)=>allAllocations.where((a)=>a.vehicleId==vehicleId && a.dayId==dayId).toList();
-      segmentStatus=(id,dir)=>records.where((r)=>r.allocationId==id && r.direction==dir).firstOrNull?.segmentStatus??CheckInSegmentStatus.pending;
+      passengerById=snapshot.passengerById;
+      vehicleById=snapshot.vehicleById;
+      allocationsForVehicleDay=snapshot.allocationsForVehicleDay;
+      segmentStatus=snapshot.segmentStatus;
       if (allAllocations.any((a)=>a.isActive && vehicles.any((v)=>v.id==a.vehicleId) && passengerById(a.passengerId)==null)) {
         return const EmptyState(icon:Icons.error_outline,title:'Dados operacionais incompletos',
           subtitle:'Atualize a lista antes de registrar embarques.');

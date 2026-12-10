@@ -37,6 +37,7 @@ import '../../data/repositories/supabase_vehicles_repository.dart';
 import '../../data/repositories/unavailable_events_repository.dart';
 import '../../data/repositories/unavailable_operational_repositories.dart';
 import 'allocations_repository.dart';
+import 'operational_checkin_snapshot.dart';
 import 'auth_repository.dart';
 import 'check_in_repository.dart';
 import 'events_repository.dart';
@@ -376,6 +377,28 @@ final checkInRepositoryProvider = Provider<CheckInRepository>((ref) {
 final eventCheckInsProvider = StreamProvider.autoDispose.family<List<CheckInRecord>, String>((ref,eventId) {
   final repo = ref.watch(checkInRepositoryProvider);
       return _watchOperational(ref, () => repo.watchCheckIns(eventId), eventId: eventId);
+});
+
+/// Shared consumer projection, without opening another transport or expanding
+/// RLS. The individual feeds retain their own authorized read leases.
+final eventOperationalCheckInProvider = Provider.autoDispose
+    .family<AsyncValue<OperationalCheckInSnapshot>, String>((ref, eventId) {
+  final vehicles = ref.watch(eventVehiclesProvider(eventId));
+  final passengers = ref.watch(eventPassengersProvider(eventId));
+  final allocations = ref.watch(eventAllocationsProvider(eventId));
+  final records = ref.watch(eventCheckInsProvider(eventId));
+  if (ref.watch(backendModeProvider) == BackendMode.supabase &&
+      ref.watch(supabaseClientProvider) != null) {
+    try {
+      final scope = ref.watch(operationalReadScopeProvider);
+      if (scope == null) throw StateError('Ambiente operacional indisponível.');
+      scope.check();
+    } catch (error, stack) {
+      return AsyncError<OperationalCheckInSnapshot>(error, stack);
+    }
+  }
+  return combineOperationalCheckIn(eventId: eventId, vehicles: vehicles,
+    passengers: passengers, allocations: allocations, records: records);
 });
 
 final receiptsRepositoryProvider = Provider<ReceiptsRepository>((ref) {

@@ -668,3 +668,8 @@ Reutiliza fixture R4.3C após 1204 alocações ativas: 2408 registros ida/volta,
 #### R4.3D — homologação oficial
 
 SHA 5ed639da289615d6b47954b4295dd54b91f82477: 6/6 workflows, 11/11 jobs aprovados; Flutter 1472 testes, 186 apontamentos; pgTAP suíte principal 1158, 927 execuções complementares (não necessariamente distintas). Realtime run 48537919576/job 149122081687: três marcadores R4.3D e gate obrigatório PASS, 2408 registros, cap 1000, 2407 após reversão, paridade SQL, CDC, ausência/comparecimento, isolamento, revogação e recuperação. Gates acumulados aprovados, Keystore -1/SCT_AM_EXIT:0, builds Android/Web/Windows, Secret Scan 749/0. R4.3D homologada. R4.3E autorizada, ainda pendente de implementação e prova. F4 suspensa, F5 não iniciada; R0–R10 e cb4b99e preservados.
+
+
+#### R4.3E — candidata de integração operacional
+
+Projeção indexada compartilhada dos quatro providers autorizados no workspace de check-in; preserva históricos, segmentos independentes e ocupação conforme regra existente, rejeita duplicatas e projeções estrangeiras, não reutiliza AsyncValue anterior em erro/loading. Mantém escopo, leases, permissões de veículo e RPCs existentes; sem novo canal, grant, migration, alteração de timeout ou promessa de snapshot transacional. Quatro testes unitários (1476 Flutter esperados), três marcadores integrados reutilizando fixture R4.3C/D (1207 passageiros, 1208 históricos, 1204 vagas, 2408/2407 check-ins, CDC e revogação com JWT original). Candidata não homologada; CI integral obrigatório. Provas adicionais de consistência dos outros consumidores e R4.4 pendentes. F4 suspensa, F5 não iniciada, sem hosted, credenciais, envios reais, cobrança ou promoção; cb4b99e e R0–R10 preservados.
