@@ -67,25 +67,34 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if command -v unzip >/dev/null 2>&1; then
-            unzip -v | head -n 1
+          # Consume unzip -v fully under pipefail (no head pipe / SIGPIPE 141).
+          verify_unzip() {
+            local out
+            out="$(mktemp)"
+            command -v unzip >/dev/null 2>&1 || return 1
+            unzip -v >"$out"
+            sed -n '1p' "$out"
+            rm -f "$out"
+          }
+          if verify_unzip; then
             exit 0
           fi
           for d in '/c/Program Files/Git/usr/bin' '/mingw64/bin'; do
             if [ -x "$d/unzip" ]; then
               echo "$d" >> "$GITHUB_PATH"
               export PATH="$d:$PATH"
-              unzip -v | head -n 1
+              verify_unzip
               exit 0
             fi
           done
           choco install unzip -y --no-progress
-          command -v unzip
-          unzip -v | head -n 1
+          command -v unzip >/dev/null 2>&1
+          verify_unzip
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
           flutter-version: '3.50.1'
+          # Cache remains enabled; cold miss still requires unzip (verified above).
           cache: true
       - name: Install dependencies
         run: flutter pub get
