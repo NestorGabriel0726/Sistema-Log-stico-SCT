@@ -2,39 +2,102 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../domain/models.dart';
 import '../../domain/repositories/vehicles_repository.dart';
+import '../operational_read_context.dart';
+import 'operational_vehicle_pages.dart';
 import 'supabase_error_mapper.dart';
 import 'supabase_mappers.dart';
 import 'supabase_realtime.dart';
 import 'operational_realtime_dependencies.dart';
 
 class SupabaseVehiclesRepository implements VehiclesRepository, RemoteVehicleDepartureRepository {
-  SupabaseVehiclesRepository(this._client);
+  SupabaseVehiclesRepository(this._client, {this.readScope});
 
   final SupabaseClient _client;
+  final OperationalReadScope? Function()? readScope;
+
+  OperationalReadScope? _captureScope() {
+    final scope = readScope?.call();
+    if (readScope != null && scope == null) {
+      throw StateError('Contexto operacional indisponível.');
+    }
+    if (scope != null && !identical(scope.client, _client)) {
+      throw StateError('Cliente operacional alterado.');
+    }
+    scope?.check();
+    return scope;
+  }
+
+  Future<List<Vehicle>> _readGraph(String eventId, OperationalReadScope? scope,
+      void Function() check, {Map<String, dynamic>? targeted}) async {
+    check();
+    if (scope != null) await scope.requireEvent(eventId);
+    final rows = await readOperationalVehicleGraph(
+      eventId: eventId, activeOnly: targeted == null, checkScope: check,
+      readRoots: (cursor, limit) async {
+        if (targeted != null) return cursor == null ? [targeted] : [];
+        var query = _client.from('vehicles').select()
+            .eq('event_id', eventId).neq('status', 'INACTIVE');
+        if (cursor != null) query = query.gt('id', cursor);
+        return await query.order('id', ascending: true).limit(limit);
+      },
+      readStops: (parents, cursor, limit) async {
+        var query = _client.from('vehicle_stops').select()
+            .inFilter('vehicle_id', parents);
+        if (cursor != null) query = query.gt('id', cursor);
+        return await query.order('id', ascending: true).limit(limit);
+      },
+      readSchedules: (parents, vehicleCursor, dayCursor, limit) async {
+        var query = _client.from('vehicle_day_schedules').select()
+            .inFilter('vehicle_id', parents);
+        if (vehicleCursor != null) {
+          // Both cursor components are UUIDs previously validated by the reader.
+          query = query.or('vehicle_id.gt.$vehicleCursor,'
+              'and(vehicle_id.eq.$vehicleCursor,event_day_id.gt.$dayCursor)');
+        }
+        return await query.order('vehicle_id', ascending: true)
+            .order('event_day_id', ascending: true).limit(limit);
+      },
+    );
+    if (scope != null) await scope.requireEvent(eventId);
+    check();
+    return rows.map(vehicleFromRow).toList();
+  }
 
   @override
   Future<List<Vehicle>> listVehicles(String eventId) async {
-    final rows = await _client
-        .from('vehicles')
-        .select('*, vehicle_stops(*), vehicle_day_schedules(*)')
-        .eq('event_id', eventId)
-        .neq('status', 'INACTIVE')
-        .order('name');
-    return (rows as List)
-        .whereType<Map<String, dynamic>>()
-        .map(vehicleFromRow)
-        .toList();
+    final scope = _captureScope();
+    final stamp = SupabaseRealtimeHub.sessionStamp(_client.auth.currentSession);
+    void check() {
+      scope?.check();
+      if (SupabaseRealtimeHub.sessionStamp(_client.auth.currentSession) != stamp) {
+        throw StateError('Sessão remota alterada.');
+      }
+    }
+
+    return _readGraph(eventId, scope, check);
   }
 
   @override
   Future<Vehicle?> getVehicle(String id) async {
-    final row = await _client
-        .from('vehicles')
-        .select('*, vehicle_stops(*), vehicle_day_schedules(*)')
-        .eq('id', id)
-        .maybeSingle();
+    final scope = _captureScope();
+    final stamp = SupabaseRealtimeHub.sessionStamp(_client.auth.currentSession);
+    void check() {
+      scope?.check();
+      if (SupabaseRealtimeHub.sessionStamp(_client.auth.currentSession) != stamp) {
+        throw StateError('Sessão remota alterada.');
+      }
+    }
+
+    check();
+    final row = await _client.from('vehicles').select().eq('id', id).maybeSingle();
+    check();
     if (row == null) return null;
-    return vehicleFromRow(row);
+    if (row['id'] != id || row['event_id'] is! String) {
+      throw const FormatException('Veículo remoto inválido.');
+    }
+    final eventId = row['event_id'] as String;
+    final vehicles = await _readGraph(eventId, scope, check, targeted: row);
+    return vehicles.single;
   }
 
   static StoreResult _validateUpsertVehicleResponse(

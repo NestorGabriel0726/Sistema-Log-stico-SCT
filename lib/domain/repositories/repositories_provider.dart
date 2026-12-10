@@ -212,7 +212,9 @@ final vehiclesRepositoryProvider = Provider<VehiclesRepository>((ref) {
   if (ref.watch(backendModeProvider) == BackendMode.supabase) {
     final client = ref.watch(supabaseClientProvider);
     if (client == null) return const UnavailableVehiclesRepository();
-    return SupabaseVehiclesRepository(client);
+    return SupabaseVehiclesRepository(client,
+      readScope: () => ref.read(operationalReadScopeProvider),
+    );
   }
   return LocalVehiclesRepository(ref.watch(localStoreProvider));
 });
