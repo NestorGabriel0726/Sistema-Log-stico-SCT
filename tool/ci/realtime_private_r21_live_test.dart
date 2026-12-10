@@ -1926,6 +1926,12 @@ Future<void> _verifyCatalogPagination(String key, String creator) async {
     final checkSubscription=checkContainer.listen(checkProvider,(_,__){});
     final combinedProvider=eventOperationalCheckInProvider(allocationEvent);
     final combinedSubscription=checkContainer.listen(combinedProvider,(_,__){});
+    // Match the mounted Dashboard: retain both autoDispose FutureProviders
+    // for the entire consumer proof, including their live dependencies.
+    final detailProvider=eventDetailProvider(allocationEvent);
+    final daysProvider=eventDaysProvider(allocationEvent);
+    final detailSubscription=checkContainer.listen(detailProvider,(_,__){});
+    final daysSubscription=checkContainer.listen(daysProvider,(_,__){});
     final targetCheck=allocationId(2);
     try {
       final initial=await checkContainer.read(checkProvider.future).timeout(const Duration(seconds:30));
@@ -1949,9 +1955,9 @@ Future<void> _verifyCatalogPagination(String key, String creator) async {
       stdout.writeln('PASS: R4.3E four real providers complete history occupation and independent segments');
       // Exercise the exact pure projections called by Dashboard, Vehicles and
       // Passengers using the same four authenticated provider results.
-      final event=await checkContainer.read(eventDetailProvider(allocationEvent).future)
+      final event=await checkContainer.read(detailProvider.future)
           .timeout(const Duration(seconds:30));
-      final days=await checkContainer.read(eventDaysProvider(allocationEvent).future)
+      final days=await checkContainer.read(daysProvider.future)
           .timeout(const Duration(seconds:30));
       expect(event,isNotNull);
       final dashboard=OverviewSnapshot.fromData(event:event!,days:days,
@@ -2045,6 +2051,8 @@ Future<void> _verifyCatalogPagination(String key, String creator) async {
       await verifyChecks(updated.records);
       stdout.writeln('PASS: R4.3E real vehicle passenger CDC reconciles Dashboard and search without invalidation');
     } finally {
+      daysSubscription.close();
+      detailSubscription.close();
       combinedSubscription.close();
       checkSubscription.close();
       checkContainer.dispose();
