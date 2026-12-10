@@ -318,6 +318,12 @@ jobs:
           grep -Fq 'PASS: R4.3E Dashboard Vehicles Passengers shared projections exact SQL history and occupation' "$RUNNER_TEMP/r33-sdk-validation.log"
           grep -Fq 'PASS: R4.3E real vehicle passenger CDC reconciles Dashboard and search without invalidation' "$RUNNER_TEMP/r33-sdk-validation.log"
           echo 'PASS: R4.3E mandatory additional operational consumer markers verified'
+          grep -Fq 'PASS: R4.4A five distinct authenticated users pilot 100 passengers exact identities occupancy and CDC metrics' "$RUNNER_TEMP/r33-sdk-validation.log"
+          grep -Fq 'PASS: R4.4A authenticated synthetic margin complete operational volume and transport metrics' "$RUNNER_TEMP/r33-sdk-validation.log"
+          grep -Fq 'R44A_PILOT users=5 passengers=100 initial_ms=' "$RUNNER_TEMP/r33-sdk-validation.log"
+          grep -Fq 'R44A_PILOT_CDC users=5 all_visible_ms=' "$RUNNER_TEMP/r33-sdk-validation.log"
+          grep -Fq 'R44A_MARGIN users=1 passengers=1207 histories=1208 checkins=2407 initial_ms=' "$RUNNER_TEMP/r33-sdk-validation.log"
+          echo 'PASS: R4.4A mandatory pilot and margin measurements verified'
           grep -Fq 'PASS: R4.2A live paginated financial summaries 1205, exact server cents and scope preserved' "$RUNNER_TEMP/r33-sdk-validation.log"
           echo "PASS: R4.2A mandatory live financial summary marker verified"
           grep -Fq 'PASS: R4.2B candidate graph 1205 passages, 1206 links, exact active and voided cents, allocations and scope' "$RUNNER_TEMP/r33-sdk-validation.log"
