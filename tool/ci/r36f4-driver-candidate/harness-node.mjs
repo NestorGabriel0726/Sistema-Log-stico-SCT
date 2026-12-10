@@ -70,13 +70,19 @@ async function run(f,expected,script='probe-node.mjs'){
  // Integration/positive use the Node bridge which already isolates each child.
  let r,proxy;
  if(kind==='driver'){
-  proxy=createHostPgProxy();
-  const stage=createOperationStage();
-  await proxy.ready();
+  let stage;
   try{
-   r=spawnSync('sudo',unshareIsolateArgs(isolatePythonPath(),proxy.sockPath,[node,'--permission','--allow-fs-read='+process.cwd(),'--allow-fs-read='+join(process.cwd(),'node_modules'),'--allow-fs-read='+join(process.cwd(),'repo'),'--allow-fs-read=/proc',script],stage.sudoAssign),{
+   proxy=createHostPgProxy();
+   stage=createOperationStage();
+   await proxy.ready();
+   r=spawnSync('sudo',unshareIsolateArgs(isolatePythonPath(),proxy.sockPath,[node,'--permission','--allow-fs-read='+process.cwd(),'--allow-fs-read='+join(process.cwd(),'node_modules'),'--allow-fs-read='+join(process.cwd(),'repo'),'--allow-fs-read=/proc',script],stage.sudoAssigns),{
     env:{PATH:process.env.PATH,HOME:process.env.HOME,NO_COLOR:'1',LC_ALL:'C',SCT_F4_NODE24_BIN:node},input:JSON.stringify(f),encoding:'utf8',timeout:45000,maxBuffer:16384,killSignal:'SIGTERM'});
-  }finally{stage.reclaimSync();await proxy.close();}
+  }finally{
+   let cleanupErr;
+   try{stage?.reclaimSync();}catch(e){cleanupErr=e;}
+   try{if(proxy)await proxy.close();}catch(e){cleanupErr??=e;}
+   if(cleanupErr)throw cleanupErr;
+  }
  }else{
   r=spawnSync(node,[script],{
    env:{PATH:process.env.PATH,HOME:process.env.HOME,NO_COLOR:'1',LC_ALL:'C',SCT_F4_NODE24_BIN:node},input:JSON.stringify(f),encoding:'utf8',timeout:90000,maxBuffer:16384});
@@ -183,14 +189,19 @@ async function custodyGates(f){
  console.log('PASS: R3.6-F4 Node single-role credential envelope');
  const raw=async(v,expected)=>{
   const node=nodeBin();
-  const proxy=createHostPgProxy();
-  const stage=createOperationStage();
-  await proxy.ready();
-  let r;
+  let proxy,stage,r;
   try{
-   r=spawnSync('sudo',unshareIsolateArgs(isolatePythonPath(),proxy.sockPath,[node,'--permission','--allow-fs-read='+process.cwd(),'--allow-fs-read='+join(process.cwd(),'node_modules'),'--allow-fs-read='+join(process.cwd(),'repo'),'--allow-fs-read=/proc','transport-child-node.mjs'],stage.sudoAssign),{
+   proxy=createHostPgProxy();
+   stage=createOperationStage();
+   await proxy.ready();
+   r=spawnSync('sudo',unshareIsolateArgs(isolatePythonPath(),proxy.sockPath,[node,'--permission','--allow-fs-read='+process.cwd(),'--allow-fs-read='+join(process.cwd(),'node_modules'),'--allow-fs-read='+join(process.cwd(),'repo'),'--allow-fs-read=/proc','transport-child-node.mjs'],stage.sudoAssigns),{
    env:{PATH:process.env.PATH,HOME:process.env.HOME,LC_ALL:'C',NO_COLOR:'1',SCT_F4_NODE24_BIN:node},input:JSON.stringify(v),encoding:'utf8',timeout:10000,maxBuffer:4096,killSignal:'SIGTERM'});
-  }finally{stage.reclaimSync();await proxy.close();}
+  }finally{
+   let cleanupErr;
+   try{stage?.reclaimSync();}catch(e){cleanupErr=e;}
+   try{if(proxy)await proxy.close();}catch(e){cleanupErr??=e;}
+   if(cleanupErr)throw cleanupErr;
+  }
   check(r.status===0&&!r.signal,'FIXTURE_CUSTODY_CHILD');
   let result;try{result=JSON.parse(r.stdout);}catch{throw Error('FIXTURE_CUSTODY_RESULT');}
   check(JSON.stringify(result)===JSON.stringify(expected),'FIXTURE_CUSTODY_RESULT');

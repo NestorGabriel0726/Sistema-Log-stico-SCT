@@ -6,6 +6,7 @@
 import ctypes
 import fcntl
 import os
+import re
 import shutil
 import signal
 import select
@@ -17,6 +18,8 @@ import sys
 import tempfile
 import threading
 import time
+
+STAGE_OP_RE = re.compile(r"^[0-9a-f]{16}$")
 
 IFF_UP = 0x1
 SIOCGIFFLAGS = 0x8913
@@ -152,12 +155,74 @@ def publish_stage_path(path):
     os.rename(tmp, dest)
 
 
+def stage_op_id():
+    """Optional bridge/harness operation id (16 hex) binding stage ↔ publish slot."""
+    op = os.environ.get("SCT_F4_STAGE_OP", "")
+    if not op:
+        return ""
+    if not STAGE_OP_RE.fullmatch(op):
+        raise SystemExit("NETNS_STAGE_OP")
+    return op
+
+
+def write_stage_op_binding(stage, op_id):
+    """Stamp exclusive stage with the operation id before publish (bind-before-publish).
+
+    Owned by the invoking (non-root) identity so the external supervisor can verify
+    the binding without a privileged read; cleanup still re-checks as root.
+    """
+    if not STAGE_OP_RE.fullmatch(op_id):
+        raise SystemExit("NETNS_STAGE_OP")
+    if not stage_base_ok(stage):
+        raise SystemExit("NETNS_STAGE_PATH")
+    dest = os.path.join(stage, "op.id")
+    tmp = dest + ".tmp"
+    with open(tmp, "w", encoding="ascii") as handle:
+        handle.write(op_id)
+        handle.flush()
+        os.fsync(handle.fileno())
+    os.chmod(tmp, 0o600)
+    if os.geteuid() == 0:
+        uid, gid = target_ids()
+        os.chown(tmp, uid, gid)
+    os.rename(tmp, dest)
+
+
+def verify_stage_op_binding(stage, op_id):
+    """Fail-closed: refuse cleanup unless stage/op.id matches this operation."""
+    if not STAGE_OP_RE.fullmatch(op_id):
+        raise SystemExit("NETNS_STAGE_OP")
+    expected = os.path.join(STAGE_BASE, STAGE_PREFIX + op_id)
+    if stage != expected or not stage_base_ok(stage):
+        raise SystemExit("NETNS_STAGE_OP_MISMATCH")
+    binding = os.path.join(stage, "op.id")
+    try:
+        st = os.lstat(binding)
+    except FileNotFoundError as exc:
+        raise SystemExit("NETNS_STAGE_OP_MISMATCH") from exc
+    if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
+        raise SystemExit("NETNS_STAGE_OP_MISMATCH")
+    with open(binding, "r", encoding="ascii") as handle:
+        got = handle.read().strip()
+    if got != op_id:
+        raise SystemExit("NETNS_STAGE_OP_MISMATCH")
+
+
 def create_exclusive_stage(uid, gid):
     """Atomically create a per-operation stage dir (not keyed by namespaced PID)."""
     if not os.path.isdir(STAGE_BASE):
         raise SystemExit("NETNS_STAGE_BASE")
-    # mkdtemp is O_EXCL-atomic; name includes random entropy, never os.getpid().
-    path = tempfile.mkdtemp(prefix=STAGE_PREFIX, dir=STAGE_BASE)
+    op = stage_op_id()
+    if op:
+        # Deterministic path from operation id so reclaim works even if publish is interrupted.
+        path = os.path.join(STAGE_BASE, STAGE_PREFIX + op)
+        try:
+            os.mkdir(path)
+        except FileExistsError as exc:
+            raise SystemExit("NETNS_STAGE_CREATE") from exc
+    else:
+        # mkdtemp is O_EXCL-atomic; name includes random entropy, never os.getpid().
+        path = tempfile.mkdtemp(prefix=STAGE_PREFIX, dir=STAGE_BASE)
     try:
         # Root-owned stage root with group=target and 0710: only root lists/deletes,
         # but the operation identity can traverse into relay/preserve for stamps and
@@ -172,6 +237,8 @@ def create_exclusive_stage(uid, gid):
         os.chmod(relay, 0o700)
         os.chown(preserve, uid, gid)
         os.chmod(preserve, 0o755)
+        if op:
+            write_stage_op_binding(path, op)
     except OSError as exc:
         try:
             shutil.rmtree(path)
@@ -282,14 +349,18 @@ def remove_stage_verified(stage):
         raise SystemExit("NETNS_STAGE_CLEANUP")
 
 
-def cleanup_stage_external(stage):
+def cleanup_stage_external(stage, op_id=""):
     """External supervisor reclaim: kill only holders of THIS stage, then remove it.
 
     Restricted to stage_base_ok paths — never sweeps unrelated /var/tmp trees.
+    When op_id is provided, refuse unless path and stage/op.id bind to that operation
+    (prevents cross-removal via a forged publish path).
     Fail-closed: any leftover path or holder is NETNS_STAGE_CLEANUP.
     """
     if not stage_base_ok(stage):
         raise SystemExit("NETNS_STAGE_PATH")
+    if op_id:
+        verify_stage_op_binding(stage, op_id)
     # Reap processes still attached to this operation's stage (SIGKILL of sudo can
     # leave the unshare tree alive without running supervise finally). Match by
     # open FDs under the stage and by SCT_F4_STAGE_DIR environ binding.
@@ -497,6 +568,14 @@ def run_host_proxy(sock_path):
     server.bind(sock_path)
     os.chmod(sock_path, 0o600)
     server.listen(64)
+    # Optional disposable CI gate: delay READY until the path appears (readiness-failure proofs).
+    gate = os.environ.get("SCT_F4_HOST_PROXY_READY_GATE", "")
+    if gate:
+        deadline = time.time() + 2.0
+        while not os.path.exists(gate):
+            if time.time() >= deadline:
+                raise SystemExit("HOST_PROXY_GATE")
+            time.sleep(0.01)
     sys.stdout.write("READY\n")
     sys.stdout.flush()
     try:
@@ -728,6 +807,7 @@ def run_supervise(script_path, forward_argv):
     if "--" not in forward_argv:
         raise SystemExit("NETNS_ARGS")
     uid, gid = target_ids()
+    # Bind-before-publish: create_exclusive_stage stamps op.id when SCT_F4_STAGE_OP is set.
     stage = create_exclusive_stage(uid, gid)
     publish_stage_path(stage)
     env = os.environ.copy()
@@ -790,7 +870,13 @@ def main(argv):
         return 0
     if len(argv) >= 3 and argv[1] == "--cleanup-stage":
         # Bridge/harness external reclaim after cancel or SIGKILL of sudo/supervise.
-        cleanup_stage_external(argv[2])
+        # Optional --op-id binds cleanup to the operation that owns the stage.
+        op_id = ""
+        if len(argv) >= 5 and argv[3] == "--op-id":
+            op_id = argv[4]
+        elif len(argv) > 3:
+            raise SystemExit("NETNS_ARGS")
+        cleanup_stage_external(argv[2], op_id=op_id)
         return 0
     if len(argv) >= 2 and argv[1] == "--supervise":
         return run_supervise(os.path.realpath(argv[0]), argv[2:])
@@ -799,7 +885,7 @@ def main(argv):
             "usage: network-isolate-exec.py [--pg-proxy-sock SOCK] -- command...\n"
             "       network-isolate-exec.py --supervise [--pg-proxy-sock SOCK] -- command...\n"
             "       network-isolate-exec.py --host-proxy SOCK\n"
-            "       network-isolate-exec.py --cleanup-stage STAGE_DIR\n"
+            "       network-isolate-exec.py --cleanup-stage STAGE_DIR [--op-id OP]\n"
         )
         return 2
     index = argv.index("--")

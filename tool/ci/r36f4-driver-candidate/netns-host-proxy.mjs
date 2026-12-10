@@ -2,6 +2,7 @@
 // Private 0700 directory + 0600 socket under /var/tmp (survives netns /tmp cover).
 // Per-operation stage publish/reclaim for bridge and harness after SIGKILL of sudo.
 import {spawn,spawnSync} from 'node:child_process';
+import {randomBytes} from 'node:crypto';
 import {chmodSync,existsSync,mkdirSync,readFileSync,rmSync,unlinkSync,realpathSync,mkdtempSync,statSync,writeFileSync} from 'node:fs';
 import {join,dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -17,6 +18,9 @@ function relayBaseDir(){
 function stagePathOk(path){
  return typeof path==='string'&&/^\/var\/tmp\/sct-f4-stage-[A-Za-z0-9_]+$/.test(path);
 }
+function expectedStageForOp(opId){
+ return '/var/tmp/sct-f4-stage-'+opId;
+}
 export function createHostPgProxy(){
  const dir=mkdtempSync(join(relayBaseDir(),'sct-f4-relay-'));
  chmodSync(dir,0o700);
@@ -24,8 +28,13 @@ export function createHostPgProxy(){
  if((st.mode & 0o777)!==0o700)throw Error('HOST_PROXY_DIR_MODE');
  const sockPath=join(dir,'pg.sock');
  if(existsSync(sockPath))unlinkSync(sockPath);
+ const env={PATH:process.env.PATH,LC_ALL:'C'};
+ // Optional CI-only ready gate (see network-isolate-exec run_host_proxy).
+ if(typeof process.env.SCT_F4_HOST_PROXY_READY_GATE==='string'&&process.env.SCT_F4_HOST_PROXY_READY_GATE){
+  env.SCT_F4_HOST_PROXY_READY_GATE=process.env.SCT_F4_HOST_PROXY_READY_GATE;
+ }
  const child=spawn('python3',[isolateScript,'--host-proxy',sockPath],{
-  env:{PATH:process.env.PATH,LC_ALL:'C'},stdio:['ignore','pipe','pipe']});
+  env,stdio:['ignore','pipe','pipe']});
  let ready=false,failed=null;
  const closed=new Promise(resolve=>child.once('close',(code,signal)=>resolve({code,signal})));
  child.once('error',error=>{failed=error;});
@@ -64,13 +73,19 @@ export function createHostPgProxy(){
 /**
  * Per-operation exclusive stage identity for the real bridge/harness lifecycle.
  * Isolation limit: publish slots live under /var/tmp (shared host dir, outside
- * /tmp|/run|/var/run covers). Reclaim only removes the stage path published for
- * THIS slot — never a sweep of sibling operations.
+ * /tmp|/run|/var/run covers). Reclaim only removes the stage bound to THIS op id —
+ * never a sweep of sibling operations. Deterministic stage path from opId allows
+ * reclaim even when publish is interrupted before completion.
  */
 export function createOperationStage(){
+ const opId=randomBytes(8).toString('hex');
+ const expectedStage=expectedStageForOp(opId);
  const slot=mkdtempSync(join(relayBaseDir(),'sct-f4-op-'));
  chmodSync(slot,0o700);
  const publishPath=join(slot,'stage.path');
+ const opPath=join(slot,'op.id');
+ writeFileSync(opPath,opId,{encoding:'utf8',mode:0o600});
+ chmodSync(opPath,0o600);
  // Pre-create empty publish file so the operation identity exists even if init fails
  // before supervise writes the stage path.
  writeFileSync(publishPath,'',{encoding:'utf8',mode:0o600});
@@ -78,16 +93,18 @@ export function createOperationStage(){
  let done=false;
  function readPublished(){
   if(!existsSync(publishPath))return '';
-  const raw=readFileSync(publishPath,'utf8').replace(/\s+/g,'');
-  return raw;
+  return readFileSync(publishPath,'utf8').replace(/\s+/g,'');
  }
  function reclaimSync(){
   if(done)return;
-  const stage=readPublished();
+  const published=readPublished();
+  // Prefer published path when present; otherwise reclaim deterministic op-bound path
+  // (covers interruption after mkdir/bind but before publish rename).
+  const stage=published||(existsSync(expectedStage)?expectedStage:'');
   if(stage){
    if(!stagePathOk(stage))throw Error('STAGE_PUBLISH_INVALID');
-   // Privileged reclaim: kill holders of this stage only, then remove_stage_verified.
-   const r=spawnSync('sudo',['-n','python3',isolateScript,'--cleanup-stage',stage],{
+   if(stage!==expectedStage)throw Error('STAGE_OP_MISMATCH');
+   const r=spawnSync('sudo',['-n','python3',isolateScript,'--cleanup-stage',stage,'--op-id',opId],{
     encoding:'utf8',env:{PATH:process.env.PATH,LC_ALL:'C'}});
    if(r.status!==0||existsSync(stage))throw Error('STAGE_CLEANUP');
   }
@@ -96,22 +113,29 @@ export function createOperationStage(){
   done=true;
  }
  return {
+  opId,
+  expectedStage,
   publishPath,
   slotPath:slot,
-  /** sudo argv assignment so env_reset cannot drop the publish path. */
-  sudoAssign:'SCT_F4_STAGE_PUBLISH='+publishPath,
+  /** sudo argv assignments so env_reset cannot drop publish/op binding. */
+  sudoAssigns:[
+   'SCT_F4_STAGE_PUBLISH='+publishPath,
+   'SCT_F4_STAGE_OP='+opId
+  ],
+  /** @deprecated use sudoAssigns — kept as first assign for older call sites */
+  get sudoAssign(){return this.sudoAssigns[0];},
   readPublished,
   reclaimSync,
   async reclaim(){reclaimSync();}
  };
 }
 export function isolatePythonPath(){return realpathSync(isolateScript);}
-export function unshareIsolateArgs(isolatePath,sockPath,innerArgs,stageAssign){
+export function unshareIsolateArgs(isolatePath,sockPath,innerArgs,stageAssigns){
  // sudo → isolate --supervise → unshare -n -m -p (signalable cancel path for the bridge).
- const assigns=stageAssign?[stageAssign]:[];
+ const assigns=Array.isArray(stageAssigns)?stageAssigns:(stageAssigns?[stageAssigns]:[]);
  return ['-n',...assigns,'python3',isolatePath,'--supervise','--pg-proxy-sock',sockPath,'--',...innerArgs];
 }
-export function unshareSelftestArgs(isolatePath,innerArgs,stageAssign){
- const assigns=stageAssign?[stageAssign]:[];
+export function unshareSelftestArgs(isolatePath,innerArgs,stageAssigns){
+ const assigns=Array.isArray(stageAssigns)?stageAssigns:(stageAssigns?[stageAssigns]:[]);
  return ['-n',...assigns,'python3',isolatePath,'--supervise','--',...innerArgs];
 }

@@ -3,7 +3,8 @@
 # Proves UID drop, capability clear, no_new_privs, IPv4/IPv6 deny+loopback allow,
 # unauthorized Unix socket deny (pathname + abstract; /tmp + /run + /var/run),
 # private relay dir/cleanup, bridge-path descendant reap, fail-closed residuals,
-# exclusive atomic stage dirs (concurrent + bridge reclaim after SIGKILL).
+# exclusive atomic stage dirs (concurrent + bridge reclaim after SIGKILL),
+# operation↔staging binding and targeted acquire/ready/publish/reclaim failure proofs.
 # Isolation limit: only /tmp|/run|/var/run are covered; /var/tmp stages stay host-visible
 # for per-operation publish/reclaim — disposable CI isolation, not absolute production isolation.
 # No PostgreSQL required. Fail-closed without sudo/unshare/setpriv.
@@ -647,14 +648,14 @@ rm -f -- "$STAGE_RESULT"
 cat > "$HOST_STATE/bridge_sigkill_reclaim.mjs" <<JS
 import {spawn} from 'node:child_process';
 import {existsSync,writeFileSync} from 'node:fs';
-import {createOperationStage,isolatePythonPath,unshareSelftestArgs} from '${PROXY_MOD_ABS}';
+import {createOperationStage,isolatePythonPath} from '${PROXY_MOD_ABS}';
 const hold=process.env.SCT_F4_STAGE_HOLD;
 const resultPath=process.env.SCT_F4_STAGE_RESULT;
 if(typeof hold!=='string'||hold.length===0){console.error('NO_HOLD');process.exit(2);}
 const stage=createOperationStage();
 const isolate=isolatePythonPath();
-// sudo argv assignments survive env_reset (same pattern as the real bridge publish assign).
-const child=spawn('sudo',['-n',stage.sudoAssign,'SCT_F4_STAGE_TOKEN=K','PATH='+process.env.PATH,'HOME='+(process.env.HOME||'/var/tmp'),'python3',isolate,'--supervise','--','python3',hold],{
+// sudo argv assignments (publish + op binding) survive env_reset — same as real bridge.
+const child=spawn('sudo',['-n',...stage.sudoAssigns,'SCT_F4_STAGE_TOKEN=K','PATH='+process.env.PATH,'HOME='+(process.env.HOME||'/var/tmp'),'python3',isolate,'--supervise','--','python3',hold],{
  env:{PATH:process.env.PATH,HOME:process.env.HOME,LC_ALL:'C'},
  stdio:['ignore','ignore','ignore']
 });
@@ -664,9 +665,9 @@ for(let i=0;i<100;i++){
  if(published)break;
  await new Promise(r=>setTimeout(r,50));
 }
-if(!published||!existsSync(published)){
+if(!published||!existsSync(published)||published!==stage.expectedStage){
  try{stage.reclaimSync();}catch{}
- writeFileSync(resultPath,JSON.stringify({ok:false,reason:'PUBLISH'}));
+ writeFileSync(resultPath,JSON.stringify({ok:false,reason:'PUBLISH',published,expected:stage.expectedStage}));
  process.exit(1);
 }
 // Abrupt SIGKILL of the sudo wrapper — supervise finally does not run.
@@ -684,6 +685,7 @@ const slotRemains=existsSync(stage.slotPath);
 writeFileSync(resultPath,JSON.stringify({
  ok:!reclaimError&&!remains&&!slotRemains,
  stage:published,
+ opId:stage.opId,
  reclaimError,
  remains,
  slotRemains
@@ -729,6 +731,178 @@ if ss -ltnp 2>/dev/null | grep -F "$STAGE_K" >/dev/null; then
   exit 1
 fi
 echo 'PASS: R3.6-F4 Node netns exclusive stage cleanup externally verified' | tee -a "$TMP/out.log"
+
+# ---------------------------------------------------------------------------
+# Targeted lifecycle: acquire/ready/publish/reclaim failures + op binding
+# ---------------------------------------------------------------------------
+LIFECYCLE_RESULT="$HOST_STATE/lifecycle-failures.json"
+rm -f -- "$LIFECYCLE_RESULT"
+cat > "$HOST_STATE/stage_bind_only.py" <<'PY'
+"""Create an op-bound exclusive stage without publishing (interrupt-before-publish)."""
+import importlib.util
+import sys
+spec = importlib.util.spec_from_file_location("iso", sys.argv[1])
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+uid, gid = mod.target_ids()
+path = mod.create_exclusive_stage(uid, gid)
+print(path)
+PY
+cat > "$HOST_STATE/lifecycle_failures.mjs" <<JS
+import {spawn,spawnSync} from 'node:child_process';
+import {existsSync,readFileSync,writeFileSync} from 'node:fs';
+import {createHostPgProxy,createOperationStage,isolatePythonPath} from '${PROXY_MOD_ABS}';
+const isolate=isolatePythonPath();
+const results={};
+
+function assert(cond,label){if(!cond)throw Error(label);}
+
+// 1) Partial acquisition: stage slot only — reclaim cleans slot, no cross paths.
+{
+ const stage=createOperationStage();
+ assert(existsSync(stage.slotPath),'SLOT_MISSING');
+ assert(stage.readPublished()==='','PUBLISH_PREMATURE');
+ assert(!existsSync(stage.expectedStage),'STAGE_PREMATURE');
+ stage.reclaimSync();
+ assert(!existsSync(stage.slotPath),'SLOT_REMAINS');
+ assert(!existsSync(stage.expectedStage),'STAGE_REMAINS');
+ results.slotOnlyReclaim=true;
+}
+
+// 2) Interrupt before publish: bind-before-publish stage exists; publish empty;
+//    reclaimSync must remove via expectedStage + --op-id (not publish content).
+{
+ const stage=createOperationStage();
+ const binder=process.env.SCT_F4_STAGE_BIND;
+ assert(typeof binder==='string'&&binder.length>0,'BIND_SCRIPT');
+ const created=spawnSync('sudo',['-n','SCT_F4_STAGE_OP='+stage.opId,'PATH='+process.env.PATH,'HOME='+(process.env.HOME||'/var/tmp'),
+  'python3',binder,isolate],{encoding:'utf8',env:{PATH:process.env.PATH,LC_ALL:'C'}});
+ assert(created.status===0,'BIND_CREATE:'+String(created.stderr||created.stdout||''));
+ const path=(created.stdout||'').trim();
+ assert(path===stage.expectedStage,'BIND_PATH');
+ assert(existsSync(path+'/op.id'),'BIND_OP_FILE');
+ assert(readFileSync(path+'/op.id','utf8').trim()===stage.opId,'BIND_OP_VALUE');
+ assert(stage.readPublished()==='','PUBLISH_STILL_EMPTY');
+ stage.reclaimSync();
+ assert(!existsSync(path),'INTERRUPT_STAGE_REMAINS');
+ assert(!existsSync(stage.slotPath),'INTERRUPT_SLOT_REMAINS');
+ results.interruptBeforePublish=true;
+}
+
+// 3) Privileged reclaim rejects wrong op-id (no cross-removal); correct reclaim wins.
+{
+ const hold=process.env.SCT_F4_STAGE_HOLD;
+ const a=createOperationStage();
+ const b=createOperationStage();
+ const childA=spawn('sudo',['-n',...a.sudoAssigns,'SCT_F4_STAGE_TOKEN=LA','PATH='+process.env.PATH,'HOME='+(process.env.HOME||'/var/tmp'),
+  'python3',isolate,'--supervise','--','python3',hold],{stdio:['ignore','ignore','ignore'],env:{PATH:process.env.PATH,HOME:process.env.HOME,LC_ALL:'C'}});
+ const childB=spawn('sudo',['-n',...b.sudoAssigns,'SCT_F4_STAGE_TOKEN=LB','PATH='+process.env.PATH,'HOME='+(process.env.HOME||'/var/tmp'),
+  'python3',isolate,'--supervise','--','python3',hold],{stdio:['ignore','ignore','ignore'],env:{PATH:process.env.PATH,HOME:process.env.HOME,LC_ALL:'C'}});
+ let pubA='',pubB='';
+ for(let i=0;i<100;i++){
+  pubA=a.readPublished();pubB=b.readPublished();
+  if(pubA&&pubB)break;
+  await new Promise(r=>setTimeout(r,50));
+ }
+ assert(pubA===a.expectedStage&&pubB===b.expectedStage,'OP_PUBLISH');
+ assert(existsSync(pubA)&&existsSync(pubB),'OP_STAGES');
+ // Wrong op-id against B's path must fail closed and leave B intact.
+ const wrong=spawnSync('sudo',['-n','python3',isolate,'--cleanup-stage',pubB,'--op-id',a.opId],{encoding:'utf8',env:{PATH:process.env.PATH,LC_ALL:'C'}});
+ assert(wrong.status!==0,'CROSS_SHOULD_FAIL');
+ assert(existsSync(pubB),'CROSS_REMOVED_B');
+ assert(existsSync(pubA),'CROSS_REMOVED_A');
+ // Forged publish path (A's slot points at B) must be rejected by reclaimSync.
+ writeFileSync(a.publishPath,pubB,{encoding:'utf8',mode:0o600});
+ let forgedErr=null;
+ try{a.reclaimSync();}catch(e){forgedErr=e?.message??String(e);}
+ assert(forgedErr==='STAGE_OP_MISMATCH','FORGE_NOT_REJECTED');
+ assert(existsSync(pubB),'FORGE_REMOVED_B');
+ // Restore correct publish for A's real reclaim; independent of B.
+ writeFileSync(a.publishPath,pubA,{encoding:'utf8',mode:0o600});
+ try{childA.kill('SIGKILL');}catch{}
+ await new Promise(r=>childA.once('close',r));
+ a.reclaimSync();
+ assert(!existsSync(pubA),'A_REMAINS');
+ assert(existsSync(pubB),'B_LOST_AFTER_A');
+ try{childB.kill('SIGKILL');}catch{}
+ await new Promise(r=>childB.once('close',r));
+ b.reclaimSync();
+ assert(!existsSync(pubB),'B_REMAINS');
+ results.opBindingReject=true;
+}
+
+// 4) Readiness failure + independent reclaim/close + concurrency counter recovery.
+{
+ let active=0;
+ async function protectedOp(run){
+  active++;
+  let proxy,stage,runErr,reclaimErr,closeErr;
+  try{
+   proxy=createHostPgProxy();
+   stage=createOperationStage();
+   await run(proxy,stage);
+  }catch(e){runErr=e;}
+  finally{
+   try{stage?.reclaimSync();}catch(e){reclaimErr=e;}
+   try{if(proxy)await proxy.close();}catch(e){closeErr=e;}
+   active--;
+  }
+  return {runErr,reclaimErr,closeErr,active,stage,proxy};
+ }
+ // Ready failure: gate never appears → host-proxy exits before READY; finally still cleans.
+ const gate=process.env.SCT_F4_LIFECYCLE_GATE;
+ assert(typeof gate==='string'&&gate.length>0,'GATE_PATH');
+ process.env.SCT_F4_HOST_PROXY_READY_GATE=gate;
+ const readyFail=await protectedOp(async(proxy,stage)=>{
+  await proxy.ready();
+ });
+ delete process.env.SCT_F4_HOST_PROXY_READY_GATE;
+ assert(readyFail.runErr,'READY_SHOULD_FAIL');
+ assert(!readyFail.reclaimErr,'READY_RECLAIM_ERR');
+ assert(!existsSync(readyFail.stage.slotPath),'READY_SLOT_REMAINS');
+ assert(readyFail.active===0,'READY_ACTIVE');
+ // Reclaim error must not block proxy.close (independent cleanup).
+ const indep=await protectedOp(async(proxy,stage)=>{
+  await proxy.ready();
+  // Forge publish to a foreign op path so reclaim throws STAGE_OP_MISMATCH.
+  const peer=createOperationStage();
+  writeFileSync(stage.publishPath,peer.expectedStage,{encoding:'utf8',mode:0o600});
+  peer.reclaimSync();
+  throw Error('FORCED_RUN');
+ });
+ assert(indep.runErr?.message==='FORCED_RUN','INDEP_RUN');
+ assert(indep.reclaimErr?.message==='STAGE_OP_MISMATCH','INDEP_RECLAIM');
+ assert(!indep.closeErr,'INDEP_CLOSE_BLOCKED');
+ assert(indep.active===0,'INDEP_ACTIVE');
+ assert(!existsSync(indep.proxy.dirPath),'INDEP_PROXY_DIR');
+ // Fail-closed reclaim left the slot; sweep only this proof's residue.
+ spawnSync('rm',['-rf','--',indep.stage.slotPath],{encoding:'utf8'});
+ assert(!existsSync(indep.stage.slotPath),'INDEP_SLOT_SWEEP');
+ results.readyAndIndependentCleanup=true;
+}
+
+writeFileSync(process.env.SCT_F4_LIFECYCLE_RESULT,JSON.stringify({ok:true,...results}));
+process.exit(0);
+JS
+LIFECYCLE_GATE="$HOST_STATE/host-proxy.ready.gate"
+rm -f -- "$LIFECYCLE_GATE"
+SCT_F4_STAGE_HOLD="$STAGE_HOLD_PY" SCT_F4_LIFECYCLE_RESULT="$LIFECYCLE_RESULT" \
+SCT_F4_LIFECYCLE_GATE="$LIFECYCLE_GATE" SCT_F4_STAGE_BIND="$HOST_STATE/stage_bind_only.py" \
+  "$NODE_BIN" "$HOST_STATE/lifecycle_failures.mjs" || {
+  echo 'FAIL: lifecycle failure proofs exited non-zero' >&2
+  [[ -f "$LIFECYCLE_RESULT" ]] && cat "$LIFECYCLE_RESULT" >&2 || true
+  exit 1
+}
+test -f "$LIFECYCLE_RESULT"
+python3 - "$LIFECYCLE_RESULT" <<'PY'
+import json, sys
+data = json.load(open(sys.argv[1], encoding="utf8"))
+need = ("slotOnlyReclaim", "interruptBeforePublish", "opBindingReject", "readyAndIndependentCleanup")
+if not data.get("ok") or any(not data.get(k) for k in need):
+    print("FAIL: lifecycle failure proofs incomplete:", data, file=sys.stderr)
+    sys.exit(1)
+PY
+echo 'PASS: R3.6-F4 Node netns lifecycle failure proofs (acquire/ready/publish/reclaim)' | tee -a "$TMP/out.log"
 
 # Stop decoy listeners (success path only reaches here).
 kill -KILL "$SIBLING_PID" 2>/dev/null || true

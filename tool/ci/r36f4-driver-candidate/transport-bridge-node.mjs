@@ -11,6 +11,7 @@ const codes=['CONFIG','QUERY','IDENTITY','PARAMETER','BUSY','42501','28P01','280
 const allowed={publisher:new Set([SQL.begin,SQL.publish]),verifier:new Set([SQL.session,SQL.reserve,SQL.claim,SQL.finish])};
 const resultValid=v=>typeof v==='string'&&(/^[1-9][0-9]{0,18}$/.test(v)||['t','f','DIAGNOSTIC_VERIFIED','DENIED','REJECTED','REVOKED'].includes(v));
 const here=dirname(fileURLToPath(import.meta.url));
+const stageCleanupCode=e=>e?.message==='STAGE_CLEANUP'||e?.message==='STAGE_PUBLISH_INVALID'||e?.message==='STAGE_SLOT_CLEANUP'||e?.message==='STAGE_OP_MISMATCH';
 function nodeBinary(){
  const path=process.env.SCT_F4_NODE24_BIN;
  if(typeof path!=='string'||path.length===0||path.length>512)throw deny('CONFIG');
@@ -29,23 +30,26 @@ function createRoleBridge(kind,options){
   if(!Array.isArray(args))throw deny('PARAMETER');
   const input=operationEnvelope(config,kind,statement,args,id);
   if(Buffer.byteLength(input)>16384)throw deny('PARAMETER');
-  if(active>=4)throw deny('BUSY');active++;
-  const proxy=createHostPgProxy();
-  const stage=createOperationStage();
+  if(active>=4)throw deny('BUSY');
+  active++;
+  let proxy,stage,result,queryError;
   try{
+   // Acquisition inside the protected block so partial init still reclaims/closes.
+   proxy=createHostPgProxy();
+   stage=createOperationStage();
    await proxy.ready();
-   return await new Promise((resolve,reject)=>{
+   result=await new Promise((resolve,reject)=>{
     let stdout='',size=0,failed=null,timer;
     const node=nodeBinary();
     // Empty netns + loopback-only egress; Postgres reaches host via Unix proxy.
-    // Stage publish is bound to this operation so SIGKILL of sudo still reclaims.
+    // Stage publish+op id are bound to this operation so SIGKILL of sudo still reclaims.
     const c=spawn('sudo',unshareIsolateArgs(isolatePythonPath(),proxy.sockPath,[node,
      '--permission',
      '--allow-fs-read='+here,
      '--allow-fs-read='+join(here,'node_modules'),
      '--allow-fs-read='+join(here,'repo'),
      '--allow-fs-read=/proc',
-     'transport-child-node.mjs'],stage.sudoAssign),{
+     'transport-child-node.mjs'],stage.sudoAssigns),{
      cwd:here,
      env:{PATH:process.env.PATH,HOME:process.env.HOME,LC_ALL:'C',NO_COLOR:'1',SCT_F4_NODE24_BIN:node},
      stdio:['pipe','pipe','pipe']});
@@ -62,8 +66,6 @@ function createRoleBridge(kind,options){
     c.on('error',()=>{failed??='DATABASE';});
     c.once('close',(code,exitSignal)=>{
      clearTimeout(timer);abortSignal?.removeEventListener('abort',onAbort);
-     // External reclaim after close (covers SIGKILL of sudo skipping supervise finally).
-     try{stage.reclaimSync();}catch{failed??='CLOSE';}
      if(failed||code!==0||exitSignal){reject(deny(failed??'DATABASE'));return;}
      try{
       const v=JSON.parse(stdout);
@@ -75,17 +77,18 @@ function createRoleBridge(kind,options){
     timer=setTimeout(()=>stop('TIMEOUT'),4800);
     if(abortSignal?.aborted)onAbort();else c.stdin.end(input);
    });
-  }finally{
-   try{stage.reclaimSync();}catch(e){
-    // Fail-closed: leftover stage must surface even if the query already settled.
-    try{await proxy.close();}catch{}
-    active--;
-    throw e?.message==='STAGE_CLEANUP'||e?.message==='STAGE_PUBLISH_INVALID'||e?.message==='STAGE_SLOT_CLEANUP'
-     ?deny('CLOSE'):e;
-   }
+  }catch(e){queryError=e;}
+  finally{
+   // Independent cleanup: reclaim and proxy.close never block each other; active always recovers.
+   let reclaimErr,closeErr;
+   try{stage?.reclaimSync();}catch(e){reclaimErr=e;}
+   try{if(proxy)await proxy.close();}catch(e){closeErr=e;}
    active--;
-   await proxy.close();
+   if(reclaimErr)throw stageCleanupCode(reclaimErr)?deny('CLOSE'):reclaimErr;
+   if(closeErr)throw closeErr?.message==='HOST_PROXY_CLEANUP'?deny('CLOSE'):closeErr;
   }
+  if(queryError)throw queryError;
+  return result;
  }
  return Object.freeze(kind==='publisher'?{publisherQuery:(s,a)=>query(s,a)}:{verifierQuery:(s,a,id,signal)=>query(s,a,id,signal)});
 }
