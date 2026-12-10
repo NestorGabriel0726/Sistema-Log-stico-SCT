@@ -286,7 +286,7 @@ jobs:
           exit "$EXIT_CODE"
 
       - name: Reset local database and prepare upgrade baseline (no seed)
-        # Realtime independently tests a clean reset of all 72 migrations.
+        # Realtime independently tests a clean reset of all 73 migrations.
         # This job additionally proves the upgrade of the prior 69 and advisor delta.
         shell: bash
         run: |
@@ -299,9 +299,11 @@ jobs:
             printf '%s  %s\n' '4c553ac00f85213aeca49d8038e5868d8d8820b54b9649c80d029ed3c2f186cf' "$capacity" | sha256sum -c -
             hardening="supabase/migrations/20261209212729_r42_fixed_helper_search_path.sql"
             printf '%s  %s\n' '19cb1f012131f33c4f35208336a52d6ccdbf662951022a46ec213b89fab5f67f' "$hardening" | sha256sum -c -
+            release="supabase/migrations/20261210161937_r44b2_financial_capture.sql"
+            printf '%s  %s\n' '0d96f0db07b877f2603750d2e5b9209cd68a676f624c163773d81360598e71b9' "$release" | sha256sum -c -
             temporary="$(mktemp -d "$RUNNER_TEMP/r42-baseline.XXXXXX")"
             restore() {
-              for f in "$migration" "$capacity" "$hardening"; do
+              for f in "$migration" "$capacity" "$hardening" "$release"; do
                 if test -f "$temporary/$(basename "$f")"; then
                   mv "$temporary/$(basename "$f")" "$f"
                 fi
@@ -309,7 +311,7 @@ jobs:
               rmdir "$temporary"
             }
             trap restore EXIT
-            mv "$migration" "$capacity" "$hardening" "$temporary/"
+            mv "$migration" "$capacity" "$hardening" "$release" "$temporary/"
           fi
           supabase db reset --local --no-seed
 
@@ -326,9 +328,11 @@ jobs:
           printf '%s  %s\n' '4c553ac00f85213aeca49d8038e5868d8d8820b54b9649c80d029ed3c2f186cf' "$capacity" | sha256sum -c -
           hardening="supabase/migrations/20261209212729_r42_fixed_helper_search_path.sql"
           printf '%s  %s\n' '19cb1f012131f33c4f35208336a52d6ccdbf662951022a46ec213b89fab5f67f' "$hardening" | sha256sum -c -
+          release="supabase/migrations/20261210161937_r44b2_financial_capture.sql"
+          printf '%s  %s\n' '0d96f0db07b877f2603750d2e5b9209cd68a676f624c163773d81360598e71b9' "$release" | sha256sum -c -
           temporary="$(mktemp -d "$RUNNER_TEMP/r42-upgrade70.XXXXXX")"
           restore() {
-            for f in "$capacity" "$hardening"; do
+            for f in "$capacity" "$hardening" "$release"; do
               if test -f "$temporary/$(basename "$f")"; then
                 mv "$temporary/$(basename "$f")" "$f"
               fi
@@ -336,7 +340,7 @@ jobs:
             rmdir "$temporary"
           }
           trap restore EXIT
-          mv "$capacity" "$hardening" "$temporary/"
+          mv "$capacity" "$hardening" "$release" "$temporary/"
           bash tool/ci/r42_release_migration_preflight.sh
 
       - name: R4.2 validate checked-in capacity migration and advisor delta
@@ -347,6 +351,8 @@ jobs:
           umask 077
           test "${GITHUB_ACTIONS:-}" = true
           export PGHOST=127.0.0.1 PGPORT=54322 PGDATABASE=postgres PGUSER=postgres PGPASSWORD=postgres
+          release="supabase/migrations/20261210161937_r44b2_financial_capture.sql"
+          printf '%s  %s\n' '0d96f0db07b877f2603750d2e5b9209cd68a676f624c163773d81360598e71b9' "$release" | sha256sum -c -
           work="$(mktemp -d "$RUNNER_TEMP/r42-capacity.XXXXXX")"
           hardening="supabase/migrations/20261209212729_r42_fixed_helper_search_path.sql"
           printf '%s  %s\n' '19cb1f012131f33c4f35208336a52d6ccdbf662951022a46ec213b89fab5f67f' "$hardening" | sha256sum -c -
@@ -355,10 +361,13 @@ jobs:
             if test -f "$work/$(basename "$hardening")"; then
               mv "$work/$(basename "$hardening")" "$hardening"
             fi
+            if test -f "$work/$(basename "$release")"; then
+              mv "$work/$(basename "$release")" "$release"
+            fi
             rm -rf "$work"
           }
           trap restore EXIT
-          mv "$hardening" "$work/"
+          mv "$hardening" "$release" "$work/"
           test "$(psql -XAtqw -v ON_ERROR_STOP=1 -c 'SELECT count(*) FROM supabase_migrations.schema_migrations')" = 70
           supabase db advisors --local --type security --level warn --fail-on none --output-format json > "$work/before.json" 2>"$work/before.err"
           python3 tool/ci/r42_security_advisor_delta.py "$work/before.json" "$work/before.json"
@@ -416,6 +425,12 @@ jobs:
         shell: bash
         run: |
           bash -n tool/ci/r42_helper_search_path_preflight.sh
+          set -euo pipefail
+          release="supabase/migrations/20261210161937_r44b2_financial_capture.sql"
+          printf '%s  %s\n' '0d96f0db07b877f2603750d2e5b9209cd68a676f624c163773d81360598e71b9' "$release" | sha256sum -c -
+          temporary="$(mktemp -d "$RUNNER_TEMP/r44-baseline72.XXXXXX")"
+          trap 'if test -f "$temporary/$(basename "$release")"; then mv "$temporary/$(basename "$release")" "$release"; fi; rmdir "$temporary"' EXIT
+          mv "$release" "$temporary/"
           bash tool/ci/r42_helper_search_path_preflight.sh
 
       - name: R4.2-C2M.4 baseline security parity
@@ -444,6 +459,15 @@ jobs:
           assert not load(sys.argv[1]) and not load(sys.argv[2])
           PY
           echo 'PASS: R4.2-C2M.4 baseline preserved zero local security warnings'
+
+      - name: R4.4B2b verify checked-in migration upgrade and rollback
+        if: github.ref == 'refs/heads/sct/android-web-windows'
+        shell: bash
+        run: |
+          bash -n tool/ci/r44_release_migration_preflight.sh
+          bash -n tool/ci/r44_release_migration_verify.sh
+          bash tool/ci/r44_release_migration_preflight.sh
+          bash tool/ci/r44_release_migration_verify.sh
 
       - name: Inspect PostgreSQL version, pgcrypto schema and ensure pgTAP
         id: database
