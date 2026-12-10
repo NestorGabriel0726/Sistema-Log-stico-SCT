@@ -1128,6 +1128,22 @@ jobs:
           SCT_F4_NODE24_BIN="$SCT_F4_NODE24_BIN" "$repo_root/tool/ci/r36f4_node_netns_selftest.sh" \
             | tee "$RUNNER_TEMP/sct-f4-node-netns.log"
           test "$(grep -Fxc 'PASS: R3.6-F4 Node effective network isolation self-test (disposable netns; no PostgreSQL)' "$RUNNER_TEMP/sct-f4-node-netns.log")" = 1
+          for marker in \
+            'PASS: R3.6-F4 Node netns non-root uid/gid after privileged setup' \
+            'PASS: R3.6-F4 Node netns capabilities cleared including bounding set' \
+            'PASS: R3.6-F4 Node netns no_new_privs enforced' \
+            'PASS: R3.6-F4 Node netns IPv4 external egress denied' \
+            'PASS: R3.6-F4 Node netns IPv6 external egress denied' \
+            'PASS: R3.6-F4 Node netns IPv4 loopback allowed' \
+            'PASS: R3.6-F4 Node netns IPv6 loopback allowed' \
+            'PASS: R3.6-F4 Node netns unauthorized Unix sockets denied' \
+            'PASS: R3.6-F4 Node netns private relay socket directory permissions' \
+            'PASS: R3.6-F4 Node netns relay socket cleanup verified' \
+            'PASS: R3.6-F4 Node netns descendant cleanup on cancel' \
+            'PASS: R3.6-F4 Node netns hardening gates complete'
+          do
+            test "$(grep -Fxc "$marker" "$RUNNER_TEMP/sct-f4-node-netns.log")" = 1
+          done
           sudo -n true
           SCT_I14_DISPOSABLE_CI=1 SCT_F4_DRIVER_CA_DIR="$RUNNER_TEMP/sct-f4-driver-ca" \
             SCT_F4_DRIVER_REPO_ROOT="$repo_root" SCT_F4_NODE24_BIN="$SCT_F4_NODE24_BIN" HOME="$tmp/home" \

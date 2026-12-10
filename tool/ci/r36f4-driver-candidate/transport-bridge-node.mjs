@@ -5,7 +5,7 @@ import {dirname,join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {captureCredentials,operationEnvelope,PROFILE,validLogin,validCa} from './custody.mjs';
 import {RESTRICTED_SQL as SQL} from './repo/tool/ci/r36f4_restricted_official_diagnostic.mjs';
-import {createHostPgProxy,isolatePythonPath} from './netns-host-proxy.mjs';
+import {createHostPgProxy,isolatePythonPath,unshareIsolateArgs} from './netns-host-proxy.mjs';
 const deny=code=>Object.assign(Error('RESTRICTED_PG_DENIED'),{code});
 const codes=['CONFIG','QUERY','IDENTITY','PARAMETER','BUSY','42501','28P01','28000','57014','55P03','22P02','23514','TLS','RESULT','TIMEOUT','DATABASE','CLOSE'];
 const allowed={publisher:new Set([SQL.begin,SQL.publish]),verifier:new Set([SQL.session,SQL.reserve,SQL.claim,SQL.finish])};
@@ -37,16 +37,20 @@ function createRoleBridge(kind,options){
     let stdout='',size=0,failed=null,timer;
     const node=nodeBinary();
     // Empty netns + loopback-only egress; Postgres reaches host via Unix proxy.
-    const c=spawn('sudo',['-n','unshare','-n','--','python3',isolatePythonPath(),'--pg-proxy-sock',proxy.sockPath,'--',node,
+    const c=spawn('sudo',unshareIsolateArgs(isolatePythonPath(),proxy.sockPath,[node,
      '--permission',
      '--allow-fs-read='+here,
      '--allow-fs-read='+join(here,'node_modules'),
      '--allow-fs-read='+join(here,'repo'),
-     'transport-child-node.mjs'],{
+     'transport-child-node.mjs']),{
      cwd:here,
      env:{PATH:process.env.PATH,HOME:process.env.HOME,LC_ALL:'C',NO_COLOR:'1',SCT_F4_NODE24_BIN:node},
      stdio:['pipe','pipe','pipe']});
-    function stop(code){if(!failed)failed=code;c.kill('SIGKILL');}
+    function stop(code){
+     if(!failed)failed=code;
+     try{c.kill('SIGTERM');}catch{}
+     setTimeout(()=>{try{c.kill('SIGKILL');}catch{}},250);
+    }
     const onAbort=()=>stop('CANCELLED');
     abortSignal?.addEventListener('abort',onAbort,{once:true});
     c.stdout.on('data',b=>{size+=b.length;if(size>4096){stop('RESULT');return;}stdout+=b.toString('utf8');});
