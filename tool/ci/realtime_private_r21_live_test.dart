@@ -1718,7 +1718,14 @@ Future<void> _verifyCatalogPagination(String key, String creator) async {
     await verifyAllocations(allocationHistory);
     await verifyAllocations(vehicleHistory,bus:allocationBus);
     expect(vehicleHistory.where((x)=>x.position==1),hasLength(2));
-    expect(allocationHistory.singleWhere((x)=>x.id==allocationId(1206)).status,AllocationStatus.cancelled);
+    // SQL retains CANCELLED; the established domain mapper exposes it as
+    // desisted/non-active. Assert both layers without changing business rules.
+    final cancelledId=allocationId(1206);
+    expect((await client.from('operational_allocation_history').select('status')
+        .eq('id',cancelledId).single())['status'],'CANCELLED');
+    final cancelled=allocationHistory.singleWhere((x)=>x.id==cancelledId);
+    expect(cancelled.status,AllocationStatus.desisted);
+    expect(cancelled.isActive,isFalse);
     stdout.writeln('PASS: R4.3C live 1205 active 1206 history vehicle day API cap 1000 exact identities positions ties and cancelled history');
     await expectLater(allocationRepo.listForEvent(foreignEvent),throwsStateError);
     await expectLater(allocationRepo.listForVehicleDay(foreignBus,foreignDay),throwsStateError);
