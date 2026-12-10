@@ -52,8 +52,19 @@ class SupabaseActivityRepository {
         throw StateError('Sessão remota alterada.');
       }
     }
-    check();
-    if (scope != null) await scope.requireEvent(eventId);
+    Future<void> requireAudit() async {
+      check();
+      if (scope != null) await scope.requireEvent(eventId);
+      final coordinator = await _client.rpc('is_event_coordinator',
+          params: {'p_event_id': eventId});
+      check();
+      if (coordinator == true) return;
+      final allowed = await _client.rpc('has_event_permission',
+          params: {'p_event_id': eventId, 'p_permission': 'view_audit_log'});
+      check();
+      if (allowed != true) throw StateError('Leitura do histórico não autorizada.');
+    }
+    await requireAudit();
     final rows = await readOperationalChronologicalPages(
       ascending: false, maxRows: count, checkScope: check,
       accepts: (row) => row['event_id'] == eventId,
@@ -74,7 +85,7 @@ class SupabaseActivityRepository {
             .order('id', ascending: false).limit(limit);
       },
     );
-    if (scope != null) await scope.requireEvent(eventId);
+    await requireAudit();
     check();
     return rows.map((row)=>activityFromRemoteRow(row,eventId)).toList(growable:false);
   }

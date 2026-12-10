@@ -357,6 +357,10 @@ jobs:
           done
           grep -Fq 'PASS: R4.4B2a financial margin exact destinations history cleanup and authenticated SQL candidate parity' "$RUNNER_TEMP/r33-sdk-validation.log"
           echo 'PASS: R4.4B2a mandatory margin and controlled comparison verified'
+          grep -Fq 'PASS: R4.5 live chronological history and receipt metadata API cap 1000 exact IDs ties and order' "$RUNNER_TEMP/r33-sdk-validation.log"
+          grep -Fq 'PASS: R4.5 selected environment and payment isolation with authorized foreign controls' "$RUNNER_TEMP/r33-sdk-validation.log"
+          grep -Fq 'PASS: R4.5 committed mid-page permission revocation original JWT retired scope no partial results and recovery' "$RUNNER_TEMP/r33-sdk-validation.log"
+          echo 'PASS: R4.5 mandatory chronological pagination and authority markers verified'
           grep -Fq 'PASS: R4.2A live paginated financial summaries 1205, exact server cents and scope preserved' "$RUNNER_TEMP/r33-sdk-validation.log"
           echo "PASS: R4.2A mandatory live financial summary marker verified"
           grep -Fq 'PASS: R4.2B candidate graph 1205 passages, 1206 links, exact active and voided cents, allocations and scope' "$RUNNER_TEMP/r33-sdk-validation.log"

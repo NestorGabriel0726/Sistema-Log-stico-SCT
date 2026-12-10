@@ -7,6 +7,10 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:crypto/crypto.dart';
+// The pinned SDK already depends on http 1.6.0; CI-only interception, no runtime dependency change.
+// ignore: depend_on_referenced_packages
+import 'package:http/http.dart' as http;
+import 'package:transport_logistics/data/repositories/supabase_activity_repository.dart';
 import 'package:transport_logistics/data/repositories/financial_snapshot_page_verifier.dart';
 import 'package:transport_logistics/data/repositories/paged_financial_snapshot_reader.dart';
 import 'package:transport_logistics/data/repositories/supabase_financial_snapshot_transport.dart';
@@ -2923,6 +2927,182 @@ Future<void> _measureR44B2(String pilotEvent,String sourceMarginEvent,
 
  // R4.1: a separate synthetic event, seeded only after all existing live
  // regressions. Real authenticated SDK read, not an owner REST request.
+/// CI-only interception of the first successful real PostgREST page. The
+/// response is fully received before the committed fault; the SDK still parses
+/// the original response. No tokens, payloads or raw errors are logged.
+class _R45PageBoundary extends http.BaseClient {
+  final http.Client _inner = http.Client();
+  String? relation;
+  Future<void> Function()? afterPage;
+  int hits = 0;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    final response = await _inner.send(request);
+    final action = afterPage;
+    if (action == null || request.method != 'GET' ||
+        request.url.path != '/rest/v1/$relation' ||
+        request.url.queryParameters['limit'] != '200' ||
+        response.statusCode != 200) return response;
+    afterPage = null;
+    final body = await response.stream.toBytes();
+    hits++;
+    await action();
+    return http.StreamedResponse(Stream.value(body), response.statusCode,
+        contentLength: body.length, request: response.request,
+        headers: response.headers, isRedirect: response.isRedirect,
+        persistentConnection: response.persistentConnection,
+        reasonPhrase: response.reasonPhrase);
+  }
+
+  @override
+  void close() => _inner.close();
+}
+
+Future<void> _verifyR45Chronological(String key, String creator) async {
+  const event = 'e4980000-0000-4000-8000-000000000001';
+  const payment = 'e49b0000-0000-4000-8000-000000000001';
+  const otherPayment = 'e49b0000-0000-4000-8000-000000000002';
+  const foreignEvent = 'e4800000-0000-4000-8000-000000000006';
+  const foreignPassage = 'e4830000-0000-4000-8000-000000001208';
+  const foreignPayment = 'e4a50000-0000-4000-8000-000000000001';
+  final pkce = _MemoryPkceStorage();
+  final boundary = _R45PageBoundary();
+  final client = SupabaseClient(_url, key, httpClient: boundary,
+      authOptions: AuthClientOptions(authFlowType: AuthFlowType.pkce, pkceAsyncStorage: pkce));
+  try {
+    final random = Random.secure();
+    final password = List.generate(40, (_) => random.nextInt(16).toRadixString(16)).join();
+    final email = 'r45-reader-${DateTime.now().microsecondsSinceEpoch}@example.test';
+    await client.auth.signUp(email: email, password: password);
+    if (client.auth.currentSession == null) {
+      await client.auth.signInWithPassword(email: email, password: password);
+    }
+    final user = client.auth.currentUser!.id;
+    expect(RegExp(r'^[0-9a-f-]{36}$').hasMatch(user), isTrue);
+    expect(RegExp(r'^[0-9a-f-]{36}$').hasMatch(creator), isTrue);
+    // Owner only seeds synthetic metadata; not an upload/storage content test.
+    // Existing migrations, constraints, triggers, and RLS stay enabled.
+    await _sql("""
+      BEGIN;
+      INSERT INTO public.profiles(id,email,full_name)
+        SELECT id,email,'R45 synthetic reader' FROM auth.users WHERE id='$user'
+        ON CONFLICT (id) DO NOTHING;
+      INSERT INTO public.congregation_members(congregation_id,user_id,role,status)
+        VALUES ('$_congregation','$user','ADMIN','ACTIVE'),
+               ('$_otherCongregation','$user','ADMIN','ACTIVE');
+      INSERT INTO public.payments(id,passage_id,amount_cents,payment_method,
+        registered_by,payment_date,allocations_known,payer_name_snapshot)
+        VALUES ('$foreignPayment','$foreignPassage',100,'PIX','$creator','2026-12-04',
+          false,'R45 foreign synthetic payer');
+      INSERT INTO public.audit_logs(id,congregation_id,event_id,actor_user_id,action,entity_type,created_at)
+        SELECT ('e4a10000-0000-4000-8000-'||lpad(n::text,12,'0'))::uuid,
+          '$_congregation','$event','$creator','RECORD_PAYMENT','payment',
+          TIMESTAMPTZ '2026-12-09 12:00:00+00'+(n/300)*INTERVAL '1 second'
+        FROM generate_series(1,1205) n;
+      INSERT INTO public.audit_logs(id,congregation_id,event_id,action,entity_type)
+        VALUES ('e4a10000-0000-4000-8000-000000001206','$_otherCongregation',
+          '$foreignEvent','RECORD_PAYMENT','payment');
+      INSERT INTO public.payment_receipts(id,payment_id,storage_path,file_name,mime_type,uploaded_by,created_at)
+        SELECT ('e4a20000-0000-4000-8000-'||lpad(n::text,12,'0'))::uuid,
+          '$payment','$event/$payment/r45-'||n||'.pdf','r45-'||n||'.pdf',
+          'application/pdf','$creator',
+          TIMESTAMPTZ '2026-12-09 12:00:00+00'+(n/300)*INTERVAL '1 second'
+        FROM generate_series(1,1205) n;
+      INSERT INTO public.payment_receipts(id,payment_id,storage_path,file_name,mime_type,uploaded_by)
+        VALUES ('e4a20000-0000-4000-8000-000000001206','$otherPayment',
+          '$event/$otherPayment/other.pdf','other.pdf','application/pdf','$creator'),
+          ('e4a20000-0000-4000-8000-000000001207','$foreignPayment',
+          '$foreignEvent/$foreignPayment/foreign.pdf','foreign.pdf','application/pdf','$creator');
+      COMMIT;
+    """);
+    final stamp = SupabaseRealtimeHub.sessionStamp(client.auth.currentSession)!;
+    var generation = 1;
+    final owner = Object();
+    OperationalReadScope capture() {
+      final g = generation;
+      return OperationalReadScope(client: client, environmentId: _congregation,
+          userId: user, stamp: stamp, generation: g, owner: owner,
+          isCurrent: () => generation == g &&
+              SupabaseRealtimeHub.sessionStamp(client.auth.currentSession) == stamp);
+    }
+    final selected = capture();
+    final history = SupabaseActivityRepository(client, readScope: () => selected);
+    final receipts = SupabaseReceiptsRepository(client, readScope: () => selected);
+    final auditIds = (jsonDecode(await _sql(
+      "SELECT jsonb_agg(id ORDER BY created_at DESC,id DESC) FROM public.audit_logs WHERE event_id='$event'")) as List).cast<String>();
+    final receiptIds = (jsonDecode(await _sql(
+      "SELECT jsonb_agg(id ORDER BY created_at,id) FROM public.payment_receipts WHERE payment_id='$payment'")) as List).cast<String>();
+    expect(auditIds.length, greaterThanOrEqualTo(1205));
+    expect(receiptIds, hasLength(1205));
+    expect(await client.from('event_activity_history').select('id').eq('event_id',event), hasLength(1000));
+    expect(await client.from('payment_receipts').select('id').eq('payment_id',payment), hasLength(1000));
+    final actualHistory = await history.list(event,auditIds.length+100);
+    expect(actualHistory.map((x)=>x.id).toList(),auditIds);
+    expect(actualHistory.every((x)=>x.eventId==event),isTrue);
+    expect((await history.list(event,1100)).map((x)=>x.id).toList(),auditIds.take(1100).toList());
+    final attachments = await receipts.listForPayment(payment);
+    expect(attachments.map((x)=>x.id).toList(),receiptIds);
+    expect(attachments.every((x)=>x.paymentId==payment &&
+        x.storagePath.startsWith('$event/$payment/') && x.mimeType=='application/pdf'),isTrue);
+    expect((await receipts.listForPayment(otherPayment)).single.fileName,'other.pdf');
+    stdout.writeln('PASS: R4.5 live chronological history and receipt metadata API cap 1000 exact IDs ties and order');
+
+    // Positive RLS controls in the other environment: same account can read
+    // both; the selected-environment lease, not missing membership, denies.
+    expect(await client.from('event_activity_history').select('id').eq('event_id',foreignEvent),isNotEmpty);
+    expect(await client.from('payment_receipts').select('id').eq('payment_id',foreignPayment),hasLength(1));
+    await expectLater(history.list(foreignEvent,100),throwsStateError);
+    await expectLater(receipts.listForPayment(foreignPayment),throwsStateError);
+    await expectLater(SupabaseActivityRepository(client,readScope:()=>null).list(event,100),throwsStateError);
+    await expectLater(SupabaseReceiptsRepository(client,readScope:()=>null).listForPayment(payment),throwsStateError);
+    stdout.writeln('PASS: R4.5 selected environment and payment isolation with authorized foreign controls');
+
+    // Keep the original JWT and membership but remove administrative access
+    // immediately after a real first page, before the SDK returns it.
+    Future<void> revoke() async {
+      await _sql("UPDATE public.congregation_members SET role='MEMBER' WHERE congregation_id='$_congregation' AND user_id='$user'");
+    }
+    Future<void> restore() async {
+      await _sql("UPDATE public.congregation_members SET role='ADMIN' WHERE congregation_id='$_congregation' AND user_id='$user'");
+    }
+    Future<void> proveRevocation(String relation, Future<Object> Function() read) async {
+      final before = boundary.hits;
+      boundary.relation = relation;
+      boundary.afterPage = revoke;
+      try {
+        await expectLater(read(),throwsStateError);
+        expect(boundary.hits,before+1);
+        expect(SupabaseRealtimeHub.sessionStamp(client.auth.currentSession),stamp);
+        expect(await client.from('event_activity_history').select('id').eq('event_id',event),isEmpty);
+        expect(await client.from('payment_receipts').select('id').eq('payment_id',payment),isEmpty);
+      } finally {
+        boundary.afterPage = null;
+        await restore();
+      }
+    }
+    await proveRevocation('event_activity_history',()=>history.list(event,1300));
+    await proveRevocation('payment_receipts',()=>receipts.listForPayment(payment));
+    // Retiring a scope after the first real page also rejects the entire list.
+    final before = boundary.hits;
+    boundary.relation = 'event_activity_history';
+    boundary.afterPage = () async { generation++; };
+    await expectLater(history.list(event,1300),throwsStateError);
+    expect(boundary.hits,before+1);
+    await expectLater(receipts.listForPayment(payment),throwsStateError);
+    final recovered = capture();
+    expect((await SupabaseActivityRepository(client,readScope:()=>recovered)
+        .list(event,auditIds.length+100)).map((x)=>x.id).toList(),auditIds);
+    expect((await SupabaseReceiptsRepository(client,readScope:()=>recovered)
+        .listForPayment(payment)).map((x)=>x.id).toList(),receiptIds);
+    stdout.writeln('PASS: R4.5 committed mid-page permission revocation original JWT retired scope no partial results and recovery');
+  } finally {
+    await client.dispose();
+    boundary.close();
+    pkce.clear();
+  }
+}
+
 Future<void> _verifyPassengerPagination(String key) async {
   const event = 'e4410000-0000-4000-8000-000000000001';
   const day = 'e4410000-0000-4000-8000-000000000002';
@@ -5142,6 +5322,9 @@ void main() {
       step('r43_catalog_pagination');
       await _verifyCatalogPagination(key,id);
       step('r43_catalog_verified');
+      step('r45_chronological');
+      await _verifyR45Chronological(key,id);
+      step('r45_verified');
     } catch (error, stack) {
       final line = RegExp(r'realtime_private_r21_live_test\.dart:(\d+):\d+')
           .firstMatch(stack.toString())?.group(1) ?? 'unavailable';

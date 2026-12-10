@@ -169,8 +169,32 @@ class SupabaseReceiptsRepository implements ReceiptsRepository, RemoteReceiptAcc
         throw StateError('Sessão remota alterada.');
       }
     }
-    check();
-    if (scope != null) await scope.requirePayment(paymentId);
+    Future<String> requireReceipts() async {
+      check();
+      if (scope != null) await scope.requirePayment(paymentId);
+      final payment = await _client.from('payments')
+          .select('id,passages!inner(event_id)').eq('id', paymentId).maybeSingle();
+      check();
+      final passage = payment?['passages'];
+      final eventId = passage is Map ? passage['event_id'] : null;
+      if (payment == null || payment['id'] != paymentId ||
+          eventId is! String || !_uuidRegex.hasMatch(eventId)) {
+        throw StateError('Pagamento remoto indisponível.');
+      }
+      if (scope != null) await scope.requirePayment(paymentId, eventId: eventId);
+      final coordinator = await _client.rpc('is_event_coordinator',
+          params: {'p_event_id': eventId});
+      check();
+      if (coordinator == true) return eventId;
+      for (final permission in ['view_receipts', 'view_financial_data']) {
+        final allowed = await _client.rpc('has_event_permission',
+            params: {'p_event_id': eventId, 'p_permission': permission});
+        check();
+        if (allowed == true) return eventId;
+      }
+      throw StateError('Leitura de comprovantes não autorizada.');
+    }
+    final eventId = await requireReceipts();
     const columns = 'id,payment_id,storage_path,file_name,mime_type,created_at';
     final rows = await readOperationalChronologicalPages(
       ascending: true, checkScope: check,
@@ -190,20 +214,14 @@ class SupabaseReceiptsRepository implements ReceiptsRepository, RemoteReceiptAcc
             .order('id', ascending: true).limit(limit);
       },
     );
-    if (scope != null) {
-      await scope.requirePayment(paymentId);
-      final eventIds = rows.map((row) => (row['storage_path'] as String?)?.split('/').first).toSet();
-      for (final eventId in eventIds) {
-        if (eventId == null) throw const FormatException('Comprovante remoto inválido.');
-        await scope.requirePayment(paymentId, eventId: eventId);
-      }
-      scope.check();
+    if (await requireReceipts() != eventId) {
+      throw StateError('Contexto do pagamento alterado.');
     }
     check();
     return rows.map((row) {
       final path=row['storage_path'];
       if(row['payment_id']!=paymentId || row['id'] is! String || path is! String ||
-        path.split('/').length!=3 || path.split('/')[1]!=paymentId ||
+        path.split('/').length!=3 || path.split('/')[0]!=eventId || path.split('/')[1]!=paymentId ||
         row['file_name'] is! String || !allowedMimeTypes.contains(row['mime_type'])) {
         throw const FormatException('Comprovante remoto inválido.');
       }
