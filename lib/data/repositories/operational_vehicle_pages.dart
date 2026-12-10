@@ -58,7 +58,7 @@ Future<List<Map<String, dynamic>>> readOperationalVehicleGraph({
           (activeOnly && row['status'] == 'INACTIVE') ||
           !seenRoots.add(id) ||
           (name == nameCursor && idCursor != null &&
-              id.compareTo(idCursor!) <= 0)) {
+              id.compareTo(idCursor) <= 0)) {
         throw const FormatException('Veículo remoto fora do contexto ou cursor inválido.');
       }
       roots.add(row);
