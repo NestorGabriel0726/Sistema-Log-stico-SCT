@@ -339,6 +339,9 @@ jobs:
             grep -Fq "R44B2_OPEN_ACTIVITY round=$round groups=" "$RUNNER_TEMP/r33-sdk-validation.log"
           done
           grep -Fq 'R44B2_FINANCE_MARGIN roots=1205 payments=1206 destinations=1205' "$RUNNER_TEMP/r33-sdk-validation.log"
+          grep -Fq 'R44B2_CAPTURE_PLAN profile=baseline rows=' "$RUNNER_TEMP/r33-sdk-validation.log"
+          grep -Fq 'R44B2_CAPTURE_PLAN profile=candidate rows=' "$RUNNER_TEMP/r33-sdk-validation.log"
+          grep -Fq 'PASS: R4.4B2 capture candidate exact 504 rows and canonical payload parity' "$RUNNER_TEMP/r33-sdk-validation.log"
           for roots in 100 1205; do
             for round in 1 2; do
               grep -Fq "R44B2_SQL_COMPARE roots=$roots round=$round" "$RUNNER_TEMP/r33-sdk-validation.log"

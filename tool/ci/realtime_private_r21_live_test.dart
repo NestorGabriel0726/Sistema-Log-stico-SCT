@@ -2395,6 +2395,80 @@ Future<void> _sampleR44OpenActivity(int round) async {
   }
 }
 
+/// Compare the exact migration-backed capture projection to a root-driven
+/// candidate. The financial tables retain their original RLS and the role
+/// is the same private executor. No staging writes or production changes.
+Future<void> _diagnoseR44Capture(SupabaseClient client,String event) async {
+  final release=File('supabase/migrations/20261209192737_r42_financial_snapshot.sql').readAsStringSync();
+  const insert='INSERT INTO sct_financial_snapshot_private.rows(snapshot_id,ordinal,kind,row_id,body)';
+  const end='FROM records ORDER BY k,id LIMIT 100001;';
+  final start=release.indexOf('  WITH ctx AS MATERIALIZED (');
+  final finish=release.indexOf(end,start);
+  expect(start,greaterThanOrEqualTo(0));
+  expect(finish,greaterThan(start));
+  final capture=release.substring(start,finish+end.length);
+  expect(capture.split(insert),hasLength(2));
+  final baseline=capture.replaceFirst(insert,'')
+    .replaceAll(RegExp(r'\bp_environment_id\b'),"'$_congregation'::uuid")
+    .replaceAll(RegExp(r'\bp_event_id\b'),"'$event'::uuid")
+    .replaceAll(RegExp(r'\bp_passage_id\b'),'NULL::uuid')
+    .replaceAll(RegExp(r'\bv_id\b'),"'00000000-0000-4000-8000-000000000001'::uuid");
+  const paymentSource='FROM public.payments py JOIN roots r ON r.id=py.passage_id';
+  const allocationSource='FROM public.payment_allocations pa JOIN payments py ON py.id=pa.payment_id';
+  expect(baseline.split(paymentSource),hasLength(2));
+  expect(baseline.split(allocationSource),hasLength(2));
+  // Prevent an unrelated full financial-table scan before joining the small
+  // authorized root set. Explicit outer projection remains byte-identical.
+  final candidate=baseline.replaceFirst(paymentSource,
+    'FROM roots r CROSS JOIN LATERAL (SELECT p.* FROM public.payments p '
+    'WHERE p.passage_id=r.id OFFSET 0) py')
+    .replaceFirst(allocationSource,
+    'FROM payments py CROSS JOIN LATERAL (SELECT a.* FROM public.payment_allocations a '
+    'WHERE a.payment_id=py.id OFFSET 0) pa');
+  final claims=jsonDecode(utf8.decode(base64Url.decode(base64Url.normalize(
+    client.auth.currentSession!.accessToken.split('.')[1])))) as Map;
+  final uid=client.auth.currentUser!.id,sid=claims['session_id'] as String;
+  expect(RegExp(r'^[0-9a-f-]{36}$').hasMatch(uid),isTrue);
+  expect(RegExp(r'^[0-9a-f-]{36}$').hasMatch(sid),isTrue);
+  Future<String> execute(String statement)=>_sql(
+    "BEGIN; SET LOCAL ROLE sct_financial_snapshot_executor; "
+    "SET LOCAL statement_timeout='8s'; SET LOCAL request.jwt.claim.sub='$uid'; "
+    "SET LOCAL request.jwt.claims='{\"sub\":\"$uid\",\"role\":\"authenticated\",\"session_id\":\"$sid\"}'; "
+    "$statement; ROLLBACK;");
+  Future<String> signature(String sql) => execute(
+    "SELECT count(*)||':'||encode(sha256(convert_to("
+    "coalesce(jsonb_agg(to_jsonb(q) ORDER BY q.ordinal),'[]'::jsonb)::text,'UTF8')),'hex') "
+    "FROM (${sql.substring(0,sql.length-1)}) q(snapshot_id,ordinal,kind,row_id,body)");
+  for(final profile in [('baseline',baseline),('candidate',candidate)]) {
+    final (name,sql)=profile;
+    final raw=await execute('EXPLAIN (ANALYZE, BUFFERS, TIMING OFF, FORMAT JSON) $sql');
+    final doc=(jsonDecode(raw) as List).single as Map;
+    final root=doc['Plan'] as Map;
+    final nodes=<Map>[];
+    void walk(Map node) {
+      nodes.add(node);
+      for(final child in (node['Plans'] as List? ?? const [])) {
+        walk(child as Map);
+      }
+    }
+    walk(root);
+    final relations=nodes.where((n)=>n.containsKey('Relation Name')).toList()
+      ..sort((a,b)=>((b['Shared Hit Blocks'] as num?)??0)
+          .compareTo((a['Shared Hit Blocks'] as num?)??0));
+    final hot=relations.take(6).map((n)=>[
+      n['Relation Name'],n['Node Type'],n['Actual Rows'],n['Actual Loops'],
+      n['Shared Hit Blocks'],n['Shared Read Blocks'],
+    ]).toList();
+    stdout.writeln('R44B2_CAPTURE_PLAN profile=$name rows=${root['Actual Rows']} '
+      'execution_ms=${doc['Execution Time']} shared_hit=${root['Shared Hit Blocks']} hot_nodes=$hot');
+  }
+  final original=await signature(baseline);
+  final optimized=await signature(candidate);
+  expect(original.split(':').first,'504');
+  expect(optimized,original);
+  stdout.writeln('PASS: R4.4B2 capture candidate exact 504 rows and canonical payload parity');
+}
+
 /// R4.4B1: real release reads in three concurrent authorized sessions,
 /// three rounds, with two unauthorized sessions. CI-only instrumentation.
 Future<void> _measureR44Finance(String pilotEvent, String sourceMarginEvent, List<SupabaseClient> clients,
@@ -2532,6 +2606,17 @@ Future<void> _measureR44Finance(String pilotEvent, String sourceMarginEvent, Lis
       expect(SupabaseRealtimeHub.sessionStamp(clients[i].auth.currentSession),stamps[i]);
       return clock.elapsedMilliseconds;
       }));
+    } on PostgrestException catch (error) {
+      if(error.code=='57014') {
+        try {
+          await _diagnoseR44Capture(writer,event);
+        } catch (diagnosticError) {
+          final category=diagnosticError is _FixtureSqlFailure
+            ?diagnosticError.state:_safeError(diagnosticError);
+          stdout.writeln('R44B2_CAPTURE_DIAGNOSTIC outcome=error category=$category');
+        }
+      }
+      rethrow;
     } finally {
       await activity;
     }
@@ -2569,6 +2654,7 @@ Future<void> _measureR44Finance(String pilotEvent, String sourceMarginEvent, Lis
   stdout.writeln('R44B_SQL rows=100 execution_ms=${measured['Execution Time']} '
     'shared_hit_blocks=${root['Shared Hit Blocks']} shared_read_blocks=${root['Shared Read Blocks']}');
   stdout.writeln('PASS: R4.4B1 concurrent financial reads three rounds exact cents history original JWT and denied roles');
+  await _diagnoseR44Capture(writer,event);
   await _measureR44B2(event,sourceMarginEvent,clients,links,scopes,oracle);
 }
 
