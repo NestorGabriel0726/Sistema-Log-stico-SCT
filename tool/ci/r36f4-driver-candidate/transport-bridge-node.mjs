@@ -5,12 +5,12 @@ import {dirname,join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {captureCredentials,operationEnvelope,PROFILE,validLogin,validCa} from './custody.mjs';
 import {RESTRICTED_SQL as SQL} from './repo/tool/ci/r36f4_restricted_official_diagnostic.mjs';
+import {createHostPgProxy,isolatePythonPath} from './netns-host-proxy.mjs';
 const deny=code=>Object.assign(Error('RESTRICTED_PG_DENIED'),{code});
 const codes=['CONFIG','QUERY','IDENTITY','PARAMETER','BUSY','42501','28P01','28000','57014','55P03','22P02','23514','TLS','RESULT','TIMEOUT','DATABASE','CLOSE'];
 const allowed={publisher:new Set([SQL.begin,SQL.publish]),verifier:new Set([SQL.session,SQL.reserve,SQL.claim,SQL.finish])};
 const resultValid=v=>typeof v==='string'&&(/^[1-9][0-9]{0,18}$/.test(v)||['t','f','DIAGNOSTIC_VERIFIED','DENIED','REJECTED','REVOKED'].includes(v));
 const here=dirname(fileURLToPath(import.meta.url));
-const isolateScript=join(here,'network-isolate-exec.py');
 function nodeBinary(){
  const path=process.env.SCT_F4_NODE24_BIN;
  if(typeof path!=='string'||path.length===0||path.length>512)throw deny('CONFIG');
@@ -30,12 +30,14 @@ function createRoleBridge(kind,options){
   const input=operationEnvelope(config,kind,statement,args,id);
   if(Buffer.byteLength(input)>16384)throw deny('PARAMETER');
   if(active>=4)throw deny('BUSY');active++;
+  const proxy=createHostPgProxy();
   try{
+   await proxy.ready();
    return await new Promise((resolve,reject)=>{
     let stdout='',size=0,failed=null,timer;
     const node=nodeBinary();
-    // Effective egress limit: empty netns + loopback only via sudo unshare -n.
-    const c=spawn('sudo',['-n','unshare','-n','--','python3',isolateScript,'--',node,
+    // Empty netns + loopback-only egress; Postgres reaches host via Unix proxy.
+    const c=spawn('sudo',['-n','unshare','-n','--','python3',isolatePythonPath(),'--pg-proxy-sock',proxy.sockPath,'--',node,
      '--permission',
      '--allow-fs-read='+here,
      '--allow-fs-read='+join(here,'node_modules'),
@@ -64,7 +66,7 @@ function createRoleBridge(kind,options){
     timer=setTimeout(()=>stop('TIMEOUT'),4800);
     if(abortSignal?.aborted)onAbort();else c.stdin.end(input);
    });
-  }finally{active--;}
+  }finally{active--;await proxy.close();}
  }
  return Object.freeze(kind==='publisher'?{publisherQuery:(s,a)=>query(s,a)}:{verifierQuery:(s,a,id,signal)=>query(s,a,id,signal)});
 }

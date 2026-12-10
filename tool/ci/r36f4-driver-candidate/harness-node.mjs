@@ -4,6 +4,7 @@ import {spawn,spawnSync} from 'node:child_process';
 import {getEventListeners} from 'node:events';
 import {captureCredentials,operationEnvelope,PROFILE} from './custody.mjs';
 import {createDisposableBridge,createDisposablePublisherBridge,createDisposableVerifierBridge} from './transport-bridge-node.mjs';
+import {createHostPgProxy,isolatePythonPath} from './netns-host-proxy.mjs';
 import {RESTRICTED_SQL as SQL} from './repo/tool/ci/r36f4_restricted_official_diagnostic.mjs';
 import {randomBytes,randomUUID} from 'node:crypto';
 import {readFileSync,realpathSync,statSync} from 'node:fs';
@@ -61,18 +62,24 @@ function nodeBin(){
  check(typeof process.env.SCT_F4_NODE24_BIN==='string'&&process.env.SCT_F4_NODE24_BIN.length>0);
  return realpathSync(process.env.SCT_F4_NODE24_BIN);
 }
-function run(f,expected,script='probe-node.mjs'){
+async function run(f,expected,script='probe-node.mjs'){
  check(['probe-node.mjs','integration-node.mjs','positive-node.mjs'].includes(script));
  const kind=script==='probe-node.mjs'?'driver':script==='integration-node.mjs'?'integration':'positive';
  const node=nodeBin();
- const isolate=join(process.cwd(),'network-isolate-exec.py');
- // Probe talks to Postgres directly: must run inside the disposable netns.
+ // Probe talks to Postgres from inside the disposable netns via host Unix proxy.
  // Integration/positive use the Node bridge which already isolates each child.
- const r=kind==='driver'
-  ?spawnSync('sudo',['-n','unshare','-n','--','python3',isolate,'--',node,'--permission','--allow-fs-read='+process.cwd(),'--allow-fs-read='+join(process.cwd(),'node_modules'),'--allow-fs-read='+join(process.cwd(),'repo'),script],{
-  env:{PATH:process.env.PATH,HOME:process.env.HOME,NO_COLOR:'1',LC_ALL:'C',SCT_F4_NODE24_BIN:node},input:JSON.stringify(f),encoding:'utf8',timeout:45000,maxBuffer:16384})
-  :spawnSync(node,[script],{
-  env:{PATH:process.env.PATH,HOME:process.env.HOME,NO_COLOR:'1',LC_ALL:'C',SCT_F4_NODE24_BIN:node},input:JSON.stringify(f),encoding:'utf8',timeout:90000,maxBuffer:16384});
+ let r,proxy;
+ if(kind==='driver'){
+  proxy=createHostPgProxy();
+  await proxy.ready();
+  try{
+   r=spawnSync('sudo',['-n','unshare','-n','--','python3',isolatePythonPath(),'--pg-proxy-sock',proxy.sockPath,'--',node,'--permission','--allow-fs-read='+process.cwd(),'--allow-fs-read='+join(process.cwd(),'node_modules'),'--allow-fs-read='+join(process.cwd(),'repo'),script],{
+    env:{PATH:process.env.PATH,HOME:process.env.HOME,NO_COLOR:'1',LC_ALL:'C',SCT_F4_NODE24_BIN:node},input:JSON.stringify(f),encoding:'utf8',timeout:45000,maxBuffer:16384});
+  }finally{await proxy.close();}
+ }else{
+  r=spawnSync(node,[script],{
+   env:{PATH:process.env.PATH,HOME:process.env.HOME,NO_COLOR:'1',LC_ALL:'C',SCT_F4_NODE24_BIN:node},input:JSON.stringify(f),encoding:'utf8',timeout:90000,maxBuffer:16384});
+ }
  const out=(r.stdout??'').trim().split(/\r?\n/).filter(Boolean);
  const want=kind==='positive'?['PASS: R3.6-F4 Node positive signed attestation and replay denial']:expected.map(n=>'PASS: R3.6-F4 Node '+kind+' case '+n);
  if(r.status!==0||JSON.stringify(out)!==JSON.stringify(want)){
@@ -154,7 +161,7 @@ async function cancelAndClose(f){
  await waitNoConnections();
  console.log('PASS: R3.6-F4 Node observed blocked cancellation no mutation and recovery');
 }
-function custodyGates(f){
+async function custodyGates(f){
  // Extend the existing envelope gate for the independent composition boundary.
  const pub=createDisposablePublisherBridge({credential:f.publisher,ca:f.ca});
  const ver=createDisposableVerifierBridge({credential:f.verifier,ca:f.ca});
@@ -173,11 +180,15 @@ function custodyGates(f){
   check(v.profile===PROFILE.id&&v.credential.name===expected.name&&v.credential.password===expected.password&&!wire.includes(excluded.name)&&!wire.includes(excluded.password),'FIXTURE_CUSTODY_ENVELOPE');
  }
  console.log('PASS: R3.6-F4 Node single-role credential envelope');
- const raw=(v,expected)=>{
+ const raw=async(v,expected)=>{
   const node=nodeBin();
-  const isolate=join(process.cwd(),'network-isolate-exec.py');
-  const r=spawnSync('sudo',['-n','unshare','-n','--','python3',isolate,'--',node,'--permission','--allow-fs-read='+process.cwd(),'--allow-fs-read='+join(process.cwd(),'node_modules'),'--allow-fs-read='+join(process.cwd(),'repo'),'transport-child-node.mjs'],{
-   env:{PATH:process.env.PATH,HOME:process.env.HOME,LC_ALL:'C',NO_COLOR:'1',SCT_F4_NODE24_BIN:node},input:JSON.stringify(v),encoding:'utf8',timeout:10000,maxBuffer:4096});
+  const proxy=createHostPgProxy();
+  await proxy.ready();
+  let r;
+  try{
+   r=spawnSync('sudo',['-n','unshare','-n','--','python3',isolatePythonPath(),'--pg-proxy-sock',proxy.sockPath,'--',node,'--permission','--allow-fs-read='+process.cwd(),'--allow-fs-read='+join(process.cwd(),'node_modules'),'--allow-fs-read='+join(process.cwd(),'repo'),'transport-child-node.mjs'],{
+    env:{PATH:process.env.PATH,HOME:process.env.HOME,LC_ALL:'C',NO_COLOR:'1',SCT_F4_NODE24_BIN:node},input:JSON.stringify(v),encoding:'utf8',timeout:10000,maxBuffer:4096});
+  }finally{await proxy.close();}
   check(r.status===0&&!r.signal,'FIXTURE_CUSTODY_CHILD');
   let result;try{result=JSON.parse(r.stdout);}catch{throw Error('FIXTURE_CUSTODY_RESULT');}
   check(JSON.stringify(result)===JSON.stringify(expected),'FIXTURE_CUSTODY_RESULT');
@@ -185,14 +196,14 @@ function custodyGates(f){
  };
  const v=JSON.parse(verify),t=JSON.parse(publish);
  for(const invalid of [{...v,endpoint:'example.invalid'},{...v,profile:'remote'},{...v,publisher:f.publisher},{...v,credential:{...v.credential,host:'example.invalid'}}]){
-  raw(invalid,{ok:false,code:'CONFIG'});
+  await raw(invalid,{ok:false,code:'CONFIG'});
  }
- raw({...t,statement:SQL.session,args},{ok:false,code:'QUERY'});
- raw({...v,statement:SQL.begin,args:trustArgs},{ok:false,code:'QUERY'});
+ await raw({...t,statement:SQL.session,args},{ok:false,code:'QUERY'});
+ await raw({...v,statement:SQL.begin,args:trustArgs},{ok:false,code:'QUERY'});
  console.log('PASS: R3.6-F4 Node immutable endpoint and closed IPC schema');
- raw({...v,credential:f.publisher},{ok:false,code:'42501'});
- raw({...t,credential:f.verifier},{ok:false,code:'42501'});
- raw(v,{ok:true,result:'t'});
+ await raw({...v,credential:f.publisher},{ok:false,code:'42501'});
+ await raw({...t,credential:f.verifier},{ok:false,code:'42501'});
+ await raw(v,{ok:true,result:'t'});
  console.log('PASS: R3.6-F4 Node swapped credential denied by PostgreSQL and recovery');
 }
 // Prove the exact integrated bridge, not only the independent driver probe.
@@ -297,20 +308,20 @@ async function main(){
  phase='CA_FIXTURE';
  const ca=readFileSync(join(process.env.SCT_F4_DRIVER_CA_DIR,'ca.pem'),'utf8'),wrongCa=readFileSync(join(process.env.SCT_F4_DRIVER_CA_DIR,'wrong-ca.pem'),'utf8');
  const f={a,b,publisher,verifier,ca,wrongCa};
- phase='DRIVER_MAIN';run({...f,mode:'main'},[1,2,3,4,5,6]);
- phase='CUSTODY_GATES';custodyGates(f);
+ phase='DRIVER_MAIN';await run({...f,mode:'main'},[1,2,3,4,5,6]);
+ phase='CUSTODY_GATES';await custodyGates(f);
  phase='INTEGRATED_TLS';await integratedTlsGate(f);
  phase='INTEGRATION';
  const installation=randomUUID(),blockedInstallation=randomUUID();
  owner("UPDATE sct_enrollment_private.trust_sources SET ready=false,document_hash=NULL,expires_at=NULL,source_url=CASE WHEN kind='jwks' THEN 'https://abcdefghijklmnopqrst.supabase.co/auth/v1/.well-known/jwks.json' ELSE source_url END");
- run({...f,installation,blockedInstallation},[1,2,3,4],'integration-node.mjs');
+ await run({...f,installation,blockedInstallation},[1,2,3,4],'integration-node.mjs');
  check(owner('SELECT state FROM sct_enrollment_private.reservations WHERE installation_id='+uuid(installation))==='REJECTED','FIXTURE_INTEGRATION_STATE');
  check(owner('SELECT count(*) FROM sct_enrollment_private.reservations WHERE installation_id='+uuid(blockedInstallation))==='0','FIXTURE_INTEGRATION_UNEXPECTED_RESERVATION');
  check(owner("SELECT NOT ready FROM sct_enrollment_private.trust_sources WHERE kind='jwks'")==='t','FIXTURE_INTEGRATION_SOURCE_STATE');
  console.log('PASS: R3.6-F4 Node integration persisted rejection and source invalidation');
  phase='POSITIVE_ATTESTATION';
  const positiveInstallation=randomUUID();
- run({...f,positiveInstallation},[],'positive-node.mjs');
+ await run({...f,positiveInstallation},[],'positive-node.mjs');
  check(owner("SELECT EXISTS(SELECT 1 FROM sct_enrollment_private.reservations r JOIN sct_enrollment_private.trust_sources c ON c.kind='crl' JOIN sct_enrollment_private.trust_sources j ON j.kind='jwks' WHERE r.installation_id="+uuid(positiveInstallation)+" AND r.account_id="+uuid(a.accountId)+" AND r.environment_id="+uuid(a.environmentId)+" AND r.session_id="+uuid(a.sessionId)+" AND r.state='DIAGNOSTIC_VERIFIED' AND r.public_key_hex IS NOT NULL AND r.attempt_id IS NOT NULL AND r.verified_at IS NOT NULL AND r.crl_revision=c.revision AND r.jwks_revision=j.revision AND r.crl_document_hash=c.document_hash AND r.jwks_document_hash=j.document_hash)")==='t','FIXTURE_POSITIVE_PERSISTENCE');
  console.log('PASS: R3.6-F4 Node positive persisted exact scope and source fences');
  phase='CANCEL_AND_CLOSE';await cancelAndClose(f);
@@ -318,14 +329,14 @@ async function main(){
  const lifecycle=lifecycleGates(f);await lifecycle.beforeRotation();
  const rotated={name:verifier.name,password:hex()};
  owner("ALTER ROLE "+verifier.name+" PASSWORD '"+rotated.password+"'");
- run({...f,mode:'rotation',verifier:rotated,oldVerifier:verifier},[7]);
+ await run({...f,mode:'rotation',verifier:rotated,oldVerifier:verifier},[7]);
  await lifecycle.afterRotation(rotated);
  phase='PUBLISHER_EXPIRY';await lifecycle.expirePublisher();
  phase='MEMBERSHIP_REVOCATION';owner('REVOKE '+V+' FROM '+verifier.name);
- run({...f,mode:'revoke',verifier:rotated},[8]);
+ await run({...f,mode:'revoke',verifier:rotated},[8]);
  await lifecycle.afterRevoke();
  phase='LOGIN_REVOCATION';owner('ALTER ROLE '+verifier.name+' NOLOGIN');
- run({...f,mode:'nologin',verifier:rotated},[9]);
+ await run({...f,mode:'nologin',verifier:rotated},[9]);
  await lifecycle.afterNoLogin();
  phase='DESTINATION_ASSERTION';check(owner('SELECT count(*) FROM sct_fid_private.real_destinations')==='0');
 }

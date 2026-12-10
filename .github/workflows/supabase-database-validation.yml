@@ -994,7 +994,7 @@ jobs:
           test -f "$repo_root/supabase/config.toml"
           cp tool/ci/r36f4-driver-candidate/{package.json,package-lock.json,probe.mjs,harness.mjs,adapter.mjs,integration.mjs,transport-child.mjs,transport-bridge.mjs,positive.mjs,custody.mjs} "$tmp/"
           # Node 24.24.0 parity artifacts (separate runtime; Deno gate remains mandatory above).
-          cp tool/ci/r36f4-driver-candidate/{probe-node.mjs,harness-node.mjs,adapter-node.mjs,integration-node.mjs,transport-child-node.mjs,transport-bridge-node.mjs,positive-node.mjs,network-isolate-exec.py} "$tmp/"
+          cp tool/ci/r36f4-driver-candidate/{probe-node.mjs,harness-node.mjs,adapter-node.mjs,integration-node.mjs,transport-child-node.mjs,transport-bridge-node.mjs,positive-node.mjs,netns-host-proxy.mjs,network-isolate-exec.py} "$tmp/"
           chmod 0755 "$tmp/network-isolate-exec.py"
           mkdir -p "$tmp/repo/tool/ci" "$tmp/repo/supabase/functions"
           cp -R prototypes "$tmp/repo/prototypes"
