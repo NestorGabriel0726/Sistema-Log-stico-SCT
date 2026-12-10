@@ -1,6 +1,8 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../domain/models.dart';
 import 'supabase_realtime.dart';
+import '../operational_read_context.dart';
+import 'operational_chronological_pages.dart';
 
 /// Never expose before_data, after_data, metadata, or raw identity documents.
 ActivityEntry activityFromRemoteRow(Map<String,dynamic> row,String eventId) {
@@ -34,12 +36,46 @@ ActivityEntry activityFromRemoteRow(Map<String,dynamic> row,String eventId) {
   return ActivityEntry(id:id,eventId:eventId,message:message,at:at.toLocal(),actorName:actor);
 }
 class SupabaseActivityRepository {
-  SupabaseActivityRepository(this._client);
+  SupabaseActivityRepository(this._client, {this.readScope});
   final SupabaseClient _client;
+  final OperationalReadScope? Function()? readScope;
+
   Future<List<ActivityEntry>> list(String eventId,int count) async {
-    final rows=await _client.from('event_activity_history').select()
-      .eq('event_id',eventId).order('created_at',ascending:false)
-      .order('id',ascending:false).limit(count);
+    final scope = readScope?.call();
+    if (readScope != null && (scope == null || !identical(scope.client, _client))) {
+      throw StateError('Contexto operacional indisponível.');
+    }
+    final stamp = SupabaseRealtimeHub.sessionStamp(_client.auth.currentSession);
+    void check() {
+      scope?.check();
+      if (SupabaseRealtimeHub.sessionStamp(_client.auth.currentSession) != stamp) {
+        throw StateError('Sessão remota alterada.');
+      }
+    }
+    check();
+    if (scope != null) await scope.requireEvent(eventId);
+    final rows = await readOperationalChronologicalPages(
+      ascending: false, maxRows: count, checkScope: check,
+      accepts: (row) => row['event_id'] == eventId,
+      readPage: (timestamp, id, limit) async {
+        final query = _client.from('event_activity_history')
+            .select('id,event_id,action,created_at,actor_name').eq('event_id', eventId);
+        if (timestamp != null) {
+          final tied = await _client.from('event_activity_history')
+              .select('id,event_id,action,created_at,actor_name').eq('event_id', eventId)
+              .eq('created_at', timestamp).lt('id', id!)
+              .order('id', ascending: false).limit(limit);
+          check();
+          if (tied.isNotEmpty) return tied;
+          return await query.lt('created_at', timestamp)
+              .order('created_at', ascending: false).order('id', ascending: false).limit(limit);
+        }
+        return await query.order('created_at', ascending: false)
+            .order('id', ascending: false).limit(limit);
+      },
+    );
+    if (scope != null) await scope.requireEvent(eventId);
+    check();
     return rows.map((row)=>activityFromRemoteRow(row,eventId)).toList(growable:false);
   }
   Stream<List<ActivityEntry>> watch(String eventId,int count) =>

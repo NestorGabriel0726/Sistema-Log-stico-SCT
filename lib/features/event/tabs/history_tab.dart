@@ -52,7 +52,7 @@ class _HistoryTabState extends ConsumerState<HistoryTab> {
 
     return ListView.separated(
       padding: const EdgeInsets.all(AppSpacing.md),
-      itemCount: items.length + (remote && items.length==_count && _count<1000?1:0),
+      itemCount: items.length + (remote && items.length==_count?1:0),
       separatorBuilder: (_, __) => Divider(
         height: 1,
         color: isDark ? AppColors.borderDark : AppColors.borderLight,

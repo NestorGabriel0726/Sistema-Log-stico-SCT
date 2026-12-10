@@ -7,6 +7,8 @@ import '../../domain/models.dart';
 import '../../domain/repositories/receipts_repository.dart';
 import 'supabase_error_mapper.dart';
 import '../operational_read_context.dart';
+import 'operational_chronological_pages.dart';
+import 'supabase_realtime.dart';
 
 class SupabaseReceiptsRepository implements ReceiptsRepository, RemoteReceiptAccess {
   SupabaseReceiptsRepository(this._client, {this.readScope});
@@ -157,9 +159,37 @@ class SupabaseReceiptsRepository implements ReceiptsRepository, RemoteReceiptAcc
   @override
   Future<List<RemoteReceiptAttachment>> listForPayment(String paymentId) async {
     final scope = _captureScope();
+    if (scope != null && !identical(scope.client, _client)) {
+      throw StateError('Cliente operacional alterado.');
+    }
+    final stamp = SupabaseRealtimeHub.sessionStamp(_client.auth.currentSession);
+    void check() {
+      scope?.check();
+      if (SupabaseRealtimeHub.sessionStamp(_client.auth.currentSession) != stamp) {
+        throw StateError('Sessão remota alterada.');
+      }
+    }
+    check();
     if (scope != null) await scope.requirePayment(paymentId);
-    final rows=await _client.from('payment_receipts').select('id,payment_id,storage_path,file_name,mime_type')
-      .eq('payment_id',paymentId).order('created_at').order('id');
+    const columns = 'id,payment_id,storage_path,file_name,mime_type,created_at';
+    final rows = await readOperationalChronologicalPages(
+      ascending: true, checkScope: check,
+      accepts: (row) => row['payment_id'] == paymentId,
+      readPage: (timestamp, id, limit) async {
+        final query = _client.from('payment_receipts').select(columns).eq('payment_id', paymentId);
+        if (timestamp != null) {
+          final tied = await _client.from('payment_receipts').select(columns)
+              .eq('payment_id', paymentId).eq('created_at', timestamp).gt('id', id!)
+              .order('id', ascending: true).limit(limit);
+          check();
+          if (tied.isNotEmpty) return tied;
+          return await query.gt('created_at', timestamp)
+              .order('created_at', ascending: true).order('id', ascending: true).limit(limit);
+        }
+        return await query.order('created_at', ascending: true)
+            .order('id', ascending: true).limit(limit);
+      },
+    );
     if (scope != null) {
       await scope.requirePayment(paymentId);
       final eventIds = rows.map((row) => (row['storage_path'] as String?)?.split('/').first).toSet();
@@ -169,6 +199,7 @@ class SupabaseReceiptsRepository implements ReceiptsRepository, RemoteReceiptAcc
       }
       scope.check();
     }
+    check();
     return rows.map((row) {
       final path=row['storage_path'];
       if(row['payment_id']!=paymentId || row['id'] is! String || path is! String ||

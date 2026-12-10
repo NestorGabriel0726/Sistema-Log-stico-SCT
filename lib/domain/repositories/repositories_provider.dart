@@ -454,6 +454,8 @@ final eventActivityProvider=StreamProvider.autoDispose.family<List<ActivityEntry
   if(ref.watch(backendModeProvider)!=BackendMode.supabase || client==null) {
     return Stream.error(StateError('Histórico remoto indisponível.'));
   }
-  final repo = SupabaseActivityRepository(client);
+  final repo = SupabaseActivityRepository(client,
+    readScope: () => ref.read(operationalReadScopeProvider),
+  );
   return _watchOperational(ref, () => repo.watch(key.$1,key.$2), eventId: key.$1);
 });
