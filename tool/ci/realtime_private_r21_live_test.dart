@@ -1771,8 +1771,11 @@ Future<void> _verifyCatalogPagination(String key, String creator) async {
       await allocationPlan(entry.key,entry.value);
     }
     late final List<Allocation> vehicleHistory;
+    final vehicleHistoryTimer=Stopwatch()..start();
     try {
       vehicleHistory=await allocationRepo.listForVehicleDay(allocationBus,allocationDay);
+      vehicleHistoryTimer.stop();
+      stdout.writeln('R43C_TARGETED rows=${vehicleHistory.length} elapsed_ms=${vehicleHistoryTimer.elapsedMilliseconds}');
     } on PostgrestException catch(error) {
       if(error.code=='57014') {
         for(final label in ['full_first','full_later','id_only','without_redundant_event']) {

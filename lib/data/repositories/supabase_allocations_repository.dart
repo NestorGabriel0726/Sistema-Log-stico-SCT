@@ -160,7 +160,11 @@ class SupabaseAllocationsRepository implements AllocationsRepository, RemoteAllo
       readPage: (cursor, limit) async {
         var query = _client.from('operational_allocation_history').select()
             .eq('vehicle_id', vehicleId).eq('event_day_id', dayId);
-        if (eventId != null) query = query.eq('event_id', eventId);
+        // The verified vehicle/day pair already identifies the event under
+        // RLS and the database's allocation context integrity trigger.
+        // Repeating the joined event predicate causes a costly plan in the
+        // history view (R43C_PLAN). The captured event is still validated
+        // for every returned row, and the pair is reauthorized after paging.
         if (cursor != null) query = query.gt('id', cursor);
         return await query.order('id', ascending: true).limit(limit);
       },
