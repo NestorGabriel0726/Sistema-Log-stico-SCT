@@ -2660,10 +2660,11 @@ Future<void> _sampleR44OpenActivity(int round) async {
       "FROM pg_stat_activity WHERE datname=current_database() "
       "AND pid<>pg_backend_pid() AND state='active' "
       "AND query ILIKE '%sct_financial_snapshot_open%' GROUP BY 1,2) q");
-    stdout.writeln('R44B2_OPEN_ACTIVITY round=$round phase=post groups=$counts');
+    // Keep "round=N groups=" contiguous — CI greps that exact substring.
+    stdout.writeln('R44B2_OPEN_ACTIVITY round=$round groups=$counts sample=post');
   } catch (_) {
     // Diagnostic failure cannot replace the original workload result.
-    stdout.writeln('R44B2_OPEN_ACTIVITY round=$round phase=post unavailable');
+    stdout.writeln('R44B2_OPEN_ACTIVITY round=$round groups=unavailable sample=post');
   }
 }
 
