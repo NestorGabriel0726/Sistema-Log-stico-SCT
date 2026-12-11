@@ -2987,6 +2987,11 @@ Future<void> _measureR44Finance(String pilotEvent, String sourceMarginEvent, Lis
       'close_ms=${List.generate(3,(i)=>closeMs[i]-priorCloseMs[i])} '
       'tcp_up_bytes=$upBytes tcp_down_bytes=$downBytes rss_before=$rss rss_after=${ProcessInfo.currentRss}');
   }
+  stdout.writeln('PASS: R4.4B1 concurrent financial reads three rounds exact cents history original JWT and denied roles');
+  // Margin OPEN is under a fixed 8s CAPTURE budget (same class as root-volume).
+  // Defer pilot EXPLAIN ANALYZE + capture diagnose until after that critical path
+  // so concurrent-round churn and diagnostic buffer pressure cannot edge it.
+  await _measureR44B2(event,sourceMarginEvent,clients,links,scopes,oracle);
   // Measure one real source query with the same authenticated role/claims,
   // without emitting the plan, SQL arguments, user IDs or JWTs.
   final claims=jsonDecode(utf8.decode(base64Url.decode(base64Url.normalize(
@@ -3005,9 +3010,7 @@ Future<void> _measureR44Finance(String pilotEvent, String sourceMarginEvent, Lis
   expect(root['Actual Rows'],100);
   stdout.writeln('R44B_SQL rows=100 execution_ms=${measured['Execution Time']} '
     'shared_hit_blocks=${root['Shared Hit Blocks']} shared_read_blocks=${root['Shared Read Blocks']}');
-  stdout.writeln('PASS: R4.4B1 concurrent financial reads three rounds exact cents history original JWT and denied roles');
   await _diagnoseR44Capture(writer,event);
-  await _measureR44B2(event,sourceMarginEvent,clients,links,scopes,oracle);
 }
 
 /// R4.4B2a: isolate the correlated legacy summary cost without changing
@@ -3064,11 +3067,15 @@ Future<void> _measureR44B2(String pilotEvent,String sourceMarginEvent,
     'p_payment_id':reversed,'p_reason':'R44 margin synthetic reversal',
   });
   expect(reversal is Map && reversal['success']==true,isTrue);
-  final oracle=jsonDecode(await _sql("SELECT jsonb_agg(jsonb_build_array(passage_id,total_expected_cents,total_paid_cents) "
-    "ORDER BY passage_id) FROM public.passage_financial_summary WHERE event_id='$event' "
-    "AND passage_status<>'CANCELLED'")) as List;
-  expect(oracle,hasLength(1205));
-  expect(oracle.every((r)=>(r as List)[1]==10000 && r[2]==1000),isTrue);
+  // Critical path under the fixed 8s CAPTURE budget (same class as root-volume):
+  // lightweight count parity → ANALYZE → re-ANALYZE → OPEN. Defer the full
+  // 1205-row summary jsonb_agg oracle and EXPLAIN ANALYZE diagnostics until
+  // after OPEN so they cannot contend with staging INSERT under statement_timeout.
+  expect(await _sql("SELECT count(*) FROM public.passage_financial_summary "
+    "WHERE event_id='$event' AND passage_status<>'CANCELLED'"),'1205');
+  expect(await _sql("SELECT count(*) FROM public.passage_financial_summary "
+    "WHERE event_id='$event' AND passage_status<>'CANCELLED' "
+    "AND NOT (total_expected_cents=10000 AND total_paid_cents=1000)"),'0');
   await _prepareR44Stats('margin_finance');
   final transport=createSupabaseFinancialSnapshotReader(writer);
   var openCalls=0,pageCalls=0,closeCalls=0,openMs=0,pageMs=0,closeMs=0;
@@ -3091,6 +3098,7 @@ Future<void> _measureR44B2(String pilotEvent,String sourceMarginEvent,
   );
   final up=links.first.upstreamBytes,down=links.first.downstreamBytes;
   final rss=ProcessInfo.currentRss;
+  await _prepareR44Stats('margin_finance_pre_capture');
   final clock=Stopwatch()..start();
   final result=await (() async {
   try {
@@ -3110,6 +3118,11 @@ Future<void> _measureR44B2(String pilotEvent,String sourceMarginEvent,
   }
   })();
   clock.stop();
+  final oracle=jsonDecode(await _sql("SELECT jsonb_agg(jsonb_build_array(passage_id,total_expected_cents,total_paid_cents) "
+    "ORDER BY passage_id) FROM public.passage_financial_summary WHERE event_id='$event' "
+    "AND passage_status<>'CANCELLED'")) as List;
+  expect(oracle,hasLength(1205));
+  expect(oracle.every((r)=>(r as List)[1]==10000 && r[2]==1000),isTrue);
   expect(result.groups,hasLength(1205));
   expect(result.totals.map((t)=>[t.passageId,t.expectedCents,t.paidCents]).toList(),oracle);
   for(final g in result.groups) {
