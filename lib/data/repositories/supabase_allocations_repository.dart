@@ -125,6 +125,7 @@ class SupabaseAllocationsRepository implements AllocationsRepository, RemoteAllo
   Future<List<Allocation>> listForEvent(
     String eventId, {
     bool activeOnly = true,
+    void Function(OperationalPageDiag diag)? onPage,
   }) async {
     final scope = _captureScope();
     final check = _guard(scope);
@@ -132,6 +133,7 @@ class SupabaseAllocationsRepository implements AllocationsRepository, RemoteAllo
     if (scope != null) await scope.requireEvent(eventId);
     final rows = await readOperationalAllocationHistory(
       eventId: eventId, activeOnly: activeOnly, checkScope: check,
+      onPage: onPage,
       readPage: (cursor, limit) async {
         var query = _client.from('operational_allocation_history').select()
             .eq('event_id', eventId);
@@ -148,15 +150,16 @@ class SupabaseAllocationsRepository implements AllocationsRepository, RemoteAllo
   @override
   Future<List<Allocation>> listForVehicleDay(
     String vehicleId,
-    String dayId,
-  ) async {
+    String dayId, {
+    void Function(OperationalPageDiag diag)? onPage,
+  }) async {
     final scope = _captureScope();
     final check = _guard(scope);
     final eventId = scope == null ? null :
         await _requireVehicleDay(scope, vehicleId, dayId, check);
     final rows = await readOperationalAllocationHistory(
       eventId: eventId, vehicleId: vehicleId, dayId: dayId,
-      activeOnly: false, checkScope: check,
+      activeOnly: false, checkScope: check, onPage: onPage,
       readPage: (cursor, limit) async {
         var query = _client.from('operational_allocation_history').select()
             .eq('vehicle_id', vehicleId).eq('event_day_id', dayId);

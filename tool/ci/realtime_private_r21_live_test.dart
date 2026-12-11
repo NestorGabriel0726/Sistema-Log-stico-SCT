@@ -44,6 +44,8 @@ import 'package:transport_logistics/data/repositories/supabase_auth_repository.d
 import 'package:transport_logistics/features/notifications/notification_navigation.dart';
 import 'package:transport_logistics/data/repositories/supabase_events_repository.dart';
 import 'package:transport_logistics/data/repositories/supabase_vehicles_repository.dart';
+import 'package:transport_logistics/data/repositories/operational_id_pages.dart'
+    show OperationalPageDiag;
 import 'package:transport_logistics/data/repositories/supabase_allocations_repository.dart';
 import 'package:transport_logistics/data/repositories/supabase_check_in_repository.dart';
 import 'package:transport_logistics/data/repositories/supabase_mappers.dart';
@@ -1900,6 +1902,8 @@ Future<void> _verifyCatalogPagination(String key, String creator,
     expect(RegExp(r'^[0-9a-f-]{36}$').hasMatch(allocationSession),isTrue);
     final allocationFilters="vehicle_id='$allocationBus' AND event_day_id='$allocationDay'";
     final allocationOrder=" ORDER BY id LIMIT 200";
+    // Event-wide listForEvent now pages at API cap 1000 (same total rows).
+    final eventPageOrder=" ORDER BY id LIMIT 1000";
     final diagnosticQueries=<String,String>{
       'full_first':"SELECT * FROM public.operational_allocation_history WHERE $allocationFilters AND event_id='$allocationEvent'$allocationOrder",
       'full_later':"SELECT * FROM public.operational_allocation_history WHERE $allocationFilters AND event_id='$allocationEvent' AND id>'${allocationId(1000)}'$allocationOrder",
@@ -1908,9 +1912,13 @@ Future<void> _verifyCatalogPagination(String key, String creator,
       'scope_day':"SELECT id,event_id FROM public.event_days WHERE id='$allocationDay' AND event_id='$allocationEvent'",
       'scope_vehicle':"SELECT id,event_id FROM public.vehicles WHERE id='$allocationBus'",
       // Same predicates/shape as SupabaseAllocationsRepository.listForEvent
-      // (activeOnly:true, pageSize 200). Plan-only — not an acceptance gate.
-      'event_active_page':"SELECT * FROM public.operational_allocation_history "
-          "WHERE event_id='$allocationEvent' AND status='ACTIVE'$allocationOrder",
+      // (activeOnly:true, pageSize 1000). Plan-only — not an acceptance gate.
+      'event_active_first':"SELECT * FROM public.operational_allocation_history "
+          "WHERE event_id='$allocationEvent' AND status='ACTIVE'$eventPageOrder",
+      'event_active_mid':"SELECT * FROM public.operational_allocation_history "
+          "WHERE event_id='$allocationEvent' AND status='ACTIVE' AND id>'${allocationId(1000)}'$eventPageOrder",
+      'event_active_last':"SELECT * FROM public.operational_allocation_history "
+          "WHERE event_id='$allocationEvent' AND status='ACTIVE' AND id>'${allocationId(2000)}'$eventPageOrder",
     };
     Future<void> allocationPlan(String label,String query,{bool analyze=false}) async {
       final timer=Stopwatch()..start();
@@ -1953,35 +1961,58 @@ Future<void> _verifyCatalogPagination(String key, String creator,
         timer.stop();
       }
     }
-    // Event-wide listForEvent plan evidence + warm (not acceptance gates).
-    // Allocation history pages at API cap 1000 (~2 RTTs for 1205 rows) under
-    // the fixed 20s budget; LIMIT 200 nestloop/RLS pages were ~2.9s each.
-    // 1) plan-only  2) ANALYZE  3) EXPLAIN ANALYZE  4) warm one full page
-    // 5) timed listForEvent.
-    await allocationPlan('event_active_page', diagnosticQueries['event_active_page']!);
+    // Event-wide listForEvent: root cause of c41ff10 timeout was RTT count —
+    // pageSize 200 ⇒ ~7 API pages × ~2.9s ≈ 20.3s vs fixed 20s budget.
+    // Fix: pageSize 1000 (API cap). Proof must not depend on artificial warm.
+    // Plans: first / mid / last page under the same authenticated JWT claims.
+    await allocationPlan('event_active_first', diagnosticQueries['event_active_first']!);
+    await allocationPlan('event_active_mid', diagnosticQueries['event_active_mid']!);
+    await allocationPlan('event_active_last', diagnosticQueries['event_active_last']!);
     await _prepareR44Stats('r43c_allocations_pre_list');
-    await allocationPlan('event_active_page', diagnosticQueries['event_active_page']!, analyze: true);
-    final warmClock = Stopwatch()..start();
-    final warmPage = await client.from('operational_allocation_history').select()
-        .eq('event_id', allocationEvent).eq('status', 'ACTIVE')
-        .order('id').limit(1000);
-    warmClock.stop();
-    expect(warmPage, hasLength(1000));
-    stdout.writeln('R43C_WARM rows=${warmPage.length} elapsed_ms=${warmClock.elapsedMilliseconds}');
-    final activeAllocations=await allocationRepo.listForEvent(allocationEvent);
-    final allocationHistory=await allocationRepo.listForEvent(allocationEvent,activeOnly:false);
+    await allocationPlan('event_active_first', diagnosticQueries['event_active_first']!, analyze: true);
+    void logAllocationPage(String label, OperationalPageDiag diag) {
+      stdout.writeln('R43C_PAGE label=$label page=${diag.pageIndex} rows=${diag.rows} '
+          'has_cursor=${diag.hasCursor} page_ms=${diag.pageElapsedMs} '
+          'remaining_ms=${diag.remainingMs}');
+    }
+    late final List<Allocation> activeAllocations;
+    final activeListTimer=Stopwatch()..start();
+    try {
+      activeAllocations=await allocationRepo.listForEvent(
+        allocationEvent,
+        onPage: (diag) => logAllocationPage('event_active', diag),
+      );
+      activeListTimer.stop();
+      stdout.writeln('R43C_TARGETED label=event_active rows=${activeAllocations.length} '
+          'elapsed_ms=${activeListTimer.elapsedMilliseconds} page_size=1000 budget_ms=20000');
+    } on TimeoutException catch (error) {
+      activeListTimer.stop();
+      stdout.writeln('R43C_TARGETED label=event_active outcome=timeout '
+          'elapsed_ms=${activeListTimer.elapsedMilliseconds} detail=${error.message}');
+      rethrow;
+    }
+    final allocationHistory=await allocationRepo.listForEvent(
+      allocationEvent,
+      activeOnly:false,
+      onPage: (diag) => logAllocationPage('event_history', diag),
+    );
     // Diagnose the previously cancelled vehicle/day path under the same
     // authenticated role and session claims. No bypass or retry of the gate.
     for(final entry in diagnosticQueries.entries) {
-      if (entry.key == 'event_active_page') continue; // already emitted pre-list
+      if (entry.key.startsWith('event_active_')) continue; // already emitted pre-list
       await allocationPlan(entry.key,entry.value);
     }
     late final List<Allocation> vehicleHistory;
     final vehicleHistoryTimer=Stopwatch()..start();
     try {
-      vehicleHistory=await allocationRepo.listForVehicleDay(allocationBus,allocationDay);
+      vehicleHistory=await allocationRepo.listForVehicleDay(
+        allocationBus,
+        allocationDay,
+        onPage: (diag) => logAllocationPage('vehicle_day', diag),
+      );
       vehicleHistoryTimer.stop();
-      stdout.writeln('R43C_TARGETED rows=${vehicleHistory.length} elapsed_ms=${vehicleHistoryTimer.elapsedMilliseconds}');
+      stdout.writeln('R43C_TARGETED label=vehicle_day rows=${vehicleHistory.length} '
+          'elapsed_ms=${vehicleHistoryTimer.elapsedMilliseconds}');
     } on PostgrestException catch(error) {
       if(error.code=='57014') {
         for(final label in ['full_first','full_later','id_only','without_redundant_event']) {

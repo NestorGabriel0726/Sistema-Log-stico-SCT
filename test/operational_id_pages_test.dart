@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:transport_logistics/data/repositories/operational_id_pages.dart';
+import 'package:transport_logistics/data/repositories/operational_id_pages.dart'
+    show OperationalPageDiag, readOperationalIdPages;
 
 String id(int n) => 'e4110000-0000-4000-8000-${n.toString().padLeft(12, '0')}';
 
@@ -28,9 +29,11 @@ void main() {
       'id': id(i + 1), 'scope': 'selected',
     });
     var requests = 0;
+    final pages = <OperationalPageDiag>[];
     final result = await readOperationalIdPages(
       checkScope: () {},
       pageSize: 1000,
+      onPage: pages.add,
       accepts: (row) => row['scope'] == 'selected',
       readPage: (cursor, limit) async {
         requests++;
@@ -41,6 +44,9 @@ void main() {
     );
     expect(result, source);
     expect(requests, 3); // 1000 + 205 + empty
+    expect(pages.map((p) => p.rows).toList(), [1000, 205, 0]);
+    expect(pages.first.hasCursor, isFalse);
+    expect(pages[1].hasCursor, isTrue);
   });
 
   test('R4.3A rejects a repeated cursor and a foreign row', () async {

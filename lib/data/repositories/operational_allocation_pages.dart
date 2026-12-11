@@ -1,5 +1,7 @@
 import 'operational_id_pages.dart';
 
+export 'operational_id_pages.dart' show OperationalPageDiag;
+
 /// Preserve all historical states and relation columns. The source view is
 /// security_invoker; no privileged fallback or invented links are permitted.
 /// This multi-request read is reconciled by CDC, not an MVCC snapshot.
@@ -10,6 +12,7 @@ Future<List<Map<String, dynamic>>> readOperationalAllocationHistory({
   required bool activeOnly,
   required void Function() checkScope,
   required Future<List<Map<String, dynamic>>> Function(String? cursor, int limit) readPage,
+  void Function(OperationalPageDiag diag)? onPage,
 }) async {
   if ((vehicleId == null) != (dayId == null) ||
       (eventId == null && vehicleId == null)) {
@@ -23,6 +26,7 @@ Future<List<Map<String, dynamic>>> readOperationalAllocationHistory({
   final rows = await readOperationalIdPages(
     checkScope: checkScope,
     pageSize: 1000,
+    onPage: onPage,
     accepts: (row) {
       final event = row['event_id'];
       if (event is! String || event.isEmpty ||
