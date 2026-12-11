@@ -836,3 +836,8 @@ Branch `sct/r5-integrated`: inclusão exata da ref nos seis workflows e nas cond
 ### R5.2 homologada — R5.3 iniciada
 
 R5.2: `1a1209f4227eb61fe503adeb909ff6b36a5940df` — seis workflows/11 jobs aprovados, 1500 Flutter, 1075 pgTAP, 78 migrations, J01/J02 cinco marcadores e zero delta Push. R5.3: implementação candidata J03 e cadastro/cobrança J04; ver [registro R5.2/R5.3](r5-2-homologacao-r5-3-candidate.md). Divergência objetiva no critério de assento de Colo pagante (idade não entra no predicado de ocupação de assentos Flutter/SQL); decisão do responsável necessária antes da homologação integral. Não alterar as 78 migrations nem iniciar R5.4/R6/F5 nesta intervenção. CI novo pendente.
+
+
+### R5.3 — aprovação parcial e correção contextual autorizada
+
+`01472c3b827200d33b4020a3cefd943310e134f1` aprovado 6/6 workflows e 11/11 jobs; J03 e cadastro/cobrança J04 aprovados, divergência de assento confirmada. Responsável autorizou exclusivamente M79 preservando as 78 anteriores. C1 iniciada com auditoria e inventário de catálogo local somente leitura; C2–C6 pendentes. [Registro e critérios R5.3-C1](r53-colo-contextual-c1.md). Não considerar inventário uma correção de negócio. R5.4/R6/F5 não iniciadas; sem implantação, F4 externa suspensa, Push OFF.
