@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:transport_logistics/data/authorization_providers.dart';
 import 'package:transport_logistics/data/operational_read_context.dart';
@@ -12,6 +13,17 @@ import 'package:transport_logistics/domain/repositories/notifications_repository
 import 'package:transport_logistics/features/notifications/in_app_notification_lifecycle.dart';
 import 'package:transport_logistics/features/notifications/push_client_controller.dart';
 import 'package:transport_logistics/features/notifications/push_preferences.dart';
+
+/// Blocks synthetic SDK traffic immediately — no TCP wait to a dead localhost.
+class _FailFastHttpClient extends http.BaseClient {
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) {
+    return Future.error(
+      StateError('synthetic transport blocked: ${request.method} ${request.url}'),
+      StackTrace.current,
+    );
+  }
+}
 
 class _Alive {
   _Alive(this.value);
@@ -301,18 +313,37 @@ void main() {
       (tester) async {
     // Only upstream identity selection is a fixture. Repository factory,
     // provider invalidation, disposal, epoch and lifecycle are production code.
-    // Disable GoTrue auto-refresh — synthetic URL must not leave pending timers.
+    // Fail-fast HTTP + realtime transport: no TCP wait to dead localhost.
+    final httpClient = _FailFastHttpClient();
     final client = SupabaseClient(
       'http://127.0.0.1:54321',
       'synthetic-anon-key',
+      httpClient: httpClient,
       authOptions: const AuthClientOptions(autoRefreshToken: false),
+      postgrestOptions: const PostgrestClientOptions(
+        retryEnabled: false,
+        requestTimeout: Duration(milliseconds: 200),
+      ),
+      realtimeClientOptions: RealtimeClientOptions(
+        timeout: const Duration(milliseconds: 200),
+        connectionCloseTimeout: const Duration(milliseconds: 200),
+        disconnectOnEmptyChannelsAfter: Duration.zero,
+        transport: (url, _) {
+          throw StateError('synthetic realtime blocked: $url');
+        },
+      ),
     );
     var clientDisposed = false;
     Future<void> disposeClient() async {
       if (clientDisposed) return;
       clientDisposed = true;
       client.auth.stopAutoRefresh();
-      await client.dispose();
+      // Bound dispose — realtime disconnect must not stall the suite.
+      await client.dispose().timeout(
+        const Duration(seconds: 2),
+        onTimeout: () {},
+      );
+      httpClient.close();
     }
     addTearDown(disposeClient);
     final owner = Object();
@@ -344,7 +375,7 @@ void main() {
       expect(repo.isCurrent, isTrue);
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
-      await tester.pump();
+      await tester.pump(Duration.zero);
       return repo;
     }
     final a = makeScope('a', 'env-a', 'session-a', 1);
@@ -353,7 +384,7 @@ void main() {
     expect(repoA.isCurrent, isFalse);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
-    await tester.pump();
+    await tester.pump(Duration.zero);
     expect(tester.takeException(), isNull);
     final otherEnv = await select(makeScope('a', 'env-b', 'session-a', 2));
     expect(otherEnv, isNot(same(repoA)));
@@ -367,10 +398,10 @@ void main() {
     expect(PushClientAccessProbe.providerReads, 0);
     expect(PushClientAccessProbe.adapterResolves, 0);
     expect(PushClientController.debugConstructionCount, 0);
-    await disposeClient();
     await tester.pumpWidget(const SizedBox.shrink());
-    await tester.pump();
+    await tester.pump(Duration.zero);
     expect(returned.isCurrent, isFalse);
+    await disposeClient();
   });
 
   testWidgets('observer removed after dispose; obsolete repo not reused', (tester) async {
