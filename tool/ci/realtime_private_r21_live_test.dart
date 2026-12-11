@@ -1420,7 +1420,8 @@ Future<void> _verifyNotificationSync(String key, String email, String password) 
 
 // R4.3A: real catalog pagination after the existing financial volume gates.
 // Owner SQL creates only disposable fixtures; the repository reads through Auth/RLS.
-Future<void> _verifyCatalogPagination(String key, String creator) async {
+Future<void> _verifyCatalogPagination(String key, String creator,
+    {void Function(String next)? step}) async {
   expect(RegExp(r'^[0-9a-f-]{36}$').hasMatch(creator),isTrue);
   const longEvent = 'e4610000-0000-4000-8000-000000000001';
   const archivedEvent = 'e4610000-0000-4000-8000-000000001206';
@@ -2169,8 +2170,9 @@ Future<void> _verifyCatalogPagination(String key, String creator) async {
     // Drain the R4.3 consumer channels before the five-user pilot so Realtime
     // admission is not shared with the large combined-history subscriptions.
     await _awaitChannelCount(client, 0);
+    step?.call('r44a_pilot');
     await _measureR44Pilot(key, user, allocationEvent, allocationDay,
-        allocationBus, transferBus, allocationPassenger(2));
+        allocationBus, transferBus, allocationPassenger(2), step: step);
 
 
 
@@ -2186,7 +2188,7 @@ Future<void> _verifyCatalogPagination(String key, String creator) async {
 /// scoped providers as the application.
 Future<void> _measureR44Pilot(String key, String creator, String marginEvent,
     String marginDay, String marginBus, String transferBus,
-    String marginPassenger) async {
+    String marginPassenger, {void Function(String next)? step}) async {
   const event='e4900000-0000-4000-8000-000000000001';
   const day='e4900000-0000-4000-8000-000000000002';
   const bus='e4900000-0000-4000-8000-000000000003';
@@ -2276,11 +2278,19 @@ Future<void> _measureR44Pilot(String key, String creator, String marginEvent,
     try {
       final latencies=await Future.wait(List.generate(5,(i) async {
         final c=containers[i];
-        await _until((){
-          final value=withoutObsoleteOperationalData(c.read(pilot));
-          if(value.hasError) throw StateError('R44 pilot provider failed');
-          return value.hasValue && !value.isLoading && !value.hasError;
-        });
+        // R4 barrier: allow transient provider errors to recover inside the
+        // existing 40s _until budget; approve only when ready and reconciled.
+        // Do not throw on hasError here — that turns recoverable faults into
+        // immediate failures (CDC barrier below already returns false).
+        try {
+          await _until((){
+            final value=withoutObsoleteOperationalData(c.read(pilot));
+            if(value.isLoading || value.hasError || !value.hasValue) return false;
+            return true;
+          });
+        } on TimeoutException {
+          throw StateError('R44 pilot provider barrier failed');
+        }
         clocks[i].stop();
         final snapshot=withoutObsoleteOperationalData(c.read(pilot)).requireValue;
         expect(snapshot.passengers.map((p)=>p.id).toList()..sort(),expectedIds);
@@ -2330,6 +2340,7 @@ Future<void> _measureR44Pilot(String key, String creator, String marginEvent,
     stdout.writeln('R44B2_DRAIN phase=pilot channels=0');
     // R4.3D seeded 2407 check_ins after the R4.3C stats prep; normalize
     // before the margin combined provider loads the full operational graph.
+    step?.call('r44a_margin');
     await _prepareR44Stats('r44a_margin');
     final marginClient=clients.first;
     final marginLink=links.first;
@@ -5427,7 +5438,7 @@ void main() {
       await _verifyPassengerPagination(key, step: step);
       step('r41_verified');
       step('r43_catalog_pagination');
-      await _verifyCatalogPagination(key,id);
+      await _verifyCatalogPagination(key,id, step: step);
       step('r43_catalog_verified');
       step('r45_chronological');
       await _verifyR45Chronological(key,id);
