@@ -2421,10 +2421,24 @@ Future<void> _diagnoseR44Capture(SupabaseClient client,String event,
     .replaceAll(RegExp(r'\bv_id\b'),"'00000000-0000-4000-8000-000000000001'::uuid");
   const paymentSource='FROM public.payments py JOIN roots r ON r.id=py.passage_id';
   const allocationSource='FROM public.payment_allocations pa JOIN payments py ON py.id=pa.payment_id';
+  // Baseline already substituted p_passage_id/p_event_id with literals above.
+  const rootsSource='FROM public.passages p JOIN ctx e ON e.id=p.event_id\n'
+      '    WHERE ((NULL::uuid IS NULL AND p.status <> \'CANCELLED\') OR p.id=NULL::uuid)';
+  const linksSource='FROM public.passage_passengers pp JOIN roots r ON r.id=pp.passage_id';
+  final passengersSource='FROM public.event_passengers ep JOIN links l ON l.event_passenger_id=ep.id\n'
+      "    WHERE ep.event_id='$event'::uuid";
+  const daysSource='FROM public.passenger_days pd\n'
+      '    JOIN passengers ep ON ep.id=pd.event_passenger_id';
   expect(baseline.split(paymentSource),hasLength(2));
   expect(baseline.split(allocationSource),hasLength(2));
+  expect(baseline.split(rootsSource),hasLength(2));
+  expect(baseline.split(linksSource),hasLength(2));
+  expect(baseline.split(passengersSource),hasLength(2));
+  expect(baseline.split(daysSource),hasLength(2));
   // Prevent an unrelated full financial-table scan before joining the small
   // authorized root set. Explicit outer projection remains byte-identical.
+  // Candidate matches the live body after R4.4B2b payment LATERAL + R4.4B2c
+  // nest-loop LATERAL for passages/links/passengers/days.
   final candidate=baseline.replaceFirst(paymentSource,
     '''FROM (
       SELECT p.* FROM roots r CROSS JOIN LATERAL (
@@ -2442,7 +2456,27 @@ Future<void> _diagnoseR44Capture(SupabaseClient client,String event,
       UNION ALL
       SELECT a.* FROM public.payment_allocations a JOIN payments py ON py.id=a.payment_id
       WHERE (SELECT pg_catalog.count(*) FROM payments)>1206
-    ) pa''');
+    ) pa''')
+    .replaceFirst(rootsSource,
+    '''FROM ctx e CROSS JOIN LATERAL (
+      SELECT src.* FROM public.passages src
+      WHERE src.event_id=e.id
+        AND ((NULL::uuid IS NULL AND src.status <> 'CANCELLED') OR src.id=NULL::uuid)
+      OFFSET 0
+    ) p''')
+    .replaceFirst(linksSource,
+    '''FROM roots r CROSS JOIN LATERAL (
+      SELECT src.* FROM public.passage_passengers src WHERE src.passage_id=r.id OFFSET 0
+    ) pp''')
+    .replaceFirst(passengersSource,
+    '''FROM links l CROSS JOIN LATERAL (
+      SELECT src.* FROM public.event_passengers src
+      WHERE src.id=l.event_passenger_id AND src.event_id='$event'::uuid OFFSET 0
+    ) ep''')
+    .replaceFirst(daysSource,
+    '''FROM passengers ep CROSS JOIN LATERAL (
+      SELECT src.* FROM public.passenger_days src WHERE src.event_passenger_id=ep.id OFFSET 0
+    ) pd''');
   final claims=jsonDecode(utf8.decode(base64Url.decode(base64Url.normalize(
     client.auth.currentSession!.accessToken.split('.')[1])))) as Map;
   final uid=client.auth.currentUser!.id,sid=claims['session_id'] as String;

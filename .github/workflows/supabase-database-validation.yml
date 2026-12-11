@@ -287,12 +287,14 @@ jobs:
           exit "$EXIT_CODE"
 
       - name: Reset local database and prepare upgrade baseline (no seed)
-        # Realtime independently tests a clean reset of all 73 migrations.
+        # Realtime independently tests a clean reset of all 74 migrations.
         # This job additionally proves the upgrade of the prior 69 and advisor delta.
+        # Migrations 70-74 must stay parked here so reset lands on the 69 baseline.
         shell: bash
         run: |
           set -euo pipefail
           test "${GITHUB_ACTIONS:-}" = true
+          export PGHOST=127.0.0.1 PGPORT=54322 PGDATABASE=postgres PGUSER=postgres PGPASSWORD=postgres
           if [[ "$GITHUB_REF" == refs/heads/sct/android-web-windows || "$GITHUB_REF" == refs/heads/cursor/r36f4-native-transport-9b59 ]]; then
             migration="supabase/migrations/20261209192737_r42_financial_snapshot.sql"
             printf '%s  %s\n' '353dd8230544f2326915f12ff9f246f6c1ce16d0ccb700ca61a5eda090a43330' "$migration" | sha256sum -c -
@@ -302,9 +304,11 @@ jobs:
             printf '%s  %s\n' '19cb1f012131f33c4f35208336a52d6ccdbf662951022a46ec213b89fab5f67f' "$hardening" | sha256sum -c -
             release="supabase/migrations/20261210161937_r44b2_financial_capture.sql"
             printf '%s  %s\n' '0d96f0db07b877f2603750d2e5b9209cd68a676f624c163773d81360598e71b9' "$release" | sha256sum -c -
+            nestloop="supabase/migrations/20261211001500_r44b2_capture_nestloop.sql"
+            printf '%s  %s\n' '27b54327aee86dc8cddec94cb87b4f942876c24c1c7ba2a699713e596257f243' "$nestloop" | sha256sum -c -
             temporary="$(mktemp -d "$RUNNER_TEMP/r42-baseline.XXXXXX")"
             restore() {
-              for f in "$migration" "$capacity" "$hardening" "$release"; do
+              for f in "$migration" "$capacity" "$hardening" "$release" "$nestloop"; do
                 if test -f "$temporary/$(basename "$f")"; then
                   mv "$temporary/$(basename "$f")" "$f"
                 fi
@@ -312,9 +316,12 @@ jobs:
               rmdir "$temporary"
             }
             trap restore EXIT
-            mv "$migration" "$capacity" "$hardening" "$release" "$temporary/"
+            mv "$migration" "$capacity" "$hardening" "$release" "$nestloop" "$temporary/"
           fi
           supabase db reset --local --no-seed
+          if [[ "$GITHUB_REF" == refs/heads/sct/android-web-windows || "$GITHUB_REF" == refs/heads/cursor/r36f4-native-transport-9b59 ]]; then
+            test "$(psql -XAtqw -v ON_ERROR_STOP=1 -c 'SELECT count(*) FROM supabase_migrations.schema_migrations')" = 69
+          fi
 
       - name: R4.2 validate checked-in release migration on disposable baseline
         if: (github.ref == 'refs/heads/sct/android-web-windows' || github.ref == 'refs/heads/cursor/r36f4-native-transport-9b59')
@@ -325,8 +332,8 @@ jobs:
           bash tool/ci/sct_authorized_github_ref_test.sh
           bash -n tool/ci/r42_release_migration_preflight.sh
           python3 -m py_compile tool/ci/r42_security_advisor_delta.py
-          # The first upgrade must apply exactly version 70. Restore 71
-          # and 72 even on failure; subsequent steps independently upgrade.
+          # The first upgrade must apply exactly version 70. Restore 71-74
+          # even on failure; subsequent steps independently upgrade.
           set -euo pipefail
           capacity="supabase/migrations/20261209202749_r42_snapshot_capacity.sql"
           printf '%s  %s\n' '4c553ac00f85213aeca49d8038e5868d8d8820b54b9649c80d029ed3c2f186cf' "$capacity" | sha256sum -c -
@@ -334,9 +341,11 @@ jobs:
           printf '%s  %s\n' '19cb1f012131f33c4f35208336a52d6ccdbf662951022a46ec213b89fab5f67f' "$hardening" | sha256sum -c -
           release="supabase/migrations/20261210161937_r44b2_financial_capture.sql"
           printf '%s  %s\n' '0d96f0db07b877f2603750d2e5b9209cd68a676f624c163773d81360598e71b9' "$release" | sha256sum -c -
+          nestloop="supabase/migrations/20261211001500_r44b2_capture_nestloop.sql"
+          printf '%s  %s\n' '27b54327aee86dc8cddec94cb87b4f942876c24c1c7ba2a699713e596257f243' "$nestloop" | sha256sum -c -
           temporary="$(mktemp -d "$RUNNER_TEMP/r42-upgrade70.XXXXXX")"
           restore() {
-            for f in "$capacity" "$hardening" "$release"; do
+            for f in "$capacity" "$hardening" "$release" "$nestloop"; do
               if test -f "$temporary/$(basename "$f")"; then
                 mv "$temporary/$(basename "$f")" "$f"
               fi
@@ -344,7 +353,7 @@ jobs:
             rmdir "$temporary"
           }
           trap restore EXIT
-          mv "$capacity" "$hardening" "$release" "$temporary/"
+          mv "$capacity" "$hardening" "$release" "$nestloop" "$temporary/"
           bash tool/ci/r42_release_migration_preflight.sh
 
       - name: R4.2 validate checked-in capacity migration and advisor delta
@@ -357,6 +366,8 @@ jobs:
           export PGHOST=127.0.0.1 PGPORT=54322 PGDATABASE=postgres PGUSER=postgres PGPASSWORD=postgres
           release="supabase/migrations/20261210161937_r44b2_financial_capture.sql"
           printf '%s  %s\n' '0d96f0db07b877f2603750d2e5b9209cd68a676f624c163773d81360598e71b9' "$release" | sha256sum -c -
+          nestloop="supabase/migrations/20261211001500_r44b2_capture_nestloop.sql"
+          printf '%s  %s\n' '27b54327aee86dc8cddec94cb87b4f942876c24c1c7ba2a699713e596257f243' "$nestloop" | sha256sum -c -
           work="$(mktemp -d "$RUNNER_TEMP/r42-capacity.XXXXXX")"
           hardening="supabase/migrations/20261209212729_r42_fixed_helper_search_path.sql"
           printf '%s  %s\n' '19cb1f012131f33c4f35208336a52d6ccdbf662951022a46ec213b89fab5f67f' "$hardening" | sha256sum -c -
@@ -368,10 +379,13 @@ jobs:
             if test -f "$work/$(basename "$release")"; then
               mv "$work/$(basename "$release")" "$release"
             fi
+            if test -f "$work/$(basename "$nestloop")"; then
+              mv "$work/$(basename "$nestloop")" "$nestloop"
+            fi
             rm -rf "$work"
           }
           trap restore EXIT
-          mv "$hardening" "$release" "$work/"
+          mv "$hardening" "$release" "$nestloop" "$work/"
           test "$(psql -XAtqw -v ON_ERROR_STOP=1 -c 'SELECT count(*) FROM supabase_migrations.schema_migrations')" = 70
           supabase db advisors --local --type security --level warn --fail-on none --output-format json > "$work/before.json" 2>"$work/before.err"
           python3 tool/ci/r42_security_advisor_delta.py "$work/before.json" "$work/before.json"
@@ -432,9 +446,19 @@ jobs:
           set -euo pipefail
           release="supabase/migrations/20261210161937_r44b2_financial_capture.sql"
           printf '%s  %s\n' '0d96f0db07b877f2603750d2e5b9209cd68a676f624c163773d81360598e71b9' "$release" | sha256sum -c -
+          nestloop="supabase/migrations/20261211001500_r44b2_capture_nestloop.sql"
+          printf '%s  %s\n' '27b54327aee86dc8cddec94cb87b4f942876c24c1c7ba2a699713e596257f243' "$nestloop" | sha256sum -c -
           temporary="$(mktemp -d "$RUNNER_TEMP/r44-baseline72.XXXXXX")"
-          trap 'if test -f "$temporary/$(basename "$release")"; then mv "$temporary/$(basename "$release")" "$release"; fi; rmdir "$temporary"' EXIT
-          mv "$release" "$temporary/"
+          restore() {
+            for f in "$release" "$nestloop"; do
+              if test -f "$temporary/$(basename "$f")"; then
+                mv "$temporary/$(basename "$f")" "$f"
+              fi
+            done
+            rmdir "$temporary"
+          }
+          trap restore EXIT
+          mv "$release" "$nestloop" "$temporary/"
           bash tool/ci/r42_helper_search_path_preflight.sh
 
       - name: R4.2-C2M.4 baseline security parity
@@ -464,13 +488,32 @@ jobs:
           PY
           echo 'PASS: R4.2-C2M.4 baseline preserved zero local security warnings'
 
-      - name: R4.4B2b verify checked-in migration upgrade and rollback
+      - name: R4.4B2b/c verify checked-in migration upgrade and rollback
         if: (github.ref == 'refs/heads/sct/android-web-windows' || github.ref == 'refs/heads/cursor/r36f4-native-transport-9b59')
         shell: bash
         run: |
+          set -euo pipefail
+          export PGHOST=127.0.0.1 PGPORT=54322 PGDATABASE=postgres PGUSER=postgres PGPASSWORD=postgres
           bash -n tool/ci/r44_release_migration_preflight.sh
+          bash -n tool/ci/r44_nestloop_migration_preflight.sh
           bash -n tool/ci/r44_release_migration_verify.sh
+          nestloop="supabase/migrations/20261211001500_r44b2_capture_nestloop.sql"
+          printf '%s  %s\n' '27b54327aee86dc8cddec94cb87b4f942876c24c1c7ba2a699713e596257f243' "$nestloop" | sha256sum -c -
+          temporary="$(mktemp -d "$RUNNER_TEMP/r44-baseline73.XXXXXX")"
+          restore() {
+            if test -f "$temporary/$(basename "$nestloop")"; then
+              mv "$temporary/$(basename "$nestloop")" "$nestloop"
+            fi
+            rmdir "$temporary" 2>/dev/null || true
+          }
+          trap restore EXIT
+          mv "$nestloop" "$temporary/"
           bash tool/ci/r44_release_migration_preflight.sh
+          restore
+          trap - EXIT
+          test -f "$nestloop"
+          test "$(psql -XAtqw -v ON_ERROR_STOP=1 -c 'SELECT count(*) FROM supabase_migrations.schema_migrations')" = 73
+          bash tool/ci/r44_nestloop_migration_preflight.sh
           bash tool/ci/r44_release_migration_verify.sh
 
       - name: Inspect PostgreSQL version, pgcrypto schema and ensure pgTAP
