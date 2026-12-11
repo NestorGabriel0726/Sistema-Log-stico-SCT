@@ -15,7 +15,7 @@ Entregar um Beta Test funcional, seguro e multiusuário (R7), seguido de simula�
 | R2 | Homologação Realtime | Encerrada | Homologação anterior preservada |
 | R3 | Sistema de Notificações | Recorte Beta in-app-only homologado em `9a165e0`; Push suspenso; F4 local homologada e E2–E8 abertos; F5 não iniciada | Notificações internas homologadas no escopo do beta; Push real fora do 1º Beta; regressões aprovadas |
 | R4 | Paginação, desempenho e escalabilidade | Encerrada no escopo local — baseline e0c3426 preservada, provas residuais e desempenho revalidados em 9a165e0 | Consultas e históricos auditados, volume de piloto e margem testados, consumo e gargalos documentados |
-| R5 | Homologação integrada do sistema | Pendente — autorização expressa e aceite do recorte R3 in-app-only para esta fase; F4 integral permanece aberta | Fluxos operacionais, financeiros, permissões, notificações, sincronização e recuperação aprovados de ponta a ponta |
+| R5 | Homologação integrada do sistema | Iniciada — R5.1 auditoria estrutural e matriz registradas; execução integrada ainda pendente; recorte in-app-only autorizado | Fluxos operacionais, financeiros, permissões, notificações, sincronização e recuperação aprovados de ponta a ponta |
 | R6 | Preparação do Supabase São Paulo | Pendente | Autorização expressa, revisão de migrations, backup/recuperação, configuração segura e testes remotos aprovados |
 | R7 | Publicação da versão Beta Test | Pendente | Revisão homologada, distribuição controlada, instalação/atualização e instruções verificadas |
 | R8 | Simulação completa do evento | Pendente | Simulação fictícia multiusuário de toda a operação, inclusive falhas de conexão, encerramento e conciliação |
@@ -821,3 +821,8 @@ Branch exclusiva criada a partir do freeze `sct/android-web-windows`@`92123da` (
 ### Homologação definitiva do recorte Beta in-app-only — 9a165e0 (11/12/2026)
 
 Registro consolidado: [homologacao-beta-inapp-only-20261211.md](homologacao-beta-inapp-only-20261211.md). SHA funcional `9a165e0462cfbb03a59dc161e0d9e366684b3abc`; seis workflows e 11 jobs aprovados; 1.500 Flutter, 1.075 pgTAP, P5 80/80, 78 migrations; três builds, cinco Web, 103 contratos, Secret 798/0. P1–P6, R4 e M78 aprovados no escopo técnico local. Margem financeira 7512 ms (<8000), total 8195 ms, 8437 linhas exatas, folga 488 ms; risco de variação de desempenho preservado. F4 externa E2–E8 permanece aberta, Push OFF. R5–R10 pendentes; R5/F5 não iniciadas. Documento publicado apenas em branch documental derivada do SHA funcional para preservar a referência homologada e não disparar novos testes. Não autoriza produção ou piloto real.
+
+
+### Início autorizado da R5 — auditoria R5.1 (11/12/2026)
+
+Base funcional homologada `9a165e0462cfbb03a59dc161e0d9e366684b3abc`; registro documental `1e3c1854cbfaa03ea951cd35b1f6f00d1692982e`; freeze `92123da` intacto. Responsável autorizou explicitamente R5 no recorte in-app-only, sem encerrar F4 externa nem iniciar F5 ou R6. Branch exclusiva `sct/r5-integrated` derivada do registro documental, sem alterações funcionais. Matriz, lacunas de cobertura, subdivisões R5.1–R5.8 e gates em [r5-integrated-audit.md](r5-integrated-audit.md). R5.1 concluída como auditoria estática/documental de planejamento; nenhuma nova prova executável homologada. R5.2 depende de preparação explícita dos gates da nova ref e início da jornada de identidade local. R6–R10 pendentes; nenhuma promoção, hospedado, credencial real, Push ou cobrança.
