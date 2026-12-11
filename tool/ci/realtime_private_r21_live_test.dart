@@ -1891,10 +1891,9 @@ Future<void> _verifyCatalogPagination(String key, String creator,
       final expected=await allocationOracle(activeOnly:activeOnly,bus:bus);
       expect(actual.map(signature).toList(),expected.map(signature).toList());
     }
-    final activeAllocations=await allocationRepo.listForEvent(allocationEvent);
-    final allocationHistory=await allocationRepo.listForEvent(allocationEvent,activeOnly:false);
-    // Diagnose the previously cancelled vehicle/day path under the same
-    // authenticated role and session claims. No bypass or retry of the gate.
+    // Session claims for plan diagnostics (same authenticated role as the timed
+    // repository path). Extracted before listForEvent so CI can see the
+    // event-wide plan when the 20s multi-page budget fails first.
     final allocationClaims=jsonDecode(utf8.decode(base64Url.decode(base64Url.normalize(
         client.auth.currentSession!.accessToken.split('.')[1])))) as Map;
     final allocationSession=allocationClaims['session_id'] as String;
@@ -1908,6 +1907,10 @@ Future<void> _verifyCatalogPagination(String key, String creator,
       'without_redundant_event':"SELECT * FROM public.operational_allocation_history WHERE $allocationFilters$allocationOrder",
       'scope_day':"SELECT id,event_id FROM public.event_days WHERE id='$allocationDay' AND event_id='$allocationEvent'",
       'scope_vehicle':"SELECT id,event_id FROM public.vehicles WHERE id='$allocationBus'",
+      // Same predicates/shape as SupabaseAllocationsRepository.listForEvent
+      // (activeOnly:true, pageSize 200). Plan-only — not an acceptance gate.
+      'event_active_page':"SELECT * FROM public.operational_allocation_history "
+          "WHERE event_id='$allocationEvent' AND status='ACTIVE'$allocationOrder",
     };
     Future<void> allocationPlan(String label,String query,{bool analyze=false}) async {
       final timer=Stopwatch()..start();
@@ -1950,7 +1953,17 @@ Future<void> _verifyCatalogPagination(String key, String creator,
         timer.stop();
       }
     }
+    // Plan-only evidence for the timed event-wide path, then normalize stats
+    // again immediately before listForEvent (R43B leaves heavy n_mod on
+    // vehicles/stops; first ANALYZE already ran, this is the pre-timed gate).
+    await allocationPlan('event_active_page', diagnosticQueries['event_active_page']!);
+    await _prepareR44Stats('r43c_allocations_pre_list');
+    final activeAllocations=await allocationRepo.listForEvent(allocationEvent);
+    final allocationHistory=await allocationRepo.listForEvent(allocationEvent,activeOnly:false);
+    // Diagnose the previously cancelled vehicle/day path under the same
+    // authenticated role and session claims. No bypass or retry of the gate.
     for(final entry in diagnosticQueries.entries) {
+      if (entry.key == 'event_active_page') continue; // already emitted pre-list
       await allocationPlan(entry.key,entry.value);
     }
     late final List<Allocation> vehicleHistory;
@@ -4816,8 +4829,9 @@ Future<void> _verifyPassengerPagination(String key,
       expect(await readPaged(client, rootSid, 0), isNull);
       stdout.writeln('PASS: R4.2-C2B real root volume 5001 passages links passengers days totals exact identities cents and cleanup');
 
-      // Post-CAPTURE: revocation parity + source/plan diagnostics (heavy work
-      // kept off the fixed 8s OPEN critical path).
+      // Post-CAPTURE: revocation parity + plan-only source/capture diagnostics
+      // (kept off the fixed 8s OPEN path; no EXPLAIN ANALYZE of 5k-row sources
+      // before R43C's fixed 20s listForEvent budget).
       await _sql("UPDATE public.congregation_members SET role='MEMBER' "
           "WHERE congregation_id='$_congregation' AND user_id='$user'");
       try {
@@ -4828,6 +4842,9 @@ Future<void> _verifyPassengerPagination(String key,
       }
       await financialScope.requireFinance(financialEvent);
       stdout.writeln('PASS: R4.2-C2B optimized source SELECT exact identity parity original predicates authorized and revoked');
+      // Plan-only source shape/cost (no EXPLAIN ANALYZE). Executing the 5k-row
+      // financial sources here thrashes buffers ahead of R43C's fixed 20s
+      // multi-page listForEvent; CAPTURE isolation already keeps this off OPEN.
       for (final entry in <String,String>{
         'roots': "SELECT p.id FROM public.passages p WHERE p.event_id='$financialEvent' AND p.status<>'CANCELLED'",
         'links': "SELECT l.id FROM public.passage_passengers l JOIN public.passages p ON p.id=l.passage_id WHERE p.event_id='$financialEvent' AND p.status<>'CANCELLED'",
@@ -4839,7 +4856,7 @@ Future<void> _verifyPassengerPagination(String key,
           final raw = await _sql("BEGIN; SET LOCAL ROLE sct_financial_snapshot_executor; "
               "SET LOCAL statement_timeout='8s'; SET LOCAL request.jwt.claim.sub='$user'; "
               "SET LOCAL request.jwt.claims='{\"sub\":\"$user\",\"role\":\"authenticated\"}'; "
-              "EXPLAIN (ANALYZE, FORMAT JSON, TIMING OFF) ${entry.value}; ROLLBACK;");
+              "EXPLAIN (FORMAT JSON) ${entry.value}; ROLLBACK;");
           final result = (jsonDecode(raw) as List).single as Map;
           final jit = result['JIT'] as Map?;
           final jitTiming = jit?['Timing'] as Map?;
@@ -4855,7 +4872,7 @@ Future<void> _verifyPassengerPagination(String key,
             }
           }
           inspect(result['Plan'] as Map);
-          stdout.writeln('R42C2B_SOURCE_PLAN relation=${entry.key} elapsed_ms=${timer.elapsedMilliseconds} execution_ms=${result['Execution Time']} hashed_filters=$hashed nested_loops=$nested');
+          stdout.writeln('R42C2B_SOURCE_PLAN relation=${entry.key} elapsed_ms=${timer.elapsedMilliseconds} execution_ms=${result['Execution Time'] ?? 0} hashed_filters=$hashed nested_loops=$nested');
         } catch (error) {
           final category = error is _FixtureSqlFailure ? error.state : _safeError(error);
           stdout.writeln('R42C2B_SOURCE_PLAN relation=${entry.key} outcome=error category=$category elapsed_ms=${timer.elapsedMilliseconds}');
