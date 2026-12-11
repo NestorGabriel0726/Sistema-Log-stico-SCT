@@ -4767,6 +4767,47 @@ Future<void> _verifyPassengerPagination(String key,
                   ? diagnosticError.state : _safeError(diagnosticError);
               stdout.writeln('R42C2N_PROJECTION_DIAGNOSTIC outcome=error category=$category');
             }
+            // Diagnostic only: exact staging INSERT under the real session,
+            // non-bypass executor, original RLS and unchanged 8s budget.
+            // The mandatory RPC remains failed; this is not a retry or fallback.
+            const diagnosticSid = '00000000-0000-4000-8000-000000000002';
+            try {
+              expect(await _sql("SELECT count(*) FROM sct_financial_snapshot_private.snapshots "
+                  "WHERE id='$diagnosticSid'"), '0');
+              final raw = await _sql("BEGIN; SET LOCAL ROLE sct_financial_snapshot_executor; "
+                  "SET LOCAL statement_timeout='8s'; SET LOCAL request.jwt.claim.sub='$user'; "
+                  "SET LOCAL request.jwt.claims='{\"sub\":\"$user\",\"role\":\"authenticated\",\"session_id\":\"$releaseSession\"}'; "
+                  "INSERT INTO sct_financial_snapshot_private.snapshots "
+                  "SELECT '$diagnosticSid'::uuid,auth.uid(),'$releaseSession'::uuid,"
+                  "'$_congregation'::uuid,'$financialEvent'::uuid,NULL::uuid,"
+                  "pg_catalog.clock_timestamp()+interval '5 minutes',g.generation,COALESCE(e.generation,0) "
+                  "FROM sct_financial_snapshot_private.authority_generation g "
+                  "LEFT JOIN sct_financial_snapshot_private.environment_generation e "
+                  "ON e.environment_id='$_congregation' WHERE g.singleton; "
+                  "PREPARE r42_staging(uuid,uuid,uuid,uuid) AS $captureSql "
+                  "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON, TIMING OFF) EXECUTE r42_staging("
+                  "'$_congregation','$financialEvent',NULL,'$diagnosticSid'); ROLLBACK;");
+              final document = (jsonDecode(raw) as List).single as Map;
+              final plan = document['Plan'] as Map;
+              final triggers = (document['Triggers'] as List?) ?? const [];
+              final triggerCalls = triggers.fold<num>(0, (sum, t) => sum + ((t['Calls'] as num?) ?? 0));
+              stdout.writeln('R42C2N_STAGING_DIAGNOSTIC execution_ms=${document['Execution Time']} '
+                  'shared_hits=${plan['Shared Hit Blocks'] ?? 0} shared_reads=${plan['Shared Read Blocks'] ?? 0} '
+                  'shared_dirtied=${plan['Shared Dirtied Blocks'] ?? 0} temp_reads=${plan['Temp Read Blocks'] ?? 0} '
+                  'temp_writes=${plan['Temp Written Blocks'] ?? 0} trigger_calls=$triggerCalls');
+            } catch (diagnosticError) {
+              final category = diagnosticError is _FixtureSqlFailure
+                  ? diagnosticError.state : _safeError(diagnosticError);
+              stdout.writeln('R42C2N_STAGING_DIAGNOSTIC outcome=error category=$category');
+            } finally {
+              // A failed psql connection rolls back too. Verify in a fresh
+              // connection, without deleting or concealing any leaked rows.
+              expect(await _sql("SELECT count(*) FROM sct_financial_snapshot_private.snapshots "
+                  "WHERE id='$diagnosticSid'"), '0');
+              expect(await _sql("SELECT count(*) FROM sct_financial_snapshot_private.rows "
+                  "WHERE snapshot_id='$diagnosticSid'"), '0');
+              stdout.writeln('PASS: R42C2N staging diagnostic transaction left no rows');
+            }
           }
           rethrow;
         }
