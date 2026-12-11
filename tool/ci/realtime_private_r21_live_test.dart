@@ -2648,9 +2648,9 @@ Future<void> _prepareR44Stats(String scenario) async {
 }
 
 /// Sample only aggregate database activity, never SQL text or identifiers.
-/// The snapshot statement is recognized locally; its arguments are not logged.
+/// Invoked after each concurrent open round so the diagnostic query cannot
+/// contend with the fixed 8s CAPTURE budget. Arguments are not logged.
 Future<void> _sampleR44OpenActivity(int round) async {
-  await Future<void>.delayed(const Duration(seconds:1));
   try {
     final counts=await _sql("SELECT coalesce(jsonb_agg(jsonb_build_array("
       "wait_type,wait_name,n,blocked) ORDER BY wait_type,wait_name),'[]'::jsonb) "
@@ -2660,10 +2660,10 @@ Future<void> _sampleR44OpenActivity(int round) async {
       "FROM pg_stat_activity WHERE datname=current_database() "
       "AND pid<>pg_backend_pid() AND state='active' "
       "AND query ILIKE '%sct_financial_snapshot_open%' GROUP BY 1,2) q");
-    stdout.writeln('R44B2_OPEN_ACTIVITY round=$round groups=$counts');
+    stdout.writeln('R44B2_OPEN_ACTIVITY round=$round phase=post groups=$counts');
   } catch (_) {
     // Diagnostic failure cannot replace the original workload result.
-    stdout.writeln('R44B2_OPEN_ACTIVITY round=$round unavailable');
+    stdout.writeln('R44B2_OPEN_ACTIVITY round=$round phase=post unavailable');
   }
 }
 
@@ -2897,7 +2897,24 @@ Future<void> _measureR44Finance(String pilotEvent, String sourceMarginEvent, Lis
   expect(oracle,hasLength(100));
   expect(oracle.fold<int>(0,(sum,row)=>sum+((row as List)[1] as int)),1000000);
   expect(oracle.fold<int>(0,(sum,row)=>sum+((row as List)[2] as int)),3000);
+  // Concurrent CAPTURE is under a fixed 8s budget per open. After heavy R43C
+  // paging, drain channels, clear leases, ANALYZE, and optionally warm once
+  // outside the timed three-reader Future.wait — never serialize that gate.
+  expect(await _sql("SELECT count(*) FROM sct_financial_snapshot_private.snapshots "
+      "WHERE event_id='$event'"),'0');
+  await Future.wait(clients.map((c)=>_awaitChannelCount(c,0)));
+  stdout.writeln('R44B2_DRAIN phase=pilot_finance channels=0');
   await _prepareR44Stats('pilot_finance');
+  final warmClock=Stopwatch()..start();
+  final warm=await createSupabaseFinancialSnapshotReader(writer).load(scopes.first,event);
+  warmClock.stop();
+  expect(warm.groups,hasLength(100));
+  expect(warm.totals.map((t)=>[t.passageId,t.expectedCents,t.paidCents]).toList(),oracle);
+  expect(await _sql("SELECT count(*) FROM sct_financial_snapshot_private.snapshots "
+      "WHERE event_id='$event'"),'0');
+  stdout.writeln('R44B2_PILOT_WARM roots=100 elapsed_ms=${warmClock.elapsedMilliseconds} '
+      'concurrent_gate=pending');
+  await _prepareR44Stats('pilot_finance_pre_concurrent');
   final reads=<PagedFinancialSnapshotReader>[];
   final opens=List.filled(3,0),pages=List.filled(3,0),closes=List.filled(3,0);
   final openMs=List.filled(3,0),pageMs=List.filled(3,0),closeMs=List.filled(3,0);
@@ -2935,7 +2952,13 @@ Future<void> _measureR44Finance(String pilotEvent, String sourceMarginEvent, Lis
     final rss=ProcessInfo.currentRss;
     final priorOpens=List.of(opens),priorPages=List.of(pages),priorCloses=List.of(closes);
     final priorOpenMs=List.of(openMs),priorPageMs=List.of(pageMs),priorCloseMs=List.of(closeMs);
-    final activity=_sampleR44OpenActivity(round+1);
+    expect(await _sql("SELECT count(*) FROM sct_financial_snapshot_private.snapshots "
+        "WHERE event_id='$event'"),'0');
+    if(round>0) {
+      await _prepareR44Stats('pilot_finance_pre_round_${round+1}');
+    }
+    // Activity sampling runs after the concurrent opens so the diagnostic
+    // pg_stat_activity query cannot contend with the fixed 8s CAPTURE budget.
     final List<int> elapsed;
     try {
       elapsed=await Future.wait(List.generate(5,(i) async {
@@ -2970,7 +2993,7 @@ Future<void> _measureR44Finance(String pilotEvent, String sourceMarginEvent, Lis
       }
       rethrow;
     } finally {
-      await activity;
+      await _sampleR44OpenActivity(round+1);
     }
     final deltaOpens=List.generate(3,(i)=>opens[i]-priorOpens[i]);
     final deltaPages=List.generate(3,(i)=>pages[i]-priorPages[i]);
