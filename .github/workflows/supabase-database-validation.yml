@@ -305,7 +305,7 @@ jobs:
             release="supabase/migrations/20261210161937_r44b2_financial_capture.sql"
             printf '%s  %s\n' '0d96f0db07b877f2603750d2e5b9209cd68a676f624c163773d81360598e71b9' "$release" | sha256sum -c -
             nestloop="supabase/migrations/20261211001500_r44b2_capture_nestloop.sql"
-            printf '%s  %s\n' '27b54327aee86dc8cddec94cb87b4f942876c24c1c7ba2a699713e596257f243' "$nestloop" | sha256sum -c -
+            printf '%s  %s\n' '5c92158cf06964f029389aeae79497f2545f9dab11e2edf371f6987543d4136e' "$nestloop" | sha256sum -c -
             temporary="$(mktemp -d "$RUNNER_TEMP/r42-baseline.XXXXXX")"
             restore() {
               for f in "$migration" "$capacity" "$hardening" "$release" "$nestloop"; do
@@ -342,7 +342,7 @@ jobs:
           release="supabase/migrations/20261210161937_r44b2_financial_capture.sql"
           printf '%s  %s\n' '0d96f0db07b877f2603750d2e5b9209cd68a676f624c163773d81360598e71b9' "$release" | sha256sum -c -
           nestloop="supabase/migrations/20261211001500_r44b2_capture_nestloop.sql"
-          printf '%s  %s\n' '27b54327aee86dc8cddec94cb87b4f942876c24c1c7ba2a699713e596257f243' "$nestloop" | sha256sum -c -
+          printf '%s  %s\n' '5c92158cf06964f029389aeae79497f2545f9dab11e2edf371f6987543d4136e' "$nestloop" | sha256sum -c -
           temporary="$(mktemp -d "$RUNNER_TEMP/r42-upgrade70.XXXXXX")"
           restore() {
             for f in "$capacity" "$hardening" "$release" "$nestloop"; do
@@ -367,7 +367,7 @@ jobs:
           release="supabase/migrations/20261210161937_r44b2_financial_capture.sql"
           printf '%s  %s\n' '0d96f0db07b877f2603750d2e5b9209cd68a676f624c163773d81360598e71b9' "$release" | sha256sum -c -
           nestloop="supabase/migrations/20261211001500_r44b2_capture_nestloop.sql"
-          printf '%s  %s\n' '27b54327aee86dc8cddec94cb87b4f942876c24c1c7ba2a699713e596257f243' "$nestloop" | sha256sum -c -
+          printf '%s  %s\n' '5c92158cf06964f029389aeae79497f2545f9dab11e2edf371f6987543d4136e' "$nestloop" | sha256sum -c -
           work="$(mktemp -d "$RUNNER_TEMP/r42-capacity.XXXXXX")"
           hardening="supabase/migrations/20261209212729_r42_fixed_helper_search_path.sql"
           printf '%s  %s\n' '19cb1f012131f33c4f35208336a52d6ccdbf662951022a46ec213b89fab5f67f' "$hardening" | sha256sum -c -
@@ -447,7 +447,7 @@ jobs:
           release="supabase/migrations/20261210161937_r44b2_financial_capture.sql"
           printf '%s  %s\n' '0d96f0db07b877f2603750d2e5b9209cd68a676f624c163773d81360598e71b9' "$release" | sha256sum -c -
           nestloop="supabase/migrations/20261211001500_r44b2_capture_nestloop.sql"
-          printf '%s  %s\n' '27b54327aee86dc8cddec94cb87b4f942876c24c1c7ba2a699713e596257f243' "$nestloop" | sha256sum -c -
+          printf '%s  %s\n' '5c92158cf06964f029389aeae79497f2545f9dab11e2edf371f6987543d4136e' "$nestloop" | sha256sum -c -
           temporary="$(mktemp -d "$RUNNER_TEMP/r44-baseline72.XXXXXX")"
           restore() {
             for f in "$release" "$nestloop"; do
@@ -498,7 +498,7 @@ jobs:
           bash -n tool/ci/r44_nestloop_migration_preflight.sh
           bash -n tool/ci/r44_release_migration_verify.sh
           nestloop="supabase/migrations/20261211001500_r44b2_capture_nestloop.sql"
-          printf '%s  %s\n' '27b54327aee86dc8cddec94cb87b4f942876c24c1c7ba2a699713e596257f243' "$nestloop" | sha256sum -c -
+          printf '%s  %s\n' '5c92158cf06964f029389aeae79497f2545f9dab11e2edf371f6987543d4136e' "$nestloop" | sha256sum -c -
           temporary="$(mktemp -d "$RUNNER_TEMP/r44-baseline73.XXXXXX")"
           restore() {
             if test -f "$temporary/$(basename "$nestloop")"; then

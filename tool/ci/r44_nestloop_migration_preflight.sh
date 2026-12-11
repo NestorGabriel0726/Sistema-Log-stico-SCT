@@ -25,7 +25,7 @@ phase=identity
 migration="supabase/migrations/20261211001500_r44b2_capture_nestloop.sql"
 version="20261211001500"
 git ls-files --error-unmatch "$migration" >/dev/null
-printf '%s  %s\n' '27b54327aee86dc8cddec94cb87b4f942876c24c1c7ba2a699713e596257f243' "$migration" | sha256sum -c -
+printf '%s  %s\n' '5c92158cf06964f029389aeae79497f2545f9dab11e2edf371f6987543d4136e' "$migration" | sha256sum -c -
 cp "$migration" "$work/original.sql"
 echo "R44_NESTLOOP_STAGE checked_in_version=$version"
 phase=rollback_prepare
@@ -53,7 +53,7 @@ grep -Fq 'SQLSTATE P0001' "$work/fault.log"
 test "$(psql_local -c 'SELECT count(*) FROM supabase_migrations.schema_migrations')" = 73
 test "$(catalog_digest)" = "$before"
 cp "$work/original.sql" "$migration"
-printf '%s  %s\n' '27b54327aee86dc8cddec94cb87b4f942876c24c1c7ba2a699713e596257f243' "$migration" | sha256sum -c -
+printf '%s  %s\n' '5c92158cf06964f029389aeae79497f2545f9dab11e2edf371f6987543d4136e' "$migration" | sha256sum -c -
 echo 'PASS: R4.4B2c exact CLI migration rollback preserved catalog and history'
 phase=release_install
 supabase migration up --local > "$work/install.log" 2>&1 || {
@@ -70,6 +70,6 @@ phase=release_advisor
 supabase db advisors --local --type security --level warn --fail-on none --output-format json > "$work/after.json" 2>"$work/after.err"
 python3 tool/ci/r42_security_advisor_delta.py "$work/before.json" "$work/after.json"
 printf 'R44_NESTLOOP_RELEASE_MIGRATION version=%s sha256=%s\n' "$version" "$(sha256sum "$migration" | cut -d' ' -f1)"
-printf '%s  %s\n' '27b54327aee86dc8cddec94cb87b4f942876c24c1c7ba2a699713e596257f243' "$migration" | sha256sum -c -
+printf '%s  %s\n' '5c92158cf06964f029389aeae79497f2545f9dab11e2edf371f6987543d4136e' "$migration" | sha256sum -c -
 echo 'PASS: R4.4B2c CLI upgrade 73 to 74 catalog identity and advisor delta'
 phase=complete

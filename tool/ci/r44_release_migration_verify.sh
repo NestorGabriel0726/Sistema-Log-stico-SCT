@@ -13,7 +13,7 @@ version="20261210161937"
 nest_version="20261211001500"
 cmp -s "$source" "$migration"
 printf '%s  %s\n' '0d96f0db07b877f2603750d2e5b9209cd68a676f624c163773d81360598e71b9' "$migration" | sha256sum -c -
-printf '%s  %s\n' '27b54327aee86dc8cddec94cb87b4f942876c24c1c7ba2a699713e596257f243' "$nestloop" | sha256sum -c -
+printf '%s  %s\n' '5c92158cf06964f029389aeae79497f2545f9dab11e2edf371f6987543d4136e' "$nestloop" | sha256sum -c -
 psql_local() { psql -XAtqw -v ON_ERROR_STOP=1 "$@"; }
 test "$(psql_local -c 'SELECT count(*) FROM supabase_migrations.schema_migrations')" = 74
 test "$(psql_local -c "SELECT count(*) FROM supabase_migrations.schema_migrations WHERE version='$version'")" = 1

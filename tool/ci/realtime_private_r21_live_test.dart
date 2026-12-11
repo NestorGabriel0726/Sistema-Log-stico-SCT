@@ -2458,24 +2458,50 @@ Future<void> _diagnoseR44Capture(SupabaseClient client,String event,
       WHERE (SELECT pg_catalog.count(*) FROM payments)>1206
     ) pa''')
     .replaceFirst(rootsSource,
-    '''FROM ctx e CROSS JOIN LATERAL (
+    '''FROM (
+      SELECT p.* FROM ctx e CROSS JOIN LATERAL (
       SELECT src.* FROM public.passages src
       WHERE src.event_id=e.id
         AND ((NULL::uuid IS NULL AND src.status <> 'CANCELLED') OR src.id=NULL::uuid)
       OFFSET 0
+    ) p WHERE (SELECT pg_catalog.count(*) FROM public.passages src
+         WHERE src.event_id='$event'::uuid
+           AND ((NULL::uuid IS NULL AND src.status <> 'CANCELLED') OR src.id=NULL::uuid))<=500
+      UNION ALL
+      SELECT p.* FROM public.passages p JOIN ctx e ON e.id=p.event_id
+      WHERE ((NULL::uuid IS NULL AND p.status <> 'CANCELLED') OR p.id=NULL::uuid)
+        AND (SELECT pg_catalog.count(*) FROM public.passages src
+         WHERE src.event_id='$event'::uuid
+           AND ((NULL::uuid IS NULL AND src.status <> 'CANCELLED') OR src.id=NULL::uuid))>500
     ) p''')
     .replaceFirst(linksSource,
-    '''FROM roots r CROSS JOIN LATERAL (
+    '''FROM (
+      SELECT pp.* FROM roots r CROSS JOIN LATERAL (
       SELECT src.* FROM public.passage_passengers src WHERE src.passage_id=r.id OFFSET 0
+    ) pp WHERE (SELECT pg_catalog.count(*) FROM roots)<=500
+      UNION ALL
+      SELECT pp.* FROM public.passage_passengers pp JOIN roots r ON r.id=pp.passage_id
+      WHERE (SELECT pg_catalog.count(*) FROM roots)>500
     ) pp''')
     .replaceFirst(passengersSource,
-    '''FROM links l CROSS JOIN LATERAL (
+    '''FROM (
+      SELECT ep.* FROM links l CROSS JOIN LATERAL (
       SELECT src.* FROM public.event_passengers src
       WHERE src.id=l.event_passenger_id AND src.event_id='$event'::uuid OFFSET 0
+    ) ep WHERE (SELECT pg_catalog.count(*) FROM links)<=500
+      UNION ALL
+      SELECT ep.* FROM public.event_passengers ep JOIN links l ON l.event_passenger_id=ep.id
+      WHERE ep.event_id='$event'::uuid AND (SELECT pg_catalog.count(*) FROM links)>500
     ) ep''')
     .replaceFirst(daysSource,
-    '''FROM passengers ep CROSS JOIN LATERAL (
+    '''FROM (
+      SELECT pd.* FROM passengers ep CROSS JOIN LATERAL (
       SELECT src.* FROM public.passenger_days src WHERE src.event_passenger_id=ep.id OFFSET 0
+    ) pd WHERE (SELECT pg_catalog.count(*) FROM passengers)<=500
+      UNION ALL
+      SELECT pd.* FROM public.passenger_days pd
+      JOIN passengers ep ON ep.id=pd.event_passenger_id
+      WHERE (SELECT pg_catalog.count(*) FROM passengers)>500
     ) pd''');
   final claims=jsonDecode(utf8.decode(base64Url.decode(base64Url.normalize(
     client.auth.currentSession!.accessToken.split('.')[1])))) as Map;
