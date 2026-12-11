@@ -841,3 +841,8 @@ R5.2: `1a1209f4227eb61fe503adeb909ff6b36a5940df` — seis workflows/11 jobs apro
 ### R5.3 — aprovação parcial e correção contextual autorizada
 
 `01472c3b827200d33b4020a3cefd943310e134f1` aprovado 6/6 workflows e 11/11 jobs; J03 e cadastro/cobrança J04 aprovados, divergência de assento confirmada. Responsável autorizou exclusivamente M79 preservando as 78 anteriores. C1 iniciada com auditoria e inventário de catálogo local somente leitura; C2–C6 pendentes. [Registro e critérios R5.3-C1](r53-colo-contextual-c1.md). Não considerar inventário uma correção de negócio. R5.4/R6/F5 não iniciadas; sem implantação, F4 externa suspensa, Push OFF.
+
+
+### R5.3-C1 executada — C2/C4 candidato e C3 contrato puro
+
+Database #348 em `8e1fef456230d08113e9b98d2c5f34e14e03ed1b`: 78/78 hashes, 637 arquivos, 337 R53_SOURCE, catálogo instalado e 1075 pgTAP. Realtime #307 falhou no gate histórico 57014 (8007 ms), sem alteração de timeout; divergência de assento novamente reproduzida. [Registro C2/C4 e C3](r53-colo-contextual-c2-candidate.md). SQL candidato em transação descartável com rollback exato e testes de compatibilidade; contrato Flutter contextual e novos testes puros, sem migrar consumidores até promover M79. Ainda sem homologação C2–C6; não iniciar R5.4/R6/F5. Autorização M79 preservada.

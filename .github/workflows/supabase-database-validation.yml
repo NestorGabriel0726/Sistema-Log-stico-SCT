@@ -611,6 +611,12 @@ jobs:
           bash -n tool/ci/r53_colo_catalog_audit.sh
           bash tool/ci/r53_colo_catalog_audit.sh
 
+      - name: R5.3-C2/C4 candidate contextual SQL and exact rollback
+        if: github.ref == 'refs/heads/sct/r5-integrated'
+        run: |
+          bash -n tool/ci/r53_m79_candidate_preflight.sh
+          bash tool/ci/r53_m79_candidate_preflight.sh
+
       - name: Inspect PostgreSQL version, pgcrypto schema and ensure pgTAP
         id: database
         env:

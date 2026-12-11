@@ -154,8 +154,34 @@ abstract class PassengerDomain {
     );
   }
 
+  /// Legacy M78 category-only rule. Retained temporarily for the baseline
+  /// consumers until contextual SQL and Flutter are promoted together.
   static bool occupiesSeat(PassengerCategory category) =>
       category != PassengerCategory.colo;
+
+  /// Contextual seat rule for R5.3: independent of price and payment status.
+  /// Only a Colo with valid civil age strictly below the configured minimum
+  /// leaves a seat free. Missing/invalid context is conservative.
+  static bool occupiesSeatInContext(
+    PassengerCategory category, {
+    required DateTime? birthDate,
+    required DateTime? eventDate,
+    required int? minimumPayingAge,
+  }) {
+    if (category != PassengerCategory.colo) return true;
+    if (birthDate == null || eventDate == null ||
+        minimumPayingAge == null || minimumPayingAge < 0) {
+      return true;
+    }
+    final birth = DateTime(birthDate.year, birthDate.month, birthDate.day);
+    final start = DateTime(eventDate.year, eventDate.month, eventDate.day);
+    if (birth.isAfter(start)) return true;
+    return !qualifiesForColoFareExemption(
+      birthDate: birth,
+      eventDate: start,
+      minimumPayingAge: minimumPayingAge,
+    );
+  }
 
   static bool needsResponsible(PassengerCategory category) =>
       category == PassengerCategory.minor ||
@@ -1176,6 +1202,18 @@ class Passenger {
   /// Sem contexto do evento: Colo **não** recebe isenção automática.
   bool get isPayingPassenger =>
       PassengerDomain.isPayingPassenger(category, birthDate: birthDate);
+  /// Context belongs to the passenger's own event; never borrow an exemption
+  /// from another event or from an unavailable event feed.
+  bool occupiesSeatForEvent(TransportEvent? event) =>
+      event == null || event.id != eventId
+          ? true
+          : PassengerDomain.occupiesSeatInContext(
+              category,
+              birthDate: birthDate,
+              eventDate: PassengerDomain.eventReferenceDate(event),
+              minimumPayingAge: event.minimumPayingAge,
+            );
+
   bool get occupiesSeat => PassengerDomain.occupiesSeat(category);
   bool get needsResponsible => PassengerDomain.needsResponsible(category);
   bool get missingDocument =>
@@ -1869,6 +1907,17 @@ class PassengerDraft {
   /// Sem contexto do evento: Colo **não** recebe isenção automática.
   bool get isPayingPassenger =>
       PassengerDomain.isPayingPassenger(category, birthDate: birthDate);
+  /// A draft has no persisted event ID; the caller must supply its event.
+  bool occupiesSeatForEvent(TransportEvent? event) =>
+      PassengerDomain.occupiesSeatInContext(
+        category,
+        birthDate: birthDate,
+        eventDate: event == null
+            ? null
+            : PassengerDomain.eventReferenceDate(event),
+        minimumPayingAge: event?.minimumPayingAge,
+      );
+
   bool get occupiesSeat => PassengerDomain.occupiesSeat(category);
   bool get needsResponsible => PassengerDomain.needsResponsible(category);
 }
