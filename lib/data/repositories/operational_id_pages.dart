@@ -3,12 +3,19 @@ import 'dart:async';
 /// Collect a scoped relation in immutable UUID order. An empty page, not a
 /// short page, terminates the scan. Never expose a partially collected list.
 /// CDC reconciliation remains necessary: this is not an MVCC snapshot.
+///
+/// [pageSize] defaults to 200. Callers may raise it up to the authenticated
+/// API cap (1000) to cut round-trips under the fixed 20s budget without
+/// changing total row volume or the empty-page termination rule.
 Future<List<Map<String, dynamic>>> readOperationalIdPages({
   required void Function() checkScope,
   required bool Function(Map<String, dynamic>) accepts,
   required Future<List<Map<String, dynamic>>> Function(String? cursor, int limit) readPage,
+  int pageSize = 200,
 }) async {
-  const pageSize = 200;
+  if (pageSize < 1 || pageSize > 1000) {
+    throw ArgumentError.value(pageSize, 'pageSize', 'Must be 1..1000.');
+  }
   const budget = Duration(seconds: 20);
   final clock = Stopwatch()..start();
   final uuid = RegExp(r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$');

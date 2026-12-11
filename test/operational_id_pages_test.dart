@@ -23,6 +23,26 @@ void main() {
     expect(requests, 10);
   });
 
+  test('R4.3C allocation pageSize 1000 still terminates on empty page', () async {
+    final source = List.generate(1205, (i) => <String, dynamic>{
+      'id': id(i + 1), 'scope': 'selected',
+    });
+    var requests = 0;
+    final result = await readOperationalIdPages(
+      checkScope: () {},
+      pageSize: 1000,
+      accepts: (row) => row['scope'] == 'selected',
+      readPage: (cursor, limit) async {
+        requests++;
+        expect(limit, 1000);
+        return source.where((r) => cursor == null ||
+            (r['id'] as String).compareTo(cursor) > 0).take(limit).toList();
+      },
+    );
+    expect(result, source);
+    expect(requests, 3); // 1000 + 205 + empty
+  });
+
   test('R4.3A rejects a repeated cursor and a foreign row', () async {
     for (final foreign in [false, true]) {
       await expectLater(readOperationalIdPages(

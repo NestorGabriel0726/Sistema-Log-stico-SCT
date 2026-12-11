@@ -16,8 +16,13 @@ Future<List<Map<String, dynamic>>> readOperationalAllocationHistory({
     throw ArgumentError('Contexto de alocação incompleto.');
   }
   String? observedEvent = eventId;
+  // Allocation history at 1205+ rows under nestloop/RLS pays ~3s/API page at
+  // the default 200 size (~7 RTTs ≈ 20s). Use the homologated API cap (1000)
+  // so the same fixture fits the fixed 20s budget in ~2 pages. Empty page
+  // still terminates; total rows unchanged.
   final rows = await readOperationalIdPages(
     checkScope: checkScope,
+    pageSize: 1000,
     accepts: (row) {
       final event = row['event_id'];
       if (event is! String || event.isEmpty ||

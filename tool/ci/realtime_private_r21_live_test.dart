@@ -1954,19 +1954,19 @@ Future<void> _verifyCatalogPagination(String key, String creator,
       }
     }
     // Event-wide listForEvent plan evidence + warm (not acceptance gates).
-    // After SOURCE became plan-only, no executed path touched allocation-history
-    // buffers before R43C; cold nestloop/RLS pages burn the fixed 20s budget.
-    // 1) plan-only shape/cost  2) ANALYZE  3) EXPLAIN ANALYZE actual page cost
-    // 4) one real full-row LIMIT 200 via the same API client  5) timed listForEvent.
+    // Allocation history pages at API cap 1000 (~2 RTTs for 1205 rows) under
+    // the fixed 20s budget; LIMIT 200 nestloop/RLS pages were ~2.9s each.
+    // 1) plan-only  2) ANALYZE  3) EXPLAIN ANALYZE  4) warm one full page
+    // 5) timed listForEvent.
     await allocationPlan('event_active_page', diagnosticQueries['event_active_page']!);
     await _prepareR44Stats('r43c_allocations_pre_list');
     await allocationPlan('event_active_page', diagnosticQueries['event_active_page']!, analyze: true);
     final warmClock = Stopwatch()..start();
     final warmPage = await client.from('operational_allocation_history').select()
         .eq('event_id', allocationEvent).eq('status', 'ACTIVE')
-        .order('id').limit(200);
+        .order('id').limit(1000);
     warmClock.stop();
-    expect(warmPage, hasLength(200));
+    expect(warmPage, hasLength(1000));
     stdout.writeln('R43C_WARM rows=${warmPage.length} elapsed_ms=${warmClock.elapsedMilliseconds}');
     final activeAllocations=await allocationRepo.listForEvent(allocationEvent);
     final allocationHistory=await allocationRepo.listForEvent(allocationEvent,activeOnly:false);

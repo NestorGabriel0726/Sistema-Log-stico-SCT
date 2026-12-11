@@ -23,7 +23,10 @@ void main() {
       final expected=rows.where((r)=>!activeOnly || r['status']=='ACTIVE').toList();
       final result=await readOperationalAllocationHistory(
         eventId:event,activeOnly:activeOnly,checkScope:(){},
-        readPage:(cursor,limit) async=>page(expected,cursor),
+        readPage:(cursor,limit) async {
+          expect(limit, 1000);
+          return page(expected,cursor);
+        },
       );
       expect(result,expected);
       expect(result.length,activeOnly?1205:1208);
