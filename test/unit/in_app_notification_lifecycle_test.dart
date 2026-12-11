@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -22,6 +24,20 @@ class _FailFastHttpClient extends http.BaseClient {
       StateError('synthetic transport blocked: ${request.method} ${request.url}'),
       StackTrace.current,
     );
+  }
+}
+
+/// Ban dart:io sockets at the override layer (defense beyond package:http).
+class _FailFastHttpOverrides extends HttpOverrides {
+  @override
+  HttpClient createHttpClient(SecurityContext? context) {
+    final client = super.createHttpClient(context)
+      ..connectionTimeout = const Duration(milliseconds: 50)
+      ..idleTimeout = const Duration(milliseconds: 50)
+      ..connectionFactory = (Uri url, String? proxyHost, int? proxyPort) {
+        throw StateError('synthetic dart:io socket blocked: $url');
+      };
+    return client;
   }
 }
 
@@ -316,7 +332,19 @@ void main() {
     // Keep SDK async work outside the widget binding's fake clock.
     // Awaiting a real SDK shutdown (or a fake-clock timeout) in the widget
     // zone can deadlock because no pump advances that clock while awaiting it.
+    const phaseLog = bool.fromEnvironment('SCT_PHASE_LOG');
+    void phase(String label) {
+      if (phaseLog) {
+        // ignore: avoid_print
+        print('PHASE $label ${DateTime.now().toIso8601String()}');
+      }
+    }
+    var transportHits = 0;
+    final previousOverrides = HttpOverrides.current;
+    HttpOverrides.global = _FailFastHttpOverrides();
+    addTearDown(() => HttpOverrides.global = previousOverrides);
     final httpClient = _FailFastHttpClient();
+    phase('before_client_ctor');
     final createdClient = await tester.runAsync(() async => SupabaseClient(
       'http://127.0.0.1:54321',
       'synthetic-anon-key',
@@ -331,10 +359,12 @@ void main() {
         connectionCloseTimeout: const Duration(milliseconds: 200),
         disconnectOnEmptyChannelsAfter: Duration.zero,
         transport: (url, _) {
+          transportHits++;
           throw StateError('synthetic realtime blocked: $url');
         },
       ),
     ));
+    phase('after_client_ctor transportHits=$transportHits');
     expect(createdClient, isNotNull, reason: 'synthetic SDK must initialize');
     final client = createdClient!;
     var unmounted = false;
@@ -349,6 +379,7 @@ void main() {
             isCurrent: () => true,
           );
       late ProviderContainer container;
+      phase('before_pumpWidget');
       await tester.pumpWidget(ProviderScope(
         overrides: [operationalReadScopeProvider.overrideWith((ref) => ref.watch(slot))],
         child: Consumer(builder: (context, ref, _) {
@@ -356,9 +387,11 @@ void main() {
           return const InAppNotificationLifecycleBoundary(child: SizedBox.shrink());
         }),
       ));
+      phase('after_pumpWidget');
       final boundary = find.byType(InAppNotificationLifecycleBoundary);
       final mounted = tester.state(boundary);
       Future<NotificationsRepository> select(OperationalReadScope scope) async {
+        phase('select_begin ${scope.userId}/${scope.environmentId}/g${scope.generation}');
         container.read(slot.notifier).state = scope;
         await tester.pump();
         expect(tester.state(boundary), same(mounted));
@@ -369,12 +402,15 @@ void main() {
         tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
         tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
         await tester.pump(Duration.zero);
+        phase('select_end ${scope.userId}/${scope.environmentId}/g${scope.generation}');
         return repo;
       }
       final a = makeScope('a', 'env-a', 'session-a', 1);
       final repoA = await select(a);
+      phase('after_first_select');
       a.authority!.invalidate();
       expect(repoA.isCurrent, isFalse);
+      phase('after_invalidate');
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await tester.pump(Duration.zero);
@@ -391,10 +427,12 @@ void main() {
       expect(PushClientAccessProbe.providerReads, 0);
       expect(PushClientAccessProbe.adapterResolves, 0);
       expect(PushClientController.debugConstructionCount, 0);
+      phase('before_unmount');
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump(Duration.zero);
       unmounted = true;
       expect(returned.isCurrent, isFalse);
+      phase('after_unmount');
     } finally {
       try {
         if (!unmounted) {
@@ -402,6 +440,7 @@ void main() {
           await tester.pump(Duration.zero);
         }
       } finally {
+        phase('before_dispose transportHits=$transportHits');
         final disposed = await tester.runAsync(() async {
           try {
             client.auth.stopAutoRefresh();
@@ -413,6 +452,7 @@ void main() {
             httpClient.close();
           }
         });
+        phase('after_dispose disposed=$disposed transportHits=$transportHits');
         expect(disposed, isTrue, reason: 'SDK disposal must complete');
       }
     }
