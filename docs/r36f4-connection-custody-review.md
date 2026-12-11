@@ -161,8 +161,16 @@ Não há outra lacuna local concreta de paridade de transporte equivalente às p
 Após a baseline `348b2d4`, o isolador descartável passa a: preparar loopback/mount sob root; expor somente o diretório privado do relay (`0700`/`0600`); cobrir `/tmp` com tmpfs; lançar o filho via `setpriv` com uid/gid do invocador, capabilities/bounding set zerados, `no_new_privs` e `PDEATHSIG`; provar IPv4/IPv6 deny+loopback; negar sockets Unix não autorizados (decoy `/tmp` + abstract); reaper recursivo em cancel/timeout (`--kill-child=SIGTERM` + `killpg`/descendentes). Marcadores obrigatórios no self-test CI. TLS, identidades independentes, gates Deno e paridade 9/4/5/3/4/2 preservados. Homologação integral condicionada à execução CI deste tip; sem F5/R5/produção.
 
 
-## Integração oficial FF e tip e0c3426 (11/12/2026 UTC)
+## Homologação oficial Nestor — tip e0c3426 (11/12/2026 UTC)
 
-FF-only de `63dd6e3` (native-transport) para `sct/android-web-windows`. Tip `e0c3426`: 6/6·11/11. Transporte nativo Node 24.24.0 + netns/stages/lifecycle permanece **homologado só no escopo descartável CI**; endpoint/CA/rota, Cloud Run, Secret Manager, CRL/JWKS live e hardware físico continuam externos.
+**Tip:** `e0c3426db35fb6dd4d81668d056ce3b28a191d1f` · branch exclusiva `sct/android-web-windows` · **6/6 · 11/11** (DB#309 Realtime#268 Flutter#383 Session#194 Firebase#190 Secret#170).
 
-Correção financeira local pós-FF: índice `public.passage_passengers(passage_id)` (mig 75) após Seq Scan ×1205 sob LATERAL da mig 74 na margem 8437 — sem alterar RLS/timeouts/volumes/concorrência. Clean reset 75 migrations; corpo nest-loop 74 idêntico ao tip `e7a01fe` (sha256 `27b54327…`); índice sha256 `26c1daf2…`. R4.4B1/B2a/R4.5 verdes no Realtime 48681204810. Sem F5, Push real ou provisionamento.
+**Integração:** FF de `63dd6e3` (20 commits F4 nativo/hardening/lifecycle/allowlist) + correções Windows unzip e R4.4B2c (mig74 nestloop SHA-256 `27b54327aee86dc8cddec94cb87b4f942876c24c1c7ba2a699713e596257f243`; mig75 `idx_passage_passengers_passage` SHA-256 `26c1daf206fc777e4d5379e745bd1b69b87db1caafae147c1027c4ca5f64bd78`). **75** migrations; 73 anteriores intactas. View de resumo financeiro original preservada.
+
+**Gates F4 locais no tip:** Deno **27** · Node **28** · hardening netns · 103 offline · 1483 Flutter · 1158 pgTAP · 3 builds Android/Web/Windows · Keystore/F3 · Firebase · Secret 777/0. Transporte nativo Node 24.24.0 + Deno preservado: **homologado apenas no escopo local descartável CI**.
+
+**Financeiro/Realtime:** Index Scan em `passage_passengers`; 3 rodadas open_ms≤6310; margem open 7245 / total 7915 / 86 páginas; 504+8437 exact; R4.5 ×3. R4 encerrada no escopo local.
+
+**F4 status:** homologada local descartável; **aberta** a matriz externa E2–E8 (endpoint autorizado, Cloud Run+identidades, Secret Manager, CRL live, JWKS/issuer, TEE/StrongBox, revisão independente). E9 Push/F5 bloqueado; E10 iOS/macOS suspenso. **Não** declarar F4 definitiva nem produção. Sem F5/R5/creds/hospedado/infra/Push/cobrança.
+
+**Riscos residuais:** CI ≠ garantia permanente; folga margem ~755 ms; alocações 15339/15381 ms; comps controladas ≠ benchmark causal — acompanhar piloto sem novas otimizações agora.

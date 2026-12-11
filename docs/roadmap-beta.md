@@ -8,13 +8,13 @@ Entregar um Beta Test funcional, seguro e multiusuário (R7), seguido de simula�
 
 ## Missões
 
-| Missão | Escopo | Situação atualizada em 10/12/2026 (R4 homologada em 82c7ad0) | Condição de encerramento |
+| Missão | Escopo | Situação atualizada em 11/12/2026 (tip oficial e0c3426) | Condição de encerramento |
 |---|---|---|---|
 | R0 | Consolidação da integração final | Encerrada | Homologação anterior preservada |
 | R1 | Permissões e segurança | Encerrada | Homologação anterior preservada |
 | R2 | Homologação Realtime | Encerrada | Homologação anterior preservada |
-| R3 | Sistema de Notificações | F4 temporariamente suspensa, aberta; F5 não iniciada | Notificações internas e Push integradas e homologadas no escopo do beta; regressões aprovadas |
-| R4 | Paginação, desempenho e escalabilidade | Encerrada — R4.1 a R4.5 homologadas localmente | Consultas e históricos auditados, volume de piloto e margem testados, consumo e gargalos documentados |
+| R3 | Sistema de Notificações | F4 homologada no escopo local descartável CI; aberta a pendências externas E2–E8; F5 não iniciada | Notificações internas e Push integradas e homologadas no escopo do beta; regressões aprovadas |
+| R4 | Paginação, desempenho e escalabilidade | Encerrada — R4.1 a R4.5 + R4.4B2c (mig 74–75) homologadas localmente em e0c3426 | Consultas e históricos auditados, volume de piloto e margem testados, consumo e gargalos documentados |
 | R5 | Homologação integrada do sistema | Pendente — depende também do encerramento da R3 | Fluxos operacionais, financeiros, permissões, notificações, sincronização e recuperação aprovados de ponta a ponta |
 | R6 | Preparação do Supabase São Paulo | Pendente | Autorização expressa, revisão de migrations, backup/recuperação, configuração segura e testes remotos aprovados |
 | R7 | Publicação da versão Beta Test | Pendente | Revisão homologada, distribuição controlada, instalação/atualização e instruções verificadas |
@@ -22,7 +22,7 @@ Entregar um Beta Test funcional, seguro e multiusuário (R7), seguido de simula�
 | R9 | Evento piloto real | Pendente | Aceite operacional, registro de problemas e avaliação do piloto |
 | R10 | Estabilização pós-piloto | Pendente | Correções prioritárias, segurança, desempenho, experiência e custos reavaliados |
 
-A antiga R3 (paginação e desempenho) passa a ser R4. As antigas R4–R9 passam a ser R5–R10. A numeração interna R3.1–R3.7 e R3.6-A–F não muda. R3.1–R3.5, R3.6-A–E e F1–F3 preservam homologações anteriores; F4 permanece aberta; F5 não iniciada. Os marcos posteriores de provisionamento, dispositivo físico e homologação final ficam sujeitos aos gates e autorizações previamente definidos. Não confundir R5 do roadmap com R3.6-F5.
+A antiga R3 (paginação e desempenho) passa a ser R4. As antigas R4–R9 passam a ser R5–R10. A numeração interna R3.1–R3.7 e R3.6-A–F não muda. R3.1–R3.5, R3.6-A–E e F1–F3 preservam homologações anteriores; F4 está homologada apenas no escopo local descartável CI e permanece aberta quanto a E2–E8; F5 não iniciada. Os marcos posteriores de provisionamento, dispositivo físico e homologação final ficam sujeitos aos gates e autorizações previamente definidos. Não confundir R5 do roadmap com R3.6-F5. Não declarar F4 definitiva nem produção.
 
 ## Escopo e segurança
 
@@ -789,12 +789,16 @@ Auditoria final do escopo definido na R4.1: R4.1 passageiros e vínculos; R4.2 p
 Registro exclusivamente documental posterior ao SHA funcional homologado, não modifica código, migration, dependência ou CI. Branch sct/r36f4-preflight confirmada em cb4b99ee458f5d72658e3efa04c754a307041bbf; R0–R10 preservado. R3 permanece aberta com F4 suspensa, F5 não iniciada; conforme autorização anterior, R5 condicionada ao encerramento de R3 e R4. Não iniciar R5 automaticamente enquanto R3 aberta. Sem credenciais reais, envio real, fontes CRL/JWKS reais, mudanças hospedadas, promoção, comercialização ou cobrança. Próxima ação segura: revisar pendências F4 e condições de retomada sem executar requisito externo bloqueado ou alterar a branch preservada.
 
 
-### Integração FF + homologação oficial — e0c3426 (10–11/12/2026 UTC)
+### Homologação oficial Nestor — tip e0c3426 (11/12/2026 UTC)
 
-Fast-forward exclusivo de `cursor/r36f4-native-transport-9b59`@`63dd6e3` → `sct/android-web-windows` (ancestral `238a79f`, 20 commits preservados). Tip funcional integral `e0c3426db35fb6dd4d81668d056ce3b28a191d1f`: **6/6 workflows · 11/11 checks** no mesmo SHA (Database 48681204755; Realtime 48681204810/job margem+finanças; Flutter 48681205033 analyze+Android/Web/Windows; Session Gate; Firebase Probe; Secret Scan).
+**Tip funcional homologado:** `e0c3426db35fb6dd4d81668d056ce3b28a191d1f` em `sct/android-web-windows`. **6/6 workflows · 11/11 checks** (DB#309 / Realtime#268 / Flutter#383 / Session#194 / Firebase#190 / Secret#170). Runs: Database `48681204945`, Realtime `48681204810`, Flutter `48681205033`, Session `48681204846`, Firebase `48681204870`, Secret `48681204836`.
 
-**F4 descartável (transporte nativo Node 24.24.0 + netns + lifecycle):** escopo local CI homologado na branch oficial; **não** encerra F4 definitiva; **não** autoriza produção, Cloud Run, Secret Manager, CRL/JWKS live, hardware TEE, Push/F5/R5 ou credenciais reais.
+**Integração reconhecida:** fast-forward exclusivo de `cursor/r36f4-native-transport-9b59`@`63dd6e3` sobre ancestral `238a79f` (**20 commits** F4 nativo + hardening/netns/lifecycle/allowlist) e correções pós-FF (Windows unzip `caac39d`; R4.4B2c nestloop mig74 + índice mig75). Históricas preservadas: `cursor/r36f4-native-transport-9b59`, `cursor/f4-lifecycle-gaps-9b59`@`0456b37`, `sct/r36f4-preflight`@`cb4b99e`. R0–R10 preservados.
 
-**R4 financeiro pós-integração:** Windows unzip PATH/SIGPIPE corrigidos (`caac39d`). Migrações 74–75 versionadas sem reescrever as 73 anteriores: nest-loop LATERAL (`20261211001500`, body sha tip `e7a01fe`) + índice `idx_passage_passengers_passage` (`20261211004500`) após evidência de Seq Scan ×1205 em `passage_passengers.passage_id` na margem. Park/restore 70→75, rollbacks/advisors preservados. Realtime: 3 rodadas R4.4B1 (open_ms≤6310), margem open_ms=7245 / 8437 digest exact, candidate piloto 764ms vs baseline 1914ms, `passage_passengers` Index Scan (não Seq×N), R4.5 ×3 PASS. 1158 pgTAP, 1483 Flutter, 103 offline, 3 builds, hardening, Node/Deno, Keystore, Firebase preservados.
+**Migrations / hashes:** clean reset **75** migrations. Nestloop `supabase/migrations/20261211001500_r44b2_capture_nestloop.sql` SHA-256 `27b54327aee86dc8cddec94cb87b4f942876c24c1c7ba2a699713e596257f243`. Índice `supabase/migrations/20261211004500_r44b2_passage_passengers_passage_idx.sql` SHA-256 `26c1daf206fc777e4d5379e745bd1b69b87db1caafae147c1027c4ca5f64bd78` (`idx_passage_passengers_passage` em `passage_id`). As 73 anteriores intactas byte a byte; park/restore e rollbacks 69→75 preservados. **R4.4B2c + mig75 homologada.** View de resumo financeiro original **preservada** (não promovida).
 
-Branch exclusiva de trabalho: `sct/android-web-windows`. Históricas `cursor/r36f4-native-transport-9b59`, `cursor/f4-lifecycle-gaps-9b59`@`0456b37`, `sct/r36f4-preflight`@`cb4b99e` preservadas. F4 permanece aberta quanto a pendências externas; F5/R5/cobrança/hospedado não iniciados.
+**Evidências Nestor no tip:** Flutter **1483**; pgTAP **1158**; migrations **75**; offline **103**; Deno **27**; Node **28**; hardening netns OK; **3** builds (Android/Web/Windows); Keystore/F3; Firebase offline/cache; Secret **777** arquivos / **0** findings. Realtime: `passage_passengers` **Index Scan** (não Seq×1205); shared hits margem candidate ≈344355 vs baseline ≈337271; **3** rodadas R4.4B1 com open_ms máximo **6310**; margem `open_ms=7245` / total **7915** / **86** páginas; captura **504** + margem **8437** digest exact; R4.5 ×3 PASS. Operacional: alocações **15339** ms / combined **15381** ms (acompanhar no piloto; sem nova otimização agora).
+
+**Estados oficiais:** **R4 ENCERRADA** no escopo local (inclui R4.4B2c). **F4 homologada no escopo local descartável CI** (transporte Node 24.24.0 + Deno/Node gates + netns/stages/lifecycle); **permanece aberta** a externos E2–E8 (endpoint/CA/rota, Cloud Run, Secret Manager, CRL/JWKS live, TEE/StrongBox, revisão independente). **Não** declarar F4 definitiva nem produção. F5/R5/creds/hospedado/infra/Push/cobrança não iniciados.
+
+**Riscos residuais (acompanhar piloto, sem novas otimizações agora):** CI ≠ garantia permanente de ausência de 57014; folga de margem ~**755** ms ante o teto ~8s; alocações operacionais **15339/15381** ms; comparações SQL controladas ≠ benchmark causal de ganho robusto na margem; view resumo permanece a original.
