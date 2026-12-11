@@ -199,7 +199,7 @@ Future<String> _sql(String statement) async {
   return (result.stdout as String).trim();
 }
 
-/// Shared Beta disposable open SQL — same path as the Realtime suite window.
+/// Shared Beta disposable open SQL — used only by [_BetaDisposablePushWindow].
 Future<void> _betaOpenDisposablePushWindow() async {
   await _sql("""
     UPDATE sct_push_private.beta_policy
@@ -213,7 +213,7 @@ Future<void> _betaOpenDisposablePushWindow() async {
   expect(await _sql('SELECT (NOT circuit_open)::int FROM sct_push_private.worker_control WHERE singleton'), '1');
 }
 
-/// Shared Beta fail-closed restore — same finally body as the Realtime suite.
+/// Shared Beta fail-closed restore — used only by [_BetaDisposablePushWindow].
 Future<void> _betaRestoreFailClosed() async {
   await _sql("""
     UPDATE sct_push_private.beta_policy
@@ -237,52 +237,109 @@ Future<void> _betaAssertFailClosedState() async {
   expect(await _sql('SELECT count(*) FROM sct_device_private.active_bindings'), '0');
 }
 
-/// P6-B: three injected faults on the same Dart Realtime open/finally path.
+/// Single shared try/finally for the Realtime suite and Dart fault proofs.
+class _BetaDisposablePushWindow {
+  /// Sensitivity-only: deliberate skip must make independent verify fail.
+  static bool debugSkipRestore = false;
+
+  static Future<T> run<T>(
+    Future<T> Function() body, {
+    Future<void> Function()? open,
+  }) async {
+    try {
+      if (open != null) {
+        await open();
+      } else {
+        await _betaOpenDisposablePushWindow();
+      }
+      return await body();
+    } finally {
+      if (!debugSkipRestore) {
+        await _betaRestoreFailClosed();
+      }
+    }
+  }
+}
+
+/// P6: three injected faults + restore-skip sensitivity on the shared window.
 Future<void> _verifyBetaDartFailClosedFaults() async {
-  Future<void> runScenario(String name, String faultId, Future<void> Function() body) async {
+  Future<void> runScenario(
+    String name,
+    String faultId,
+    Future<void> Function() body, {
+    Future<void> Function()? open,
+  }) async {
     Object? caught;
     try {
-      await body();
+      await _BetaDisposablePushWindow.run(body, open: open);
       fail('Beta Dart fault scenario=$name expected injected exception');
     } catch (error, stack) {
       if (error is TestFailure) rethrow;
       caught = error;
       expect('$error', contains(faultId), reason: 'scenario=$name stack=$stack');
-    } finally {
-      await _betaRestoreFailClosed();
     }
-    // External verify without a prior restore call (finally already restored).
+    // Independent verify without a prior restore call (shared finally restored).
     await _betaAssertFailClosedState();
     expect(caught, isA<StateError>());
     stdout.writeln('PASS: Beta Dart finally fault scenario=$name restored fail-closed');
   }
 
-  // 1) Partial open: flip ≥1 control, fault before open completion.
-  await runScenario('partial_open', 'BETA_P6_PARTIAL_OPEN', () async {
-    await _betaAssertFailClosedState();
-    await _sql("""
-      UPDATE sct_push_private.beta_policy
-         SET push_enqueue_enabled = true, device_register_enabled = false
-       WHERE singleton;
-    """);
-    expect(await _sql('SELECT push_enqueue_enabled::int FROM sct_push_private.beta_policy WHERE singleton'), '1');
-    expect(await _sql('SELECT device_register_enabled::int FROM sct_push_private.beta_policy WHERE singleton'), '0');
-    throw StateError('BETA_P6_PARTIAL_OPEN');
-  });
+  // 1) Partial open inside the shared open hook.
+  await runScenario(
+    'partial_open',
+    'BETA_P6_PARTIAL_OPEN',
+    () async {
+      fail('partial_open body must not run after open fault');
+    },
+    open: () async {
+      await _betaAssertFailClosedState();
+      await _sql("""
+        UPDATE sct_push_private.beta_policy
+           SET push_enqueue_enabled = true, device_register_enabled = false
+         WHERE singleton;
+      """);
+      expect(await _sql('SELECT push_enqueue_enabled::int FROM sct_push_private.beta_policy WHERE singleton'), '1');
+      expect(await _sql('SELECT device_register_enabled::int FROM sct_push_private.beta_policy WHERE singleton'), '0');
+      throw StateError('BETA_P6_PARTIAL_OPEN');
+    },
+  );
 
   // 2) After complete open, before suite use.
   await runScenario('after_open', 'BETA_P6_AFTER_OPEN', () async {
-    await _betaOpenDisposablePushWindow();
     throw StateError('BETA_P6_AFTER_OPEN');
   });
 
   // 3) Mid-use: open + disposable op, then fault without normal close.
   await runScenario('mid_use', 'BETA_P6_MID_USE', () async {
-    await _betaOpenDisposablePushWindow();
     expect(await _sql('SELECT count(*) FROM sct_device_private.active_bindings'), '0');
     throw StateError('BETA_P6_MID_USE');
   });
 
+  // Sensitivity: shared finally skip must leave fail-closed verify failing.
+  _BetaDisposablePushWindow.debugSkipRestore = true;
+  try {
+    try {
+      await _BetaDisposablePushWindow.run(() async {
+        throw StateError('BETA_P6_SKIP_RESTORE');
+      });
+      fail('expected skip-restore injected exception');
+    } catch (error) {
+      if (error is TestFailure) rethrow;
+      expect('$error', contains('BETA_P6_SKIP_RESTORE'));
+    }
+    var verifyFailed = false;
+    try {
+      await _betaAssertFailClosedState();
+    } catch (_) {
+      verifyFailed = true;
+    }
+    expect(verifyFailed, isTrue, reason: 'missing shared restore must fail verify');
+  } finally {
+    _BetaDisposablePushWindow.debugSkipRestore = false;
+    await _betaRestoreFailClosed();
+    await _betaAssertFailClosedState();
+  }
+  stdout.writeln('PASS: Beta Dart finally restore-skip sensitivity verified');
   stdout.writeln('PASS: Beta Dart finally injected-fault scenarios restored fail-closed');
 }
 
@@ -1302,17 +1359,13 @@ Future<void> _verifyNotificationSync(String key, String email, String password) 
       expect(writer.isCurrent, isTrue);
       expect((await writer.load()).unreadCount, 1);
       stdout.writeln('PASS: R3.3 same-account relogin, persistent history and different-account isolation');
-      // Beta in-app-only: Push suites run only in this controlled disposable window.
-      // P6-A/B: try/finally covers opening + validation + use + restore; Dart
-      // injected-fault scenarios exercise the same open/restore helpers first.
+      // Beta in-app-only: Push suites run only in the shared disposable window.
+      // Dart fault proofs and the main suite use [_BetaDisposablePushWindow.run].
       final betaInApp = Platform.environment['SCT_BETA_INAPP_ONLY'] == '1';
       if (betaInApp) {
         await _verifyBetaDartFailClosedFaults();
       }
-      try {
-      if (betaInApp) {
-        await _betaOpenDisposablePushWindow();
-      }
+      Future<void> pushSuites() async {
       NotificationDevicesRepository devices(SupabaseClient client, String env) {
         final stamp = SupabaseRealtimeHub.sessionStamp(client.auth.currentSession);
         return NotificationDevicesRepository(environmentId: env,
@@ -1461,12 +1514,13 @@ Future<void> _verifyNotificationSync(String key, String email, String password) 
         eRepo.retire();
         await eAdapter.close();
       }
-      } finally {
-        if (betaInApp) {
-          await _betaRestoreFailClosed();
-          await _betaAssertFailClosedState();
-          stdout.writeln('PASS: Beta in-app Push fail-closed restored after controlled disposable suites');
-        }
+      }
+      if (betaInApp) {
+        await _BetaDisposablePushWindow.run(pushSuites);
+        await _betaAssertFailClosedState();
+        stdout.writeln('PASS: Beta in-app Push fail-closed restored after controlled disposable suites');
+      } else {
+        await pushSuites();
       }
     } finally {
       await sub.cancel();
@@ -2348,10 +2402,18 @@ Future<void> _measureR44Pilot(String key, String creator, String marginEvent,
         // R4 barrier: shared authority predicate; allow transient recovery
         // inside the existing 40s _until budget.
         try {
-          await _until(()=>operationalAsyncBarrierReady(
-            c.read(pilot),
-            authorityCurrent: ()=>c.read(operationalReadScopeProvider)?.isCurrent()==true,
-          ));
+          await _until((){
+            final scope=c.read(operationalReadScopeProvider);
+            return operationalAsyncBarrierReady(
+              c.read(pilot),
+              scope: scope,
+              expectedUserId: scope?.userId,
+              expectedEnvironmentId: scope?.environmentId,
+              expectedStamp: scope?.stamp,
+              expectedGeneration: scope?.generation,
+              expectedOwner: scope?.owner,
+            );
+          });
         } on TimeoutException {
           throw StateError('R44 pilot provider barrier failed');
         }
@@ -2378,11 +2440,19 @@ Future<void> _measureR44Pilot(String key, String creator, String marginEvent,
       await _sql("UPDATE public.vehicles SET name='R44 pilot CDC' WHERE id='$bus'");
       // R4 barrier: shared authority predicate + reconciled CDC name.
       try {
-        await Future.wait(containers.map((c)=>_until(()=>operationalAsyncBarrierReady(
-          c.read(pilot),
-          authorityCurrent: ()=>c.read(operationalReadScopeProvider)?.isCurrent()==true,
-          matchesExpected: (snap)=>snap.vehicleById(bus)?.name=='R44 pilot CDC',
-        ))));
+        await Future.wait(containers.map((c)=>_until((){
+          final scope=c.read(operationalReadScopeProvider);
+          return operationalAsyncBarrierReady(
+            c.read(pilot),
+            scope: scope,
+            expectedUserId: scope?.userId,
+            expectedEnvironmentId: scope?.environmentId,
+            expectedStamp: scope?.stamp,
+            expectedGeneration: scope?.generation,
+            expectedOwner: scope?.owner,
+            matchesExpected: (snap)=>snap.vehicleById(bus)?.name=='R44 pilot CDC',
+          );
+        })));
       } on TimeoutException {
         final errored=containers.where((c)=>withoutObsoleteOperationalData(c.read(pilot)).hasError).length;
         throw StateError('R44 pilot CDC barrier failed errored=$errored/${containers.length}');
@@ -2442,10 +2512,18 @@ Future<void> _measureR44Pilot(String key, String creator, String marginEvent,
     try {
       // R4 barrier: shared authority predicate within the existing 40s budget.
       try {
-        await _until(()=>operationalAsyncBarrierReady(
-          marginContainer.read(margin),
-          authorityCurrent: ()=>marginContainer.read(operationalReadScopeProvider)?.isCurrent()==true,
-        ));
+        await _until((){
+          final scope=marginContainer.read(operationalReadScopeProvider);
+          return operationalAsyncBarrierReady(
+            marginContainer.read(margin),
+            scope: scope,
+            expectedUserId: scope?.userId,
+            expectedEnvironmentId: scope?.environmentId,
+            expectedStamp: scope?.stamp,
+            expectedGeneration: scope?.generation,
+            expectedOwner: scope?.owner,
+          );
+        });
       } on TimeoutException {
         final errored=withoutObsoleteOperationalData(marginContainer.read(margin)).hasError;
         throw StateError('R44 margin provider barrier failed errored=$errored');

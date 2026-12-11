@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:transport_logistics/data/authorization_providers.dart';
 import 'package:transport_logistics/data/operational_read_context.dart';
 import 'package:transport_logistics/domain/identity_models.dart';
 
@@ -121,6 +122,196 @@ void main() {
       ),
       isFalse,
     );
+  });
+
+  test('R4 barrier correlates data to living scope account/session/env/generation', () async {
+    final client = SupabaseClient('https://example.supabase.co', 'public-anon-key');
+    addTearDown(client.dispose);
+    final ownerA = Object();
+    final ownerB = Object();
+    final epochA = OperationalAuthorityEpoch('fp-a');
+    final epochB = OperationalAuthorityEpoch('fp-b');
+    var generation = 1;
+    var env = 'env-a';
+    var user = 'user-a';
+    var liveStamp = stamp;
+    OperationalReadScope scopeA() {
+      final g = generation;
+      final e = env;
+      final u = user;
+      final s = liveStamp;
+      return OperationalReadScope(
+        client: client,
+        environmentId: e,
+        userId: u,
+        stamp: s,
+        generation: g,
+        owner: ownerA,
+        authority: epochA,
+        isCurrent: () =>
+            generation == g && env == e && user == u && liveStamp == s && epochA.isCurrent,
+      );
+    }
+
+    final a1 = scopeA();
+    expect(
+      operationalAsyncBarrierReady(
+        const AsyncData(7),
+        scope: a1,
+        expectedUserId: 'user-a',
+        expectedEnvironmentId: 'env-a',
+        expectedStamp: stamp,
+        expectedGeneration: 1,
+        expectedOwner: ownerA,
+        matchesExpected: (v) => v == 7,
+      ),
+      isTrue,
+    );
+
+    // Loading / error with previous value rejected.
+    expect(
+      operationalAsyncBarrierReady(
+        AsyncLoading<int>().copyWithPrevious(const AsyncData(7)),
+        scope: a1,
+        expectedGeneration: 1,
+      ),
+      isFalse,
+    );
+    expect(
+      operationalAsyncBarrierReady(
+        AsyncError<int>(StateError('x'), StackTrace.empty)
+            .copyWithPrevious(const AsyncData(7)),
+        scope: a1,
+        expectedGeneration: 1,
+      ),
+      isFalse,
+    );
+
+    // Foreign environment / account / session / generation / owner rejected.
+    expect(
+      operationalAsyncBarrierReady(
+        const AsyncData(7),
+        scope: a1,
+        expectedEnvironmentId: 'env-b',
+      ),
+      isFalse,
+    );
+    expect(
+      operationalAsyncBarrierReady(
+        const AsyncData(7),
+        scope: a1,
+        expectedUserId: 'user-b',
+      ),
+      isFalse,
+    );
+    expect(
+      operationalAsyncBarrierReady(
+        const AsyncData(7),
+        scope: a1,
+        expectedStamp: ('user-a', 'other-session'),
+      ),
+      isFalse,
+    );
+    expect(
+      operationalAsyncBarrierReady(
+        const AsyncData(7),
+        scope: a1,
+        expectedGeneration: 99,
+      ),
+      isFalse,
+    );
+    expect(
+      operationalAsyncBarrierReady(
+        const AsyncData(7),
+        scope: a1,
+        expectedOwner: ownerB,
+      ),
+      isFalse,
+    );
+
+    // Revoked authority / obsolete generation (A→B→A new generation).
+    epochA.invalidate();
+    expect(
+      operationalAsyncBarrierReady(
+        const AsyncData(7),
+        scope: a1,
+        expectedGeneration: 1,
+      ),
+      isFalse,
+    );
+    generation = 2;
+    env = 'env-b';
+    user = 'user-b';
+    liveStamp = ('user-b', 'sess-b');
+    final b = OperationalReadScope(
+      client: client,
+      environmentId: env,
+      userId: user,
+      stamp: liveStamp,
+      generation: generation,
+      owner: ownerB,
+      authority: epochB,
+      isCurrent: () =>
+          generation == 2 && env == 'env-b' && user == 'user-b' && epochB.isCurrent,
+    );
+    expect(
+      operationalAsyncBarrierReady(
+        const AsyncData(11),
+        scope: b,
+        expectedUserId: 'user-b',
+        expectedEnvironmentId: 'env-b',
+        expectedStamp: liveStamp,
+        expectedGeneration: 2,
+        expectedOwner: ownerB,
+        matchesExpected: (v) => v == 11,
+      ),
+      isTrue,
+    );
+    // Return to A with generation 3 — generation 1 scope stays rejected.
+    generation = 3;
+    env = 'env-a';
+    user = 'user-a';
+    liveStamp = ('user-a', 'sess-a2');
+    final epochA2 = OperationalAuthorityEpoch('fp-a2');
+    final a3 = OperationalReadScope(
+      client: client,
+      environmentId: env,
+      userId: user,
+      stamp: liveStamp,
+      generation: 3,
+      owner: ownerA,
+      authority: epochA2,
+      isCurrent: () => generation == 3 && epochA2.isCurrent,
+    );
+    expect(
+      operationalAsyncBarrierReady(
+        const AsyncData(7),
+        scope: a1,
+        expectedGeneration: 1,
+      ),
+      isFalse,
+    );
+    expect(
+      operationalAsyncBarrierReady(
+        const AsyncData(13),
+        scope: a3,
+        expectedUserId: 'user-a',
+        expectedEnvironmentId: 'env-a',
+        expectedStamp: liveStamp,
+        expectedGeneration: 3,
+        expectedOwner: ownerA,
+        matchesExpected: (v) => v == 13,
+      ),
+      isTrue,
+    );
+    // Lease disposal rejects further reads from that epoch.
+    final lease = OperationalReadLease(a3)..dispose();
+    var called = false;
+    await expectLater(lease.read(() async {
+      called = true;
+      return 1;
+    }), throwsStateError);
+    expect(called, isFalse);
   });
 
   test('R2.2-C/D late results rejected after environment generation or disposal', () async {

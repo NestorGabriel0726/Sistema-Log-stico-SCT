@@ -1,7 +1,9 @@
 """Beta in-app-only: real concurrent PG emissions with Push suspended."""
 import threading
 from fase_e1b31_financial_rpcs_concurrency_test import DSN, sql
-from fase_e1b2_multisession_concurrency_test import PsqlSession, run_async_command, wait_app_locked, commit_s1_and_verify
+from fase_e1b2_multisession_concurrency_test import (
+    PsqlSession, run_async_command, wait_app_locked, commit_s1_and_verify, run_sql,
+)
 
 P = "e3761000-0000-4000-8000-"
 A, B, CONG, SA, SB = [P + f"{i:012}" for i in (1, 2, 3, 4, 5)]
@@ -86,7 +88,6 @@ def main():
         assert sess_b.exec_sync("BEGIN; SET LOCAL statement_timeout='20s';").startswith("BEGIN")
         assert "ERROR" not in sess_a.exec_sync(emit(CONG, A, key_a))
         assert "ERROR" not in sess_b.exec_sync(emit(CONG, B, key_b))
-        # Both connections remain open with uncommitted rows; observer sees none.
         assert sql(f"SELECT count(*) FROM public.notifications WHERE occurrence_key IN ('{key_a}','{key_b}')") == "0"
         assert sess_a.exec_sync(
             f"SELECT count(*) FROM public.notifications WHERE occurrence_key='{key_a}';"
@@ -134,25 +135,68 @@ def main():
     assert seen.splitlines()[-1].strip() == "0"
     print("PASS: Beta recipient isolation under concurrent fixtures")
 
-    # P1-C: ≥2 congregations; each scope sees only own emissions; foreign denied.
-    key_c1, key_c2 = "beta:conc:env-a", "beta:conc:env-b"
-    sql(emit(CONG, A, key_c1))
-    sql(emit(CONG2, C, key_c2))
-    assert sql(f"SELECT count(*) FROM public.notifications WHERE occurrence_key='{key_c1}'") == "1"
-    assert sql(f"SELECT count(*) FROM public.notifications WHERE occurrence_key='{key_c2}'") == "1"
-    own_a = sql(f"BEGIN; {auth_sql(A, SA)} SELECT count(*) FROM public.notifications WHERE occurrence_key='{key_c1}'; COMMIT;")
-    foreign_a = sql(f"BEGIN; {auth_sql(A, SA)} SELECT count(*) FROM public.notifications WHERE occurrence_key='{key_c2}'; COMMIT;")
-    own_c = sql(f"BEGIN; {auth_sql(C, SC)} SELECT count(*) FROM public.notifications WHERE occurrence_key='{key_c2}'; COMMIT;")
-    foreign_c = sql(f"BEGIN; {auth_sql(C, SC)} SELECT count(*) FROM public.notifications WHERE occurrence_key='{key_c1}'; COMMIT;")
+    # P1-C complementary: EXACT same occurrence_key across two congregations.
+    # Dedup contract is (recipient_user_id, occurrence_key) — distinct recipients
+    # in distinct environments each keep one row for the identical key.
+    same_key = "beta:conc:cross-env-same-occurrence"
+    sql(emit(CONG, A, same_key))
+    sql(emit(CONG2, C, same_key))
+    assert sql(f"SELECT count(*) FROM public.notifications WHERE occurrence_key='{same_key}'") == "2"
+    assert sql(
+        f"SELECT count(DISTINCT recipient_user_id) FROM public.notifications "
+        f"WHERE occurrence_key='{same_key}'"
+    ) == "2"
+    assert sql(
+        f"SELECT count(DISTINCT congregation_id) FROM public.notifications "
+        f"WHERE occurrence_key='{same_key}'"
+    ) == "2"
+    id_a = sql(
+        f"SELECT id::text FROM public.notifications "
+        f"WHERE occurrence_key='{same_key}' AND recipient_user_id='{A}' "
+        f"AND congregation_id='{CONG}'"
+    )
+    id_c = sql(
+        f"SELECT id::text FROM public.notifications "
+        f"WHERE occurrence_key='{same_key}' AND recipient_user_id='{C}' "
+        f"AND congregation_id='{CONG2}'"
+    )
+    assert id_a and id_c and id_a != id_c
+    own_a = sql(f"BEGIN; {auth_sql(A, SA)} SELECT count(*) FROM public.notifications WHERE id='{id_a}'; COMMIT;")
+    foreign_a = sql(f"BEGIN; {auth_sql(A, SA)} SELECT count(*) FROM public.notifications WHERE id='{id_c}'; COMMIT;")
+    own_c = sql(f"BEGIN; {auth_sql(C, SC)} SELECT count(*) FROM public.notifications WHERE id='{id_c}'; COMMIT;")
+    foreign_c = sql(f"BEGIN; {auth_sql(C, SC)} SELECT count(*) FROM public.notifications WHERE id='{id_a}'; COMMIT;")
     assert own_a.splitlines()[-1].strip() == "1"
     assert foreign_a.splitlines()[-1].strip() == "0"
     assert own_c.splitlines()[-1].strip() == "1"
     assert foreign_c.splitlines()[-1].strip() == "0"
-    # Same occurrence_key across distinct congs/recipients must not collapse incorrectly.
-    assert sql(f"SELECT count(*) FROM public.notifications WHERE occurrence_key IN ('{key_c1}','{key_c2}')") == "2"
-    assert outbox(key_c1) == "0" and outbox(key_c2) == "0"
-    assert jobs(key_c1) == "0" and jobs(key_c2) == "0"
-    print("PASS: Beta congregation isolation across concurrent fixtures, outbox0 jobs0")
+    # Unauthorized mutation of foreign notification must not alter foreign row.
+    foreign_mark = sql(
+        f"BEGIN; {auth_sql(C, SC)} "
+        f"SELECT public.mark_notification_read('{CONG}','{id_a}'); COMMIT;"
+    )
+    assert foreign_mark.splitlines()[-1].strip() == "f"
+    assert sql(f"SELECT (read_at IS NULL)::int FROM public.notifications WHERE id='{id_a}'") == "1"
+    # Raw UPDATE of foreign row denied by RLS/grants (SELECT-only on notifications).
+    raw = run_sql(
+        DSN,
+        f"BEGIN; {auth_sql(C, SC)} "
+        f"UPDATE public.notifications SET read_at=now() WHERE id='{id_a}'; COMMIT;",
+    )
+    assert raw.returncode != 0
+    err = (raw.stderr or raw.stdout or "").lower()
+    assert "permission denied" in err or "42501" in err or "error" in err, raw
+    assert sql(f"SELECT (read_at IS NULL)::int FROM public.notifications WHERE id='{id_a}'") == "1"
+    assert sql(f"SELECT (read_at IS NULL)::int FROM public.notifications WHERE id='{id_c}'") == "1"
+    # Positive control: authorized recipient marks own notification.
+    own_mark = sql(
+        f"BEGIN; {auth_sql(A, SA)} "
+        f"SELECT public.mark_notification_read('{CONG}','{id_a}'); COMMIT;"
+    )
+    assert own_mark.splitlines()[-1].strip() == "t"
+    assert sql(f"SELECT (read_at IS NOT NULL)::int FROM public.notifications WHERE id='{id_a}'") == "1"
+    assert sql(f"SELECT (read_at IS NULL)::int FROM public.notifications WHERE id='{id_c}'") == "1"
+    assert outbox(same_key) == "0" and jobs(same_key) == "0"
+    print("PASS: Beta same occurrence_key across congregations, foreign mutation denied, authorized mark-read")
 
 if __name__ == "__main__":
     main()

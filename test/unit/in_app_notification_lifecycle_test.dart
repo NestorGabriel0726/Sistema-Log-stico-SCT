@@ -10,32 +10,82 @@ import 'package:transport_logistics/features/notifications/in_app_notification_l
 import 'package:transport_logistics/features/notifications/push_client_controller.dart';
 import 'package:transport_logistics/features/notifications/push_preferences.dart';
 
+class _Alive {
+  _Alive(this.value);
+  bool value;
+}
+
+/// Fake that exercises the real [NotificationsRepository.check]/[isCurrent]
+/// path via [checkScope] invalidation (not a parallel boolean-only stub).
 class _FakeRepo extends NotificationsRepository {
-  _FakeRepo({this.current = true, this.label = 'A'})
-      : super(
-          userId: 'u',
-          environmentId: 'e-$label',
-          checkScope: () {},
+  _FakeRepo._({
+    required this.accountId,
+    required this.envId,
+    required this.sessionStamp,
+    required this.generation,
+    required _Alive alive,
+  })  : _alive = alive,
+        super(
+          userId: accountId,
+          environmentId: envId,
+          checkScope: () {
+            if (!alive.value) {
+              throw StateError('Contexto de notificações revogado.');
+            }
+          },
           readPage: (_, __) async => const [],
           markOne: (_) async => false,
           markThrough: (_) async => 0,
           changes: () => const Stream.empty(),
         );
 
-  int reconciles = 0;
-  bool current;
-  final String label;
+  factory _FakeRepo({
+    required String accountId,
+    required String environmentId,
+    required Object sessionStamp,
+    required int generation,
+    bool current = true,
+  }) {
+    return _FakeRepo._(
+      accountId: accountId,
+      envId: environmentId,
+      sessionStamp: sessionStamp,
+      generation: generation,
+      alive: _Alive(current),
+    );
+  }
 
-  @override
-  bool get isCurrent => current;
+  int reconciles = 0;
+  final _Alive _alive;
+  final String accountId;
+  final String envId;
+  final Object sessionStamp;
+  final int generation;
+
+  set current(bool value) => _alive.value = value;
+
+  /// Real repository invalidation: checkScope throws → isCurrent false.
+  void revokeAuthority() => current = false;
 
   @override
   void requestReconciliation() {
+    // Real path: check()/isCurrent gate, then wake.
+    super.requestReconciliation();
     reconciles++;
   }
 }
 
 final _repoSlot = StateProvider<_FakeRepo?>((_) => null);
+
+/// Operational widget that intentionally watches Push — probe must detect it.
+class _PushWatchingOperationalLeaf extends ConsumerWidget {
+  const _PushWatchingOperationalLeaf();
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    ref.watch(pushClientControllerProvider);
+    return const SizedBox(width: 1, height: 1);
+  }
+}
 
 void main() {
   setUp(() {
@@ -53,33 +103,55 @@ void main() {
     PushClientAccessProbe.noteDeliberateTestRead();
     expect(container.read(pushClientControllerProvider), isNull);
     expect(PushClientController.debugConstructionCount, 0);
-    expect(PushClientAccessProbe.providerReads, greaterThan(0));
-    expect(PushClientAccessProbe.suspendedShortCircuits, greaterThan(0));
+    expect(PushClientAccessProbe.providerReads, 1);
+    expect(PushClientAccessProbe.suspendedShortCircuits, 1);
     expect(PushClientAccessProbe.deliberateTestReads, 1);
-    // Positive sensitivity: deliberate read is counted; adapter path unused.
     expect(PushClientAccessProbe.adapterResolves, 0);
   });
 
-  testWidgets('TransportApp tree uses InAppNotificationLifecycleBoundary under Beta',
+  testWidgets('TransportApp tree has zero new Push provider access under Beta',
       (tester) async {
     expect(BetaInAppOnly.pushSuspended, isTrue);
+    PushClientAccessProbe.reset();
     final beforeReads = PushClientAccessProbe.providerReads;
-    final beforeConstruct = PushClientController.debugConstructionCount;
+    final beforeShort = PushClientAccessProbe.suspendedShortCircuits;
+    final beforeAdapters = PushClientAccessProbe.adapterResolves;
     await tester.binding.setSurfaceSize(const Size(1280, 900));
     await tester.pumpWidget(const ProviderScope(child: TransportApp()));
     await tester.pumpAndSettle();
     expect(find.byType(InAppNotificationLifecycleBoundary), findsOneWidget);
     expect(find.byType(PushLifecycleBoundary), findsNothing);
-    expect(PushClientController.debugConstructionCount, beforeConstruct);
-    // Operational tree must not construct Push; any probe reads stay short-circuited.
-    expect(PushClientAccessProbe.adapterResolves, 0);
     expect(PushClientController.debugConstructionCount, 0);
-    expect(PushClientAccessProbe.providerReads, greaterThanOrEqualTo(beforeReads));
+    expect(PushClientAccessProbe.providerReads, beforeReads);
+    expect(PushClientAccessProbe.suspendedShortCircuits, beforeShort);
+    expect(PushClientAccessProbe.adapterResolves, beforeAdapters);
+  });
+
+  testWidgets('intentional Push dependency on operational tree is detected',
+      (tester) async {
+    PushClientAccessProbe.reset();
+    await tester.pumpWidget(
+      const ProviderScope(
+        child: InAppNotificationLifecycleBoundary(
+          child: _PushWatchingOperationalLeaf(),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(PushClientAccessProbe.providerReads, greaterThan(0));
+    expect(PushClientAccessProbe.suspendedShortCircuits, greaterThan(0));
+    expect(PushClientController.debugConstructionCount, 0);
+    expect(PushClientAccessProbe.adapterResolves, 0);
   });
 
   testWidgets('in-app lifecycle reconciles on resumed without Push construction',
       (tester) async {
-    final repo = _FakeRepo();
+    final repo = _FakeRepo(
+      accountId: 'acct-a',
+      environmentId: 'env-a',
+      sessionStamp: ('acct-a', 'sess-a'),
+      generation: 1,
+    );
     late ProviderContainer container;
     await tester.pumpWidget(
       ProviderScope(
@@ -96,6 +168,7 @@ void main() {
         ),
       ),
     );
+    PushClientAccessProbe.noteDeliberateTestRead();
     expect(container.read(pushClientControllerProvider), isNull);
     expect(PushClientController.debugConstructionCount, 0);
     expect(repo.reconciles, 0);
@@ -122,7 +195,13 @@ void main() {
     );
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     await tester.pump();
-    final stale = _FakeRepo(current: false);
+    final stale = _FakeRepo(
+      accountId: 'acct-stale',
+      environmentId: 'env-stale',
+      sessionStamp: ('acct-stale', 'sess-stale'),
+      generation: 1,
+      current: false,
+    );
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
@@ -138,10 +217,26 @@ void main() {
     expect(stale.reconciles, 0);
   });
 
-  testWidgets('A→B→A authority transitions on the same active tree', (tester) async {
-    final repoA = _FakeRepo(label: 'A');
-    final repoB = _FakeRepo(label: 'B');
-    final repoA2 = _FakeRepo(label: 'A2');
+  testWidgets('A→B→A with distinct account/session/env/generation on same tree',
+      (tester) async {
+    final repoA = _FakeRepo(
+      accountId: 'acct-a',
+      environmentId: 'env-a',
+      sessionStamp: ('acct-a', 'sess-1'),
+      generation: 1,
+    );
+    final repoB = _FakeRepo(
+      accountId: 'acct-b',
+      environmentId: 'env-b',
+      sessionStamp: ('acct-b', 'sess-2'),
+      generation: 2,
+    );
+    final repoA2 = _FakeRepo(
+      accountId: 'acct-a',
+      environmentId: 'env-a',
+      sessionStamp: ('acct-a', 'sess-3'),
+      generation: 3,
+    );
     late ProviderContainer container;
     await tester.pumpWidget(
       ProviderScope(
@@ -154,6 +249,8 @@ void main() {
         child: Consumer(
           builder: (context, ref, _) {
             container = ProviderScope.containerOf(context);
+            // Keep the in-app lease alive; invalidate when identity slot changes.
+            ref.watch(_repoSlot);
             return const InAppNotificationLifecycleBoundary(
               child: SizedBox(width: 1, height: 1),
             );
@@ -161,24 +258,25 @@ void main() {
         ),
       ),
     );
-    // A: resume reconciles current env.
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     await tester.pump();
     expect(repoA.reconciles, 1);
     expect(repoB.reconciles, 0);
-    // Revocation: obsolete A no longer reconciles.
-    repoA.current = false;
+    // Revoke A authority via real checkScope invalidation.
+    repoA.revokeAuthority();
+    expect(repoA.isCurrent, isFalse);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     await tester.pump();
     expect(repoA.reconciles, 1);
-    // Switch to B on the same tree (no unmount of boundary).
+    // Switch identity: different account/session/env/generation.
     container.read(_repoSlot.notifier).state = repoB;
     await tester.pump();
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     await tester.pump();
     expect(repoB.reconciles, 1);
     expect(repoA.reconciles, 1);
-    // Return to a fresh A generation — obsolete A remains unused.
+    expect(identical(container.read(notificationsRepositoryProvider), repoB), isTrue);
+    // Return to A with a new session/generation — obsolete A unused.
     container.read(_repoSlot.notifier).state = repoA2;
     await tester.pump();
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
@@ -186,12 +284,23 @@ void main() {
     expect(repoA2.reconciles, 1);
     expect(repoA.reconciles, 1);
     expect(repoB.reconciles, 1);
+    expect(repoA.accountId, isNot(repoB.accountId));
+    expect(repoA.envId, isNot(repoB.envId));
+    expect(repoA.sessionStamp, isNot(repoA2.sessionStamp));
+    expect(repoA.generation, lessThan(repoA2.generation));
+    expect(repoA2.accountId, repoA.accountId);
+    expect(repoA2.envId, repoA.envId);
     expect(PushClientController.debugConstructionCount, 0);
     expect(PushClientAccessProbe.adapterResolves, 0);
   });
 
   testWidgets('observer removed after dispose; obsolete repo not reused', (tester) async {
-    final first = _FakeRepo();
+    final first = _FakeRepo(
+      accountId: 'acct-1',
+      environmentId: 'env-1',
+      sessionStamp: ('acct-1', 'sess-1'),
+      generation: 1,
+    );
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
@@ -206,7 +315,12 @@ void main() {
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     await tester.pump();
     expect(first.reconciles, 0);
-    final second = _FakeRepo();
+    final second = _FakeRepo(
+      accountId: 'acct-2',
+      environmentId: 'env-2',
+      sessionStamp: ('acct-2', 'sess-2'),
+      generation: 2,
+    );
     await tester.pumpWidget(
       ProviderScope(
         overrides: [

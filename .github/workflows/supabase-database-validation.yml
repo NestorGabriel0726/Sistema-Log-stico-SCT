@@ -589,7 +589,11 @@ jobs:
           test "$(psql -XAtqw -v ON_ERROR_STOP=1 -c 'SELECT count(*) FROM supabase_migrations.schema_migrations')" = 77
           # Apply Beta expand gate (78).
           mv "$temporary/$(basename "$betaexpand")" "$betaexpand"
-          bash tool/ci/r36_beta_expand_gate_preflight.sh
+          bash tool/ci/r36_beta_expand_gate_preflight.sh | tee "$RUNNER_TEMP/r36-beta-expand-gate.log"
+          grep -Fq 'PASS: Beta expand gate P0001 rollback restored catalog controls and outbox baseline' \
+            "$RUNNER_TEMP/r36-beta-expand-gate.log"
+          grep -Fq 'PASS: Beta expand gate migration 78 applied with fail-closed expand path' \
+            "$RUNNER_TEMP/r36-beta-expand-gate.log"
           restore
           trap - EXIT
           test -f "$nestloop"

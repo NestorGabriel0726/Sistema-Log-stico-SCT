@@ -157,16 +157,42 @@ AsyncValue<T> withoutObsoleteOperationalData<T>(AsyncValue<T> value) {
   return value;
 }
 
-/// Shared R4 ready predicate: clean AsyncValue + living authority (+ optional
-/// expected-value match). Used by R44 barriers and unit proofs alike.
+/// Shared R4 ready predicate: clean AsyncValue + living authority correlated
+/// to the scope that originated the data (+ optional expected-value match).
+/// Used by R44 barriers and unit proofs alike.
 bool operationalAsyncBarrierReady<T>(
   AsyncValue<T> value, {
-  required bool Function() authorityCurrent,
+  bool Function()? authorityCurrent,
+  OperationalReadScope? scope,
+  String? expectedUserId,
+  String? expectedEnvironmentId,
+  Object? expectedStamp,
+  int? expectedGeneration,
+  Object? expectedOwner,
   bool Function(T value)? matchesExpected,
 }) {
   final clean = withoutObsoleteOperationalData(value);
   if (!clean.hasValue || clean.isLoading || clean.hasError) return false;
-  if (!authorityCurrent()) return false;
+  if (scope != null) {
+    if (!scope.isCurrent()) return false;
+    if (scope.authority?.isCurrent == false) return false;
+    if (expectedUserId != null && scope.userId != expectedUserId) return false;
+    if (expectedEnvironmentId != null &&
+        scope.environmentId != expectedEnvironmentId) {
+      return false;
+    }
+    if (expectedStamp != null && scope.stamp != expectedStamp) return false;
+    if (expectedGeneration != null && scope.generation != expectedGeneration) {
+      return false;
+    }
+    if (expectedOwner != null && !identical(scope.owner, expectedOwner)) {
+      return false;
+    }
+  } else if (authorityCurrent != null) {
+    if (!authorityCurrent()) return false;
+  } else {
+    return false;
+  }
   if (matchesExpected != null && !matchesExpected(clean.requireValue)) {
     return false;
   }
