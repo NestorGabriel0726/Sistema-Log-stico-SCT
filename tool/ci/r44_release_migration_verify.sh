@@ -3,26 +3,31 @@
 set -euo pipefail
 umask 077
 test "${GITHUB_ACTIONS:-}" = true
-# Exact two-branch allowlist; identity control retained, no wildcards.
+# Exact three-branch allowlist; identity control retained, no wildcards.
 . "$(cd "$(dirname "$0")" && pwd -P)/sct_authorized_github_ref.sh"
 export PGHOST=127.0.0.1 PGPORT=54322 PGDATABASE=postgres PGUSER=postgres PGPASSWORD=postgres
 migration="supabase/migrations/20261210161937_r44b2_financial_capture.sql"
 nestloop="supabase/migrations/20261211001500_r44b2_capture_nestloop.sql"
 ppidx="supabase/migrations/20261211004500_r44b2_passage_passengers_passage_idx.sql"
+betapush="supabase/migrations/20261211013000_beta_inapp_push_suspend.sql"
 source="supabase/ci/r44b2_capture_release.sql"
 version="20261210161937"
 nest_version="20261211001500"
 idx_version="20261211004500"
+beta_version="20261211013000"
 cmp -s "$source" "$migration"
 printf '%s  %s\n' '0d96f0db07b877f2603750d2e5b9209cd68a676f624c163773d81360598e71b9' "$migration" | sha256sum -c -
 printf '%s  %s\n' '27b54327aee86dc8cddec94cb87b4f942876c24c1c7ba2a699713e596257f243' "$nestloop" | sha256sum -c -
 printf '%s  %s\n' '26c1daf206fc777e4d5379e745bd1b69b87db1caafae147c1027c4ca5f64bd78' "$ppidx" | sha256sum -c -
+printf '%s  %s\n' '4818a450291af0e44277e49ec7a324fecc61a99c5e0798a09b484e8ab07af1ee' "$betapush" | sha256sum -c -
 psql_local() { psql -XAtqw -v ON_ERROR_STOP=1 "$@"; }
-test "$(psql_local -c 'SELECT count(*) FROM supabase_migrations.schema_migrations')" = 75
+test "$(psql_local -c 'SELECT count(*) FROM supabase_migrations.schema_migrations')" = 76
 test "$(psql_local -c "SELECT count(*) FROM supabase_migrations.schema_migrations WHERE version='$version'")" = 1
 test "$(psql_local -c "SELECT count(*) FROM supabase_migrations.schema_migrations WHERE version='$nest_version'")" = 1
 test "$(psql_local -c "SELECT count(*) FROM supabase_migrations.schema_migrations WHERE version='$idx_version'")" = 1
+test "$(psql_local -c "SELECT count(*) FROM supabase_migrations.schema_migrations WHERE version='$beta_version'")" = 1
 test "$(psql_local -c "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relname='idx_passage_passengers_passage' AND c.relkind='i'")" = 1
+test "$(psql_local -c "SELECT (NOT push_enqueue_enabled AND NOT device_register_enabled)::int FROM sct_push_private.beta_policy WHERE singleton")" = 1
 expected="$(python3 - "$migration" "$nestloop" <<'PY'
 from pathlib import Path
 import sys, hashlib

@@ -802,3 +802,8 @@ Registro exclusivamente documental posterior ao SHA funcional homologado, não m
 **Estados oficiais:** **R4 ENCERRADA** no escopo local (inclui R4.4B2c). **F4 homologada no escopo local descartável CI** (transporte Node 24.24.0 + Deno/Node gates + netns/stages/lifecycle); **permanece aberta** a externos E2–E8 (endpoint/CA/rota, Cloud Run, Secret Manager, CRL/JWKS live, TEE/StrongBox, revisão independente). **Não** declarar F4 definitiva nem produção. F5/R5/creds/hospedado/infra/Push/cobrança não iniciados.
 
 **Riscos residuais (acompanhar piloto, sem novas otimizações agora):** CI ≠ garantia permanente de ausência de 57014; folga de margem ~**755** ms ante o teto ~8s; alocações operacionais **15339/15381** ms; comparações SQL controladas ≠ benchmark causal de ganho robusto na margem; view resumo permanece a original.
+
+
+### Transição Beta in-app-only — branch `sct/beta-inapp-only`
+
+Branch exclusiva criada a partir do freeze `sct/android-web-windows`@`92123da` (tip funcional `e0c3426`). Push suspenso no 1º Beta: migration `20261211013000_beta_inapp_push_suspend.sql` (76ª) desabilita enqueue (`sct_push_private.enqueue` gated), registration/proof fail-closed (`PUSH_DISABLED`), worker `circuit_open`, allowlist FID vazia. As 75 migrations anteriores permanecem byte a byte. Notificações in-app (R3.2 triggers) preservadas. Flutter não instancia Push controller; Web sem `sct_push_simulator.js`. HTTP `push-notification` permanece 503 `PUSH_DISABLED`. Suítes Push históricas só em janela descartável controlada no CI. `sct/android-web-windows` congelada e intocada. F5/R5/creds/hospedado/cobrança não iniciados. E2–E8 preservados como pendências externas da F4.

@@ -10,6 +10,7 @@ on:
       - sct/r36f4-preflight
       - sct/android-web-windows
       - cursor/r36f4-native-transport-9b59
+      - sct/beta-inapp-only
     # Nesta linha de desenvolvimento, todos os pushes executam o gate.
   pull_request:
     branches:
@@ -287,15 +288,15 @@ jobs:
           exit "$EXIT_CODE"
 
       - name: Reset local database and prepare upgrade baseline (no seed)
-        # Realtime independently tests a clean reset of all 75 migrations.
+        # Realtime independently tests a clean reset of all 76 migrations.
         # This job additionally proves the upgrade of the prior 69 and advisor delta.
-        # Migrations 70-75 must stay parked here so reset lands on the 69 baseline.
+        # Migrations 70-76 must stay parked here so reset lands on the 69 baseline.
         shell: bash
         run: |
           set -euo pipefail
           test "${GITHUB_ACTIONS:-}" = true
           export PGHOST=127.0.0.1 PGPORT=54322 PGDATABASE=postgres PGUSER=postgres PGPASSWORD=postgres
-          if [[ "$GITHUB_REF" == refs/heads/sct/android-web-windows || "$GITHUB_REF" == refs/heads/cursor/r36f4-native-transport-9b59 ]]; then
+          if [[ "$GITHUB_REF" == refs/heads/sct/android-web-windows || "$GITHUB_REF" == refs/heads/cursor/r36f4-native-transport-9b59 || "$GITHUB_REF" == refs/heads/sct/beta-inapp-only ]]; then
             migration="supabase/migrations/20261209192737_r42_financial_snapshot.sql"
             printf '%s  %s\n' '353dd8230544f2326915f12ff9f246f6c1ce16d0ccb700ca61a5eda090a43330' "$migration" | sha256sum -c -
             capacity="supabase/migrations/20261209202749_r42_snapshot_capacity.sql"
@@ -308,9 +309,11 @@ jobs:
             printf '%s  %s\n' '27b54327aee86dc8cddec94cb87b4f942876c24c1c7ba2a699713e596257f243' "$nestloop" | sha256sum -c -
             ppidx="supabase/migrations/20261211004500_r44b2_passage_passengers_passage_idx.sql"
             printf '%s  %s\n' '26c1daf206fc777e4d5379e745bd1b69b87db1caafae147c1027c4ca5f64bd78' "$ppidx" | sha256sum -c -
+            betapush="supabase/migrations/20261211013000_beta_inapp_push_suspend.sql"
+            printf '%s  %s\n' '4818a450291af0e44277e49ec7a324fecc61a99c5e0798a09b484e8ab07af1ee' "$betapush" | sha256sum -c -
             temporary="$(mktemp -d "$RUNNER_TEMP/r42-baseline.XXXXXX")"
             restore() {
-              for f in "$migration" "$capacity" "$hardening" "$release" "$nestloop" "$ppidx"; do
+              for f in "$migration" "$capacity" "$hardening" "$release" "$nestloop" "$ppidx" "$betapush"; do
                 if test -f "$temporary/$(basename "$f")"; then
                   mv "$temporary/$(basename "$f")" "$f"
                 fi
@@ -318,15 +321,15 @@ jobs:
               rmdir "$temporary"
             }
             trap restore EXIT
-            mv "$migration" "$capacity" "$hardening" "$release" "$nestloop" "$ppidx" "$temporary/"
+            mv "$migration" "$capacity" "$hardening" "$release" "$nestloop" "$ppidx" "$betapush" "$temporary/"
           fi
           supabase db reset --local --no-seed
-          if [[ "$GITHUB_REF" == refs/heads/sct/android-web-windows || "$GITHUB_REF" == refs/heads/cursor/r36f4-native-transport-9b59 ]]; then
+          if [[ "$GITHUB_REF" == refs/heads/sct/android-web-windows || "$GITHUB_REF" == refs/heads/cursor/r36f4-native-transport-9b59 || "$GITHUB_REF" == refs/heads/sct/beta-inapp-only ]]; then
             test "$(psql -XAtqw -v ON_ERROR_STOP=1 -c 'SELECT count(*) FROM supabase_migrations.schema_migrations')" = 69
           fi
 
       - name: R4.2 validate checked-in release migration on disposable baseline
-        if: (github.ref == 'refs/heads/sct/android-web-windows' || github.ref == 'refs/heads/cursor/r36f4-native-transport-9b59')
+        if: (github.ref == 'refs/heads/sct/android-web-windows' || github.ref == 'refs/heads/cursor/r36f4-native-transport-9b59' || github.ref == 'refs/heads/sct/beta-inapp-only')
         shell: bash
         run: |
           bash -n tool/ci/sct_authorized_github_ref.sh
@@ -334,7 +337,7 @@ jobs:
           bash tool/ci/sct_authorized_github_ref_test.sh
           bash -n tool/ci/r42_release_migration_preflight.sh
           python3 -m py_compile tool/ci/r42_security_advisor_delta.py
-          # The first upgrade must apply exactly version 70. Restore 71-75
+          # The first upgrade must apply exactly version 70. Restore 71-76
           # even on failure; subsequent steps independently upgrade.
           set -euo pipefail
           capacity="supabase/migrations/20261209202749_r42_snapshot_capacity.sql"
@@ -347,9 +350,11 @@ jobs:
           printf '%s  %s\n' '27b54327aee86dc8cddec94cb87b4f942876c24c1c7ba2a699713e596257f243' "$nestloop" | sha256sum -c -
           ppidx="supabase/migrations/20261211004500_r44b2_passage_passengers_passage_idx.sql"
           printf '%s  %s\n' '26c1daf206fc777e4d5379e745bd1b69b87db1caafae147c1027c4ca5f64bd78' "$ppidx" | sha256sum -c -
+          betapush="supabase/migrations/20261211013000_beta_inapp_push_suspend.sql"
+          printf '%s  %s\n' '4818a450291af0e44277e49ec7a324fecc61a99c5e0798a09b484e8ab07af1ee' "$betapush" | sha256sum -c -
           temporary="$(mktemp -d "$RUNNER_TEMP/r42-upgrade70.XXXXXX")"
           restore() {
-            for f in "$capacity" "$hardening" "$release" "$nestloop" "$ppidx"; do
+            for f in "$capacity" "$hardening" "$release" "$nestloop" "$ppidx" "$betapush"; do
               if test -f "$temporary/$(basename "$f")"; then
                 mv "$temporary/$(basename "$f")" "$f"
               fi
@@ -357,11 +362,11 @@ jobs:
             rmdir "$temporary"
           }
           trap restore EXIT
-          mv "$capacity" "$hardening" "$release" "$nestloop" "$ppidx" "$temporary/"
+          mv "$capacity" "$hardening" "$release" "$nestloop" "$ppidx" "$betapush" "$temporary/"
           bash tool/ci/r42_release_migration_preflight.sh
 
       - name: R4.2 validate checked-in capacity migration and advisor delta
-        if: (github.ref == 'refs/heads/sct/android-web-windows' || github.ref == 'refs/heads/cursor/r36f4-native-transport-9b59')
+        if: (github.ref == 'refs/heads/sct/android-web-windows' || github.ref == 'refs/heads/cursor/r36f4-native-transport-9b59' || github.ref == 'refs/heads/sct/beta-inapp-only')
         shell: bash
         run: |
           set -euo pipefail
@@ -374,6 +379,8 @@ jobs:
           printf '%s  %s\n' '27b54327aee86dc8cddec94cb87b4f942876c24c1c7ba2a699713e596257f243' "$nestloop" | sha256sum -c -
           ppidx="supabase/migrations/20261211004500_r44b2_passage_passengers_passage_idx.sql"
           printf '%s  %s\n' '26c1daf206fc777e4d5379e745bd1b69b87db1caafae147c1027c4ca5f64bd78' "$ppidx" | sha256sum -c -
+          betapush="supabase/migrations/20261211013000_beta_inapp_push_suspend.sql"
+          printf '%s  %s\n' '4818a450291af0e44277e49ec7a324fecc61a99c5e0798a09b484e8ab07af1ee' "$betapush" | sha256sum -c -
           work="$(mktemp -d "$RUNNER_TEMP/r42-capacity.XXXXXX")"
           hardening="supabase/migrations/20261209212729_r42_fixed_helper_search_path.sql"
           printf '%s  %s\n' '19cb1f012131f33c4f35208336a52d6ccdbf662951022a46ec213b89fab5f67f' "$hardening" | sha256sum -c -
@@ -391,10 +398,13 @@ jobs:
             if test -f "$work/$(basename "$ppidx")"; then
               mv "$work/$(basename "$ppidx")" "$ppidx"
             fi
+            if test -f "$work/$(basename "$betapush")"; then
+              mv "$work/$(basename "$betapush")" "$betapush"
+            fi
             rm -rf "$work"
           }
           trap restore EXIT
-          mv "$hardening" "$release" "$nestloop" "$ppidx" "$work/"
+          mv "$hardening" "$release" "$nestloop" "$ppidx" "$betapush" "$work/"
           test "$(psql -XAtqw -v ON_ERROR_STOP=1 -c 'SELECT count(*) FROM supabase_migrations.schema_migrations')" = 70
           supabase db advisors --local --type security --level warn --fail-on none --output-format json > "$work/before.json" 2>"$work/before.err"
           python3 tool/ci/r42_security_advisor_delta.py "$work/before.json" "$work/before.json"
@@ -448,7 +458,7 @@ jobs:
           echo 'PASS: R4.2-C2J checked-in capacity migration upgrade 70 to 71 and advisor delta approved'
 
       - name: R4.2-C2L apply checked-in helper migration and verify zero security warnings
-        if: (github.ref == 'refs/heads/sct/android-web-windows' || github.ref == 'refs/heads/cursor/r36f4-native-transport-9b59')
+        if: (github.ref == 'refs/heads/sct/android-web-windows' || github.ref == 'refs/heads/cursor/r36f4-native-transport-9b59' || github.ref == 'refs/heads/sct/beta-inapp-only')
         shell: bash
         run: |
           bash -n tool/ci/r42_helper_search_path_preflight.sh
@@ -459,9 +469,11 @@ jobs:
           printf '%s  %s\n' '27b54327aee86dc8cddec94cb87b4f942876c24c1c7ba2a699713e596257f243' "$nestloop" | sha256sum -c -
           ppidx="supabase/migrations/20261211004500_r44b2_passage_passengers_passage_idx.sql"
           printf '%s  %s\n' '26c1daf206fc777e4d5379e745bd1b69b87db1caafae147c1027c4ca5f64bd78' "$ppidx" | sha256sum -c -
+          betapush="supabase/migrations/20261211013000_beta_inapp_push_suspend.sql"
+          printf '%s  %s\n' '4818a450291af0e44277e49ec7a324fecc61a99c5e0798a09b484e8ab07af1ee' "$betapush" | sha256sum -c -
           temporary="$(mktemp -d "$RUNNER_TEMP/r44-baseline72.XXXXXX")"
           restore() {
-            for f in "$release" "$nestloop" "$ppidx"; do
+            for f in "$release" "$nestloop" "$ppidx" "$betapush"; do
               if test -f "$temporary/$(basename "$f")"; then
                 mv "$temporary/$(basename "$f")" "$f"
               fi
@@ -469,11 +481,11 @@ jobs:
             rmdir "$temporary"
           }
           trap restore EXIT
-          mv "$release" "$nestloop" "$ppidx" "$temporary/"
+          mv "$release" "$nestloop" "$ppidx" "$betapush" "$temporary/"
           bash tool/ci/r42_helper_search_path_preflight.sh
 
       - name: R4.2-C2M.4 baseline security parity
-        if: (github.ref == 'refs/heads/sct/android-web-windows' || github.ref == 'refs/heads/cursor/r36f4-native-transport-9b59')
+        if: (github.ref == 'refs/heads/sct/android-web-windows' || github.ref == 'refs/heads/cursor/r36f4-native-transport-9b59' || github.ref == 'refs/heads/sct/beta-inapp-only')
         shell: bash
         run: |
           set -euo pipefail
@@ -500,7 +512,7 @@ jobs:
           echo 'PASS: R4.2-C2M.4 baseline preserved zero local security warnings'
 
       - name: R4.4B2b/c verify checked-in migration upgrade and rollback
-        if: (github.ref == 'refs/heads/sct/android-web-windows' || github.ref == 'refs/heads/cursor/r36f4-native-transport-9b59')
+        if: (github.ref == 'refs/heads/sct/android-web-windows' || github.ref == 'refs/heads/cursor/r36f4-native-transport-9b59' || github.ref == 'refs/heads/sct/beta-inapp-only')
         shell: bash
         run: |
           set -euo pipefail
@@ -508,14 +520,17 @@ jobs:
           bash -n tool/ci/r44_release_migration_preflight.sh
           bash -n tool/ci/r44_nestloop_migration_preflight.sh
           bash -n tool/ci/r44_passage_passengers_idx_preflight.sh
+          bash -n tool/ci/r36_beta_push_suspend_preflight.sh
           bash -n tool/ci/r44_release_migration_verify.sh
           nestloop="supabase/migrations/20261211001500_r44b2_capture_nestloop.sql"
           printf '%s  %s\n' '27b54327aee86dc8cddec94cb87b4f942876c24c1c7ba2a699713e596257f243' "$nestloop" | sha256sum -c -
           ppidx="supabase/migrations/20261211004500_r44b2_passage_passengers_passage_idx.sql"
           printf '%s  %s\n' '26c1daf206fc777e4d5379e745bd1b69b87db1caafae147c1027c4ca5f64bd78' "$ppidx" | sha256sum -c -
+          betapush="supabase/migrations/20261211013000_beta_inapp_push_suspend.sql"
+          printf '%s  %s\n' '4818a450291af0e44277e49ec7a324fecc61a99c5e0798a09b484e8ab07af1ee' "$betapush" | sha256sum -c -
           temporary="$(mktemp -d "$RUNNER_TEMP/r44-baseline73.XXXXXX")"
           restore() {
-            for f in "$nestloop" "$ppidx"; do
+            for f in "$nestloop" "$ppidx" "$betapush"; do
               if test -f "$temporary/$(basename "$f")"; then
                 mv "$temporary/$(basename "$f")" "$f"
               fi
@@ -523,17 +538,25 @@ jobs:
             rmdir "$temporary" 2>/dev/null || true
           }
           trap restore EXIT
-          mv "$nestloop" "$ppidx" "$temporary/"
+          mv "$nestloop" "$ppidx" "$betapush" "$temporary/"
           bash tool/ci/r44_release_migration_preflight.sh
-          # Apply nestloop (74) with idx still parked.
+          # Apply nestloop (74) with idx+beta still parked.
           mv "$temporary/$(basename "$nestloop")" "$nestloop"
           bash tool/ci/r44_nestloop_migration_preflight.sh
+          test "$(psql -XAtqw -v ON_ERROR_STOP=1 -c 'SELECT count(*) FROM supabase_migrations.schema_migrations')" = 74
+          # Apply passage_passengers idx (75) with beta still parked.
+          mv "$temporary/$(basename "$ppidx")" "$ppidx"
+          bash tool/ci/r44_passage_passengers_idx_preflight.sh
+          test "$(psql -XAtqw -v ON_ERROR_STOP=1 -c 'SELECT count(*) FROM supabase_migrations.schema_migrations')" = 75
+          # Apply Beta Push suspend (76).
+          mv "$temporary/$(basename "$betapush")" "$betapush"
+          bash tool/ci/r36_beta_push_suspend_preflight.sh
           restore
           trap - EXIT
           test -f "$nestloop"
           test -f "$ppidx"
-          test "$(psql -XAtqw -v ON_ERROR_STOP=1 -c 'SELECT count(*) FROM supabase_migrations.schema_migrations')" = 74
-          bash tool/ci/r44_passage_passengers_idx_preflight.sh
+          test -f "$betapush"
+          test "$(psql -XAtqw -v ON_ERROR_STOP=1 -c 'SELECT count(*) FROM supabase_migrations.schema_migrations')" = 76
           bash tool/ci/r44_release_migration_verify.sh
 
       - name: Inspect PostgreSQL version, pgcrypto schema and ensure pgTAP
@@ -580,7 +603,7 @@ jobs:
         run: supabase test db
 
       - name: Affected RPC regressions
-        if: always() && !cancelled() && steps.database.outcome == 'success' && (github.ref == 'refs/heads/cursor/etapa-1-7-pgtap-5923' || (github.ref == 'refs/heads/sct/supabase-integracao-final' || github.ref == 'refs/heads/sct/r36f3-preflight' || (github.ref == 'refs/heads/sct/r36f4-preflight' || (github.ref == 'refs/heads/sct/android-web-windows' || github.ref == 'refs/heads/cursor/r36f4-native-transport-9b59'))))
+        if: always() && !cancelled() && steps.database.outcome == 'success' && (github.ref == 'refs/heads/cursor/etapa-1-7-pgtap-5923' || (github.ref == 'refs/heads/sct/supabase-integracao-final' || github.ref == 'refs/heads/sct/r36f3-preflight' || (github.ref == 'refs/heads/sct/r36f4-preflight' || (github.ref == 'refs/heads/sct/android-web-windows' || github.ref == 'refs/heads/cursor/r36f4-native-transport-9b59' || github.ref == 'refs/heads/sct/beta-inapp-only'))))
         run: |
           failed=0
           for suite in backend_security_integrity fase1_security_compatibility fase_b24_colo_and_passenger_delete_guards fase_b25_passenger_days_and_desist fase_b263_update_passage_financial_guard fase_b272a_add_colo_passenger fase_b282a_remove_passenger_from_passage fase_b283a_delete_passage_and_financial_hardening fase_d43_passengers_and_people_security; do
@@ -589,7 +612,7 @@ jobs:
           exit "$failed"
 
       - name: Validate financial RPCs on the development branch
-        if: always() && !cancelled() && steps.database.outcome == 'success' && (github.ref == 'refs/heads/cursor/etapa-1-7-pgtap-5923' || (github.ref == 'refs/heads/sct/supabase-integracao-final' || github.ref == 'refs/heads/sct/r36f3-preflight' || (github.ref == 'refs/heads/sct/r36f4-preflight' || (github.ref == 'refs/heads/sct/android-web-windows' || github.ref == 'refs/heads/cursor/r36f4-native-transport-9b59'))))
+        if: always() && !cancelled() && steps.database.outcome == 'success' && (github.ref == 'refs/heads/cursor/etapa-1-7-pgtap-5923' || (github.ref == 'refs/heads/sct/supabase-integracao-final' || github.ref == 'refs/heads/sct/r36f3-preflight' || (github.ref == 'refs/heads/sct/r36f4-preflight' || (github.ref == 'refs/heads/sct/android-web-windows' || github.ref == 'refs/heads/cursor/r36f4-native-transport-9b59' || github.ref == 'refs/heads/sct/beta-inapp-only'))))
         run: |
           python3 --version
           psql --version
@@ -599,13 +622,13 @@ jobs:
           python3 supabase/tests/concurrency/fase_e1b31_financial_rpcs_concurrency_test.py
 
       - name: Compound passage and event RPC validation
-        if: always() && !cancelled() && steps.database.outcome == 'success' && (github.ref == 'refs/heads/cursor/etapa-1-7-pgtap-5923' || (github.ref == 'refs/heads/sct/supabase-integracao-final' || github.ref == 'refs/heads/sct/r36f3-preflight' || (github.ref == 'refs/heads/sct/r36f4-preflight' || (github.ref == 'refs/heads/sct/android-web-windows' || github.ref == 'refs/heads/cursor/r36f4-native-transport-9b59'))))
+        if: always() && !cancelled() && steps.database.outcome == 'success' && (github.ref == 'refs/heads/cursor/etapa-1-7-pgtap-5923' || (github.ref == 'refs/heads/sct/supabase-integracao-final' || github.ref == 'refs/heads/sct/r36f3-preflight' || (github.ref == 'refs/heads/sct/r36f4-preflight' || (github.ref == 'refs/heads/sct/android-web-windows' || github.ref == 'refs/heads/cursor/r36f4-native-transport-9b59' || github.ref == 'refs/heads/sct/beta-inapp-only'))))
         run: |
           supabase test db supabase/tests/fase_e1b32_compound_operations_test.sql
           python3 supabase/tests/concurrency/fase_e1b32_compound_concurrency_test.py
 
       - name: Financial allocation gate validation
-        if: always() && !cancelled() && steps.database.outcome == 'success' && (github.ref == 'refs/heads/cursor/etapa-1-7-pgtap-5923' || (github.ref == 'refs/heads/sct/supabase-integracao-final' || github.ref == 'refs/heads/sct/r36f3-preflight' || (github.ref == 'refs/heads/sct/r36f4-preflight' || (github.ref == 'refs/heads/sct/android-web-windows' || github.ref == 'refs/heads/cursor/r36f4-native-transport-9b59'))))
+        if: always() && !cancelled() && steps.database.outcome == 'success' && (github.ref == 'refs/heads/cursor/etapa-1-7-pgtap-5923' || (github.ref == 'refs/heads/sct/supabase-integracao-final' || github.ref == 'refs/heads/sct/r36f3-preflight' || (github.ref == 'refs/heads/sct/r36f4-preflight' || (github.ref == 'refs/heads/sct/android-web-windows' || github.ref == 'refs/heads/cursor/r36f4-native-transport-9b59' || github.ref == 'refs/heads/sct/beta-inapp-only'))))
         run: |
           supabase test db supabase/tests/fase_e1a_allocations_security_hardening_test.sql
           supabase test db supabase/tests/fase_e1b4_allocation_financial_gate_test.sql
@@ -613,11 +636,11 @@ jobs:
           python3 supabase/tests/concurrency/fase_e1b4_allocation_gate_concurrency_test.py
 
       - name: Verify authenticated financial API contracts
-        if: always() && !cancelled() && steps.database.outcome == 'success' && (github.ref == 'refs/heads/cursor/etapa-1-7-pgtap-5923' || (github.ref == 'refs/heads/sct/supabase-integracao-final' || github.ref == 'refs/heads/sct/r36f3-preflight' || (github.ref == 'refs/heads/sct/r36f4-preflight' || (github.ref == 'refs/heads/sct/android-web-windows' || github.ref == 'refs/heads/cursor/r36f4-native-transport-9b59'))))
+        if: always() && !cancelled() && steps.database.outcome == 'success' && (github.ref == 'refs/heads/cursor/etapa-1-7-pgtap-5923' || (github.ref == 'refs/heads/sct/supabase-integracao-final' || github.ref == 'refs/heads/sct/r36f3-preflight' || (github.ref == 'refs/heads/sct/r36f4-preflight' || (github.ref == 'refs/heads/sct/android-web-windows' || github.ref == 'refs/heads/cursor/r36f4-native-transport-9b59' || github.ref == 'refs/heads/sct/beta-inapp-only'))))
         run: python3 supabase/tests/integration/financial_api_smoke.py
 
       - name: Operational allocation integrity validation
-        if: always() && !cancelled() && steps.database.outcome == 'success' && (github.ref == 'refs/heads/cursor/etapa-1-7-pgtap-5923' || (github.ref == 'refs/heads/sct/supabase-integracao-final' || github.ref == 'refs/heads/sct/r36f3-preflight' || (github.ref == 'refs/heads/sct/r36f4-preflight' || (github.ref == 'refs/heads/sct/android-web-windows' || github.ref == 'refs/heads/cursor/r36f4-native-transport-9b59'))))
+        if: always() && !cancelled() && steps.database.outcome == 'success' && (github.ref == 'refs/heads/cursor/etapa-1-7-pgtap-5923' || (github.ref == 'refs/heads/sct/supabase-integracao-final' || github.ref == 'refs/heads/sct/r36f3-preflight' || (github.ref == 'refs/heads/sct/r36f4-preflight' || (github.ref == 'refs/heads/sct/android-web-windows' || github.ref == 'refs/heads/cursor/r36f4-native-transport-9b59' || github.ref == 'refs/heads/sct/beta-inapp-only'))))
         run: |
           supabase test db supabase/tests/fase_d2a_vehicle_security_and_delete_guard_test.sql
           supabase test db supabase/tests/fase_d2a1_vehicle_stops_rls_test.sql
@@ -630,37 +653,86 @@ jobs:
           python3 supabase/tests/integration/operational_api_smoke.py
 
       - name: R3.2 notification persistence and concurrency
-        if: always() && !cancelled() && steps.database.outcome == 'success' && (github.ref == 'refs/heads/sct/supabase-integracao-final' || github.ref == 'refs/heads/sct/r36f3-preflight' || (github.ref == 'refs/heads/sct/r36f4-preflight' || (github.ref == 'refs/heads/sct/android-web-windows' || github.ref == 'refs/heads/cursor/r36f4-native-transport-9b59')))
+        if: always() && !cancelled() && steps.database.outcome == 'success' && (github.ref == 'refs/heads/sct/supabase-integracao-final' || github.ref == 'refs/heads/sct/r36f3-preflight' || (github.ref == 'refs/heads/sct/r36f4-preflight' || (github.ref == 'refs/heads/sct/android-web-windows' || github.ref == 'refs/heads/cursor/r36f4-native-transport-9b59' || github.ref == 'refs/heads/sct/beta-inapp-only')))
         run: |
           supabase test db supabase/tests/r32_notification_persistence_test.sql
           python3 supabase/tests/concurrency/r32_notification_concurrency_test.py
 
-      - name: R3.5 device registry and concurrency
-        if: always() && !cancelled() && steps.database.outcome == 'success' && (github.ref == 'refs/heads/sct/supabase-integracao-final' || github.ref == 'refs/heads/sct/r36f3-preflight' || (github.ref == 'refs/heads/sct/r36f4-preflight' || (github.ref == 'refs/heads/sct/android-web-windows' || github.ref == 'refs/heads/cursor/r36f4-native-transport-9b59')))
+      - name: Beta Push-off internal proofs
+        if: always() && !cancelled() && steps.database.outcome == 'success' && github.ref == 'refs/heads/sct/beta-inapp-only'
+        env:
+          PGHOST: "127.0.0.1"
+          PGPORT: "54322"
+          PGDATABASE: "postgres"
+          PGUSER: "postgres"
+          PGPASSWORD: "postgres"
         run: |
-          supabase test db supabase/tests/r35_device_registry_test.sql
+          set -euo pipefail
+          psql -Xqw -v ON_ERROR_STOP=1 -f supabase/ci/beta_push_disposable_disable.sql
+          supabase test db supabase/tests/r36_beta_push_suspended_test.sql
+          echo 'PASS: Beta in-app Push suspended proofs verified'
+
+      - name: R3.5 device registry and concurrency
+        if: always() && !cancelled() && steps.database.outcome == 'success' && (github.ref == 'refs/heads/sct/supabase-integracao-final' || github.ref == 'refs/heads/sct/r36f3-preflight' || (github.ref == 'refs/heads/sct/r36f4-preflight' || (github.ref == 'refs/heads/sct/android-web-windows' || github.ref == 'refs/heads/cursor/r36f4-native-transport-9b59' || github.ref == 'refs/heads/sct/beta-inapp-only')))
+        env:
+          PGHOST: "127.0.0.1"
+          PGPORT: "54322"
+          PGDATABASE: "postgres"
+          PGUSER: "postgres"
+          PGPASSWORD: "postgres"
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_REF" = "refs/heads/sct/beta-inapp-only" ]; then
+            psql -Xqw -v ON_ERROR_STOP=1 -f supabase/ci/beta_push_disposable_enable.sql
+          fi
+          supabase test db supabase/ci/disposable_push_tests/r35_device_registry_test.sql
           python3 supabase/tests/concurrency/r35_device_concurrency_test.py
 
       - name: R3.6-B device proof and concurrency
-        if: always() && !cancelled() && steps.database.outcome == 'success' && (github.ref == 'refs/heads/sct/supabase-integracao-final' || github.ref == 'refs/heads/sct/r36f3-preflight' || (github.ref == 'refs/heads/sct/r36f4-preflight' || (github.ref == 'refs/heads/sct/android-web-windows' || github.ref == 'refs/heads/cursor/r36f4-native-transport-9b59')))
+        if: always() && !cancelled() && steps.database.outcome == 'success' && (github.ref == 'refs/heads/sct/supabase-integracao-final' || github.ref == 'refs/heads/sct/r36f3-preflight' || (github.ref == 'refs/heads/sct/r36f4-preflight' || (github.ref == 'refs/heads/sct/android-web-windows' || github.ref == 'refs/heads/cursor/r36f4-native-transport-9b59' || github.ref == 'refs/heads/sct/beta-inapp-only')))
+        env:
+          PGHOST: "127.0.0.1"
+          PGPORT: "54322"
+          PGDATABASE: "postgres"
+          PGUSER: "postgres"
+          PGPASSWORD: "postgres"
         run: |
-          supabase test db supabase/tests/r36b_device_proof_test.sql
+          set -euo pipefail
+          if [ "$GITHUB_REF" = "refs/heads/sct/beta-inapp-only" ]; then
+            psql -Xqw -v ON_ERROR_STOP=1 -f supabase/ci/beta_push_disposable_enable.sql
+          fi
+          supabase test db supabase/ci/disposable_push_tests/r36b_device_proof_test.sql
           python3 supabase/tests/concurrency/r36b_device_proof_concurrency_test.py
 
       - name: R3.6-C transactional outbox and concurrency
-        if: always() && !cancelled() && steps.database.outcome == 'success' && (github.ref == 'refs/heads/sct/supabase-integracao-final' || github.ref == 'refs/heads/sct/r36f3-preflight' || (github.ref == 'refs/heads/sct/r36f4-preflight' || (github.ref == 'refs/heads/sct/android-web-windows' || github.ref == 'refs/heads/cursor/r36f4-native-transport-9b59')))
+        if: always() && !cancelled() && steps.database.outcome == 'success' && (github.ref == 'refs/heads/sct/supabase-integracao-final' || github.ref == 'refs/heads/sct/r36f3-preflight' || (github.ref == 'refs/heads/sct/r36f4-preflight' || (github.ref == 'refs/heads/sct/android-web-windows' || github.ref == 'refs/heads/cursor/r36f4-native-transport-9b59' || github.ref == 'refs/heads/sct/beta-inapp-only')))
+        env:
+          PGHOST: "127.0.0.1"
+          PGPORT: "54322"
+          PGDATABASE: "postgres"
+          PGUSER: "postgres"
+          PGPASSWORD: "postgres"
         run: |
-          supabase test db supabase/tests/r36c_outbox_test.sql
+          set -euo pipefail
+          if [ "$GITHUB_REF" = "refs/heads/sct/beta-inapp-only" ]; then
+            psql -Xqw -v ON_ERROR_STOP=1 -f supabase/ci/beta_push_disposable_enable.sql
+          fi
+          supabase test db supabase/ci/disposable_push_tests/r36c_outbox_test.sql
           python3 supabase/tests/concurrency/r36c_outbox_concurrency_test.py
+          if [ "$GITHUB_REF" = "refs/heads/sct/beta-inapp-only" ]; then
+            psql -Xqw -v ON_ERROR_STOP=1 -f supabase/ci/beta_push_disposable_disable.sql
+            supabase test db supabase/tests/r36_beta_push_suspended_test.sql
+            echo 'PASS: disposable Push suites completed and Beta fail-closed restored'
+          fi
 
       - name: Setup Deno for R3.6-D simulated worker
-        if: always() && !cancelled() && steps.database.outcome == 'success' && (github.ref == 'refs/heads/sct/supabase-integracao-final' || github.ref == 'refs/heads/sct/r36f3-preflight' || (github.ref == 'refs/heads/sct/r36f4-preflight' || (github.ref == 'refs/heads/sct/android-web-windows' || github.ref == 'refs/heads/cursor/r36f4-native-transport-9b59')))
+        if: always() && !cancelled() && steps.database.outcome == 'success' && (github.ref == 'refs/heads/sct/supabase-integracao-final' || github.ref == 'refs/heads/sct/r36f3-preflight' || (github.ref == 'refs/heads/sct/r36f4-preflight' || (github.ref == 'refs/heads/sct/android-web-windows' || github.ref == 'refs/heads/cursor/r36f4-native-transport-9b59' || github.ref == 'refs/heads/sct/beta-inapp-only')))
         uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
         with:
           deno-version: v2.5.6
 
       - name: R3.6-F4 offline official-source Deno compatibility
-        if: always() && !cancelled() && steps.database.outcome == 'success' && (github.ref == 'refs/heads/sct/r36f4-preflight' || (github.ref == 'refs/heads/sct/android-web-windows' || github.ref == 'refs/heads/cursor/r36f4-native-transport-9b59'))
+        if: always() && !cancelled() && steps.database.outcome == 'success' && (github.ref == 'refs/heads/sct/r36f4-preflight' || (github.ref == 'refs/heads/sct/android-web-windows' || github.ref == 'refs/heads/cursor/r36f4-native-transport-9b59' || github.ref == 'refs/heads/sct/beta-inapp-only'))
         shell: bash
         run: |
           set -euo pipefail
@@ -676,7 +748,7 @@ jobs:
           echo 'PASS: R3.6-F4 official source contracts on pinned Deno (18 existing cases; fixture only)'
 
       - name: R3.6-D restricted simulated worker acceptance
-        if: always() && !cancelled() && steps.database.outcome == 'success' && (github.ref == 'refs/heads/sct/supabase-integracao-final' || github.ref == 'refs/heads/sct/r36f3-preflight' || (github.ref == 'refs/heads/sct/r36f4-preflight' || (github.ref == 'refs/heads/sct/android-web-windows' || github.ref == 'refs/heads/cursor/r36f4-native-transport-9b59')))
+        if: always() && !cancelled() && steps.database.outcome == 'success' && (github.ref == 'refs/heads/sct/supabase-integracao-final' || github.ref == 'refs/heads/sct/r36f3-preflight' || (github.ref == 'refs/heads/sct/r36f4-preflight' || (github.ref == 'refs/heads/sct/android-web-windows' || github.ref == 'refs/heads/cursor/r36f4-native-transport-9b59' || github.ref == 'refs/heads/sct/beta-inapp-only')))
         run: |
           set -euo pipefail
           supabase test db supabase/tests/r36d_worker_test.sql
@@ -687,7 +759,7 @@ jobs:
           echo 'PASS: R3.6-D mandatory worker markers verified'
 
       - name: R3.6-F3 private FID proof and external fake custody
-        if: always() && !cancelled() && steps.database.outcome == 'success' && (github.ref == 'refs/heads/sct/supabase-integracao-final' || github.ref == 'refs/heads/sct/r36f3-preflight' || (github.ref == 'refs/heads/sct/r36f4-preflight' || (github.ref == 'refs/heads/sct/android-web-windows' || github.ref == 'refs/heads/cursor/r36f4-native-transport-9b59')))
+        if: always() && !cancelled() && steps.database.outcome == 'success' && (github.ref == 'refs/heads/sct/supabase-integracao-final' || github.ref == 'refs/heads/sct/r36f3-preflight' || (github.ref == 'refs/heads/sct/r36f4-preflight' || (github.ref == 'refs/heads/sct/android-web-windows' || github.ref == 'refs/heads/cursor/r36f4-native-transport-9b59' || github.ref == 'refs/heads/sct/beta-inapp-only')))
         run: |
           set -euo pipefail
           supabase test db supabase/tests/r36f3_fid_proof_test.sql
@@ -699,7 +771,7 @@ jobs:
           echo 'PASS: R3.6-F3 mandatory private proof markers verified'
 
       - name: R3.6-F4 I8 transactional attestation challenge store
-        if: always() && !cancelled() && steps.database.outcome == 'success' && (github.ref == 'refs/heads/sct/supabase-integracao-final' || (github.ref == 'refs/heads/sct/r36f4-preflight' || (github.ref == 'refs/heads/sct/android-web-windows' || github.ref == 'refs/heads/cursor/r36f4-native-transport-9b59')))
+        if: always() && !cancelled() && steps.database.outcome == 'success' && (github.ref == 'refs/heads/sct/supabase-integracao-final' || (github.ref == 'refs/heads/sct/r36f4-preflight' || (github.ref == 'refs/heads/sct/android-web-windows' || github.ref == 'refs/heads/cursor/r36f4-native-transport-9b59' || github.ref == 'refs/heads/sct/beta-inapp-only')))
         run: |
           set -euo pipefail
           supabase test db supabase/tests/r36f4_attestation_challenge_test.sql
@@ -719,7 +791,7 @@ jobs:
           echo 'PASS: R3.6-F4 I8 live PostgreSQL adapter integration verified'
 
       - name: R3.6-F4 I14 disposable PostgreSQL enrollment reservation
-        if: always() && !cancelled() && steps.database.outcome == 'success' && (github.ref == 'refs/heads/sct/r36f4-preflight' || (github.ref == 'refs/heads/sct/android-web-windows' || github.ref == 'refs/heads/cursor/r36f4-native-transport-9b59'))
+        if: always() && !cancelled() && steps.database.outcome == 'success' && (github.ref == 'refs/heads/sct/r36f4-preflight' || (github.ref == 'refs/heads/sct/android-web-windows' || github.ref == 'refs/heads/cursor/r36f4-native-transport-9b59' || github.ref == 'refs/heads/sct/beta-inapp-only'))
         env:
           SCT_I14_DISPOSABLE_CI: "1"
         shell: bash
@@ -733,7 +805,7 @@ jobs:
           echo 'PASS: R3.6-F4 I14 disposable PostgreSQL enrollment and distributed source fencing contracts (diagnostic only)'
 
       - name: R3.6-F4 actual Auth and fixture gateway session binding
-        if: always() && !cancelled() && steps.database.outcome == 'success' && (github.ref == 'refs/heads/sct/supabase-integracao-final' || (github.ref == 'refs/heads/sct/r36f4-preflight' || (github.ref == 'refs/heads/sct/android-web-windows' || github.ref == 'refs/heads/cursor/r36f4-native-transport-9b59')))
+        if: always() && !cancelled() && steps.database.outcome == 'success' && (github.ref == 'refs/heads/sct/supabase-integracao-final' || (github.ref == 'refs/heads/sct/r36f4-preflight' || (github.ref == 'refs/heads/sct/android-web-windows' || github.ref == 'refs/heads/cursor/r36f4-native-transport-9b59' || github.ref == 'refs/heads/sct/beta-inapp-only')))
         run: |
           set -euo pipefail
           deno test --no-prompt --allow-net=127.0.0.1 --allow-run=psql,supabase supabase/tests/integration/r36f4_auth_live_test.mjs | tee "$RUNNER_TEMP/r36f4-auth.log"
@@ -743,7 +815,7 @@ jobs:
           echo 'PASS: R3.6-F4 mandatory live Auth fixture markers verified'
 
       - name: R3.6-F4 I14 versioned enrollment persistence
-        if: always() && !cancelled() && steps.database.outcome == 'success' && (github.ref == 'refs/heads/sct/r36f4-preflight' || (github.ref == 'refs/heads/sct/android-web-windows' || github.ref == 'refs/heads/cursor/r36f4-native-transport-9b59'))
+        if: always() && !cancelled() && steps.database.outcome == 'success' && (github.ref == 'refs/heads/sct/r36f4-preflight' || (github.ref == 'refs/heads/sct/android-web-windows' || github.ref == 'refs/heads/cursor/r36f4-native-transport-9b59' || github.ref == 'refs/heads/sct/beta-inapp-only'))
         env:
           SCT_I14_DISPOSABLE_CI: "1"
           PGPASSWORD: "postgres"
@@ -767,7 +839,7 @@ jobs:
           echo 'PASS: R3.6-F4 I14 reservation limits and retention baseline (7 preserved + 4 regression cases)'
 
       - name: R3.6-F4 restricted diagnostic service identities
-        if: always() && !cancelled() && steps.database.outcome == 'success' && (github.ref == 'refs/heads/sct/r36f4-preflight' || (github.ref == 'refs/heads/sct/android-web-windows' || github.ref == 'refs/heads/cursor/r36f4-native-transport-9b59'))
+        if: always() && !cancelled() && steps.database.outcome == 'success' && (github.ref == 'refs/heads/sct/r36f4-preflight' || (github.ref == 'refs/heads/sct/android-web-windows' || github.ref == 'refs/heads/cursor/r36f4-native-transport-9b59' || github.ref == 'refs/heads/sct/beta-inapp-only'))
         env:
           SCT_I14_DISPOSABLE_CI: "1"
           PGPASSWORD: "postgres"
@@ -789,7 +861,7 @@ jobs:
           echo 'PASS: R3.6-F4 independent restricted enrollment publisher and verifier diagnostics'
 
       - name: R3.6-F4 restricted live session migration
-        if: always() && !cancelled() && steps.database.outcome == 'success' && (github.ref == 'refs/heads/sct/r36f4-preflight' || (github.ref == 'refs/heads/sct/android-web-windows' || github.ref == 'refs/heads/cursor/r36f4-native-transport-9b59'))
+        if: always() && !cancelled() && steps.database.outcome == 'success' && (github.ref == 'refs/heads/sct/r36f4-preflight' || (github.ref == 'refs/heads/sct/android-web-windows' || github.ref == 'refs/heads/cursor/r36f4-native-transport-9b59' || github.ref == 'refs/heads/sct/beta-inapp-only'))
         env:
           PGPASSWORD: "postgres"
         shell: bash
@@ -806,7 +878,7 @@ jobs:
           echo 'PASS: R3.6-F4 checked-in private session boolean migration verified'
 
       - name: R3.6-F4 restricted official source diagnostic integration
-        if: always() && !cancelled() && steps.database.outcome == 'success' && (github.ref == 'refs/heads/sct/r36f4-preflight' || (github.ref == 'refs/heads/sct/android-web-windows' || github.ref == 'refs/heads/cursor/r36f4-native-transport-9b59'))
+        if: always() && !cancelled() && steps.database.outcome == 'success' && (github.ref == 'refs/heads/sct/r36f4-preflight' || (github.ref == 'refs/heads/sct/android-web-windows' || github.ref == 'refs/heads/cursor/r36f4-native-transport-9b59' || github.ref == 'refs/heads/sct/beta-inapp-only'))
         env:
           SCT_I14_DISPOSABLE_CI: "1"
         shell: bash
@@ -1015,7 +1087,7 @@ jobs:
           SQL
 
       - name: R3.6-F4 versioned reservation history quota and retention
-        if: success() && (github.ref == 'refs/heads/sct/r36f4-preflight' || (github.ref == 'refs/heads/sct/android-web-windows' || github.ref == 'refs/heads/cursor/r36f4-native-transport-9b59'))
+        if: success() && (github.ref == 'refs/heads/sct/r36f4-preflight' || (github.ref == 'refs/heads/sct/android-web-windows' || github.ref == 'refs/heads/cursor/r36f4-native-transport-9b59' || github.ref == 'refs/heads/sct/beta-inapp-only'))
         env:
           SCT_I14_DISPOSABLE_CI: "1"
           PGPASSWORD: "postgres"
@@ -1036,7 +1108,7 @@ jobs:
           echo 'PASS: R3.6-F4 versioned historical issuance quota and retention (8 cases)'
 
       - name: R3.6-F4 locked driver candidate integrity and disposable Deno proof
-        if: success() && (github.ref == 'refs/heads/sct/r36f4-preflight' || (github.ref == 'refs/heads/sct/android-web-windows' || github.ref == 'refs/heads/cursor/r36f4-native-transport-9b59'))
+        if: success() && (github.ref == 'refs/heads/sct/r36f4-preflight' || (github.ref == 'refs/heads/sct/android-web-windows' || github.ref == 'refs/heads/cursor/r36f4-native-transport-9b59' || github.ref == 'refs/heads/sct/beta-inapp-only'))
         shell: bash
         run: |
           set -euo pipefail

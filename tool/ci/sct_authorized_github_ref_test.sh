@@ -20,14 +20,16 @@ reject() {
 
 accept 'refs/heads/sct/android-web-windows'
 accept 'refs/heads/cursor/r36f4-native-transport-9b59'
+accept 'refs/heads/sct/beta-inapp-only'
 
 reject ''
 reject 'refs/heads/sct/r36f4-preflight'
 reject 'refs/heads/main'
 reject 'refs/heads/sct/android-web-windows-extra'
 reject 'refs/heads/cursor/r36f4-native-transport-9b59-evil'
+reject 'refs/heads/sct/beta-inapp-only-extra'
 reject 'refs/heads/cursor/*'
 reject 'sct/android-web-windows'
 reject 'refs/tags/sct/android-web-windows'
 
-echo 'PASS: R3.6-F4 authorized GITHUB_REF allowlist accepts two refs and rejects others'
+echo 'PASS: R3.6-F4 authorized GITHUB_REF allowlist accepts three refs and rejects others'

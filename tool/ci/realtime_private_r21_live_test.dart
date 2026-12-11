@@ -1215,6 +1215,18 @@ Future<void> _verifyNotificationSync(String key, String email, String password) 
       expect(writer.isCurrent, isTrue);
       expect((await writer.load()).unreadCount, 1);
       stdout.writeln('PASS: R3.3 same-account relogin, persistent history and different-account isolation');
+      // Beta in-app-only: Push suites run only in this controlled disposable window.
+      final betaInApp = Platform.environment['SCT_BETA_INAPP_ONLY'] == '1';
+      if (betaInApp) {
+        await _sql("""
+          UPDATE sct_push_private.beta_policy
+             SET push_enqueue_enabled = true, device_register_enabled = true
+           WHERE singleton;
+          UPDATE sct_push_private.worker_control
+             SET circuit_open = false, opened_at = NULL
+           WHERE singleton AND circuit_open;
+        """);
+      }
       NotificationDevicesRepository devices(SupabaseClient client, String env) {
         final stamp = SupabaseRealtimeHub.sessionStamp(client.auth.currentSession);
         return NotificationDevicesRepository(environmentId: env,
@@ -1362,6 +1374,21 @@ Future<void> _verifyNotificationSync(String key, String email, String password) 
         eController.dispose();
         eRepo.retire();
         await eAdapter.close();
+      }
+      if (betaInApp) {
+        await _sql("""
+          UPDATE sct_push_private.beta_policy
+             SET push_enqueue_enabled = false, device_register_enabled = false
+           WHERE singleton;
+          UPDATE sct_push_private.worker_control
+             SET circuit_open = true, opened_at = clock_timestamp(), run_id = NULL, run_until = NULL
+           WHERE singleton;
+          DELETE FROM sct_fid_private.allowlist;
+          UPDATE sct_fid_private.control SET enabled = false WHERE singleton;
+        """);
+        expect(await _sql("SELECT (NOT push_enqueue_enabled AND NOT device_register_enabled)::int FROM sct_push_private.beta_policy WHERE singleton"), '1');
+        expect(await _sql('SELECT circuit_open::int FROM sct_push_private.worker_control WHERE singleton'), '1');
+        stdout.writeln('PASS: Beta in-app Push fail-closed restored after controlled disposable suites');
       }
     } finally {
       await sub.cancel();

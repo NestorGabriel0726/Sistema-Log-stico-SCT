@@ -174,3 +174,8 @@ Após a baseline `348b2d4`, o isolador descartável passa a: preparar loopback/m
 **F4 status:** homologada local descartável; **aberta** a matriz externa E2–E8 (endpoint autorizado, Cloud Run+identidades, Secret Manager, CRL live, JWKS/issuer, TEE/StrongBox, revisão independente). E9 Push/F5 bloqueado; E10 iOS/macOS suspenso. **Não** declarar F4 definitiva nem produção. Sem F5/R5/creds/hospedado/infra/Push/cobrança.
 
 **Riscos residuais:** CI ≠ garantia permanente; folga margem ~755 ms; alocações 15339/15381 ms; comps controladas ≠ benchmark causal — acompanhar piloto sem novas otimizações agora.
+
+
+## Beta in-app-only (`sct/beta-inapp-only`)
+
+Freeze oficial `92123da` preservado. Nesta branch, Push fica fail-closed por padrão (enqueue/register/proof/worker/allowlist). Transporte F4 descartável e E2–E8 inalterados quanto ao escopo externo. Sem Cloud Run/Secret Manager/credenciais/hospedado nesta transição.

@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../core/config/beta_in_app_only.dart';
 import '../features/notifications/conditioned_android_fid_adapter.dart';
 import '../features/notifications/push_client_controller.dart';
 import 'device_proof_providers.dart';
@@ -17,6 +18,9 @@ final simulatedPushAdapterProvider = Provider<SimulatedPushAdapter>((ref) =>
     resolveSimulatedPushAdapter(web: kIsWeb, target: defaultTargetPlatform));
 
 final pushClientControllerProvider = Provider.autoDispose<PushClientController?>((ref) {
+  // Beta in-app-only: never construct the Push controller; in-app reconcile
+  // continues via [notificationsRepositoryProvider] independently.
+  if (BetaInAppOnly.pushSuspended) return null;
   final scope = ref.watch(operationalReadScopeProvider);
   final repository = ref.watch(deviceProofRepositoryProvider);
   if (scope == null || repository == null) return null;
