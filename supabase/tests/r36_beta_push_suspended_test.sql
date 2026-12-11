@@ -60,7 +60,16 @@ SELECT is((SELECT count(*) FROM sct_push_private.jobs j
   JOIN public.notifications n ON n.id=j.notification_id
   WHERE n.occurrence_key IN ('beta:off:a','beta:off:b')), 0::bigint,
   'Push jobs zero after real emits');
-SELECT is(sct_push_private.expand_batch(50), 0, 'no backfill expansion while suspended');
+-- Scope backfill denial to Beta emits (do not require a globally empty outbox
+-- after controlled disposable historical suites left unrelated roots).
+SELECT is(sct_push_private.expand_one((SELECT id FROM public.notifications WHERE occurrence_key='beta:off:a')), 0,
+  'no backfill expansion for suspended beta emit a');
+SELECT is(sct_push_private.expand_one((SELECT id FROM public.notifications WHERE occurrence_key='beta:off:b')), 0,
+  'no backfill expansion for suspended beta emit b');
+SELECT is((SELECT count(*) FROM sct_push_private.jobs j
+  JOIN public.notifications n ON n.id=j.notification_id
+  WHERE n.occurrence_key IN ('beta:off:a','beta:off:b')), 0::bigint,
+  'expand_one leaves beta jobs zero');
 
 -- Dedup + concurrency-safe unique occurrence (double emit same key).
 DO $$ BEGIN
