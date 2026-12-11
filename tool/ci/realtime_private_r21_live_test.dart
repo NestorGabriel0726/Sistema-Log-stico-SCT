@@ -55,6 +55,14 @@ import 'package:transport_logistics/data/repositories/financial_realtime_depende
 import 'package:transport_logistics/data/repositories/supabase_passage_graph_reader.dart';
 import 'package:transport_logistics/data/repositories/supabase_passages_repository.dart';
 
+import 'package:transport_logistics/data/identity_session_controller.dart';
+import 'package:transport_logistics/data/repositories/supabase_invitations_repository.dart' show parseInvitationCreatePayload;
+import 'package:transport_logistics/domain/identity_models.dart' show PendingInviteContext;
+import 'package:transport_logistics/domain/authorization/authorization_models.dart' show EventAccessRole, AssignmentScopeKind;
+import 'package:transport_logistics/domain/repositories/access_assignments_repository.dart';
+
+part 'r5_identity_journey.dart';
+
 const _url = 'http://127.0.0.1:54321';
 const _congregation = 'e2210000-0000-4000-8000-000000000003';
 const _event = 'e2210000-0000-4000-8000-000000000004';
@@ -5716,4 +5724,13 @@ void main() {
       }
     }
   }, timeout: const Timeout(Duration(minutes: 15)));
+
+  // Independent new journey after the historical R4/P6 tests, so fixture
+  // creation cannot change their measured planner/cache workload.
+  if (Platform.environment['SCT_R5_INTEGRATED'] == '1') {
+    test('R5.2 integrated J01 J02 authenticated identity journey', () async {
+      final key = await _localKey();
+      await _verifyR5IdentityJourney(key);
+    }, timeout: const Timeout(Duration(minutes: 3)));
+  }
 }

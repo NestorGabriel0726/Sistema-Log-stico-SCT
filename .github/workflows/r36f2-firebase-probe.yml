@@ -9,6 +9,7 @@ on:
       - sct/android-web-windows
       - cursor/r36f4-native-transport-9b59
       - sct/beta-inapp-only
+      - sct/r5-integrated
     # Nesta linha de desenvolvimento, todos os pushes executam o gate.
   workflow_dispatch:
 permissions:

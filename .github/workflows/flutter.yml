@@ -2,7 +2,7 @@ name: Flutter CI
 
 on:
   push:
-    branches: [main, master, cursor/etapa-1-7-pgtap-5923, sct/supabase-integracao-final, sct/r36f2-preflight, sct/r36f3-preflight, sct/r36f4-preflight, sct/android-web-windows, cursor/r36f4-native-transport-9b59, sct/beta-inapp-only]
+    branches: [main, master, cursor/etapa-1-7-pgtap-5923, sct/supabase-integracao-final, sct/r36f2-preflight, sct/r36f3-preflight, sct/r36f4-preflight, sct/android-web-windows, cursor/r36f4-native-transport-9b59, sct/beta-inapp-only, sct/r5-integrated]
   pull_request:
     branches: [main, master]
 
@@ -23,7 +23,7 @@ jobs:
 
       - name: Analyze
         run: |
-          if [ "$GITHUB_REF" = "refs/heads/cursor/etapa-1-7-pgtap-5923" ] || [ "$GITHUB_REF" = "refs/heads/sct/supabase-integracao-final" ] || [ "$GITHUB_REF" = "refs/heads/sct/r36f2-preflight" ] || [ "$GITHUB_REF" = "refs/heads/sct/r36f3-preflight" ] || [ "$GITHUB_REF" = "refs/heads/sct/r36f4-preflight" ] || [ "$GITHUB_REF" = "refs/heads/sct/android-web-windows" ] || [ "$GITHUB_REF" = "refs/heads/cursor/r36f4-native-transport-9b59" ] || [ "$GITHUB_REF" = "refs/heads/sct/beta-inapp-only" ]; then
+          if [ "$GITHUB_REF" = "refs/heads/cursor/etapa-1-7-pgtap-5923" ] || [ "$GITHUB_REF" = "refs/heads/sct/supabase-integracao-final" ] || [ "$GITHUB_REF" = "refs/heads/sct/r36f2-preflight" ] || [ "$GITHUB_REF" = "refs/heads/sct/r36f3-preflight" ] || [ "$GITHUB_REF" = "refs/heads/sct/r36f4-preflight" ] || [ "$GITHUB_REF" = "refs/heads/sct/android-web-windows" ] || [ "$GITHUB_REF" = "refs/heads/cursor/r36f4-native-transport-9b59" ] || [ "$GITHUB_REF" = "refs/heads/sct/beta-inapp-only" ] || [ "$GITHUB_REF" = "refs/heads/sct/r5-integrated" ]; then
             # Flutter 3.47 reports existing framework deprecations as info.
             # Keep warnings and errors fatal, and keep informational diagnostics visible.
             flutter analyze --no-fatal-infos
@@ -35,10 +35,10 @@ jobs:
         run: flutter test
 
       - name: R3.6-E Web simulation contract
-        if: github.ref == 'refs/heads/sct/supabase-integracao-final' || github.ref == 'refs/heads/sct/r36f2-preflight' || github.ref == 'refs/heads/sct/r36f3-preflight' || (github.ref == 'refs/heads/sct/r36f4-preflight' || (github.ref == 'refs/heads/sct/android-web-windows' || github.ref == 'refs/heads/cursor/r36f4-native-transport-9b59' || github.ref == 'refs/heads/sct/beta-inapp-only'))
+        if: github.ref == 'refs/heads/sct/supabase-integracao-final' || github.ref == 'refs/heads/sct/r36f2-preflight' || github.ref == 'refs/heads/sct/r36f3-preflight' || (github.ref == 'refs/heads/sct/r36f4-preflight' || (github.ref == 'refs/heads/sct/android-web-windows' || github.ref == 'refs/heads/cursor/r36f4-native-transport-9b59' || (github.ref == 'refs/heads/sct/beta-inapp-only' || github.ref == 'refs/heads/sct/r5-integrated')))
         run: |
           set -euo pipefail
-          if [ "$GITHUB_REF" = "refs/heads/sct/beta-inapp-only" ]; then
+          if [ "$GITHUB_REF" = "refs/heads/sct/beta-inapp-only" ] || [ "$GITHUB_REF" = "refs/heads/sct/r5-integrated" ]; then
             # P4: execute the historical suite directly (single source), then the
             # Beta equivalence/index gate that fails if historical coverage drops.
             node --test tool/ci/r36e_web_simulation_test.mjs
@@ -49,7 +49,7 @@ jobs:
           fi
 
   r36e-platform-build:
-    if: github.ref == 'refs/heads/sct/supabase-integracao-final' || github.ref == 'refs/heads/sct/r36f2-preflight' || github.ref == 'refs/heads/sct/r36f3-preflight' || (github.ref == 'refs/heads/sct/r36f4-preflight' || (github.ref == 'refs/heads/sct/android-web-windows' || github.ref == 'refs/heads/cursor/r36f4-native-transport-9b59' || github.ref == 'refs/heads/sct/beta-inapp-only'))
+    if: github.ref == 'refs/heads/sct/supabase-integracao-final' || github.ref == 'refs/heads/sct/r36f2-preflight' || github.ref == 'refs/heads/sct/r36f3-preflight' || (github.ref == 'refs/heads/sct/r36f4-preflight' || (github.ref == 'refs/heads/sct/android-web-windows' || github.ref == 'refs/heads/cursor/r36f4-native-transport-9b59' || (github.ref == 'refs/heads/sct/beta-inapp-only' || github.ref == 'refs/heads/sct/r5-integrated')))
     strategy:
       fail-fast: false
       matrix:

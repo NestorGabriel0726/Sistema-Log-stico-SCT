@@ -9,6 +9,7 @@ on:
       - sct/android-web-windows
       - cursor/r36f4-native-transport-9b59
       - sct/beta-inapp-only
+      - sct/r5-integrated
     # Nesta linha de desenvolvimento, todos os pushes executam o gate.
   workflow_dispatch:
 
@@ -21,7 +22,7 @@ concurrency:
 
 jobs:
   realtime-transport:
-    if: (github.ref == 'refs/heads/sct/supabase-integracao-final' || github.ref == 'refs/heads/sct/r36f3-preflight' || (github.ref == 'refs/heads/sct/r36f4-preflight' || (github.ref == 'refs/heads/sct/android-web-windows' || github.ref == 'refs/heads/cursor/r36f4-native-transport-9b59' || github.ref == 'refs/heads/sct/beta-inapp-only')))
+    if: (github.ref == 'refs/heads/sct/supabase-integracao-final' || github.ref == 'refs/heads/sct/r36f3-preflight' || (github.ref == 'refs/heads/sct/r36f4-preflight' || (github.ref == 'refs/heads/sct/android-web-windows' || github.ref == 'refs/heads/cursor/r36f4-native-transport-9b59' || (github.ref == 'refs/heads/sct/beta-inapp-only' || github.ref == 'refs/heads/sct/r5-integrated'))))
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -266,7 +267,8 @@ jobs:
       - name: Verify actual Flutter private channel and authenticated read
         env:
           SCT_R21_LIVE_TEST: "1"
-          SCT_BETA_INAPP_ONLY: ${{ github.ref == 'refs/heads/sct/beta-inapp-only' && '1' || '0' }}
+          SCT_R5_INTEGRATED: ${{ github.ref == 'refs/heads/sct/r5-integrated' && '1' || '0' }}
+          SCT_BETA_INAPP_ONLY: ${{ (github.ref == 'refs/heads/sct/beta-inapp-only' || github.ref == 'refs/heads/sct/r5-integrated') && '1' || '0' }}
         run: |
           set -o pipefail
           umask 077
@@ -283,6 +285,17 @@ jobs:
             bash -n tool/ci/beta_realtime_failclosed_fault_proof.sh
           fi
           flutter test --no-pub --reporter expanded tool/ci/realtime_private_r21_live_test.dart | tee "$RUNNER_TEMP/r33-sdk-validation.log"
+          if [ "$GITHUB_REF" = "refs/heads/sct/r5-integrated" ]; then
+            for marker in \
+              'PASS: R5 J01 live signup environment invitation identity MEMBER and negative mutation' \
+              'PASS: R5 J02 real delegation same JWT revocation denial exact row and authorized recovery' \
+              'PASS: R5 J01 J02 live A-B-A selection stale lease rejection logout relogin and external isolation' \
+              'PASS: R5 J02 injected authenticated cleanup fault retired scope and zero Push delta' \
+              'PASS: R5.2 J01 J02 mandatory integrated identity journey and session cleanup verified'; do
+              grep -Fq "$marker" "$RUNNER_TEMP/r33-sdk-validation.log" || { echo "::error::Required R5 journey marker missing"; exit 1; }
+            done
+            echo 'PASS: R5.2 mandatory J01 J02 markers verified'
+          fi
           # P6 EXIT-trap / injected-fault proofs run after the SDK suite so
           # disposable policy flips cannot leave residual planner/cache state
           # ahead of the fixed 8s root-volume CAPTURE. Fail-closed restore
@@ -327,7 +340,7 @@ jobs:
           echo "PASS: R3.6-C mandatory SDK outbox marker verified"
           grep -Fq 'PASS: R3.6-E live SDK explicit consent, simulated proof rotation, lifecycle, revocation and retired scope, zero real destinations' "$RUNNER_TEMP/r33-sdk-validation.log"
           echo "PASS: R3.6-E mandatory SDK client marker verified"
-          if [ "$GITHUB_REF" = "refs/heads/sct/beta-inapp-only" ]; then
+          if [ "$GITHUB_REF" = "refs/heads/sct/beta-inapp-only" ] || [ "$GITHUB_REF" = "refs/heads/sct/r5-integrated" ]; then
             grep -Fq 'PASS: Beta in-app Push fail-closed restored after controlled disposable suites' "$RUNNER_TEMP/r33-sdk-validation.log"
             echo 'PASS: Beta in-app Push fail-closed restore marker verified'
             grep -Fq 'PASS: Beta Dart finally injected-fault scenarios restored fail-closed' "$RUNNER_TEMP/r33-sdk-validation.log"

@@ -826,3 +826,8 @@ Registro consolidado: [homologacao-beta-inapp-only-20261211.md](homologacao-beta
 ### Início autorizado da R5 — auditoria R5.1 (11/12/2026)
 
 Base funcional homologada `9a165e0462cfbb03a59dc161e0d9e366684b3abc`; registro documental `1e3c1854cbfaa03ea951cd35b1f6f00d1692982e`; freeze `92123da` intacto. Responsável autorizou explicitamente R5 no recorte in-app-only, sem encerrar F4 externa nem iniciar F5 ou R6. Branch exclusiva `sct/r5-integrated` derivada do registro documental, sem alterações funcionais. Matriz, lacunas de cobertura, subdivisões R5.1–R5.8 e gates em [r5-integrated-audit.md](r5-integrated-audit.md). R5.1 concluída como auditoria estática/documental de planejamento; nenhuma nova prova executável homologada. R5.2 depende de preparação explícita dos gates da nova ref e início da jornada de identidade local. R6–R10 pendentes; nenhuma promoção, hospedado, credencial real, Push ou cobrança.
+
+
+### R5.2 — implementação candidata de identidade e autorização
+
+Branch `sct/r5-integrated`: inclusão exata da ref nos seis workflows e nas condições Beta, guard de ref com positivos/negativos e auditoria estática de paridade. Jornada J01/J02 em `tool/ci/r5_identity_journey.dart` utiliza o harness SDK real existente, cinco papéis operacionais e controles MEMBER/externo, convite real, troca A-B-A, revogação com JWT original, oracle de linha e cleanup injetado. Roda em teste separado após as provas históricas, sem alterar o timeout de 15 min delas. Sem alteração de código funcional/migrations/dependências. **Implementação candidata: CI ainda pendente, R5.2 não homologada**. R5.3/R6/F5 não iniciadas. Baselines preservadas.
