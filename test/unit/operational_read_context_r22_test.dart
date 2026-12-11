@@ -51,13 +51,33 @@ void main() {
       final loading = withoutObsoleteOperationalData(container.read(source));
       expect(loading.isLoading, isTrue);
       expect(loading.hasValue, isFalse);
+      // R4 barrier negative: stale previous value must not pass ready gate.
+      expect(loading.hasValue && !loading.isLoading && !loading.hasError, isFalse);
       final failed = expectLater(container.read(source.future), throwsStateError);
       pending.completeError(StateError('blocked'));
       await failed;
       final error = withoutObsoleteOperationalData(container.read(source));
       expect(error.hasError, isTrue);
       expect(error.hasValue, isFalse);
+      expect(error.hasValue && !error.isLoading && !error.hasError, isFalse);
     }();
+  });
+
+  test('R4 barrier rejects stale AsyncValue under loading and error', () {
+    final ready = withoutObsoleteOperationalData(const AsyncData(7));
+    expect(ready.hasValue && !ready.isLoading && !ready.hasError, isTrue);
+    expect(ready.requireValue, 7);
+    final loading = withoutObsoleteOperationalData(
+      AsyncLoading<int>().copyWithPrevious(const AsyncData(7)),
+    );
+    expect(loading.isLoading, isTrue);
+    expect(loading.hasValue, isFalse);
+    final errored = withoutObsoleteOperationalData(
+      AsyncError<int>(StateError('stale'), StackTrace.empty)
+          .copyWithPrevious(const AsyncData(7)),
+    );
+    expect(errored.hasError, isTrue);
+    expect(errored.hasValue, isFalse);
   });
 
   test('R2.2-C/D late results rejected after environment generation or disposal', () async {

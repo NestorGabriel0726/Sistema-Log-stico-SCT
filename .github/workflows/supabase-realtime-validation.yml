@@ -213,7 +213,7 @@ jobs:
           migration="supabase/migrations/20261209192737_r42_financial_snapshot.sql"
           printf '%s  %s\n' '353dd8230544f2326915f12ff9f246f6c1ce16d0ccb700ca61a5eda090a43330' "$migration" | sha256sum -c -
           psql_local() { psql -XAtqw -h 127.0.0.1 -p 54322 -U postgres -d postgres -v ON_ERROR_STOP=1 "$@"; }
-          test "$(psql_local -c 'SELECT count(*) FROM supabase_migrations.schema_migrations')" = 77
+          test "$(psql_local -c 'SELECT count(*) FROM supabase_migrations.schema_migrations')" = 78
           test "$(psql_local -c "SELECT count(*) FROM supabase_migrations.schema_migrations WHERE version='20261209192737'")" = 1
           test "$(psql_local -c "SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='public' AND p.proname IN ('sct_financial_snapshot_open','sct_financial_snapshot_read','sct_financial_snapshot_close') AND NOT p.prosecdef")" = 3
           capacity="supabase/migrations/20261209202749_r42_snapshot_capacity.sql"
@@ -229,8 +229,9 @@ jobs:
           test "$(psql_local -c "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relname='idx_passage_passengers_passage' AND c.relkind='i'")" = 1
           test "$(psql_local -c "SELECT count(*) FROM supabase_migrations.schema_migrations WHERE version='20261211013000'")" = 1
           test "$(psql_local -c "SELECT count(*) FROM supabase_migrations.schema_migrations WHERE version='20261211020000'")" = 1
+          test "$(psql_local -c "SELECT count(*) FROM supabase_migrations.schema_migrations WHERE version='20261211023000'")" = 1
           test "$(psql_local -c "SELECT (NOT push_enqueue_enabled AND NOT device_register_enabled)::int FROM sct_push_private.beta_policy WHERE singleton")" = 1
-          echo 'PASS: R4.2-C2L clean reset preserved all 72 baseline migrations within 76 stable invoker RPCs capacity helper nest-loop and passage_passengers index'
+          echo 'PASS: R4.2-C2L clean reset preserved all 72 baseline migrations within 78 stable invoker RPCs capacity helper nest-loop passage_passengers index and Beta expand gate'
       - name: R4.2-C2L verify migrated helper behavior and security
         env:
           PGPASSWORD: postgres
@@ -259,7 +260,7 @@ jobs:
           bash -n tool/ci/r44_release_migration_verify.sh
           bash tool/ci/r44_release_migration_verify.sh
           echo "SCT_R44_RELEASE_MIGRATION=20261210161937" >> "$GITHUB_ENV"
-          echo 'PASS: R4.4B2b/c clean reset applied all 76 migrations without manual installation'
+          echo 'PASS: R4.4B2b/c clean reset applied all 78 migrations without manual installation'
       - name: Verify actual authenticated WebSocket delivery and isolation
         run: '"$RUNNER_TEMP/r21-venv/bin/python" supabase/tests/integration/realtime_transport_r21_test.py'
       - name: Verify actual Flutter private channel and authenticated read
@@ -277,6 +278,15 @@ jobs:
           # Prove the independent versioned SQL before the expensive SDK suite.
           # The original retention and all SDK gates still run afterward.
           bash tool/ci/r42_native_maintenance.sh verify-release
+          if [ "${SCT_BETA_INAPP_ONLY:-}" = "1" ]; then
+            bash -n tool/ci/beta_push_disposable_window_fault_proof.sh
+            bash -n tool/ci/beta_realtime_failclosed_fault_proof.sh
+            bash tool/ci/beta_push_disposable_window_fault_proof.sh | tee -a "$RUNNER_TEMP/r33-beta-p6-proofs.log"
+            bash tool/ci/beta_realtime_failclosed_fault_proof.sh | tee -a "$RUNNER_TEMP/r33-beta-p6-proofs.log"
+            grep -Fq 'PASS: Beta disposable EXIT trap restored fail-closed after injected faults' "$RUNNER_TEMP/r33-beta-p6-proofs.log"
+            grep -Fq 'PASS: Beta Realtime injected-fault fail-closed proofs' "$RUNNER_TEMP/r33-beta-p6-proofs.log"
+            echo 'PASS: Beta P6 EXIT trap and Realtime injected-fault proofs verified'
+          fi
           flutter test --no-pub --reporter expanded tool/ci/realtime_private_r21_live_test.dart | tee "$RUNNER_TEMP/r33-sdk-validation.log"
           bash tool/ci/r42_native_maintenance.sh verify
           # Require plan comparison as well as unchanged actual performance gates.
@@ -314,6 +324,10 @@ jobs:
           if [ "$GITHUB_REF" = "refs/heads/sct/beta-inapp-only" ]; then
             grep -Fq 'PASS: Beta in-app Push fail-closed restored after controlled disposable suites' "$RUNNER_TEMP/r33-sdk-validation.log"
             echo 'PASS: Beta in-app Push fail-closed restore marker verified'
+            test -f "$RUNNER_TEMP/r33-beta-p6-proofs.log"
+            grep -Fq 'PASS: Beta disposable EXIT trap restored fail-closed after injected faults' "$RUNNER_TEMP/r33-beta-p6-proofs.log"
+            grep -Fq 'PASS: Beta Realtime injected-fault fail-closed proofs' "$RUNNER_TEMP/r33-beta-p6-proofs.log"
+            echo 'PASS: Beta P6 EXIT trap and Realtime injected-fault proofs verified'
           fi
           grep -Fq 'PASS: R4.1 live passenger pagination 1205 of 1205, API cap 1000, links and scope preserved' "$RUNNER_TEMP/r33-sdk-validation.log"
           echo "PASS: R4.1 mandatory live pagination marker verified"

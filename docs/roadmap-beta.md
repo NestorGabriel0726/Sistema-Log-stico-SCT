@@ -58,7 +58,7 @@ Operação completa de transporte, finanças e listas; multiusuário e permissõ
 
 Branch exclusiva `sct/beta-inapp-only`, congelada a partir de `sct/android-web-windows`@`92123da` (funcional `e0c3426`). A branch original não é alterada.
 
-- Push enqueue/register fail-closed por padrão (migração 76); emitters internos de `public.notifications`, revoke/logout/session e reconciliação in-app preservados.
+- Push enqueue/register/open_context/expand fail-closed por padrão (migrações 76–78); emitters internos de `public.notifications`, revoke/logout/session e reconciliação in-app preservados.
 - Suítes históricas R3.5/B/C/D (+208 pgTAP) e F3/F4 sensíveis a device RPCs só em janela descartável local com enable simulado e restore fail-closed (trap EXIT + cleanup independente).
 - Sem F5, R5, credenciais reais, Cloud Run, hospedado, migração remota, cobrança ou envio Push real.
 - R3.5–R3.6-A–F4 local/E2–E8 e R4 (incl. nestloop+idx) preservados; R5/R6 não iniciados.

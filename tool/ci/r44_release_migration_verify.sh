@@ -11,25 +11,29 @@ nestloop="supabase/migrations/20261211001500_r44b2_capture_nestloop.sql"
 ppidx="supabase/migrations/20261211004500_r44b2_passage_passengers_passage_idx.sql"
 betapush="supabase/migrations/20261211013000_beta_inapp_push_suspend.sql"
 betaopen="supabase/migrations/20261211020000_beta_inapp_open_context_block.sql"
+betaexpand="supabase/migrations/20261211023000_beta_inapp_expand_gate.sql"
 source="supabase/ci/r44b2_capture_release.sql"
 version="20261210161937"
 nest_version="20261211001500"
 idx_version="20261211004500"
 beta_version="20261211013000"
 open_version="20261211020000"
+expand_version="20261211023000"
 cmp -s "$source" "$migration"
 printf '%s  %s\n' '0d96f0db07b877f2603750d2e5b9209cd68a676f624c163773d81360598e71b9' "$migration" | sha256sum -c -
 printf '%s  %s\n' '27b54327aee86dc8cddec94cb87b4f942876c24c1c7ba2a699713e596257f243' "$nestloop" | sha256sum -c -
 printf '%s  %s\n' '26c1daf206fc777e4d5379e745bd1b69b87db1caafae147c1027c4ca5f64bd78' "$ppidx" | sha256sum -c -
 printf '%s  %s\n' '4818a450291af0e44277e49ec7a324fecc61a99c5e0798a09b484e8ab07af1ee' "$betapush" | sha256sum -c -
 printf '%s  %s\n' '408ae6b73dfbc71f260345ce5fc8eac99288792a2f3abd8807b1b310cc2bba90' "$betaopen" | sha256sum -c -
+printf '%s  %s\n' 'c41681d056f1eabb5b68d4f320980b412bff7690e7654003128ffeea27773ae2' "$betaexpand" | sha256sum -c -
 psql_local() { psql -XAtqw -v ON_ERROR_STOP=1 "$@"; }
-test "$(psql_local -c 'SELECT count(*) FROM supabase_migrations.schema_migrations')" = 77
+test "$(psql_local -c 'SELECT count(*) FROM supabase_migrations.schema_migrations')" = 78
 test "$(psql_local -c "SELECT count(*) FROM supabase_migrations.schema_migrations WHERE version='$version'")" = 1
 test "$(psql_local -c "SELECT count(*) FROM supabase_migrations.schema_migrations WHERE version='$nest_version'")" = 1
 test "$(psql_local -c "SELECT count(*) FROM supabase_migrations.schema_migrations WHERE version='$idx_version'")" = 1
 test "$(psql_local -c "SELECT count(*) FROM supabase_migrations.schema_migrations WHERE version='$beta_version'")" = 1
 test "$(psql_local -c "SELECT count(*) FROM supabase_migrations.schema_migrations WHERE version='$open_version'")" = 1
+test "$(psql_local -c "SELECT count(*) FROM supabase_migrations.schema_migrations WHERE version='$expand_version'")" = 1
 test "$(psql_local -c "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relname='idx_passage_passengers_passage' AND c.relkind='i'")" = 1
 test "$(psql_local -c "SELECT (NOT push_enqueue_enabled AND NOT device_register_enabled)::int FROM sct_push_private.beta_policy WHERE singleton")" = 1
 expected="$(python3 - "$migration" "$nestloop" <<'PY'

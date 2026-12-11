@@ -39,8 +39,11 @@ jobs:
         run: |
           set -euo pipefail
           if [ "$GITHUB_REF" = "refs/heads/sct/beta-inapp-only" ]; then
+            # P4: execute the historical suite directly (single source), then the
+            # Beta equivalence/index gate that fails if historical coverage drops.
+            node --test tool/ci/r36e_web_simulation_test.mjs
             node --test tool/ci/r36e_web_simulation_beta_fixture_test.mjs
-            echo 'PASS: Beta in-app-only isolated web simulation fixture'
+            echo 'PASS: Beta in-app-only historical web simulation single-source + index gate'
           else
             node --test tool/ci/r36e_web_simulation_test.mjs
           fi

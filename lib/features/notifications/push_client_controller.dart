@@ -54,6 +54,11 @@ NotificationDevicePlatform? pushPlatform({required bool web, required TargetPlat
 /// One controller per immutable operational lease. No endpoint/nonce is
 /// persisted or shown. Every await is followed by a scope and local epoch fence.
 class PushClientController extends ChangeNotifier {
+  /// Test-only construction probe. Beta must keep this at zero when reading
+  /// [pushClientControllerProvider] under [BetaInAppOnly.pushSuspended].
+  @visibleForTesting
+  static int debugConstructionCount = 0;
+
   PushClientController({
     required this.repository, required this.adapter,
     required void Function() checkScope,
@@ -61,7 +66,9 @@ class PushClientController extends ChangeNotifier {
     required void Function() reconcile,
     bool foreground = true,
   }) : _checkScope = checkScope, _retireOffline = retireOffline,
-       _reconcile = reconcile, _foreground = foreground;
+       _reconcile = reconcile, _foreground = foreground {
+    debugConstructionCount++;
+  }
 
   final DeviceProofRepository repository;
   final SimulatedPushAdapter adapter;

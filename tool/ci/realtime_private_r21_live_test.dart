@@ -1216,8 +1216,9 @@ Future<void> _verifyNotificationSync(String key, String email, String password) 
       expect((await writer.load()).unreadCount, 1);
       stdout.writeln('PASS: R3.3 same-account relogin, persistent history and different-account isolation');
       // Beta in-app-only: Push suites run only in this controlled disposable window.
-      // Fail-closed restore is independent of suite success (finally below).
+      // P6-A: try/finally covers opening + validation + use + restore.
       final betaInApp = Platform.environment['SCT_BETA_INAPP_ONLY'] == '1';
+      try {
       if (betaInApp) {
         await _sql("""
           UPDATE sct_push_private.beta_policy
@@ -1227,8 +1228,9 @@ Future<void> _verifyNotificationSync(String key, String email, String password) 
              SET circuit_open = false, opened_at = NULL
            WHERE singleton AND circuit_open;
         """);
+        expect(await _sql("SELECT (push_enqueue_enabled AND device_register_enabled)::int FROM sct_push_private.beta_policy WHERE singleton"), '1');
+        expect(await _sql('SELECT (NOT circuit_open)::int FROM sct_push_private.worker_control WHERE singleton'), '1');
       }
-      try {
       NotificationDevicesRepository devices(SupabaseClient client, String env) {
         final stamp = SupabaseRealtimeHub.sessionStamp(client.auth.currentSession);
         return NotificationDevicesRepository(environmentId: env,
@@ -1391,6 +1393,11 @@ Future<void> _verifyNotificationSync(String key, String email, String password) 
           """);
           expect(await _sql("SELECT (NOT push_enqueue_enabled AND NOT device_register_enabled)::int FROM sct_push_private.beta_policy WHERE singleton"), '1');
           expect(await _sql('SELECT circuit_open::int FROM sct_push_private.worker_control WHERE singleton'), '1');
+          expect(await _sql('SELECT (run_id IS NULL AND run_until IS NULL)::int FROM sct_push_private.worker_control WHERE singleton'), '1');
+          expect(await _sql('SELECT count(*) FROM sct_fid_private.allowlist'), '0');
+          expect(await _sql('SELECT (NOT enabled)::int FROM sct_fid_private.control WHERE singleton'), '1');
+          expect(await _sql('SELECT (sct_push_private.worker_acquire() IS NULL)::int'), '1');
+          expect(await _sql('SELECT count(*) FROM sct_device_private.active_bindings'), '0');
           stdout.writeln('PASS: Beta in-app Push fail-closed restored after controlled disposable suites');
         }
       }
@@ -2270,12 +2277,12 @@ Future<void> _measureR44Pilot(String key, String creator, String marginEvent,
       final latencies=await Future.wait(List.generate(5,(i) async {
         final c=containers[i];
         await _until((){
-          final value=c.read(pilot);
+          final value=withoutObsoleteOperationalData(c.read(pilot));
           if(value.hasError) throw StateError('R44 pilot provider failed');
-          return value.hasValue;
+          return value.hasValue && !value.isLoading && !value.hasError;
         });
         clocks[i].stop();
-        final snapshot=c.read(pilot).requireValue;
+        final snapshot=withoutObsoleteOperationalData(c.read(pilot)).requireValue;
         expect(snapshot.passengers.map((p)=>p.id).toList()..sort(),expectedIds);
         expect(snapshot.allocations,hasLength(100));
         expect(snapshot.records,hasLength(200));
@@ -2295,21 +2302,21 @@ Future<void> _measureR44Pilot(String key, String creator, String marginEvent,
         'rss_before=$rssBefore rss_ready=$rssReady');
       final cdcClock=Stopwatch()..start();
       await _sql("UPDATE public.vehicles SET name='R44 pilot CDC' WHERE id='$bus'");
-      // Authorized R4 barrier (current tip): wait for reconciled visible value
-      // (hasValue / valueOrNull), matching R4.3E. Do not fail on the first
-      // transient AsyncError during authenticated reload.
+      // R4 barrier: reject stale AsyncValue under loading/error; require
+      // simultaneous hasValue && !isLoading && !hasError with reconciled CDC.
       try {
         await Future.wait(containers.map((c)=>_until((){
-          final value=c.read(pilot);
-          return value.valueOrNull?.vehicleById(bus)?.name=='R44 pilot CDC';
+          final value=withoutObsoleteOperationalData(c.read(pilot));
+          if(value.isLoading || value.hasError || !value.hasValue) return false;
+          return value.requireValue.vehicleById(bus)?.name=='R44 pilot CDC';
         })));
       } on TimeoutException {
-        final errored=containers.where((c)=>c.read(pilot).hasError).length;
+        final errored=containers.where((c)=>withoutObsoleteOperationalData(c.read(pilot)).hasError).length;
         throw StateError('R44 pilot CDC barrier failed errored=$errored/${containers.length}');
       }
       cdcClock.stop();
       for(final c in containers) {
-        expect(c.read(pilot).requireValue.occupancy(bus,day).occupiedSeats,100);
+        expect(withoutObsoleteOperationalData(c.read(pilot)).requireValue.occupancy(bus,day).occupiedSeats,100);
       }
       stdout.writeln('R44A_PILOT_CDC users=5 all_visible_ms=${cdcClock.elapsedMilliseconds}');
       stdout.writeln('PASS: R4.4A five distinct authenticated users pilot 100 passengers exact identities occupancy and CDC metrics');
@@ -2359,20 +2366,19 @@ Future<void> _measureR44Pilot(String key, String creator, String marginEvent,
         (_,value)=>markReady('checkins',value),fireImmediately:true),
     ];
     try {
-      // Authorized R4 barrier (current tip): same as R4.3E / R44 pilot CDC —
-      // wait for hasValue under the existing 40s budget; transient AsyncError
-      // after channel drain is not a hard failure.
+      // R4 barrier: reject stale AsyncValue under loading/error; require
+      // reconciled ready value within the existing 40s budget.
       try {
         await _until((){
-          final value=marginContainer.read(margin);
-          return value.hasValue;
+          final value=withoutObsoleteOperationalData(marginContainer.read(margin));
+          return value.hasValue && !value.isLoading && !value.hasError;
         });
       } on TimeoutException {
-        final errored=marginContainer.read(margin).hasError;
+        final errored=withoutObsoleteOperationalData(marginContainer.read(margin)).hasError;
         throw StateError('R44 margin provider barrier failed errored=$errored');
       }
       marginClock.stop();
-      final result=marginContainer.read(margin).requireValue;
+      final result=withoutObsoleteOperationalData(marginContainer.read(margin)).requireValue;
       final ids=jsonDecode(await _sql("SELECT jsonb_agg(id ORDER BY id) FROM public.event_passengers "
         "WHERE event_id='$marginEvent' AND status<>'CANCELLED'")) as List;
       expect(result.passengers.map((p)=>p.id).toList()..sort(),ids);

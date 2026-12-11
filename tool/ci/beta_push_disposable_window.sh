@@ -11,6 +11,10 @@ beta_push_disposable_leave() {
   psql -Xqw -v ON_ERROR_STOP=1 -f supabase/ci/beta_push_disposable_disable.sql
   test "$(psql -XAtqw -v ON_ERROR_STOP=1 -c "SELECT (NOT push_enqueue_enabled AND NOT device_register_enabled)::int FROM sct_push_private.beta_policy WHERE singleton")" = 1
   test "$(psql -XAtqw -v ON_ERROR_STOP=1 -c 'SELECT circuit_open::int FROM sct_push_private.worker_control WHERE singleton')" = 1
+  test "$(psql -XAtqw -v ON_ERROR_STOP=1 -c 'SELECT (run_id IS NULL AND run_until IS NULL)::int FROM sct_push_private.worker_control WHERE singleton')" = 1
+  test "$(psql -XAtqw -v ON_ERROR_STOP=1 -c 'SELECT count(*) FROM sct_fid_private.allowlist')" = 0
+  test "$(psql -XAtqw -v ON_ERROR_STOP=1 -c 'SELECT (NOT enabled)::int FROM sct_fid_private.control WHERE singleton')" = 1
+  test "$(psql -XAtqw -v ON_ERROR_STOP=1 -c 'SELECT (sct_push_private.worker_acquire() IS NULL)::int')" = 1
 }
 
 beta_push_disposable_enter() {
