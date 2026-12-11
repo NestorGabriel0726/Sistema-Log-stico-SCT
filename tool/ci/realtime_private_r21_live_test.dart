@@ -2317,6 +2317,9 @@ Future<void> _measureR44Pilot(String key, String creator, String marginEvent,
     containers.clear();
     await Future.wait(clients.map((c)=>_awaitChannelCount(c,0)));
     stdout.writeln('R44B2_DRAIN phase=pilot channels=0');
+    // R4.3D seeded 2407 check_ins after the R4.3C stats prep; normalize
+    // before the margin combined provider loads the full operational graph.
+    await _prepareR44Stats('r44a_margin');
     final marginClient=clients.first;
     final marginLink=links.first;
     final stamp=SupabaseRealtimeHub.sessionStamp(marginClient.auth.currentSession)!;
@@ -2352,11 +2355,18 @@ Future<void> _measureR44Pilot(String key, String creator, String marginEvent,
         (_,value)=>markReady('checkins',value),fireImmediately:true),
     ];
     try {
-      await _until((){
-        final value=marginContainer.read(margin);
-        if(value.hasError) throw StateError('R44 margin provider failed');
-        return value.hasValue;
-      });
+      // Same barrier as R4.3E / R44 pilot CDC: a transient authenticated reload
+      // may briefly surface AsyncError after channel drain and recover on the
+      // next refresh. Wait for hasValue under the existing 40s budget.
+      try {
+        await _until((){
+          final value=marginContainer.read(margin);
+          return value.hasValue;
+        });
+      } on TimeoutException {
+        final errored=marginContainer.read(margin).hasError;
+        throw StateError('R44 margin provider barrier failed errored=$errored');
+      }
       marginClock.stop();
       final result=marginContainer.read(margin).requireValue;
       final ids=jsonDecode(await _sql("SELECT jsonb_agg(id ORDER BY id) FROM public.event_passengers "
