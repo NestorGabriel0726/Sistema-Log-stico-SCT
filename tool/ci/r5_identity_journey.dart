@@ -373,6 +373,11 @@ Future<void> _verifyR5IdentityJourney(String key) async {
     expect(await _r5Allowed(external, foreign, 'manage_event'), isTrue);
     stdout.writeln('PASS: R5 J01 J02 live A-B-A selection stale lease rejection logout relogin and external isolation');
 
+    stage = 'j03_j04_registration';
+    await _verifyR5RegistrationJourney(admin: admin, coordinator: coordinator,
+      helper: helper, captain: captain, assistant: assistant, member: member,
+      external: external, envA: envA, envB: envB);
+
     stage = 'cleanup_fault';
     final scratch = _R5Actor(key, helper.email, helper.password);
     actors.add(scratch);

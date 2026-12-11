@@ -831,3 +831,8 @@ Base funcional homologada `9a165e0462cfbb03a59dc161e0d9e366684b3abc`; registro d
 ### R5.2 — implementação candidata de identidade e autorização
 
 Branch `sct/r5-integrated`: inclusão exata da ref nos seis workflows e nas condições Beta, guard de ref com positivos/negativos e auditoria estática de paridade. Jornada J01/J02 em `tool/ci/r5_identity_journey.dart` utiliza o harness SDK real existente, cinco papéis operacionais e controles MEMBER/externo, convite real, troca A-B-A, revogação com JWT original, oracle de linha e cleanup injetado. Roda em teste separado após as provas históricas, sem alterar o timeout de 15 min delas. Sem alteração de código funcional/migrations/dependências. **Implementação candidata: CI ainda pendente, R5.2 não homologada**. R5.3/R6/F5 não iniciadas. Baselines preservadas.
+
+
+### R5.2 homologada — R5.3 iniciada
+
+R5.2: `1a1209f4227eb61fe503adeb909ff6b36a5940df` — seis workflows/11 jobs aprovados, 1500 Flutter, 1075 pgTAP, 78 migrations, J01/J02 cinco marcadores e zero delta Push. R5.3: implementação candidata J03 e cadastro/cobrança J04; ver [registro R5.2/R5.3](r5-2-homologacao-r5-3-candidate.md). Divergência objetiva no critério de assento de Colo pagante (idade não entra no predicado de ocupação de assentos Flutter/SQL); decisão do responsável necessária antes da homologação integral. Não alterar as 78 migrations nem iniciar R5.4/R6/F5 nesta intervenção. CI novo pendente.
