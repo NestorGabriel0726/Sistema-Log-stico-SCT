@@ -48,6 +48,7 @@ Future<void> _verifyR5RegistrationJourney({
   try {
     await _betaAssertFailClosedState();
     final adminEvents = admin.container.read(eventsRepositoryProvider);
+    stage = 'j03_member_denial';
     final initialEvents = await row('events', 'congregation_id', envA);
     final deniedCreate = await member.container.read(eventsRepositoryProvider).createEvent(
       theme: 'R5 denied creation', kind: EventKind.regionalConvention,
@@ -57,21 +58,25 @@ Future<void> _verifyR5RegistrationJourney({
     expect(deniedCreate.errorCode, 'PERMISSION_DENIED');
     expect((await row('events', 'congregation_id', envA)) == initialEvents, isTrue);
 
+    stage = 'j03_event_create';
     final event = await create(admin, 'R5 canonical registration');
     final foreign = await create(external, 'R5 independent external event', days: 1);
     final adminId = admin.id;
     expect(await _sql("SELECT count(*) FROM public.events WHERE id='$event' AND congregation_id='$envA' AND created_by='$adminId' AND start_date='2027-07-10' AND end_date='2027-07-11' AND daily_fare_cents=12345 AND minimum_paying_age=6 AND status='OPEN'"), '1');
     expect(await _sql("SELECT count(*) FROM public.events WHERE id='$foreign' AND congregation_id='$envB'"), '1');
+    stage = 'j03_civil_days';
     final days = await adminEvents.daysForEvent(event);
     expect(days.map((d) => civil(d.date)).toList(), ['2027-07-10','2027-07-11']);
     final d1 = _r5Uuid(days[0].id), d2 = _r5Uuid(days[1].id);
     final foreignDay = _r5Uuid((await external.container.read(eventsRepositoryProvider).daysForEvent(foreign)).single.id);
     expect(await _sql("SELECT count(*) FROM public.event_days WHERE event_id='$event' AND ((id='$d1' AND event_date='2027-07-10' AND sequence_order=1) OR (id='$d2' AND event_date='2027-07-11' AND sequence_order=2))"), '2');
+    stage = 'j03_delegation';
     await delegate(admin, coordinator, event, EventAccessRole.coordinator);
     await _until(() => coordinator.access(event).canManageEvent && coordinator.scope != null);
     await delegate(coordinator, helper, event, EventAccessRole.coordinatorHelper,
         permissions: {SctPermission.registerPassages: true});
     await _until(() => helper.access(event).canRegisterPassages && helper.scope != null);
+    stage = 'j03_event_projection';
     expect(await external.container.read(eventsRepositoryProvider).getEvent(event), isNull);
     final readEvent = (await helper.container.read(eventsRepositoryProvider).getEvent(event))!;
     expect(readEvent.id, event);
@@ -93,6 +98,7 @@ Future<void> _verifyR5RegistrationJourney({
         VehicleStop(id: '', name: 'R5 point C', sequence: 1),
       ]), 'R5 real car creation');
     expect(await _sql("SELECT count(*) FROM public.vehicles WHERE event_id='$event' AND ((id='$bus' AND physical_capacity=40 AND local_capacity=35) OR (id='$car' AND physical_capacity=4 AND local_capacity=3))"), '2');
+    stage = 'j03_schedule_denials';
     final beforeSchedule = await row('vehicle_day_schedules','vehicle_id',bus);
     await _r5Denied(() async => await external.client.rpc('set_vehicle_day_departure', params: {
       'p_vehicle_id': bus, 'p_event_day_id': d1, 'p_departure_minutes': 360,
@@ -101,11 +107,13 @@ Future<void> _verifyR5RegistrationJourney({
       'p_vehicle_id': bus, 'p_event_day_id': foreignDay, 'p_departure_minutes': 360,
     }), 'DAY_DOES_NOT_BELONG_TO_EVENT');
     expect((await row('vehicle_day_schedules','vehicle_id',bus)) == beforeSchedule, isTrue);
+    stage = 'j03_schedule_writes';
     final scheduleWriter = writer as SupabaseVehiclesRepository;
     for (final item in [(bus,d1,360),(bus,d2,375),(car,d1,420),(car,d2,450)]) {
       ok(await scheduleWriter.setDeparture(vehicleId: item.$1, dayId: item.$2,
         departureMinutes: item.$3), 'R5 real departure');
     }
+    stage = 'j03_vehicle_projection';
     final readVehicles = {for (final v in await reader.listVehicles(event)) v.id: v};
     expect(readVehicles.keys.toSet(), {bus,car});
     final b = readVehicles[bus]!, c = readVehicles[car]!;
@@ -147,6 +155,7 @@ Future<void> _verifyR5RegistrationJourney({
         'payments',(SELECT coalesce(jsonb_agg(to_jsonb(y) ORDER BY y.id),'[]'::jsonb) FROM public.payments y JOIN public.passages p ON p.id=y.passage_id WHERE p.event_id='$event')
       )::text
     """);
+    stage = 'j04_registration_denials';
     final beforeRegistration = await registrationSnapshot();
     final deniedPassage = await member.container.read(passagesRepositoryProvider).createPassage(
       eventId:event,buyerName:'R5 denied buyer',paidCents:0,method:PaymentMethod.pix,passengers:draft);
@@ -161,10 +170,12 @@ Future<void> _verifyR5RegistrationJourney({
     expect(bad.ok,isFalse);
     expect(bad.errorCode,'COLO_REQUIRES_RESPONSIBLE');
     expect((await registrationSnapshot()) == beforeRegistration,isTrue);
+    stage = 'j04_compound_create';
     final passage = id(await passages.createPassage(eventId:event,buyerName:'R5 buyer',
       paidCents:0,method:PaymentMethod.pix,passengers:draft,
       registrationDate:CivilDate.fromLocalDateTime(DateTime(2027,6,1))),
       'R5 actual compound passage registration');
+    stage = 'j04_passenger_projection';
     final pax = {for (final p in await coordinator.container.read(passengersRepositoryProvider).listPassengers(event)) p.name:p};
     expect(pax.keys.toSet(), draft.map((p)=>p.name).toSet());
     expect(pax.values.map((p)=>p.id).toSet().length,6);
@@ -181,6 +192,7 @@ Future<void> _verifyR5RegistrationJourney({
       }
       expect(actual.isPayingForEvent(readEvent),input.name != 'R5 under');
     }
+    stage = 'j04_financial_projection';
     final group = (await coordinator.container.read(passagesRepositoryProvider).getPassage(passage))!;
     expect(group.passengerIds.toSet(),pax.values.map((p)=>p.id).toSet());
     expect(group.paidCents,0);
@@ -190,6 +202,7 @@ Future<void> _verifyR5RegistrationJourney({
     expect(await _sql("SELECT count(*) FROM public.event_passengers WHERE event_id='$event' AND category='COLO' AND responsible_passenger_id='$guardianId'"),'3');
     // Independent arithmetic: 2 adult + 1 minor + 1 student + 1 equal + 1 above.
     expect(await _sql("SELECT total_expected_cents::text || ':' || total_paid_cents::text FROM public.passage_financial_summary WHERE passage_id='$passage'"),'74070:0');
+    stage = 'j04_responsible_removal_denial';
     final beforeRemove = await registrationSnapshot();
     await _r5Denied(() async => await coordinator.client.rpc('remove_passenger_from_passage',params:{
       'p_passage_id':passage,'p_passenger_id':guardianId,
@@ -211,6 +224,7 @@ Future<void> _verifyR5RegistrationJourney({
     expect((await row('event_staff','event_id',event)) == beforeStaff,isTrue);
     expect(await _r5Allowed(captain,event,'perform_checkin'),isFalse);
     expect(await _r5Allowed(assistant,event,'perform_checkin'),isFalse);
+    stage = 'j03_independent_authority';
     await delegate(coordinator,captain,event,EventAccessRole.busCaptain,vehicles:[bus]);
     await delegate(coordinator,assistant,event,EventAccessRole.captainHelper,vehicles:[bus],checkIn:true);
     await _until(()=>captain.access(event).hasEventAccess && assistant.access(event).hasEventAccess);
@@ -237,7 +251,11 @@ Future<void> _verifyR5RegistrationJourney({
     // J04. No R5.4 or R5.3 homologation until the discrepancy is resolved.
     await _betaAssertFailClosedState();
   } catch (error, stack) {
-    final line = RegExp(r'r5_registration_journey\.dart:(\d+):\d+').firstMatch(stack.toString())?.group(1) ?? 'unavailable';
-    fail('R5.3 failed stage=$stage category=${_safeError(error)} line=$line');
+    // Emit the inner diagnostic before propagating to the outer J01/J02
+    // cleanup wrapper. Never print the raw error, SDK payload, or stack.
+    final line = RegExp(r'r5_registration_journey\.dart(?::|\s+)(\d+):\d+')
+        .firstMatch(stack.toString())?.group(1) ?? 'unavailable';
+    stdout.writeln('R5.3 failed stage=$stage category=${_safeError(error)} line=$line');
+    rethrow;
   }
 }
