@@ -2151,6 +2151,9 @@ Future<void> _verifyCatalogPagination(String key, String creator) async {
       recoveredCheckContainer.dispose();
     }
     stdout.writeln('PASS: R4.3D real membership revocation unchanged session foreign scope retired lease and recovery');
+    // Drain the R4.3 consumer channels before the five-user pilot so Realtime
+    // admission is not shared with the large combined-history subscriptions.
+    await _awaitChannelCount(client, 0);
     await _measureR44Pilot(key, user, allocationEvent, allocationDay,
         allocationBus, transferBus, allocationPassenger(2));
 
@@ -2284,11 +2287,18 @@ Future<void> _measureR44Pilot(String key, String creator, String marginEvent,
         'rss_before=$rssBefore rss_ready=$rssReady');
       final cdcClock=Stopwatch()..start();
       await _sql("UPDATE public.vehicles SET name='R44 pilot CDC' WHERE id='$bus'");
-      await Future.wait(containers.map((c)=>_until((){
-        final value=c.read(pilot);
-        if(value.hasError) throw StateError('R44 pilot CDC failed');
-        return value.valueOrNull?.vehicleById(bus)?.name=='R44 pilot CDC';
-      })));
+      // Match R4.3E CDC barriers: wait for the reconciled visible value.
+      // A transient authenticated reload may briefly surface AsyncError and
+      // recover on the next refresh; do not fail on the first sighting.
+      try {
+        await Future.wait(containers.map((c)=>_until((){
+          final value=c.read(pilot);
+          return value.valueOrNull?.vehicleById(bus)?.name=='R44 pilot CDC';
+        })));
+      } on TimeoutException {
+        final errored=containers.where((c)=>c.read(pilot).hasError).length;
+        throw StateError('R44 pilot CDC barrier failed errored=$errored/${containers.length}');
+      }
       cdcClock.stop();
       for(final c in containers) {
         expect(c.read(pilot).requireValue.occupancy(bus,day).occupiedSeats,100);
