@@ -1363,8 +1363,8 @@ Future<void> _verifyNotificationSync(String key, String email, String password) 
       expect((await writer.load()).unreadCount, 1);
       stdout.writeln('PASS: R3.3 same-account relogin, persistent history and different-account isolation');
       // Beta in-app-only: Push suites run only in the shared disposable window.
-      // Dart P6 fault proofs also use [_BetaDisposablePushWindow.run], but are
-      // scheduled after R42 root-volume CAPTURE (see passenger pagination).
+      // Dart P6 fault proofs share [_BetaDisposablePushWindow.run] but run only
+      // after the full SDK suite (see main), never mid-path before R43C.
       final betaInApp = Platform.environment['SCT_BETA_INAPP_ONLY'] == '1';
       Future<void> pushSuites() async {
       NotificationDevicesRepository devices(SupabaseClient client, String env) {
@@ -4900,12 +4900,6 @@ Future<void> _verifyPassengerPagination(String key,
         }
       }
 
-      // Dart P6 fault proofs: after CAPTURE + diagnostics, sharing the same
-      // [_BetaDisposablePushWindow] mechanism used by the Push suites.
-      if (Platform.environment['SCT_BETA_INAPP_ONLY'] == '1') {
-        await _verifyBetaDartFailClosedFaults();
-      }
-
       // Two independently authorized environments and two real concurrent
       // transactions. An uncommitted revocation holds the first epoch row;
       // a different environment must commit while that transaction is open.
@@ -5590,6 +5584,14 @@ void main() {
       step('r45_chronological');
       await _verifyR45Chronological(key,id);
       step('r45_verified');
+      // Dart P6 finally proofs: after the complete SDK suite (R41–R45), so
+      // open/restore churn cannot disturb ANALYZE-sensitive R42 CAPTURE or R43C
+      // listForEvent. Same shared [_BetaDisposablePushWindow] as Push suites.
+      if (Platform.environment['SCT_BETA_INAPP_ONLY'] == '1') {
+        step('beta_p6_dart_finally');
+        await _verifyBetaDartFailClosedFaults();
+        step('beta_p6_dart_finally_verified');
+      }
     } catch (error, stack) {
       final line = RegExp(r'realtime_private_r21_live_test\.dart:(\d+):\d+')
           .firstMatch(stack.toString())?.group(1) ?? 'unavailable';
