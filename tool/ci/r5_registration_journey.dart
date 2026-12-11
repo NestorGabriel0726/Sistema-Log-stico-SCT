@@ -171,10 +171,28 @@ Future<void> _verifyR5RegistrationJourney({
     expect(bad.errorCode,'COLO_REQUIRES_RESPONSIBLE');
     expect((await registrationSnapshot()) == beforeRegistration,isTrue);
     stage = 'j04_compound_create';
-    final passage = id(await passages.createPassage(eventId:event,buyerName:'R5 buyer',
+    // createPassage confirms success but intentionally returns StoreResult.ok()
+    // rather than exposing the RPC's passage_id in message. Discover the
+    // committed ID through a second authenticated session, without retrying.
+    final coordinatorPassages = coordinator.container.read(passagesRepositoryProvider);
+    final beforeIds = (await coordinatorPassages.listPassages(event))
+        .map((group) => _r5Uuid(group.id)).toSet();
+    expect(beforeIds, isEmpty, reason: 'R5 fresh canonical event');
+    ok(await passages.createPassage(eventId:event,buyerName:'R5 buyer',
       paidCents:0,method:PaymentMethod.pix,passengers:draft,
       registrationDate:CivilDate.fromLocalDateTime(DateTime(2027,6,1))),
       'R5 actual compound passage registration');
+    stage = 'j04_created_passage_identity';
+    final afterGroups = await coordinatorPassages.listPassages(event);
+    final afterIds = afterGroups.map((group) => _r5Uuid(group.id)).toSet();
+    expect(afterGroups.length, 1);
+    expect(afterIds.containsAll(beforeIds), isTrue);
+    final createdIds = afterIds.difference(beforeIds);
+    expect(createdIds.length, 1);
+    final passage = createdIds.single;
+    expect(await _sql("SELECT count(*) FROM public.passages WHERE event_id='$event'"), '1');
+    expect(await _sql("SELECT count(*) FROM public.passages WHERE id='$passage' AND event_id='$event'"), '1');
+    stdout.writeln('PASS: R5 J04 confirmed mutation and unique authenticated persisted passage identity');
     stage = 'j04_passenger_projection';
     final pax = {for (final p in await coordinator.container.read(passengersRepositoryProvider).listPassengers(event)) p.name:p};
     expect(pax.keys.toSet(), draft.map((p)=>p.name).toSet());
