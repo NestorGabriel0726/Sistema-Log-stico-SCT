@@ -313,9 +313,11 @@ void main() {
       (tester) async {
     // Only upstream identity selection is a fixture. Repository factory,
     // provider invalidation, disposal, epoch and lifecycle are production code.
-    // Fail-fast HTTP + realtime transport: no TCP wait to dead localhost.
+    // Keep SDK async work outside the widget binding's fake clock.
+    // Awaiting a real SDK shutdown (or a fake-clock timeout) in the widget
+    // zone can deadlock because no pump advances that clock while awaiting it.
     final httpClient = _FailFastHttpClient();
-    final client = SupabaseClient(
+    final createdClient = await tester.runAsync(() async => SupabaseClient(
       'http://127.0.0.1:54321',
       'synthetic-anon-key',
       httpClient: httpClient,
@@ -332,76 +334,88 @@ void main() {
           throw StateError('synthetic realtime blocked: $url');
         },
       ),
-    );
-    var clientDisposed = false;
-    Future<void> disposeClient() async {
-      if (clientDisposed) return;
-      clientDisposed = true;
-      client.auth.stopAutoRefresh();
-      // Bound dispose — realtime disconnect must not stall the suite.
-      await client.dispose().timeout(
-        const Duration(seconds: 2),
-        onTimeout: () {},
-      );
-      httpClient.close();
-    }
-    addTearDown(disposeClient);
-    final owner = Object();
-    final slot = StateProvider<OperationalReadScope?>((_) => null);
-    OperationalReadScope makeScope(String user, String env, String session, int generation) =>
-        OperationalReadScope(
-          client: client, environmentId: env, userId: user,
-          stamp: (user, session), generation: generation, owner: owner,
-          authority: OperationalAuthorityEpoch('$user:$env:$session:$generation'),
-          isCurrent: () => true,
-        );
-    late ProviderContainer container;
-    await tester.pumpWidget(ProviderScope(
-      overrides: [operationalReadScopeProvider.overrideWith((ref) => ref.watch(slot))],
-      child: Consumer(builder: (context, ref, _) {
-        container = ProviderScope.containerOf(context);
-        return const InAppNotificationLifecycleBoundary(child: SizedBox.shrink());
-      }),
     ));
-    final boundary = find.byType(InAppNotificationLifecycleBoundary);
-    final mounted = tester.state(boundary);
-    Future<NotificationsRepository> select(OperationalReadScope scope) async {
-      container.read(slot.notifier).state = scope;
-      await tester.pump();
-      expect(tester.state(boundary), same(mounted));
-      final repo = container.read(notificationsRepositoryProvider)!;
-      expect(repo.userId, scope.userId);
-      expect(repo.environmentId, scope.environmentId);
-      expect(repo.isCurrent, isTrue);
+    expect(createdClient, isNotNull, reason: 'synthetic SDK must initialize');
+    final client = createdClient!;
+    var unmounted = false;
+    try {
+      final owner = Object();
+      final slot = StateProvider<OperationalReadScope?>((_) => null);
+      OperationalReadScope makeScope(String user, String env, String session, int generation) =>
+          OperationalReadScope(
+            client: client, environmentId: env, userId: user,
+            stamp: (user, session), generation: generation, owner: owner,
+            authority: OperationalAuthorityEpoch('$user:$env:$session:$generation'),
+            isCurrent: () => true,
+          );
+      late ProviderContainer container;
+      await tester.pumpWidget(ProviderScope(
+        overrides: [operationalReadScopeProvider.overrideWith((ref) => ref.watch(slot))],
+        child: Consumer(builder: (context, ref, _) {
+          container = ProviderScope.containerOf(context);
+          return const InAppNotificationLifecycleBoundary(child: SizedBox.shrink());
+        }),
+      ));
+      final boundary = find.byType(InAppNotificationLifecycleBoundary);
+      final mounted = tester.state(boundary);
+      Future<NotificationsRepository> select(OperationalReadScope scope) async {
+        container.read(slot.notifier).state = scope;
+        await tester.pump();
+        expect(tester.state(boundary), same(mounted));
+        final repo = container.read(notificationsRepositoryProvider)!;
+        expect(repo.userId, scope.userId);
+        expect(repo.environmentId, scope.environmentId);
+        expect(repo.isCurrent, isTrue);
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+        await tester.pump(Duration.zero);
+        return repo;
+      }
+      final a = makeScope('a', 'env-a', 'session-a', 1);
+      final repoA = await select(a);
+      a.authority!.invalidate();
+      expect(repoA.isCurrent, isFalse);
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await tester.pump(Duration.zero);
-      return repo;
+      expect(tester.takeException(), isNull);
+      final otherEnv = await select(makeScope('a', 'env-b', 'session-a', 2));
+      expect(otherEnv, isNot(same(repoA)));
+      expect(repoA.isCurrent, isFalse);
+      final otherAccount = await select(makeScope('b', 'env-b', 'session-b', 3));
+      expect(otherEnv.isCurrent, isFalse);
+      final returned = await select(makeScope('a', 'env-a', 'session-a2', 4));
+      expect(otherAccount.isCurrent, isFalse);
+      expect(repoA.isCurrent, isFalse);
+      expect(returned, isNot(same(repoA)));
+      expect(PushClientAccessProbe.providerReads, 0);
+      expect(PushClientAccessProbe.adapterResolves, 0);
+      expect(PushClientController.debugConstructionCount, 0);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(Duration.zero);
+      unmounted = true;
+      expect(returned.isCurrent, isFalse);
+    } finally {
+      try {
+        if (!unmounted) {
+          await tester.pumpWidget(const SizedBox.shrink());
+          await tester.pump(Duration.zero);
+        }
+      } finally {
+        final disposed = await tester.runAsync(() async {
+          try {
+            client.auth.stopAutoRefresh();
+            // Keep the existing two-second teardown bound, but never swallow
+            // a timeout: successful completion must mean the SDK disposed.
+            await client.dispose().timeout(const Duration(seconds: 2));
+            return true;
+          } finally {
+            httpClient.close();
+          }
+        });
+        expect(disposed, isTrue, reason: 'SDK disposal must complete');
+      }
     }
-    final a = makeScope('a', 'env-a', 'session-a', 1);
-    final repoA = await select(a);
-    a.authority!.invalidate();
-    expect(repoA.isCurrent, isFalse);
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
-    await tester.pump(Duration.zero);
-    expect(tester.takeException(), isNull);
-    final otherEnv = await select(makeScope('a', 'env-b', 'session-a', 2));
-    expect(otherEnv, isNot(same(repoA)));
-    expect(repoA.isCurrent, isFalse);
-    final otherAccount = await select(makeScope('b', 'env-b', 'session-b', 3));
-    expect(otherEnv.isCurrent, isFalse);
-    final returned = await select(makeScope('a', 'env-a', 'session-a2', 4));
-    expect(otherAccount.isCurrent, isFalse);
-    expect(repoA.isCurrent, isFalse);
-    expect(returned, isNot(same(repoA)));
-    expect(PushClientAccessProbe.providerReads, 0);
-    expect(PushClientAccessProbe.adapterResolves, 0);
-    expect(PushClientController.debugConstructionCount, 0);
-    await tester.pumpWidget(const SizedBox.shrink());
-    await tester.pump(Duration.zero);
-    expect(returned.isCurrent, isFalse);
-    await disposeClient();
   });
 
   testWidgets('observer removed after dispose; obsolete repo not reused', (tester) async {
