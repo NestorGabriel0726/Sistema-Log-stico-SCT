@@ -287,9 +287,9 @@ jobs:
           exit "$EXIT_CODE"
 
       - name: Reset local database and prepare upgrade baseline (no seed)
-        # Realtime independently tests a clean reset of all 74 migrations.
+        # Realtime independently tests a clean reset of all 75 migrations.
         # This job additionally proves the upgrade of the prior 69 and advisor delta.
-        # Migrations 70-74 must stay parked here so reset lands on the 69 baseline.
+        # Migrations 70-75 must stay parked here so reset lands on the 69 baseline.
         shell: bash
         run: |
           set -euo pipefail
@@ -305,10 +305,12 @@ jobs:
             release="supabase/migrations/20261210161937_r44b2_financial_capture.sql"
             printf '%s  %s\n' '0d96f0db07b877f2603750d2e5b9209cd68a676f624c163773d81360598e71b9' "$release" | sha256sum -c -
             nestloop="supabase/migrations/20261211001500_r44b2_capture_nestloop.sql"
-            printf '%s  %s\n' '5c92158cf06964f029389aeae79497f2545f9dab11e2edf371f6987543d4136e' "$nestloop" | sha256sum -c -
+            printf '%s  %s\n' '27b54327aee86dc8cddec94cb87b4f942876c24c1c7ba2a699713e596257f243' "$nestloop" | sha256sum -c -
+            ppidx="supabase/migrations/20261211004500_r44b2_passage_passengers_passage_idx.sql"
+            printf '%s  %s\n' '26c1daf206fc777e4d5379e745bd1b69b87db1caafae147c1027c4ca5f64bd78' "$ppidx" | sha256sum -c -
             temporary="$(mktemp -d "$RUNNER_TEMP/r42-baseline.XXXXXX")"
             restore() {
-              for f in "$migration" "$capacity" "$hardening" "$release" "$nestloop"; do
+              for f in "$migration" "$capacity" "$hardening" "$release" "$nestloop" "$ppidx"; do
                 if test -f "$temporary/$(basename "$f")"; then
                   mv "$temporary/$(basename "$f")" "$f"
                 fi
@@ -316,7 +318,7 @@ jobs:
               rmdir "$temporary"
             }
             trap restore EXIT
-            mv "$migration" "$capacity" "$hardening" "$release" "$nestloop" "$temporary/"
+            mv "$migration" "$capacity" "$hardening" "$release" "$nestloop" "$ppidx" "$temporary/"
           fi
           supabase db reset --local --no-seed
           if [[ "$GITHUB_REF" == refs/heads/sct/android-web-windows || "$GITHUB_REF" == refs/heads/cursor/r36f4-native-transport-9b59 ]]; then
@@ -332,7 +334,7 @@ jobs:
           bash tool/ci/sct_authorized_github_ref_test.sh
           bash -n tool/ci/r42_release_migration_preflight.sh
           python3 -m py_compile tool/ci/r42_security_advisor_delta.py
-          # The first upgrade must apply exactly version 70. Restore 71-74
+          # The first upgrade must apply exactly version 70. Restore 71-75
           # even on failure; subsequent steps independently upgrade.
           set -euo pipefail
           capacity="supabase/migrations/20261209202749_r42_snapshot_capacity.sql"
@@ -342,10 +344,12 @@ jobs:
           release="supabase/migrations/20261210161937_r44b2_financial_capture.sql"
           printf '%s  %s\n' '0d96f0db07b877f2603750d2e5b9209cd68a676f624c163773d81360598e71b9' "$release" | sha256sum -c -
           nestloop="supabase/migrations/20261211001500_r44b2_capture_nestloop.sql"
-          printf '%s  %s\n' '5c92158cf06964f029389aeae79497f2545f9dab11e2edf371f6987543d4136e' "$nestloop" | sha256sum -c -
+          printf '%s  %s\n' '27b54327aee86dc8cddec94cb87b4f942876c24c1c7ba2a699713e596257f243' "$nestloop" | sha256sum -c -
+          ppidx="supabase/migrations/20261211004500_r44b2_passage_passengers_passage_idx.sql"
+          printf '%s  %s\n' '26c1daf206fc777e4d5379e745bd1b69b87db1caafae147c1027c4ca5f64bd78' "$ppidx" | sha256sum -c -
           temporary="$(mktemp -d "$RUNNER_TEMP/r42-upgrade70.XXXXXX")"
           restore() {
-            for f in "$capacity" "$hardening" "$release" "$nestloop"; do
+            for f in "$capacity" "$hardening" "$release" "$nestloop" "$ppidx"; do
               if test -f "$temporary/$(basename "$f")"; then
                 mv "$temporary/$(basename "$f")" "$f"
               fi
@@ -353,7 +357,7 @@ jobs:
             rmdir "$temporary"
           }
           trap restore EXIT
-          mv "$capacity" "$hardening" "$release" "$nestloop" "$temporary/"
+          mv "$capacity" "$hardening" "$release" "$nestloop" "$ppidx" "$temporary/"
           bash tool/ci/r42_release_migration_preflight.sh
 
       - name: R4.2 validate checked-in capacity migration and advisor delta
@@ -367,7 +371,9 @@ jobs:
           release="supabase/migrations/20261210161937_r44b2_financial_capture.sql"
           printf '%s  %s\n' '0d96f0db07b877f2603750d2e5b9209cd68a676f624c163773d81360598e71b9' "$release" | sha256sum -c -
           nestloop="supabase/migrations/20261211001500_r44b2_capture_nestloop.sql"
-          printf '%s  %s\n' '5c92158cf06964f029389aeae79497f2545f9dab11e2edf371f6987543d4136e' "$nestloop" | sha256sum -c -
+          printf '%s  %s\n' '27b54327aee86dc8cddec94cb87b4f942876c24c1c7ba2a699713e596257f243' "$nestloop" | sha256sum -c -
+          ppidx="supabase/migrations/20261211004500_r44b2_passage_passengers_passage_idx.sql"
+          printf '%s  %s\n' '26c1daf206fc777e4d5379e745bd1b69b87db1caafae147c1027c4ca5f64bd78' "$ppidx" | sha256sum -c -
           work="$(mktemp -d "$RUNNER_TEMP/r42-capacity.XXXXXX")"
           hardening="supabase/migrations/20261209212729_r42_fixed_helper_search_path.sql"
           printf '%s  %s\n' '19cb1f012131f33c4f35208336a52d6ccdbf662951022a46ec213b89fab5f67f' "$hardening" | sha256sum -c -
@@ -382,10 +388,13 @@ jobs:
             if test -f "$work/$(basename "$nestloop")"; then
               mv "$work/$(basename "$nestloop")" "$nestloop"
             fi
+            if test -f "$work/$(basename "$ppidx")"; then
+              mv "$work/$(basename "$ppidx")" "$ppidx"
+            fi
             rm -rf "$work"
           }
           trap restore EXIT
-          mv "$hardening" "$release" "$nestloop" "$work/"
+          mv "$hardening" "$release" "$nestloop" "$ppidx" "$work/"
           test "$(psql -XAtqw -v ON_ERROR_STOP=1 -c 'SELECT count(*) FROM supabase_migrations.schema_migrations')" = 70
           supabase db advisors --local --type security --level warn --fail-on none --output-format json > "$work/before.json" 2>"$work/before.err"
           python3 tool/ci/r42_security_advisor_delta.py "$work/before.json" "$work/before.json"
@@ -447,10 +456,12 @@ jobs:
           release="supabase/migrations/20261210161937_r44b2_financial_capture.sql"
           printf '%s  %s\n' '0d96f0db07b877f2603750d2e5b9209cd68a676f624c163773d81360598e71b9' "$release" | sha256sum -c -
           nestloop="supabase/migrations/20261211001500_r44b2_capture_nestloop.sql"
-          printf '%s  %s\n' '5c92158cf06964f029389aeae79497f2545f9dab11e2edf371f6987543d4136e' "$nestloop" | sha256sum -c -
+          printf '%s  %s\n' '27b54327aee86dc8cddec94cb87b4f942876c24c1c7ba2a699713e596257f243' "$nestloop" | sha256sum -c -
+          ppidx="supabase/migrations/20261211004500_r44b2_passage_passengers_passage_idx.sql"
+          printf '%s  %s\n' '26c1daf206fc777e4d5379e745bd1b69b87db1caafae147c1027c4ca5f64bd78' "$ppidx" | sha256sum -c -
           temporary="$(mktemp -d "$RUNNER_TEMP/r44-baseline72.XXXXXX")"
           restore() {
-            for f in "$release" "$nestloop"; do
+            for f in "$release" "$nestloop" "$ppidx"; do
               if test -f "$temporary/$(basename "$f")"; then
                 mv "$temporary/$(basename "$f")" "$f"
               fi
@@ -458,7 +469,7 @@ jobs:
             rmdir "$temporary"
           }
           trap restore EXIT
-          mv "$release" "$nestloop" "$temporary/"
+          mv "$release" "$nestloop" "$ppidx" "$temporary/"
           bash tool/ci/r42_helper_search_path_preflight.sh
 
       - name: R4.2-C2M.4 baseline security parity
@@ -496,24 +507,33 @@ jobs:
           export PGHOST=127.0.0.1 PGPORT=54322 PGDATABASE=postgres PGUSER=postgres PGPASSWORD=postgres
           bash -n tool/ci/r44_release_migration_preflight.sh
           bash -n tool/ci/r44_nestloop_migration_preflight.sh
+          bash -n tool/ci/r44_passage_passengers_idx_preflight.sh
           bash -n tool/ci/r44_release_migration_verify.sh
           nestloop="supabase/migrations/20261211001500_r44b2_capture_nestloop.sql"
-          printf '%s  %s\n' '5c92158cf06964f029389aeae79497f2545f9dab11e2edf371f6987543d4136e' "$nestloop" | sha256sum -c -
+          printf '%s  %s\n' '27b54327aee86dc8cddec94cb87b4f942876c24c1c7ba2a699713e596257f243' "$nestloop" | sha256sum -c -
+          ppidx="supabase/migrations/20261211004500_r44b2_passage_passengers_passage_idx.sql"
+          printf '%s  %s\n' '26c1daf206fc777e4d5379e745bd1b69b87db1caafae147c1027c4ca5f64bd78' "$ppidx" | sha256sum -c -
           temporary="$(mktemp -d "$RUNNER_TEMP/r44-baseline73.XXXXXX")"
           restore() {
-            if test -f "$temporary/$(basename "$nestloop")"; then
-              mv "$temporary/$(basename "$nestloop")" "$nestloop"
-            fi
+            for f in "$nestloop" "$ppidx"; do
+              if test -f "$temporary/$(basename "$f")"; then
+                mv "$temporary/$(basename "$f")" "$f"
+              fi
+            done
             rmdir "$temporary" 2>/dev/null || true
           }
           trap restore EXIT
-          mv "$nestloop" "$temporary/"
+          mv "$nestloop" "$ppidx" "$temporary/"
           bash tool/ci/r44_release_migration_preflight.sh
+          # Apply nestloop (74) with idx still parked.
+          mv "$temporary/$(basename "$nestloop")" "$nestloop"
+          bash tool/ci/r44_nestloop_migration_preflight.sh
           restore
           trap - EXIT
           test -f "$nestloop"
-          test "$(psql -XAtqw -v ON_ERROR_STOP=1 -c 'SELECT count(*) FROM supabase_migrations.schema_migrations')" = 73
-          bash tool/ci/r44_nestloop_migration_preflight.sh
+          test -f "$ppidx"
+          test "$(psql -XAtqw -v ON_ERROR_STOP=1 -c 'SELECT count(*) FROM supabase_migrations.schema_migrations')" = 74
+          bash tool/ci/r44_passage_passengers_idx_preflight.sh
           bash tool/ci/r44_release_migration_verify.sh
 
       - name: Inspect PostgreSQL version, pgcrypto schema and ensure pgTAP

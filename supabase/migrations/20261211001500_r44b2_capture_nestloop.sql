@@ -2,8 +2,6 @@
 -- already-released payment/allocation candidate. Same payload contract;
 -- no RLS/auth/timeout/volume change. Versioned successor after revert of the
 -- unparked 20261210234500 attempt; must stay parked until migrations 70-73 apply.
--- LATERAL only for small authorized root sets (<=500); large/margin keeps the
--- hash-friendly joins — always-LATERAL regressed margin capture vs baseline.
 BEGIN;
 DO $nestloop$
 DECLARE
@@ -17,52 +15,26 @@ DECLARE
   new_body text;
   old_roots constant text := $old_roots$FROM public.passages p JOIN ctx e ON e.id=p.event_id
     WHERE ((p_passage_id IS NULL AND p.status <> 'CANCELLED') OR p.id=p_passage_id)$old_roots$;
-  new_roots constant text := $new_roots$FROM (
-      SELECT p.* FROM ctx e CROSS JOIN LATERAL (
+  new_roots constant text := $new_roots$FROM ctx e CROSS JOIN LATERAL (
       SELECT src.* FROM public.passages src
       WHERE src.event_id=e.id
         AND ((p_passage_id IS NULL AND src.status <> 'CANCELLED') OR src.id=p_passage_id)
       OFFSET 0
-    ) p WHERE (SELECT pg_catalog.count(*) FROM public.passages src
-         WHERE src.event_id=p_event_id
-           AND ((p_passage_id IS NULL AND src.status <> 'CANCELLED') OR src.id=p_passage_id))<=500
-      UNION ALL
-      SELECT p.* FROM public.passages p JOIN ctx e ON e.id=p.event_id
-      WHERE ((p_passage_id IS NULL AND p.status <> 'CANCELLED') OR p.id=p_passage_id)
-        AND (SELECT pg_catalog.count(*) FROM public.passages src
-         WHERE src.event_id=p_event_id
-           AND ((p_passage_id IS NULL AND src.status <> 'CANCELLED') OR src.id=p_passage_id))>500
     ) p$new_roots$;
   old_links constant text := $old_links$FROM public.passage_passengers pp JOIN roots r ON r.id=pp.passage_id$old_links$;
-  new_links constant text := $new_links$FROM (
-      SELECT pp.* FROM roots r CROSS JOIN LATERAL (
+  new_links constant text := $new_links$FROM roots r CROSS JOIN LATERAL (
       SELECT src.* FROM public.passage_passengers src WHERE src.passage_id=r.id OFFSET 0
-    ) pp WHERE (SELECT pg_catalog.count(*) FROM roots)<=500
-      UNION ALL
-      SELECT pp.* FROM public.passage_passengers pp JOIN roots r ON r.id=pp.passage_id
-      WHERE (SELECT pg_catalog.count(*) FROM roots)>500
     ) pp$new_links$;
   old_passengers constant text := $old_passengers$FROM public.event_passengers ep JOIN links l ON l.event_passenger_id=ep.id
     WHERE ep.event_id=p_event_id$old_passengers$;
-  new_passengers constant text := $new_passengers$FROM (
-      SELECT ep.* FROM links l CROSS JOIN LATERAL (
+  new_passengers constant text := $new_passengers$FROM links l CROSS JOIN LATERAL (
       SELECT src.* FROM public.event_passengers src
       WHERE src.id=l.event_passenger_id AND src.event_id=p_event_id OFFSET 0
-    ) ep WHERE (SELECT pg_catalog.count(*) FROM links)<=500
-      UNION ALL
-      SELECT ep.* FROM public.event_passengers ep JOIN links l ON l.event_passenger_id=ep.id
-      WHERE ep.event_id=p_event_id AND (SELECT pg_catalog.count(*) FROM links)>500
     ) ep$new_passengers$;
   old_days constant text := $old_days$FROM public.passenger_days pd
     JOIN passengers ep ON ep.id=pd.event_passenger_id$old_days$;
-  new_days constant text := $new_days$FROM (
-      SELECT pd.* FROM passengers ep CROSS JOIN LATERAL (
+  new_days constant text := $new_days$FROM passengers ep CROSS JOIN LATERAL (
       SELECT src.* FROM public.passenger_days src WHERE src.event_passenger_id=ep.id OFFSET 0
-    ) pd WHERE (SELECT pg_catalog.count(*) FROM passengers)<=500
-      UNION ALL
-      SELECT pd.* FROM public.passenger_days pd
-      JOIN passengers ep ON ep.id=pd.event_passenger_id
-      WHERE (SELECT pg_catalog.count(*) FROM passengers)>500
     ) pd$new_days$;
 BEGIN
   target := pg_catalog.to_regprocedure('sct_financial_snapshot_private.open_snapshot(uuid,uuid,uuid)');
