@@ -157,6 +157,22 @@ AsyncValue<T> withoutObsoleteOperationalData<T>(AsyncValue<T> value) {
   return value;
 }
 
+/// Shared R4 ready predicate: clean AsyncValue + living authority (+ optional
+/// expected-value match). Used by R44 barriers and unit proofs alike.
+bool operationalAsyncBarrierReady<T>(
+  AsyncValue<T> value, {
+  required bool Function() authorityCurrent,
+  bool Function(T value)? matchesExpected,
+}) {
+  final clean = withoutObsoleteOperationalData(value);
+  if (!clean.hasValue || clean.isLoading || clean.hasError) return false;
+  if (!authorityCurrent()) return false;
+  if (matchesExpected != null && !matchesExpected(clean.requireValue)) {
+    return false;
+  }
+  return true;
+}
+
 class OperationalReadLease {
   OperationalReadLease(this.scope, {this.eventId, this.paymentId, this.financial = false});
   final OperationalReadScope scope;

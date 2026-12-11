@@ -17,6 +17,8 @@ beta_push_disposable_leave() {
   test "$(psql -XAtqw -v ON_ERROR_STOP=1 -c 'SELECT (sct_push_private.worker_acquire() IS NULL)::int')" = 1
 }
 
+# Optional proof-only fault: BETA_PUSH_ENTER_FAULT_STAGE=after_first_flip
+# fails after the first real policy alteration and before open completes.
 beta_push_disposable_enter() {
   test "${GITHUB_ACTIONS:-}" = true
   test "$(git rev-parse HEAD)" = "${GITHUB_SHA:?}"
@@ -25,6 +27,16 @@ beta_push_disposable_enter() {
   test "${PGDATABASE:-}" = "postgres"
   test "${PGUSER:-}" = "postgres"
   trap beta_push_disposable_leave EXIT
+  if [ "${BETA_PUSH_ENTER_FAULT_STAGE:-}" = "after_first_flip" ]; then
+    psql -Xqw -v ON_ERROR_STOP=1 -c \
+      "UPDATE sct_push_private.beta_policy SET push_enqueue_enabled = true WHERE singleton"
+    test "$(psql -XAtqw -v ON_ERROR_STOP=1 -c 'SELECT push_enqueue_enabled::int FROM sct_push_private.beta_policy WHERE singleton')" = 1
+    test "$(psql -XAtqw -v ON_ERROR_STOP=1 -c 'SELECT device_register_enabled::int FROM sct_push_private.beta_policy WHERE singleton')" = 0
+    if [ -n "${BETA_PUSH_ENTER_FAULT_MARKER:-}" ]; then
+      printf 'stage=after_first_flip\n' > "$BETA_PUSH_ENTER_FAULT_MARKER"
+    fi
+    return 43
+  fi
   psql -Xqw -v ON_ERROR_STOP=1 -f supabase/ci/beta_push_disposable_enable.sql
   # Prove the controlled disposable window is really open before suites run.
   test "$(psql -XAtqw -v ON_ERROR_STOP=1 -c "SELECT (push_enqueue_enabled AND device_register_enabled)::int FROM sct_push_private.beta_policy WHERE singleton")" = 1

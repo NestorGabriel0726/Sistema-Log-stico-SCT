@@ -199,6 +199,93 @@ Future<String> _sql(String statement) async {
   return (result.stdout as String).trim();
 }
 
+/// Shared Beta disposable open SQL — same path as the Realtime suite window.
+Future<void> _betaOpenDisposablePushWindow() async {
+  await _sql("""
+    UPDATE sct_push_private.beta_policy
+       SET push_enqueue_enabled = true, device_register_enabled = true
+     WHERE singleton;
+    UPDATE sct_push_private.worker_control
+       SET circuit_open = false, opened_at = NULL
+     WHERE singleton AND circuit_open;
+  """);
+  expect(await _sql("SELECT (push_enqueue_enabled AND device_register_enabled)::int FROM sct_push_private.beta_policy WHERE singleton"), '1');
+  expect(await _sql('SELECT (NOT circuit_open)::int FROM sct_push_private.worker_control WHERE singleton'), '1');
+}
+
+/// Shared Beta fail-closed restore — same finally body as the Realtime suite.
+Future<void> _betaRestoreFailClosed() async {
+  await _sql("""
+    UPDATE sct_push_private.beta_policy
+       SET push_enqueue_enabled = false, device_register_enabled = false
+     WHERE singleton;
+    UPDATE sct_push_private.worker_control
+       SET circuit_open = true, opened_at = clock_timestamp(), run_id = NULL, run_until = NULL
+     WHERE singleton;
+    DELETE FROM sct_fid_private.allowlist;
+    UPDATE sct_fid_private.control SET enabled = false WHERE singleton;
+  """);
+}
+
+Future<void> _betaAssertFailClosedState() async {
+  expect(await _sql("SELECT (NOT push_enqueue_enabled AND NOT device_register_enabled)::int FROM sct_push_private.beta_policy WHERE singleton"), '1');
+  expect(await _sql('SELECT circuit_open::int FROM sct_push_private.worker_control WHERE singleton'), '1');
+  expect(await _sql('SELECT (run_id IS NULL AND run_until IS NULL)::int FROM sct_push_private.worker_control WHERE singleton'), '1');
+  expect(await _sql('SELECT count(*) FROM sct_fid_private.allowlist'), '0');
+  expect(await _sql('SELECT (NOT enabled)::int FROM sct_fid_private.control WHERE singleton'), '1');
+  expect(await _sql('SELECT (sct_push_private.worker_acquire() IS NULL)::int'), '1');
+  expect(await _sql('SELECT count(*) FROM sct_device_private.active_bindings'), '0');
+}
+
+/// P6-B: three injected faults on the same Dart Realtime open/finally path.
+Future<void> _verifyBetaDartFailClosedFaults() async {
+  Future<void> runScenario(String name, String faultId, Future<void> Function() body) async {
+    Object? caught;
+    try {
+      await body();
+      fail('Beta Dart fault scenario=$name expected injected exception');
+    } catch (error, stack) {
+      if (error is TestFailure) rethrow;
+      caught = error;
+      expect('$error', contains(faultId), reason: 'scenario=$name stack=$stack');
+    } finally {
+      await _betaRestoreFailClosed();
+    }
+    // External verify without a prior restore call (finally already restored).
+    await _betaAssertFailClosedState();
+    expect(caught, isA<StateError>());
+    stdout.writeln('PASS: Beta Dart finally fault scenario=$name restored fail-closed');
+  }
+
+  // 1) Partial open: flip ≥1 control, fault before open completion.
+  await runScenario('partial_open', 'BETA_P6_PARTIAL_OPEN', () async {
+    await _betaAssertFailClosedState();
+    await _sql("""
+      UPDATE sct_push_private.beta_policy
+         SET push_enqueue_enabled = true, device_register_enabled = false
+       WHERE singleton;
+    """);
+    expect(await _sql('SELECT push_enqueue_enabled::int FROM sct_push_private.beta_policy WHERE singleton'), '1');
+    expect(await _sql('SELECT device_register_enabled::int FROM sct_push_private.beta_policy WHERE singleton'), '0');
+    throw StateError('BETA_P6_PARTIAL_OPEN');
+  });
+
+  // 2) After complete open, before suite use.
+  await runScenario('after_open', 'BETA_P6_AFTER_OPEN', () async {
+    await _betaOpenDisposablePushWindow();
+    throw StateError('BETA_P6_AFTER_OPEN');
+  });
+
+  // 3) Mid-use: open + disposable op, then fault without normal close.
+  await runScenario('mid_use', 'BETA_P6_MID_USE', () async {
+    await _betaOpenDisposablePushWindow();
+    expect(await _sql('SELECT count(*) FROM sct_device_private.active_bindings'), '0');
+    throw StateError('BETA_P6_MID_USE');
+  });
+
+  stdout.writeln('PASS: Beta Dart finally injected-fault scenarios restored fail-closed');
+}
+
 Future<void> _awaitChannelCount(SupabaseClient client, int count) async {
   final deadline = DateTime.now().add(const Duration(seconds: 20));
   while (client.getChannels().length != count) {
@@ -1216,20 +1303,15 @@ Future<void> _verifyNotificationSync(String key, String email, String password) 
       expect((await writer.load()).unreadCount, 1);
       stdout.writeln('PASS: R3.3 same-account relogin, persistent history and different-account isolation');
       // Beta in-app-only: Push suites run only in this controlled disposable window.
-      // P6-A: try/finally covers opening + validation + use + restore.
+      // P6-A/B: try/finally covers opening + validation + use + restore; Dart
+      // injected-fault scenarios exercise the same open/restore helpers first.
       final betaInApp = Platform.environment['SCT_BETA_INAPP_ONLY'] == '1';
+      if (betaInApp) {
+        await _verifyBetaDartFailClosedFaults();
+      }
       try {
       if (betaInApp) {
-        await _sql("""
-          UPDATE sct_push_private.beta_policy
-             SET push_enqueue_enabled = true, device_register_enabled = true
-           WHERE singleton;
-          UPDATE sct_push_private.worker_control
-             SET circuit_open = false, opened_at = NULL
-           WHERE singleton AND circuit_open;
-        """);
-        expect(await _sql("SELECT (push_enqueue_enabled AND device_register_enabled)::int FROM sct_push_private.beta_policy WHERE singleton"), '1');
-        expect(await _sql('SELECT (NOT circuit_open)::int FROM sct_push_private.worker_control WHERE singleton'), '1');
+        await _betaOpenDisposablePushWindow();
       }
       NotificationDevicesRepository devices(SupabaseClient client, String env) {
         final stamp = SupabaseRealtimeHub.sessionStamp(client.auth.currentSession);
@@ -1381,23 +1463,8 @@ Future<void> _verifyNotificationSync(String key, String email, String password) 
       }
       } finally {
         if (betaInApp) {
-          await _sql("""
-            UPDATE sct_push_private.beta_policy
-               SET push_enqueue_enabled = false, device_register_enabled = false
-             WHERE singleton;
-            UPDATE sct_push_private.worker_control
-               SET circuit_open = true, opened_at = clock_timestamp(), run_id = NULL, run_until = NULL
-             WHERE singleton;
-            DELETE FROM sct_fid_private.allowlist;
-            UPDATE sct_fid_private.control SET enabled = false WHERE singleton;
-          """);
-          expect(await _sql("SELECT (NOT push_enqueue_enabled AND NOT device_register_enabled)::int FROM sct_push_private.beta_policy WHERE singleton"), '1');
-          expect(await _sql('SELECT circuit_open::int FROM sct_push_private.worker_control WHERE singleton'), '1');
-          expect(await _sql('SELECT (run_id IS NULL AND run_until IS NULL)::int FROM sct_push_private.worker_control WHERE singleton'), '1');
-          expect(await _sql('SELECT count(*) FROM sct_fid_private.allowlist'), '0');
-          expect(await _sql('SELECT (NOT enabled)::int FROM sct_fid_private.control WHERE singleton'), '1');
-          expect(await _sql('SELECT (sct_push_private.worker_acquire() IS NULL)::int'), '1');
-          expect(await _sql('SELECT count(*) FROM sct_device_private.active_bindings'), '0');
+          await _betaRestoreFailClosed();
+          await _betaAssertFailClosedState();
           stdout.writeln('PASS: Beta in-app Push fail-closed restored after controlled disposable suites');
         }
       }
@@ -2278,16 +2345,13 @@ Future<void> _measureR44Pilot(String key, String creator, String marginEvent,
     try {
       final latencies=await Future.wait(List.generate(5,(i) async {
         final c=containers[i];
-        // R4 barrier: allow transient provider errors to recover inside the
-        // existing 40s _until budget; approve only when ready and reconciled.
-        // Do not throw on hasError here — that turns recoverable faults into
-        // immediate failures (CDC barrier below already returns false).
+        // R4 barrier: shared authority predicate; allow transient recovery
+        // inside the existing 40s _until budget.
         try {
-          await _until((){
-            final value=withoutObsoleteOperationalData(c.read(pilot));
-            if(value.isLoading || value.hasError || !value.hasValue) return false;
-            return true;
-          });
+          await _until(()=>operationalAsyncBarrierReady(
+            c.read(pilot),
+            authorityCurrent: ()=>c.read(operationalReadScopeProvider)?.isCurrent()==true,
+          ));
         } on TimeoutException {
           throw StateError('R44 pilot provider barrier failed');
         }
@@ -2312,14 +2376,13 @@ Future<void> _measureR44Pilot(String key, String creator, String marginEvent,
         'rss_before=$rssBefore rss_ready=$rssReady');
       final cdcClock=Stopwatch()..start();
       await _sql("UPDATE public.vehicles SET name='R44 pilot CDC' WHERE id='$bus'");
-      // R4 barrier: reject stale AsyncValue under loading/error; require
-      // simultaneous hasValue && !isLoading && !hasError with reconciled CDC.
+      // R4 barrier: shared authority predicate + reconciled CDC name.
       try {
-        await Future.wait(containers.map((c)=>_until((){
-          final value=withoutObsoleteOperationalData(c.read(pilot));
-          if(value.isLoading || value.hasError || !value.hasValue) return false;
-          return value.requireValue.vehicleById(bus)?.name=='R44 pilot CDC';
-        })));
+        await Future.wait(containers.map((c)=>_until(()=>operationalAsyncBarrierReady(
+          c.read(pilot),
+          authorityCurrent: ()=>c.read(operationalReadScopeProvider)?.isCurrent()==true,
+          matchesExpected: (snap)=>snap.vehicleById(bus)?.name=='R44 pilot CDC',
+        ))));
       } on TimeoutException {
         final errored=containers.where((c)=>withoutObsoleteOperationalData(c.read(pilot)).hasError).length;
         throw StateError('R44 pilot CDC barrier failed errored=$errored/${containers.length}');
@@ -2377,13 +2440,12 @@ Future<void> _measureR44Pilot(String key, String creator, String marginEvent,
         (_,value)=>markReady('checkins',value),fireImmediately:true),
     ];
     try {
-      // R4 barrier: reject stale AsyncValue under loading/error; require
-      // reconciled ready value within the existing 40s budget.
+      // R4 barrier: shared authority predicate within the existing 40s budget.
       try {
-        await _until((){
-          final value=withoutObsoleteOperationalData(marginContainer.read(margin));
-          return value.hasValue && !value.isLoading && !value.hasError;
-        });
+        await _until(()=>operationalAsyncBarrierReady(
+          marginContainer.read(margin),
+          authorityCurrent: ()=>marginContainer.read(operationalReadScopeProvider)?.isCurrent()==true,
+        ));
       } on TimeoutException {
         final errored=withoutObsoleteOperationalData(marginContainer.read(margin)).hasError;
         throw StateError('R44 margin provider barrier failed errored=$errored');

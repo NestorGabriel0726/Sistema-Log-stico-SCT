@@ -330,6 +330,11 @@ jobs:
           if [ "$GITHUB_REF" = "refs/heads/sct/beta-inapp-only" ]; then
             grep -Fq 'PASS: Beta in-app Push fail-closed restored after controlled disposable suites' "$RUNNER_TEMP/r33-sdk-validation.log"
             echo 'PASS: Beta in-app Push fail-closed restore marker verified'
+            grep -Fq 'PASS: Beta Dart finally injected-fault scenarios restored fail-closed' "$RUNNER_TEMP/r33-sdk-validation.log"
+            grep -Fq 'PASS: Beta Dart finally fault scenario=partial_open restored fail-closed' "$RUNNER_TEMP/r33-sdk-validation.log"
+            grep -Fq 'PASS: Beta Dart finally fault scenario=after_open restored fail-closed' "$RUNNER_TEMP/r33-sdk-validation.log"
+            grep -Fq 'PASS: Beta Dart finally fault scenario=mid_use restored fail-closed' "$RUNNER_TEMP/r33-sdk-validation.log"
+            echo 'PASS: Beta P6 Dart finally injected-fault markers verified'
             test -f "$RUNNER_TEMP/r33-beta-p6-proofs.log"
             grep -Fq 'PASS: Beta disposable EXIT trap restored fail-closed after injected faults' "$RUNNER_TEMP/r33-beta-p6-proofs.log"
             grep -Fq 'PASS: Beta Realtime injected-fault fail-closed proofs' "$RUNNER_TEMP/r33-beta-p6-proofs.log"

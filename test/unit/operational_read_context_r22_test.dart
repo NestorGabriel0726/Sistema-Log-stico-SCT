@@ -80,6 +80,49 @@ void main() {
     expect(errored.hasValue, isFalse);
   });
 
+  test('R4 shared authority predicate requires ready value and living authority', () {
+    var authority = true;
+    expect(
+      operationalAsyncBarrierReady(
+        const AsyncData(7),
+        authorityCurrent: () => authority,
+        matchesExpected: (v) => v == 7,
+      ),
+      isTrue,
+    );
+    expect(
+      operationalAsyncBarrierReady(
+        const AsyncData(7),
+        authorityCurrent: () => false,
+      ),
+      isFalse,
+    );
+    authority = true;
+    expect(
+      operationalAsyncBarrierReady(
+        AsyncLoading<int>().copyWithPrevious(const AsyncData(7)),
+        authorityCurrent: () => authority,
+      ),
+      isFalse,
+    );
+    expect(
+      operationalAsyncBarrierReady(
+        AsyncError<int>(StateError('x'), StackTrace.empty)
+            .copyWithPrevious(const AsyncData(7)),
+        authorityCurrent: () => authority,
+      ),
+      isFalse,
+    );
+    expect(
+      operationalAsyncBarrierReady(
+        const AsyncData(7),
+        authorityCurrent: () => authority,
+        matchesExpected: (v) => v == 99,
+      ),
+      isFalse,
+    );
+  });
+
   test('R2.2-C/D late results rejected after environment generation or disposal', () async {
     final client = SupabaseClient('https://example.supabase.co', 'public-anon-key');
     addTearDown(client.dispose);

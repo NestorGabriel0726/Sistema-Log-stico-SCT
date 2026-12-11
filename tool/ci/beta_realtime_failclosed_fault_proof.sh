@@ -74,4 +74,5 @@ run_scenario() {
 run_scenario partial_open partial
 run_scenario after_open_before_suite after_open
 run_scenario mid_window_after_enabled mid_window
+# Complementary bash proof only — Dart finally scenarios are the primary P6 path.
 echo 'PASS: Beta Realtime injected-fault fail-closed proofs'

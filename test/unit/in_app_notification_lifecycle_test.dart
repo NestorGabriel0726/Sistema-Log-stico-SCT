@@ -11,10 +11,10 @@ import 'package:transport_logistics/features/notifications/push_client_controlle
 import 'package:transport_logistics/features/notifications/push_preferences.dart';
 
 class _FakeRepo extends NotificationsRepository {
-  _FakeRepo({this.current = true})
+  _FakeRepo({this.current = true, this.label = 'A'})
       : super(
           userId: 'u',
-          environmentId: 'e',
+          environmentId: 'e-$label',
           checkScope: () {},
           readPage: (_, __) async => const [],
           markOne: (_) async => false,
@@ -23,7 +23,8 @@ class _FakeRepo extends NotificationsRepository {
         );
 
   int reconciles = 0;
-  final bool current;
+  bool current;
+  final String label;
 
   @override
   bool get isCurrent => current;
@@ -34,9 +35,12 @@ class _FakeRepo extends NotificationsRepository {
   }
 }
 
+final _repoSlot = StateProvider<_FakeRepo?>((_) => null);
+
 void main() {
   setUp(() {
     PushClientController.debugConstructionCount = 0;
+    PushClientAccessProbe.reset();
   });
 
   test('Beta suspends Push controller construction', () {
@@ -44,23 +48,33 @@ void main() {
   });
 
   test('pushClientControllerProvider returns null without constructing controller', () {
-    // No overrides: if the Beta short-circuit failed, DI would attempt real
-    // construction. Override-null alone does not prove non-construction.
     final container = ProviderContainer();
     addTearDown(container.dispose);
+    PushClientAccessProbe.noteDeliberateTestRead();
     expect(container.read(pushClientControllerProvider), isNull);
     expect(PushClientController.debugConstructionCount, 0);
+    expect(PushClientAccessProbe.providerReads, greaterThan(0));
+    expect(PushClientAccessProbe.suspendedShortCircuits, greaterThan(0));
+    expect(PushClientAccessProbe.deliberateTestReads, 1);
+    // Positive sensitivity: deliberate read is counted; adapter path unused.
+    expect(PushClientAccessProbe.adapterResolves, 0);
   });
 
   testWidgets('TransportApp tree uses InAppNotificationLifecycleBoundary under Beta',
       (tester) async {
     expect(BetaInAppOnly.pushSuspended, isTrue);
+    final beforeReads = PushClientAccessProbe.providerReads;
+    final beforeConstruct = PushClientController.debugConstructionCount;
     await tester.binding.setSurfaceSize(const Size(1280, 900));
     await tester.pumpWidget(const ProviderScope(child: TransportApp()));
     await tester.pumpAndSettle();
     expect(find.byType(InAppNotificationLifecycleBoundary), findsOneWidget);
     expect(find.byType(PushLifecycleBoundary), findsNothing);
+    expect(PushClientController.debugConstructionCount, beforeConstruct);
+    // Operational tree must not construct Push; any probe reads stay short-circuited.
+    expect(PushClientAccessProbe.adapterResolves, 0);
     expect(PushClientController.debugConstructionCount, 0);
+    expect(PushClientAccessProbe.providerReads, greaterThanOrEqualTo(beforeReads));
   });
 
   testWidgets('in-app lifecycle reconciles on resumed without Push construction',
@@ -108,7 +122,6 @@ void main() {
     );
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     await tester.pump();
-    // Invalid authority: repo present but not current.
     final stale = _FakeRepo(current: false);
     await tester.pumpWidget(
       ProviderScope(
@@ -123,6 +136,58 @@ void main() {
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     await tester.pump();
     expect(stale.reconciles, 0);
+  });
+
+  testWidgets('A→B→A authority transitions on the same active tree', (tester) async {
+    final repoA = _FakeRepo(label: 'A');
+    final repoB = _FakeRepo(label: 'B');
+    final repoA2 = _FakeRepo(label: 'A2');
+    late ProviderContainer container;
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          _repoSlot.overrideWith((ref) => repoA),
+          notificationsRepositoryProvider.overrideWith(
+            (ref) => ref.watch(_repoSlot),
+          ),
+        ],
+        child: Consumer(
+          builder: (context, ref, _) {
+            container = ProviderScope.containerOf(context);
+            return const InAppNotificationLifecycleBoundary(
+              child: SizedBox(width: 1, height: 1),
+            );
+          },
+        ),
+      ),
+    );
+    // A: resume reconciles current env.
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+    expect(repoA.reconciles, 1);
+    expect(repoB.reconciles, 0);
+    // Revocation: obsolete A no longer reconciles.
+    repoA.current = false;
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+    expect(repoA.reconciles, 1);
+    // Switch to B on the same tree (no unmount of boundary).
+    container.read(_repoSlot.notifier).state = repoB;
+    await tester.pump();
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+    expect(repoB.reconciles, 1);
+    expect(repoA.reconciles, 1);
+    // Return to a fresh A generation — obsolete A remains unused.
+    container.read(_repoSlot.notifier).state = repoA2;
+    await tester.pump();
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+    expect(repoA2.reconciles, 1);
+    expect(repoA.reconciles, 1);
+    expect(repoB.reconciles, 1);
+    expect(PushClientController.debugConstructionCount, 0);
+    expect(PushClientAccessProbe.adapterResolves, 0);
   });
 
   testWidgets('observer removed after dispose; obsolete repo not reused', (tester) async {
