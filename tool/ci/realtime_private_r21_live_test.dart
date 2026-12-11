@@ -316,17 +316,20 @@ Future<void> _verifyBetaDartFailClosedFaults() async {
   });
 
   // Sensitivity: shared finally skip must leave fail-closed verify failing.
+  // Body always throws — assert via caught flag (no dead fail() after await).
   _BetaDisposablePushWindow.debugSkipRestore = true;
   try {
+    Object? skipCaught;
     try {
       await _BetaDisposablePushWindow.run(() async {
         throw StateError('BETA_P6_SKIP_RESTORE');
       });
-      fail('expected skip-restore injected exception');
     } catch (error) {
       if (error is TestFailure) rethrow;
-      expect('$error', contains('BETA_P6_SKIP_RESTORE'));
+      skipCaught = error;
     }
+    expect(skipCaught, isNotNull, reason: 'expected skip-restore injected exception');
+    expect('$skipCaught', contains('BETA_P6_SKIP_RESTORE'));
     var verifyFailed = false;
     try {
       await _betaAssertFailClosedState();
@@ -1360,11 +1363,9 @@ Future<void> _verifyNotificationSync(String key, String email, String password) 
       expect((await writer.load()).unreadCount, 1);
       stdout.writeln('PASS: R3.3 same-account relogin, persistent history and different-account isolation');
       // Beta in-app-only: Push suites run only in the shared disposable window.
-      // Dart fault proofs and the main suite use [_BetaDisposablePushWindow.run].
+      // Dart P6 fault proofs also use [_BetaDisposablePushWindow.run], but are
+      // scheduled after R42 root-volume CAPTURE (see passenger pagination).
       final betaInApp = Platform.environment['SCT_BETA_INAPP_ONLY'] == '1';
-      if (betaInApp) {
-        await _verifyBetaDartFailClosedFaults();
-      }
       Future<void> pushSuites() async {
       NotificationDevicesRepository devices(SupabaseClient client, String env) {
         final stamp = SupabaseRealtimeHub.sessionStamp(client.auth.currentSession);
@@ -4609,58 +4610,11 @@ Future<void> _verifyPassengerPagination(String key,
               'api_ms=${apiClock.elapsedMilliseconds} executor_ms=${executorClock.elapsedMilliseconds}');
         }
       }
+      // Authorized identity parity only before the timed CAPTURE. Revocation
+      // scans and EXPLAIN ANALYZE diagnostics run after OPEN so they cannot
+      // push the fixed 8s CAPTURE over the budget (no timeout/volume change).
       await verifySourcePolicyParity(client,user);
-      // The same signed JWT must lose access on real membership revocation.
-      await _sql("UPDATE public.congregation_members SET role='MEMBER' "
-          "WHERE congregation_id='$_congregation' AND user_id='$user'");
-      try {
-        await verifySourcePolicyParity(client,user);
-      } finally {
-        await _sql("UPDATE public.congregation_members SET role='ADMIN' "
-            "WHERE congregation_id='$_congregation' AND user_id='$user'");
-      }
       await financialScope.requireFinance(financialEvent);
-      stdout.writeln('PASS: R4.2-C2B optimized source SELECT exact identity parity original predicates authorized and revoked');
-      // Diagnose the real source access paths under the same non-bypass
-      // executor role. Only fixed relation labels, timings and plan node
-      // counts leave the disposable database; never emit raw EXPLAIN output.
-      for (final entry in <String,String>{
-        'roots': "SELECT p.id FROM public.passages p WHERE p.event_id='$financialEvent' AND p.status<>'CANCELLED'",
-        'links': "SELECT l.id FROM public.passage_passengers l JOIN public.passages p ON p.id=l.passage_id WHERE p.event_id='$financialEvent' AND p.status<>'CANCELLED'",
-        'passengers': "SELECT ep.id FROM public.event_passengers ep JOIN public.passage_passengers l ON l.event_passenger_id=ep.id JOIN public.passages p ON p.id=l.passage_id WHERE p.event_id='$financialEvent' AND ep.event_id='$financialEvent' AND p.status<>'CANCELLED'",
-        'days': "SELECT d.id FROM public.passenger_days d JOIN public.event_passengers ep ON ep.id=d.event_passenger_id WHERE ep.event_id='$financialEvent'",
-      }.entries) {
-        final timer = Stopwatch()..start();
-        try {
-          final raw = await _sql("BEGIN; SET LOCAL ROLE sct_financial_snapshot_executor; "
-              "SET LOCAL statement_timeout='8s'; SET LOCAL request.jwt.claim.sub='$user'; "
-              "SET LOCAL request.jwt.claims='{\"sub\":\"$user\",\"role\":\"authenticated\"}'; "
-              "EXPLAIN (ANALYZE, FORMAT JSON, TIMING OFF) ${entry.value}; ROLLBACK;");
-          final result = (jsonDecode(raw) as List).single as Map;
-          final jit = result['JIT'] as Map?;
-          final jitTiming = jit?['Timing'] as Map?;
-          final jitTotal = (jitTiming?['Total'] as num?) ?? 0;
-          stdout.writeln('R42C2M_SOURCE_JIT relation=${entry.key} functions=${jit?['Functions'] ?? 0} total_ms=$jitTotal');
-          var hashed = 0;
-          var nested = 0;
-          void inspect(Map node) {
-            if ((node['Filter']?.toString() ?? '').contains('hashed SubPlan')) hashed++;
-            if (node['Node Type'] == 'Nested Loop') nested++;
-            for (final child in (node['Plans'] as List? ?? const [])) {
-              inspect(child as Map);
-            }
-          }
-          inspect(result['Plan'] as Map);
-          stdout.writeln('R42C2B_SOURCE_PLAN relation=${entry.key} elapsed_ms=${timer.elapsedMilliseconds} execution_ms=${result['Execution Time']} hashed_filters=$hashed nested_loops=$nested');
-        } catch (error) {
-          // A diagnostic failure must not replace the mandatory full snapshot
-          // gate. Keep the safe category and attempt the real capture below.
-          final category = error is _FixtureSqlFailure ? error.state : _safeError(error);
-          stdout.writeln('R42C2B_SOURCE_PLAN relation=${entry.key} outcome=error category=$category elapsed_ms=${timer.elapsedMilliseconds}');
-        } finally {
-          timer.stop();
-        }
-      }
       // Plan-only comparison of the exact versioned INSERT, including source
       // and staging RLS, with the real scope and isolated executor. No raw
       // EXPLAIN, query, IDs or JWT in logs. No execution of the prepared INSERT.
@@ -4675,42 +4629,6 @@ Future<void> _verifyPassengerPagination(String key,
           .replaceAll(RegExp(r'\bp_event_id\b'),r'$2')
           .replaceAll(RegExp(r'\bp_passage_id\b'),r'$3')
           .replaceAll(RegExp(r'\bv_id\b'),r'$4');
-      final jitSettings = await _sql("SELECT pg_catalog.current_setting('jit')||':'||"
-          "pg_catalog.pg_jit_available()::text||':'||pg_catalog.current_setting('jit_above_cost')");
-      expect(RegExp(r'^(on|off):(true|false):-?[0-9]+([.][0-9]+)?$').hasMatch(jitSettings),isTrue);
-      stdout.writeln('R42C2M_JIT_SETTINGS configured:available:threshold=$jitSettings');
-      for (final mode in ['force_generic_plan','force_custom_plan']) {
-        for (final profile in ['baseline','disabled']) {
-        final jitOverride = profile=='disabled' ? "SET LOCAL jit=off; " : '';
-        final planJson = await _sql("BEGIN; SET LOCAL ROLE sct_financial_snapshot_executor; "
-            "SET LOCAL statement_timeout='8s'; SET LOCAL plan_cache_mode='$mode'; $jitOverride"
-            "SET LOCAL request.jwt.claim.sub='$user'; "
-            "SET LOCAL request.jwt.claims='{\"sub\":\"$user\",\"role\":\"authenticated\"}'; "
-            "PREPARE r42_capture(uuid,uuid,uuid,uuid) AS $captureSql "
-            "EXPLAIN (FORMAT JSON) EXECUTE r42_capture('$_congregation','$financialEvent',"
-            "NULL,'00000000-0000-4000-8000-000000000001'); ROLLBACK;");
-        final planDocument = (jsonDecode(planJson) as List).single as Map;
-        final plan = planDocument['Plan'] as Map;
-        final jit = planDocument['JIT'] as Map?;
-        final jitFunctions = (jit?['Functions'] as num?) ?? 0;
-        if (profile=='disabled') expect(jitFunctions,0);
-        var nested = 0;
-        var hashes = 0;
-        var nodes = 0;
-        void walk(Map node) {
-          nodes++;
-          if (node['Node Type']=='Nested Loop') nested++;
-          if (node['Node Type']=='Hash Join') hashes++;
-          for (final child in (node['Plans'] as List? ?? const [])) {
-            walk(child as Map);
-          }
-        }
-        walk(plan);
-        expect(nodes,greaterThan(0));
-        final cost = plan['Total Cost'] as num;
-        stdout.writeln('R42C2M_PLAN mode=$mode profile=$profile nodes=$nodes nested_loops=$nested hash_joins=$hashes cost=$cost jit_functions=$jitFunctions');
-        }
-      }
       Future<dynamic> openRootWithFailureDiagnostics() async {
         try {
           return await openPaged(financialEvent);
@@ -4748,7 +4666,6 @@ Future<void> _verifyPassengerPagination(String key,
           rethrow;
         }
       }
-      // Policy/EXPLAIN diagnostics above can outrun the post-insert ANALYZE.
       // Re-normalize statistics immediately before the timed event-wide CAPTURE
       // under the fixed 8s budget. No timeout/volume change.
       step?.call('r42c2b_root_volume_capture');
@@ -4898,6 +4815,96 @@ Future<void> _verifyPassengerPagination(String key,
       expect(await _sql("SELECT count(*) FROM sct_financial_snapshot_private.rows WHERE snapshot_id='$rootSid'"), '0');
       expect(await readPaged(client, rootSid, 0), isNull);
       stdout.writeln('PASS: R4.2-C2B real root volume 5001 passages links passengers days totals exact identities cents and cleanup');
+
+      // Post-CAPTURE: revocation parity + source/plan diagnostics (heavy work
+      // kept off the fixed 8s OPEN critical path).
+      await _sql("UPDATE public.congregation_members SET role='MEMBER' "
+          "WHERE congregation_id='$_congregation' AND user_id='$user'");
+      try {
+        await verifySourcePolicyParity(client,user);
+      } finally {
+        await _sql("UPDATE public.congregation_members SET role='ADMIN' "
+            "WHERE congregation_id='$_congregation' AND user_id='$user'");
+      }
+      await financialScope.requireFinance(financialEvent);
+      stdout.writeln('PASS: R4.2-C2B optimized source SELECT exact identity parity original predicates authorized and revoked');
+      for (final entry in <String,String>{
+        'roots': "SELECT p.id FROM public.passages p WHERE p.event_id='$financialEvent' AND p.status<>'CANCELLED'",
+        'links': "SELECT l.id FROM public.passage_passengers l JOIN public.passages p ON p.id=l.passage_id WHERE p.event_id='$financialEvent' AND p.status<>'CANCELLED'",
+        'passengers': "SELECT ep.id FROM public.event_passengers ep JOIN public.passage_passengers l ON l.event_passenger_id=ep.id JOIN public.passages p ON p.id=l.passage_id WHERE p.event_id='$financialEvent' AND ep.event_id='$financialEvent' AND p.status<>'CANCELLED'",
+        'days': "SELECT d.id FROM public.passenger_days d JOIN public.event_passengers ep ON ep.id=d.event_passenger_id WHERE ep.event_id='$financialEvent'",
+      }.entries) {
+        final timer = Stopwatch()..start();
+        try {
+          final raw = await _sql("BEGIN; SET LOCAL ROLE sct_financial_snapshot_executor; "
+              "SET LOCAL statement_timeout='8s'; SET LOCAL request.jwt.claim.sub='$user'; "
+              "SET LOCAL request.jwt.claims='{\"sub\":\"$user\",\"role\":\"authenticated\"}'; "
+              "EXPLAIN (ANALYZE, FORMAT JSON, TIMING OFF) ${entry.value}; ROLLBACK;");
+          final result = (jsonDecode(raw) as List).single as Map;
+          final jit = result['JIT'] as Map?;
+          final jitTiming = jit?['Timing'] as Map?;
+          final jitTotal = (jitTiming?['Total'] as num?) ?? 0;
+          stdout.writeln('R42C2M_SOURCE_JIT relation=${entry.key} functions=${jit?['Functions'] ?? 0} total_ms=$jitTotal');
+          var hashed = 0;
+          var nested = 0;
+          void inspect(Map node) {
+            if ((node['Filter']?.toString() ?? '').contains('hashed SubPlan')) hashed++;
+            if (node['Node Type'] == 'Nested Loop') nested++;
+            for (final child in (node['Plans'] as List? ?? const [])) {
+              inspect(child as Map);
+            }
+          }
+          inspect(result['Plan'] as Map);
+          stdout.writeln('R42C2B_SOURCE_PLAN relation=${entry.key} elapsed_ms=${timer.elapsedMilliseconds} execution_ms=${result['Execution Time']} hashed_filters=$hashed nested_loops=$nested');
+        } catch (error) {
+          final category = error is _FixtureSqlFailure ? error.state : _safeError(error);
+          stdout.writeln('R42C2B_SOURCE_PLAN relation=${entry.key} outcome=error category=$category elapsed_ms=${timer.elapsedMilliseconds}');
+        } finally {
+          timer.stop();
+        }
+      }
+      final jitSettings = await _sql("SELECT pg_catalog.current_setting('jit')||':'||"
+          "pg_catalog.pg_jit_available()::text||':'||pg_catalog.current_setting('jit_above_cost')");
+      expect(RegExp(r'^(on|off):(true|false):-?[0-9]+([.][0-9]+)?$').hasMatch(jitSettings),isTrue);
+      stdout.writeln('R42C2M_JIT_SETTINGS configured:available:threshold=$jitSettings');
+      for (final mode in ['force_generic_plan','force_custom_plan']) {
+        for (final profile in ['baseline','disabled']) {
+        final jitOverride = profile=='disabled' ? "SET LOCAL jit=off; " : '';
+        final planJson = await _sql("BEGIN; SET LOCAL ROLE sct_financial_snapshot_executor; "
+            "SET LOCAL statement_timeout='8s'; SET LOCAL plan_cache_mode='$mode'; $jitOverride"
+            "SET LOCAL request.jwt.claim.sub='$user'; "
+            "SET LOCAL request.jwt.claims='{\"sub\":\"$user\",\"role\":\"authenticated\"}'; "
+            "PREPARE r42_capture(uuid,uuid,uuid,uuid) AS $captureSql "
+            "EXPLAIN (FORMAT JSON) EXECUTE r42_capture('$_congregation','$financialEvent',"
+            "NULL,'00000000-0000-4000-8000-000000000001'); ROLLBACK;");
+        final planDocument = (jsonDecode(planJson) as List).single as Map;
+        final plan = planDocument['Plan'] as Map;
+        final jit = planDocument['JIT'] as Map?;
+        final jitFunctions = (jit?['Functions'] as num?) ?? 0;
+        if (profile=='disabled') expect(jitFunctions,0);
+        var nested = 0;
+        var hashes = 0;
+        var nodes = 0;
+        void walk(Map node) {
+          nodes++;
+          if (node['Node Type']=='Nested Loop') nested++;
+          if (node['Node Type']=='Hash Join') hashes++;
+          for (final child in (node['Plans'] as List? ?? const [])) {
+            walk(child as Map);
+          }
+        }
+        walk(plan);
+        expect(nodes,greaterThan(0));
+        final cost = plan['Total Cost'] as num;
+        stdout.writeln('R42C2M_PLAN mode=$mode profile=$profile nodes=$nodes nested_loops=$nested hash_joins=$hashes cost=$cost jit_functions=$jitFunctions');
+        }
+      }
+
+      // Dart P6 fault proofs: after CAPTURE + diagnostics, sharing the same
+      // [_BetaDisposablePushWindow] mechanism used by the Push suites.
+      if (Platform.environment['SCT_BETA_INAPP_ONLY'] == '1') {
+        await _verifyBetaDartFailClosedFaults();
+      }
 
       // Two independently authorized environments and two real concurrent
       // transactions. An uncommitted revocation holds the first epoch row;
