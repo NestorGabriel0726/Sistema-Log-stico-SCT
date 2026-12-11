@@ -159,3 +159,10 @@ Não há outra lacuna local concreta de paridade de transporte equivalente às p
 ## Hardening efetivo do netns Node (implementação local)
 
 Após a baseline `348b2d4`, o isolador descartável passa a: preparar loopback/mount sob root; expor somente o diretório privado do relay (`0700`/`0600`); cobrir `/tmp` com tmpfs; lançar o filho via `setpriv` com uid/gid do invocador, capabilities/bounding set zerados, `no_new_privs` e `PDEATHSIG`; provar IPv4/IPv6 deny+loopback; negar sockets Unix não autorizados (decoy `/tmp` + abstract); reaper recursivo em cancel/timeout (`--kill-child=SIGTERM` + `killpg`/descendentes). Marcadores obrigatórios no self-test CI. TLS, identidades independentes, gates Deno e paridade 9/4/5/3/4/2 preservados. Homologação integral condicionada à execução CI deste tip; sem F5/R5/produção.
+
+
+## Integração oficial FF e tip e0c3426 (11/12/2026 UTC)
+
+FF-only de `63dd6e3` (native-transport) para `sct/android-web-windows`. Tip `e0c3426`: 6/6·11/11. Transporte nativo Node 24.24.0 + netns/stages/lifecycle permanece **homologado só no escopo descartável CI**; endpoint/CA/rota, Cloud Run, Secret Manager, CRL/JWKS live e hardware físico continuam externos.
+
+Correção financeira local pós-FF: índice `public.passage_passengers(passage_id)` (mig 75) após Seq Scan ×1205 sob LATERAL da mig 74 na margem 8437 — sem alterar RLS/timeouts/volumes/concorrência. Clean reset 75 migrations; corpo nest-loop 74 idêntico ao tip `e7a01fe` (sha256 `27b54327…`); índice sha256 `26c1daf2…`. R4.4B1/B2a/R4.5 verdes no Realtime 48681204810. Sem F5, Push real ou provisionamento.
