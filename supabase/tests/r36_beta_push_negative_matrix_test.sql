@@ -1,5 +1,5 @@
 BEGIN;
-SELECT plan(70);
+SELECT plan(80);
 
 SELECT ok(EXISTS(SELECT 1 FROM sct_push_private.beta_policy WHERE singleton
   AND NOT push_enqueue_enabled AND NOT device_register_enabled), 'beta fail-closed');
@@ -13,6 +13,17 @@ INSERT INTO public.congregation_members(congregation_id,user_id,role,status) VAL
  ('e3763000-0000-4000-8000-000000000002','e3763000-0000-4000-8000-000000000001','ADMIN','ACTIVE');
 INSERT INTO auth.sessions(id,user_id,created_at,updated_at) VALUES
  ('e3763000-0000-4000-8000-000000000003','e3763000-0000-4000-8000-000000000001',now(),now());
+
+CREATE TEMP VIEW beta_negative_state AS
+SELECT jsonb_build_object(
+ 'fid_scopes',(SELECT coalesce(jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)::text),'[]'::jsonb) FROM sct_fid_private.scopes t),
+ 'fid_challenges',(SELECT coalesce(jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)::text),'[]'::jsonb) FROM sct_fid_private.challenges t),
+ 'fid_proofs',(SELECT coalesce(jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)::text),'[]'::jsonb) FROM sct_fid_private.proofs t),
+ 'enrollment',(SELECT coalesce(jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)::text),'[]'::jsonb) FROM sct_enrollment_private.reservations t),
+ 'outbox',(SELECT coalesce(jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)::text),'[]'::jsonb) FROM sct_push_private.outbox t),
+ 'jobs',(SELECT coalesce(jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)::text),'[]'::jsonb) FROM sct_push_private.jobs t)
+) AS state;
+CREATE TEMP TABLE beta_negative_before AS SELECT state FROM beta_negative_state;
 
 SET LOCAL ROLE authenticated;
 SET LOCAL request.jwt.claim.sub='e3763000-0000-4000-8000-000000000001';
@@ -88,21 +99,21 @@ SELECT ok(NOT has_function_privilege('service_role','public.complete_notificatio
 -- 18 direct _impl calls: 6 functions × anon/authenticated/service_role.
 SET LOCAL ROLE authenticated;
 SELECT throws_ok($$SELECT public.open_notification_device_context_impl('e3763000-0000-4000-8000-000000000002')$$,
-  '42501', NULL, 'open _impl call denied authenticated');
+  '42501', 'permission denied for function open_notification_device_context_impl', 'open _impl call denied authenticated');
 SELECT throws_ok($$SELECT public.register_notification_device_impl('e3763000-0000-4000-8000-000000000002',1,0,'ANDROID','beta-neg-token-xxxx')$$,
-  '42501', NULL, 'register _impl call denied authenticated');
+  '42501', 'permission denied for function register_notification_device_impl', 'register _impl call denied authenticated');
 SELECT throws_ok($$SELECT public.begin_notification_device_proof_impl('e3763000-0000-4000-8000-000000000002',1,0,'ANDROID','beta-neg-token-xxxx')$$,
-  '42501', NULL, 'begin_proof _impl call denied authenticated');
+  '42501', 'permission denied for function begin_notification_device_proof_impl', 'begin_proof _impl call denied authenticated');
 SELECT throws_ok($$SELECT public.select_secure_notification_device_context_impl('e3763000-0000-4000-8000-000000000002',0,0)$$,
-  '42501', NULL, 'select_secure _impl call denied authenticated');
+  '42501', 'permission denied for function select_secure_notification_device_context_impl', 'select_secure _impl call denied authenticated');
 SELECT throws_ok($$SELECT public.set_notification_device_consent_impl('e3763000-0000-4000-8000-000000000002',0,0,true)$$,
-  '42501', NULL, 'consent _impl call denied authenticated');
+  '42501', 'permission denied for function set_notification_device_consent_impl', 'consent _impl call denied authenticated');
 SELECT throws_ok($$SELECT public.complete_notification_device_proof_impl('e3763000-0000-4000-8000-000000000002',0,0,
   'e3763000-0000-4000-8000-000000000099','aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa')$$,
-  '42501', NULL, 'complete_proof _impl call denied authenticated');
+  '42501', 'permission denied for function complete_notification_device_proof_impl', 'complete_proof _impl call denied authenticated');
 SELECT throws_ok($$SELECT sct_fid_private.open_scope(
-  'e3763000-0000-4000-8000-000000000002',0,0,'p','a',
-  'e3763000-0000-4000-8000-000000000001','h',false)$$,
+  'e3763000-0000-4000-8000-000000000002',0,0,'beta-fixture','test.sct.fixture',
+  'e3763000-0000-4000-8000-000000000001','04'||repeat('a',128),true)$,
   '42501', NULL, 'FID open_scope call denied authenticated');
 SELECT throws_ok($$SELECT sct_fid_private.begin_challenge(
   'e3763000-0000-4000-8000-000000000099','e3763000-0000-4000-8000-000000000098',
@@ -115,47 +126,47 @@ SELECT throws_ok($$SELECT sct_enrollment_private.reserve(
   'e3763000-0000-4000-8000-000000000002',
   'e3763000-0000-4000-8000-000000000003',
   'e3763000-0000-4000-8000-000000000099',
-  'hash',60)$$,
+  repeat('a',64),60)$,
   '42501', NULL, 'enrollment reserve call denied authenticated');
 SELECT throws_ok($$SELECT sct_enrollment_private.claim(
   'e3763000-0000-4000-8000-000000000001',
   'e3763000-0000-4000-8000-000000000002',
   'e3763000-0000-4000-8000-000000000003',
   'e3763000-0000-4000-8000-000000000099',
-  'hash','key','e3763000-0000-4000-8000-000000000097')$$,
+  repeat('a',64),'04'||repeat('b',128),'e3763000-0000-4000-8000-000000000097')$$,
   '42501', NULL, 'enrollment claim call denied authenticated');
 RESET ROLE;
 
 SET LOCAL ROLE anon;
 SELECT throws_ok($$SELECT public.open_notification_device_context_impl('e3763000-0000-4000-8000-000000000002')$$,
-  '42501', NULL, 'open _impl call denied anon');
+  '42501', 'permission denied for function open_notification_device_context_impl', 'open _impl call denied anon');
 SELECT throws_ok($$SELECT public.register_notification_device_impl('e3763000-0000-4000-8000-000000000002',1,0,'ANDROID','beta-neg-token-xxxx')$$,
-  '42501', NULL, 'register _impl call denied anon');
+  '42501', 'permission denied for function register_notification_device_impl', 'register _impl call denied anon');
 SELECT throws_ok($$SELECT public.begin_notification_device_proof_impl('e3763000-0000-4000-8000-000000000002',1,0,'ANDROID','beta-neg-token-xxxx')$$,
-  '42501', NULL, 'begin_proof _impl call denied anon');
+  '42501', 'permission denied for function begin_notification_device_proof_impl', 'begin_proof _impl call denied anon');
 SELECT throws_ok($$SELECT public.select_secure_notification_device_context_impl('e3763000-0000-4000-8000-000000000002',0,0)$$,
-  '42501', NULL, 'select_secure _impl call denied anon');
+  '42501', 'permission denied for function select_secure_notification_device_context_impl', 'select_secure _impl call denied anon');
 SELECT throws_ok($$SELECT public.set_notification_device_consent_impl('e3763000-0000-4000-8000-000000000002',0,0,true)$$,
-  '42501', NULL, 'consent _impl call denied anon');
+  '42501', 'permission denied for function set_notification_device_consent_impl', 'consent _impl call denied anon');
 SELECT throws_ok($$SELECT public.complete_notification_device_proof_impl('e3763000-0000-4000-8000-000000000002',0,0,
   'e3763000-0000-4000-8000-000000000099','aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa')$$,
-  '42501', NULL, 'complete_proof _impl call denied anon');
+  '42501', 'permission denied for function complete_notification_device_proof_impl', 'complete_proof _impl call denied anon');
 RESET ROLE;
 
 SET LOCAL ROLE service_role;
 SELECT throws_ok($$SELECT public.open_notification_device_context_impl('e3763000-0000-4000-8000-000000000002')$$,
-  '42501', NULL, 'open _impl call denied service_role');
+  '42501', 'permission denied for function open_notification_device_context_impl', 'open _impl call denied service_role');
 SELECT throws_ok($$SELECT public.register_notification_device_impl('e3763000-0000-4000-8000-000000000002',1,0,'ANDROID','beta-neg-token-xxxx')$$,
-  '42501', NULL, 'register _impl call denied service_role');
+  '42501', 'permission denied for function register_notification_device_impl', 'register _impl call denied service_role');
 SELECT throws_ok($$SELECT public.begin_notification_device_proof_impl('e3763000-0000-4000-8000-000000000002',1,0,'ANDROID','beta-neg-token-xxxx')$$,
-  '42501', NULL, 'begin_proof _impl call denied service_role');
+  '42501', 'permission denied for function begin_notification_device_proof_impl', 'begin_proof _impl call denied service_role');
 SELECT throws_ok($$SELECT public.select_secure_notification_device_context_impl('e3763000-0000-4000-8000-000000000002',0,0)$$,
-  '42501', NULL, 'select_secure _impl call denied service_role');
+  '42501', 'permission denied for function select_secure_notification_device_context_impl', 'select_secure _impl call denied service_role');
 SELECT throws_ok($$SELECT public.set_notification_device_consent_impl('e3763000-0000-4000-8000-000000000002',0,0,true)$$,
-  '42501', NULL, 'consent _impl call denied service_role');
+  '42501', 'permission denied for function set_notification_device_consent_impl', 'consent _impl call denied service_role');
 SELECT throws_ok($$SELECT public.complete_notification_device_proof_impl('e3763000-0000-4000-8000-000000000002',0,0,
   'e3763000-0000-4000-8000-000000000099','aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa')$$,
-  '42501', NULL, 'complete_proof _impl call denied service_role');
+  '42501', 'permission denied for function complete_notification_device_proof_impl', 'complete_proof _impl call denied service_role');
 SELECT throws_ok($$SELECT sct_fid_private.begin_challenge(
   'e3763000-0000-4000-8000-000000000099','e3763000-0000-4000-8000-000000000098',
   repeat('a',64),repeat('b',64),'{}'::jsonb,'{}'::jsonb,repeat('c',64))$$,
@@ -167,8 +178,48 @@ SELECT throws_ok($$SELECT sct_enrollment_private.claim(
   'e3763000-0000-4000-8000-000000000002',
   'e3763000-0000-4000-8000-000000000003',
   'e3763000-0000-4000-8000-000000000099',
-  'hash','key','e3763000-0000-4000-8000-000000000097')$$,
+  repeat('a',64),'04'||repeat('b',128),'e3763000-0000-4000-8000-000000000097')$$,
   '42501', NULL, 'enrollment claim call denied service_role');
+RESET ROLE;
+
+SET LOCAL ROLE anon;
+SELECT throws_ok($SELECT sct_fid_private.open_scope(
+  'e3763000-0000-4000-8000-000000000002',0,0,'p','a',
+  'e3763000-0000-4000-8000-000000000001','h',false)$,
+  '42501', NULL, 'FID open_scope call denied anon');
+SELECT throws_ok($SELECT sct_fid_private.begin_challenge(
+  'e3763000-0000-4000-8000-000000000099','e3763000-0000-4000-8000-000000000098',
+  repeat('a',64),repeat('b',64),'{}'::jsonb,'{}'::jsonb,repeat('c',64))$,
+  '42501', NULL, 'FID begin_challenge call denied anon');
+SELECT throws_ok($SELECT sct_fid_private.read_scope('e3763000-0000-4000-8000-000000000099')$,
+  '42501', NULL, 'FID read_scope call denied anon');
+SELECT throws_ok($SELECT sct_enrollment_private.reserve(
+  'e3763000-0000-4000-8000-000000000001',
+  'e3763000-0000-4000-8000-000000000002',
+  'e3763000-0000-4000-8000-000000000003',
+  'e3763000-0000-4000-8000-000000000099',
+  'hash',60)$,
+  '42501', NULL, 'enrollment reserve call denied anon');
+SELECT throws_ok($SELECT sct_enrollment_private.claim(
+  'e3763000-0000-4000-8000-000000000001',
+  'e3763000-0000-4000-8000-000000000002',
+  'e3763000-0000-4000-8000-000000000003',
+  'e3763000-0000-4000-8000-000000000099',
+  repeat('a',64),'04'||repeat('b',128),'e3763000-0000-4000-8000-000000000097')$,
+  '42501', NULL, 'enrollment claim call denied anon');
+RESET ROLE;
+SET LOCAL ROLE service_role;
+SELECT throws_ok($SELECT sct_fid_private.open_scope(
+  'e3763000-0000-4000-8000-000000000002',0,0,'p','a',
+  'e3763000-0000-4000-8000-000000000001','h',false)$,
+  '42501', NULL, 'FID open_scope call denied service_role');
+SELECT throws_ok($SELECT sct_enrollment_private.reserve(
+  'e3763000-0000-4000-8000-000000000001',
+  'e3763000-0000-4000-8000-000000000002',
+  'e3763000-0000-4000-8000-000000000003',
+  'e3763000-0000-4000-8000-000000000099',
+  'hash',60)$,
+  '42501', NULL, 'enrollment reserve call denied service_role');
 RESET ROLE;
 
 -- P5-C FID / enrollment privilege mapping (complementary to direct calls).
@@ -192,5 +243,15 @@ SELECT ok(NOT has_function_privilege('authenticated','sct_enrollment_private.cla
 SELECT ok(sct_push_private.worker_acquire() IS NULL, 'worker acquire denied');
 SELECT is((SELECT count(*) FROM sct_device_private.active_bindings), 0::bigint, 'zero real destinations');
 
+SELECT is((SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+ CROSS JOIN LATERAL aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a
+ WHERE n.nspname='public' AND p.proname IN ('open_notification_device_context_impl','register_notification_device_impl','begin_notification_device_proof_impl','select_secure_notification_device_context_impl','set_notification_device_consent_impl','complete_notification_device_proof_impl')
+ AND a.grantee=0 AND a.privilege_type='EXECUTE'),0::bigint,'no explicit or default PUBLIC execute');
+SELECT is((SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+ CROSS JOIN (VALUES ('sct_fid_proof_fixture'),('sct_attestation_fixture'),('sct_push_worker_simulated'),('sct_enroll_verify_ci'),('sct_enroll_trust_ci')) r(role_name)
+ WHERE n.nspname='public' AND p.proname IN ('open_notification_device_context_impl','register_notification_device_impl','begin_notification_device_proof_impl','select_secure_notification_device_context_impl','set_notification_device_consent_impl','complete_notification_device_proof_impl')
+ AND has_function_privilege(r.role_name,p.oid,'EXECUTE')),0::bigint,'restricted identities have no direct impl execute');
+SELECT is((SELECT state FROM beta_negative_state),(SELECT state FROM beta_negative_before),
+ 'negative calls preserve FID enrollment outbox and job rows');
 SELECT * FROM finish();
 ROLLBACK;

@@ -202,10 +202,13 @@ Future<String> _sql(String statement) async {
 }
 
 /// Shared Beta disposable open SQL — used only by [_BetaDisposablePushWindow].
-Future<void> _betaOpenDisposablePushWindow() async {
+Future<void> _betaOpenDisposablePushWindow({Future<void> Function()? afterFirstFlip}) async {
+  // Normal and fault scenarios share the actual first committed alteration.
+  await _sql('UPDATE sct_push_private.beta_policy SET push_enqueue_enabled=true WHERE singleton');
+  if (afterFirstFlip != null) await afterFirstFlip();
   await _sql("""
     UPDATE sct_push_private.beta_policy
-       SET push_enqueue_enabled = true, device_register_enabled = true
+       SET device_register_enabled = true
      WHERE singleton;
     UPDATE sct_push_private.worker_control
        SET circuit_open = false, opened_at = NULL
@@ -246,14 +249,10 @@ class _BetaDisposablePushWindow {
 
   static Future<T> run<T>(
     Future<T> Function() body, {
-    Future<void> Function()? open,
+    Future<void> Function()? afterFirstFlip,
   }) async {
     try {
-      if (open != null) {
-        await open();
-      } else {
-        await _betaOpenDisposablePushWindow();
-      }
+      await _betaOpenDisposablePushWindow(afterFirstFlip: afterFirstFlip);
       return await body();
     } finally {
       if (!debugSkipRestore) {
@@ -269,16 +268,18 @@ Future<void> _verifyBetaDartFailClosedFaults() async {
     String name,
     String faultId,
     Future<void> Function() body, {
-    Future<void> Function()? open,
+    Future<void> Function()? afterFirstFlip,
   }) async {
     Object? caught;
+    await _betaAssertFailClosedState();
     try {
-      await _BetaDisposablePushWindow.run(body, open: open);
+      await _BetaDisposablePushWindow.run(body, afterFirstFlip: afterFirstFlip);
       fail('Beta Dart fault scenario=$name expected injected exception');
-    } catch (error, stack) {
+    } catch (error) {
       if (error is TestFailure) rethrow;
       caught = error;
-      expect('$error', contains(faultId), reason: 'scenario=$name stack=$stack');
+      expect(error, isA<StateError>());
+      expect((error as StateError).message, faultId, reason: 'scenario=$name');
     }
     // Independent verify without a prior restore call (shared finally restored).
     await _betaAssertFailClosedState();
@@ -293,13 +294,7 @@ Future<void> _verifyBetaDartFailClosedFaults() async {
     () async {
       fail('partial_open body must not run after open fault');
     },
-    open: () async {
-      await _betaAssertFailClosedState();
-      await _sql("""
-        UPDATE sct_push_private.beta_policy
-           SET push_enqueue_enabled = true, device_register_enabled = false
-         WHERE singleton;
-      """);
+    afterFirstFlip: () async {
       expect(await _sql('SELECT push_enqueue_enabled::int FROM sct_push_private.beta_policy WHERE singleton'), '1');
       expect(await _sql('SELECT device_register_enabled::int FROM sct_push_private.beta_policy WHERE singleton'), '0');
       throw StateError('BETA_P6_PARTIAL_OPEN');
@@ -313,6 +308,9 @@ Future<void> _verifyBetaDartFailClosedFaults() async {
 
   // 3) Mid-use: open + disposable op, then fault without normal close.
   await runScenario('mid_use', 'BETA_P6_MID_USE', () async {
+    // Acquire a real disposable simulated-worker lease. Never send or claim a job.
+    expect(await _sql('SELECT (sct_push_private.worker_acquire() IS NOT NULL)::int'), '1');
+    expect(await _sql('SELECT (run_id IS NOT NULL AND run_until IS NOT NULL)::int FROM sct_push_private.worker_control WHERE singleton'), '1');
     expect(await _sql('SELECT count(*) FROM sct_device_private.active_bindings'), '0');
     throw StateError('BETA_P6_MID_USE');
   });
@@ -330,12 +328,13 @@ Future<void> _verifyBetaDartFailClosedFaults() async {
       if (error is TestFailure) rethrow;
       skipCaught = error;
     }
-    expect(skipCaught, isNotNull, reason: 'expected skip-restore injected exception');
-    expect('$skipCaught', contains('BETA_P6_SKIP_RESTORE'));
+    expect(skipCaught, isA<StateError>());
+    expect((skipCaught as StateError).message, 'BETA_P6_SKIP_RESTORE');
+    expect(await _sql('SELECT (push_enqueue_enabled AND device_register_enabled)::int FROM sct_push_private.beta_policy WHERE singleton'), '1');
     var verifyFailed = false;
     try {
       await _betaAssertFailClosedState();
-    } catch (_) {
+    } on TestFailure {
       verifyFailed = true;
     }
     expect(verifyFailed, isTrue, reason: 'missing shared restore must fail verify');
@@ -2450,6 +2449,9 @@ Future<void> _measureR44Pilot(String key, String creator, String marginEvent,
     final beforeConnections=links.map((l)=>l.connections).toList();
     final rssBefore=ProcessInfo.currentRss;
     final clocks=List.generate(5,(_)=>Stopwatch()..start());
+    // These containers are fixed to their originating read scopes before any
+    // feed is subscribed. Never derive the expected scope from the current read.
+    final pilotOrigins={for(final c in containers) c:c.read(operationalReadScopeProvider)!};
     final subscriptions=[for(final c in containers) c.listen(pilot,(_,__){})];
     try {
       final latencies=await Future.wait(List.generate(5,(i) async {
@@ -2459,21 +2461,18 @@ Future<void> _measureR44Pilot(String key, String creator, String marginEvent,
         try {
           await _until((){
             final scope=c.read(operationalReadScopeProvider);
-            return operationalAsyncBarrierReady(
-              c.read(pilot),
-              scope: scope,
-              expectedUserId: scope?.userId,
-              expectedEnvironmentId: scope?.environmentId,
-              expectedStamp: scope?.stamp,
-              expectedGeneration: scope?.generation,
-              expectedOwner: scope?.owner,
+            return operationalScopedBarrierReady(
+              c.read(pilot), origin: pilotOrigins[c]!, current: scope,
             );
           });
         } on TimeoutException {
           throw StateError('R44 pilot provider barrier failed');
         }
         clocks[i].stop();
-        final snapshot=withoutObsoleteOperationalData(c.read(pilot)).requireValue;
+        final ready=c.read(pilot);
+        expect(operationalScopedBarrierReady(ready, origin: pilotOrigins[c]!,
+          current: c.read(operationalReadScopeProvider)), isTrue);
+        final snapshot=withoutObsoleteOperationalData(ready).requireValue;
         expect(snapshot.passengers.map((p)=>p.id).toList()..sort(),expectedIds);
         expect(snapshot.allocations,hasLength(100));
         expect(snapshot.records,hasLength(200));
@@ -2497,14 +2496,8 @@ Future<void> _measureR44Pilot(String key, String creator, String marginEvent,
       try {
         await Future.wait(containers.map((c)=>_until((){
           final scope=c.read(operationalReadScopeProvider);
-          return operationalAsyncBarrierReady(
-            c.read(pilot),
-            scope: scope,
-            expectedUserId: scope?.userId,
-            expectedEnvironmentId: scope?.environmentId,
-            expectedStamp: scope?.stamp,
-            expectedGeneration: scope?.generation,
-            expectedOwner: scope?.owner,
+          return operationalScopedBarrierReady(
+            c.read(pilot), origin: pilotOrigins[c]!, current: scope,
             matchesExpected: (snap)=>snap.vehicleById(bus)?.name=='R44 pilot CDC',
           );
         })));
@@ -2514,7 +2507,11 @@ Future<void> _measureR44Pilot(String key, String creator, String marginEvent,
       }
       cdcClock.stop();
       for(final c in containers) {
-        expect(withoutObsoleteOperationalData(c.read(pilot)).requireValue.occupancy(bus,day).occupiedSeats,100);
+        final ready=c.read(pilot);
+        expect(operationalScopedBarrierReady(ready, origin: pilotOrigins[c]!,
+          current: c.read(operationalReadScopeProvider),
+          matchesExpected: (snap)=>snap.vehicleById(bus)?.name=='R44 pilot CDC'), isTrue);
+        expect(withoutObsoleteOperationalData(ready).requireValue.occupancy(bus,day).occupiedSeats,100);
       }
       stdout.writeln('R44A_PILOT_CDC users=5 all_visible_ms=${cdcClock.elapsedMilliseconds}');
       stdout.writeln('PASS: R4.4A five distinct authenticated users pilot 100 passengers exact identities occupancy and CDC metrics');
@@ -2569,14 +2566,8 @@ Future<void> _measureR44Pilot(String key, String creator, String marginEvent,
       try {
         await _until((){
           final scope=marginContainer.read(operationalReadScopeProvider);
-          return operationalAsyncBarrierReady(
-            marginContainer.read(margin),
-            scope: scope,
-            expectedUserId: scope?.userId,
-            expectedEnvironmentId: scope?.environmentId,
-            expectedStamp: scope?.stamp,
-            expectedGeneration: scope?.generation,
-            expectedOwner: scope?.owner,
+          return operationalScopedBarrierReady(
+            marginContainer.read(margin), origin: marginScope, current: scope,
           );
         });
       } on TimeoutException {
@@ -2584,7 +2575,10 @@ Future<void> _measureR44Pilot(String key, String creator, String marginEvent,
         throw StateError('R44 margin provider barrier failed errored=$errored');
       }
       marginClock.stop();
-      final result=withoutObsoleteOperationalData(marginContainer.read(margin)).requireValue;
+      final ready=marginContainer.read(margin);
+      expect(operationalScopedBarrierReady(ready, origin: marginScope,
+        current: marginContainer.read(operationalReadScopeProvider)), isTrue);
+      final result=withoutObsoleteOperationalData(ready).requireValue;
       final ids=jsonDecode(await _sql("SELECT jsonb_agg(id ORDER BY id) FROM public.event_passengers "
         "WHERE event_id='$marginEvent' AND status<>'CANCELLED'")) as List;
       expect(result.passengers.map((p)=>p.id).toList()..sort(),ids);

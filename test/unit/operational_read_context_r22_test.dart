@@ -124,6 +124,42 @@ void main() {
     );
   });
 
+  test('R44 fixed-origin barrier rejects changed lease even if both scopes are live', () {
+    final client = SupabaseClient('http://127.0.0.1:54321', 'synthetic-anon-key');
+    addTearDown(client.dispose);
+    final owner = Object();
+    OperationalReadScope scope(String user, String env, String session, int generation,
+        {OperationalAuthorityEpoch? epoch}) => OperationalReadScope(
+      client: client, environmentId: env, userId: user, stamp: (user, session),
+      generation: generation, owner: owner, isCurrent: () => true,
+      authority: epoch ?? OperationalAuthorityEpoch('$user:$env:$session:$generation'));
+    final first = scope('a','env-a','sess-a',1);
+    const value = AsyncData(7);
+    expect(operationalScopedBarrierReady(value, origin: first, current: first), isTrue);
+    for (final changed in [
+      scope('b','env-a','sess-a',1,epoch:first.authority),
+      scope('a','env-b','sess-a',1,epoch:first.authority),
+      scope('a','env-a','sess-b',1,epoch:first.authority),
+      scope('a','env-a','sess-a',2,epoch:first.authority),
+      scope('a','env-a','sess-a',1),
+    ]) {
+      expect(operationalScopedBarrierReady(value, origin: first, current: changed), isFalse);
+    }
+    expect(operationalScopedBarrierReady(value, origin: first, current: null), isFalse);
+    expect(operationalScopedBarrierReady(value, origin: first, current: first,
+        matchesExpected: (v) => v == 8), isFalse);
+    expect(operationalScopedBarrierReady(
+        AsyncLoading<int>().copyWithPrevious(value), origin: first, current: first), isFalse);
+    expect(operationalScopedBarrierReady(
+        AsyncError<int>(StateError('x'), StackTrace.empty).copyWithPrevious(value),
+        origin: first, current: first), isFalse);
+    first.authority!.invalidate();
+    expect(operationalScopedBarrierReady(value, origin: first, current: first), isFalse);
+    final returned = scope('a','env-a','sess-a',3);
+    expect(operationalScopedBarrierReady(value, origin: first, current: returned), isFalse);
+    expect(operationalScopedBarrierReady(value, origin: returned, current: returned), isTrue);
+  });
+
   test('R4 barrier correlates data to living scope account/session/env/generation', () async {
     final client = SupabaseClient('https://example.supabase.co', 'public-anon-key');
     addTearDown(client.dispose);

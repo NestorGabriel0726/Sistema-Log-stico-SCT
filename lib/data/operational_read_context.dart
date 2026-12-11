@@ -199,6 +199,20 @@ bool operationalAsyncBarrierReady<T>(
   return true;
 }
 
+/// A fixed-origin provider barrier compares the lease that started the read
+/// with the current lease, rather than comparing current fields to themselves.
+bool operationalScopedBarrierReady<T>(
+  AsyncValue<T> value, {
+  required OperationalReadScope origin,
+  required OperationalReadScope? current,
+  bool Function(T value)? matchesExpected,
+}) {
+  if (current == null || current != origin || !current.isCurrent() ||
+      current.authority?.isCurrent == false) return false;
+  return operationalAsyncBarrierReady(value, scope: origin,
+    matchesExpected: matchesExpected);
+}
+
 class OperationalReadLease {
   OperationalReadLease(this.scope, {this.eventId, this.paymentId, this.financial = false});
   final OperationalReadScope scope;

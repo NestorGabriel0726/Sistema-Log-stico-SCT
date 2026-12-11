@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:transport_logistics/data/authorization_providers.dart';
+import 'package:transport_logistics/data/operational_read_context.dart';
 import 'package:transport_logistics/app/app.dart';
 import 'package:transport_logistics/core/config/beta_in_app_only.dart';
 import 'package:transport_logistics/data/notification_providers.dart';
@@ -292,6 +295,69 @@ void main() {
     expect(repoA2.envId, repoA.envId);
     expect(PushClientController.debugConstructionCount, 0);
     expect(PushClientAccessProbe.adapterResolves, 0);
+  });
+
+  testWidgets('real notification provider retires scope leases on one mounted boundary',
+      (tester) async {
+    // Only upstream identity selection is a fixture. Repository factory,
+    // provider invalidation, disposal, epoch and lifecycle are production code.
+    final client = SupabaseClient('http://127.0.0.1:54321', 'synthetic-anon-key');
+    addTearDown(client.dispose);
+    final owner = Object();
+    final slot = StateProvider<OperationalReadScope?>((_) => null);
+    OperationalReadScope makeScope(String user, String env, String session, int generation) =>
+        OperationalReadScope(
+          client: client, environmentId: env, userId: user,
+          stamp: (user, session), generation: generation, owner: owner,
+          authority: OperationalAuthorityEpoch('$user:$env:$session:$generation'),
+          isCurrent: () => true,
+        );
+    late ProviderContainer container;
+    await tester.pumpWidget(ProviderScope(
+      overrides: [operationalReadScopeProvider.overrideWith((ref) => ref.watch(slot))],
+      child: Consumer(builder: (context, ref, _) {
+        container = ProviderScope.containerOf(context);
+        return const InAppNotificationLifecycleBoundary(child: SizedBox.shrink());
+      }),
+    ));
+    final boundary = find.byType(InAppNotificationLifecycleBoundary);
+    final mounted = tester.state(boundary);
+    Future<NotificationsRepository> select(OperationalReadScope scope) async {
+      container.read(slot.notifier).state = scope;
+      await tester.pump();
+      expect(tester.state(boundary), same(mounted));
+      final repo = container.read(notificationsRepositoryProvider)!;
+      expect(repo.userId, scope.userId);
+      expect(repo.environmentId, scope.environmentId);
+      expect(repo.isCurrent, isTrue);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+      return repo;
+    }
+    final a = makeScope('a', 'env-a', 'session-a', 1);
+    final repoA = await select(a);
+    a.authority!.invalidate();
+    expect(repoA.isCurrent, isFalse);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    final otherEnv = await select(makeScope('a', 'env-b', 'session-a', 2));
+    expect(otherEnv, isNot(same(repoA)));
+    expect(repoA.isCurrent, isFalse);
+    final otherAccount = await select(makeScope('b', 'env-b', 'session-b', 3));
+    expect(otherEnv.isCurrent, isFalse);
+    final returned = await select(makeScope('a', 'env-a', 'session-a2', 4));
+    expect(otherAccount.isCurrent, isFalse);
+    expect(repoA.isCurrent, isFalse);
+    expect(returned, isNot(same(repoA)));
+    expect(PushClientAccessProbe.providerReads, 0);
+    expect(PushClientAccessProbe.adapterResolves, 0);
+    expect(PushClientController.debugConstructionCount, 0);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+    expect(returned.isCurrent, isFalse);
   });
 
   testWidgets('observer removed after dispose; obsolete repo not reused', (tester) async {

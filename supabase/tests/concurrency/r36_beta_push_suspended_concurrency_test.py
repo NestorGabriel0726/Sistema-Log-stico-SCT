@@ -101,6 +101,8 @@ def main():
         sess_a.close()
         sess_b.close()
     assert sql(f"SELECT count(*) FROM public.notifications WHERE occurrence_key IN ('{key_a}','{key_b}')") == "2"
+    assert sql(f"SELECT count(*) FROM public.notifications WHERE occurrence_key='{key_a}' AND recipient_user_id='{A}' AND congregation_id='{CONG}'") == "1"
+    assert sql(f"SELECT count(*) FROM public.notifications WHERE occurrence_key='{key_b}' AND recipient_user_id='{B}' AND congregation_id='{CONG}'") == "1"
     assert outbox(key_a) == "0" and outbox(key_b) == "0"
     assert jobs(key_a) == "0" and jobs(key_b) == "0"
     print("PASS: Beta concurrent distinct occurrences, exact recipient rows, outbox0 jobs0")
@@ -170,6 +172,7 @@ def main():
     assert own_c.splitlines()[-1].strip() == "1"
     assert foreign_c.splitlines()[-1].strip() == "0"
     # Unauthorized mutation of foreign notification must not alter foreign row.
+    foreign_before = sql(f"SELECT to_jsonb(n)::text FROM public.notifications n WHERE id='{id_a}'")
     foreign_mark = sql(
         f"BEGIN; {auth_sql(C, SC)} "
         f"SELECT public.mark_notification_read('{CONG}','{id_a}'); COMMIT;"
@@ -184,9 +187,10 @@ def main():
     )
     assert raw.returncode != 0
     err = (raw.stderr or raw.stdout or "").lower()
-    assert "permission denied" in err or "42501" in err or "error" in err, raw
+    assert "permission denied for table notifications" in err or "42501" in err, raw
     assert sql(f"SELECT (read_at IS NULL)::int FROM public.notifications WHERE id='{id_a}'") == "1"
     assert sql(f"SELECT (read_at IS NULL)::int FROM public.notifications WHERE id='{id_c}'") == "1"
+    assert sql(f"SELECT to_jsonb(n)::text FROM public.notifications n WHERE id='{id_a}'") == foreign_before
     # Positive control: authorized recipient marks own notification.
     own_mark = sql(
         f"BEGIN; {auth_sql(A, SA)} "
