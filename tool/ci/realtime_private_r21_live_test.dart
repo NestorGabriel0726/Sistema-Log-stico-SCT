@@ -4546,13 +4546,18 @@ Future<void> _verifyPassengerPagination(String key,
       }
       stdout.writeln('PASS: R4.2-C2A early root overflow 5001 rejected under original RLS before financial projection');
       await financialScope.requireFinance(financialEvent);
-      final expectedRootTotals = await summaryOracle(financialEvent);
-      expect(expectedRootTotals.length,5001);
       // Compare both the normal API path (original predicate) and the private
       // executor role (set predicate) to the original independent oracle.
       // Owner-side oracle uses original parent authorization functions with
       // the exact JWT subject, but does not derive expected IDs from staging.
-      Future<void> verifySourcePolicyParity(SupabaseClient source, String uid) async {
+      // Pre-OPEN uses API-only identity parity; executor batches are deferred
+      // until after the fixed 8s CAPTURE (they contend for buffers/temp with
+      // the 25013-row staging INSERT). No timeout/volume change.
+      Future<void> verifySourcePolicyParity(SupabaseClient source, String uid, {
+        bool includeApi = true,
+        bool includeExecutor = true,
+      }) async {
+        expect(includeApi || includeExecutor, isTrue);
         expect(RegExp(r'^[0-9a-f-]{36}$').hasMatch(uid),isTrue);
         for (final entry in <String,String>{
           'passage_passengers': "SELECT l.id FROM public.passage_passengers l JOIN public.passages p ON p.id=l.passage_id "
@@ -4564,70 +4569,76 @@ Future<void> _verifyPassengerPagination(String key,
           final expected = (jsonDecode(await _sql("BEGIN; SET LOCAL request.jwt.claim.sub='$uid'; "
               "SET LOCAL request.jwt.claims='{\"sub\":\"$uid\",\"role\":\"authenticated\"}'; "
               "SELECT COALESCE(jsonb_agg(id ORDER BY id),'[]'::jsonb) FROM (${entry.value}) q; ROLLBACK;")) as List).cast<String>();
-          // Check every independently known fixture ID, including forbidden
-          // IDs, via real authenticated API requests. Bound the encoded URL
-          // as well as the row count: 200 UUIDs can exceed gateway request
-          // line limits after escaping. Use the graph reader's 100-ID batch
-          // size; no fixture reduction, timeout change or privilege bypass.
           final fixtureIds = rootOracle[entry.key=='passage_passengers'?'links':'passenger_days']!;
-          final actual = <String>[];
-          final apiClock = Stopwatch()..start();
-          const apiBatchSize = 100;
-          for (var offset=0; offset<fixtureIds.length; offset+=apiBatchSize) {
-            final end = offset+apiBatchSize<fixtureIds.length?offset+apiBatchSize:fixtureIds.length;
-            final batch = fixtureIds.sublist(offset,end);
-            expect(batch.every((id) => RegExp(r'^[0-9a-f-]{36}$').hasMatch(id)),isTrue);
-            // Conservative bound includes encoded quotes and separators and
-            // fixed path/query overhead; no raw URL or ID enters the logs.
-            final encodedBound = batch.length*45+512;
-            expect(encodedBound,lessThan(8192));
-            try {
-              final rows = await source.from(entry.key).select('id')
-                  .inFilter('id',batch).order('id')
-                  .timeout(const Duration(seconds: 8));
-              expect(rows.length,lessThanOrEqualTo(batch.length));
-              final batchSet = batch.toSet();
-              expect(rows.every((row) => batchSet.contains(row['id'])),isTrue);
-              actual.addAll(rows.map((r)=>r['id'] as String));
-            } catch (error) {
-              stdout.writeln('R42C2B_POLICY_API_FAILURE relation=${entry.key} offset=$offset batch=${batch.length} encoded_bound=$encodedBound ${_safeError(error)}');
-              rethrow;
-            }
-          }
-          actual.sort();
-          apiClock.stop();
           final fixtureSet = fixtureIds.toSet();
           final expectedIds = expected.where(fixtureSet.contains).toList();
-          expect(actual,expectedIds);
-          // Direct role simulation is confined to disposable owner-side CI.
-          // Query child IDs directly (no parent JOIN hiding unauthorized rows).
-          // The executor is non-login, non-bypass and unreachable from API roles.
-          final executorClock = Stopwatch()..start();
-          final executorIds = <String>[];
-          for (var offset=0; offset<fixtureIds.length; offset+=1000) {
-            final end = offset+1000<fixtureIds.length?offset+1000:fixtureIds.length;
-            final batch = fixtureIds.sublist(offset,end);
-            expect(batch.every((id) => RegExp(r'^[0-9a-f-]{36}$').hasMatch(id)),isTrue);
-            final literals = batch.map((id) => "'$id'::uuid").join(',');
-            final rows = await _sql("BEGIN; SET LOCAL ROLE sct_financial_snapshot_executor; "
-                "SET LOCAL statement_timeout='8s'; SET LOCAL request.jwt.claim.sub='$uid'; "
-                "SET LOCAL request.jwt.claims='{\"sub\":\"$uid\",\"role\":\"authenticated\"}'; "
-                "SELECT COALESCE(jsonb_agg(id ORDER BY id),'[]'::jsonb) FROM public.${entry.key} "
-                "WHERE id = ANY (ARRAY[$literals]); ROLLBACK;");
-            executorIds.addAll((jsonDecode(rows) as List).cast<String>());
+          var apiMs = 0;
+          if (includeApi) {
+            // Check every independently known fixture ID, including forbidden
+            // IDs, via real authenticated API requests. Bound the encoded URL
+            // as well as the row count: 200 UUIDs can exceed gateway request
+            // line limits after escaping. Use the graph reader's 100-ID batch
+            // size; no fixture reduction, timeout change or privilege bypass.
+            final actual = <String>[];
+            final apiClock = Stopwatch()..start();
+            const apiBatchSize = 100;
+            for (var offset=0; offset<fixtureIds.length; offset+=apiBatchSize) {
+              final end = offset+apiBatchSize<fixtureIds.length?offset+apiBatchSize:fixtureIds.length;
+              final batch = fixtureIds.sublist(offset,end);
+              expect(batch.every((id) => RegExp(r'^[0-9a-f-]{36}$').hasMatch(id)),isTrue);
+              // Conservative bound includes encoded quotes and separators and
+              // fixed path/query overhead; no raw URL or ID enters the logs.
+              final encodedBound = batch.length*45+512;
+              expect(encodedBound,lessThan(8192));
+              try {
+                final rows = await source.from(entry.key).select('id')
+                    .inFilter('id',batch).order('id')
+                    .timeout(const Duration(seconds: 8));
+                expect(rows.length,lessThanOrEqualTo(batch.length));
+                final batchSet = batch.toSet();
+                expect(rows.every((row) => batchSet.contains(row['id'])),isTrue);
+                actual.addAll(rows.map((r)=>r['id'] as String));
+              } catch (error) {
+                stdout.writeln('R42C2B_POLICY_API_FAILURE relation=${entry.key} offset=$offset batch=${batch.length} encoded_bound=$encodedBound ${_safeError(error)}');
+                rethrow;
+              }
+            }
+            actual.sort();
+            apiClock.stop();
+            apiMs = apiClock.elapsedMilliseconds;
+            expect(actual,expectedIds);
           }
-          executorClock.stop();
-          executorIds.sort();
-          expect(executorIds,expectedIds);
+          var executorMs = 0;
+          if (includeExecutor) {
+            // Direct role simulation is confined to disposable owner-side CI.
+            // Query child IDs directly (no parent JOIN hiding unauthorized rows).
+            // The executor is non-login, non-bypass and unreachable from API roles.
+            final executorClock = Stopwatch()..start();
+            final executorIds = <String>[];
+            for (var offset=0; offset<fixtureIds.length; offset+=1000) {
+              final end = offset+1000<fixtureIds.length?offset+1000:fixtureIds.length;
+              final batch = fixtureIds.sublist(offset,end);
+              expect(batch.every((id) => RegExp(r'^[0-9a-f-]{36}$').hasMatch(id)),isTrue);
+              final literals = batch.map((id) => "'$id'::uuid").join(',');
+              final rows = await _sql("BEGIN; SET LOCAL ROLE sct_financial_snapshot_executor; "
+                  "SET LOCAL statement_timeout='8s'; SET LOCAL request.jwt.claim.sub='$uid'; "
+                  "SET LOCAL request.jwt.claims='{\"sub\":\"$uid\",\"role\":\"authenticated\"}'; "
+                  "SELECT COALESCE(jsonb_agg(id ORDER BY id),'[]'::jsonb) FROM public.${entry.key} "
+                  "WHERE id = ANY (ARRAY[$literals]); ROLLBACK;");
+              executorIds.addAll((jsonDecode(rows) as List).cast<String>());
+            }
+            executorClock.stop();
+            executorMs = executorClock.elapsedMilliseconds;
+            executorIds.sort();
+            expect(executorIds,expectedIds);
+          }
           stdout.writeln('R42C2B_POLICY relation=${entry.key} rows=${expectedIds.length} '
-              'api_ms=${apiClock.elapsedMilliseconds} executor_ms=${executorClock.elapsedMilliseconds}');
+              'api_ms=$apiMs executor_ms=$executorMs');
         }
       }
-      // Authorized identity parity only before the timed CAPTURE. Revocation
-      // scans and EXPLAIN ANALYZE diagnostics run after OPEN so they cannot
-      // push the fixed 8s CAPTURE over the budget (no timeout/volume change).
-      await verifySourcePolicyParity(client,user);
-      await financialScope.requireFinance(financialEvent);
+      // Critical path under the fixed 8s CAPTURE budget:
+      // authorized API identity parity → ANALYZE → OPEN. Nothing else.
+      await verifySourcePolicyParity(client,user, includeExecutor: false);
       // Plan-only comparison of the exact versioned INSERT, including source
       // and staging RLS, with the real scope and isolated executor. No raw
       // EXPLAIN, query, IDs or JWT in logs. No execution of the prepared INSERT.
@@ -4735,6 +4746,10 @@ Future<void> _verifyPassengerPagination(String key,
         expect(rootRead.groups.map((g) => g.id).toList(), rootOracle['passages']);
         expect(rootRead.groups.every((g) => g.passengerIds.length == 1), isTrue);
         expect(rootRead.totals.map((t) => t.passageId).toList(), rootOracle['totals']);
+        // summaryOracle deferred until after OPEN so its 5001-row finance scan
+        // cannot contend with the fixed 8s CAPTURE staging INSERT.
+        final expectedRootTotals = await summaryOracle(financialEvent);
+        expect(expectedRootTotals.length,5001);
         expect(snapshotTotalsOracle(rootRead), expectedRootTotals);
         expect(rootRead.totals.every((t) => t.expectedCents == 10000), isTrue);
         expect(rootRead.totals.fold<int>(0, (sum, t) => sum + t.expectedCents), 50010000);
@@ -4829,9 +4844,10 @@ Future<void> _verifyPassengerPagination(String key,
       expect(await readPaged(client, rootSid, 0), isNull);
       stdout.writeln('PASS: R4.2-C2B real root volume 5001 passages links passengers days totals exact identities cents and cleanup');
 
-      // Post-CAPTURE: revocation parity + plan-only source/capture diagnostics
-      // (kept off the fixed 8s OPEN path; no EXPLAIN ANALYZE of 5k-row sources
-      // before R43C's fixed 20s listForEvent budget).
+      // Post-CAPTURE: finish authorized executor parity (deferred from pre-OPEN),
+      // then revocation parity + plan-only source/capture diagnostics. Kept off
+      // the fixed 8s OPEN path; no EXPLAIN ANALYZE of 5k-row sources before R43C.
+      await verifySourcePolicyParity(client,user, includeApi: false, includeExecutor: true);
       await _sql("UPDATE public.congregation_members SET role='MEMBER' "
           "WHERE congregation_id='$_congregation' AND user_id='$user'");
       try {
