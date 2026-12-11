@@ -113,7 +113,7 @@ SELECT throws_ok($$SELECT public.complete_notification_device_proof_impl('e37630
   '42501', 'permission denied for function complete_notification_device_proof_impl', 'complete_proof _impl call denied authenticated');
 SELECT throws_ok($$SELECT sct_fid_private.open_scope(
   'e3763000-0000-4000-8000-000000000002',0,0,'beta-fixture','test.sct.fixture',
-  'e3763000-0000-4000-8000-000000000001','04'||repeat('a',128),true)$,
+  'e3763000-0000-4000-8000-000000000001','04'||repeat('a',128),true)$$,
   '42501', NULL, 'FID open_scope call denied authenticated');
 SELECT throws_ok($$SELECT sct_fid_private.begin_challenge(
   'e3763000-0000-4000-8000-000000000099','e3763000-0000-4000-8000-000000000098',
@@ -126,7 +126,7 @@ SELECT throws_ok($$SELECT sct_enrollment_private.reserve(
   'e3763000-0000-4000-8000-000000000002',
   'e3763000-0000-4000-8000-000000000003',
   'e3763000-0000-4000-8000-000000000099',
-  repeat('a',64),60)$,
+  repeat('a',64),60)$$,
   '42501', NULL, 'enrollment reserve call denied authenticated');
 SELECT throws_ok($$SELECT sct_enrollment_private.claim(
   'e3763000-0000-4000-8000-000000000001',
@@ -183,42 +183,42 @@ SELECT throws_ok($$SELECT sct_enrollment_private.claim(
 RESET ROLE;
 
 SET LOCAL ROLE anon;
-SELECT throws_ok($SELECT sct_fid_private.open_scope(
+SELECT throws_ok($$SELECT sct_fid_private.open_scope(
   'e3763000-0000-4000-8000-000000000002',0,0,'p','a',
-  'e3763000-0000-4000-8000-000000000001','h',false)$,
+  'e3763000-0000-4000-8000-000000000001','h',false)$$,
   '42501', NULL, 'FID open_scope call denied anon');
-SELECT throws_ok($SELECT sct_fid_private.begin_challenge(
+SELECT throws_ok($$SELECT sct_fid_private.begin_challenge(
   'e3763000-0000-4000-8000-000000000099','e3763000-0000-4000-8000-000000000098',
-  repeat('a',64),repeat('b',64),'{}'::jsonb,'{}'::jsonb,repeat('c',64))$,
+  repeat('a',64),repeat('b',64),'{}'::jsonb,'{}'::jsonb,repeat('c',64))$$,
   '42501', NULL, 'FID begin_challenge call denied anon');
-SELECT throws_ok($SELECT sct_fid_private.read_scope('e3763000-0000-4000-8000-000000000099')$,
+SELECT throws_ok($$SELECT sct_fid_private.read_scope('e3763000-0000-4000-8000-000000000099')$$,
   '42501', NULL, 'FID read_scope call denied anon');
-SELECT throws_ok($SELECT sct_enrollment_private.reserve(
+SELECT throws_ok($$SELECT sct_enrollment_private.reserve(
   'e3763000-0000-4000-8000-000000000001',
   'e3763000-0000-4000-8000-000000000002',
   'e3763000-0000-4000-8000-000000000003',
   'e3763000-0000-4000-8000-000000000099',
-  'hash',60)$,
+  'hash',60)$$,
   '42501', NULL, 'enrollment reserve call denied anon');
-SELECT throws_ok($SELECT sct_enrollment_private.claim(
+SELECT throws_ok($$SELECT sct_enrollment_private.claim(
   'e3763000-0000-4000-8000-000000000001',
   'e3763000-0000-4000-8000-000000000002',
   'e3763000-0000-4000-8000-000000000003',
   'e3763000-0000-4000-8000-000000000099',
-  repeat('a',64),'04'||repeat('b',128),'e3763000-0000-4000-8000-000000000097')$,
+  repeat('a',64),'04'||repeat('b',128),'e3763000-0000-4000-8000-000000000097')$$,
   '42501', NULL, 'enrollment claim call denied anon');
 RESET ROLE;
 SET LOCAL ROLE service_role;
-SELECT throws_ok($SELECT sct_fid_private.open_scope(
+SELECT throws_ok($$SELECT sct_fid_private.open_scope(
   'e3763000-0000-4000-8000-000000000002',0,0,'p','a',
-  'e3763000-0000-4000-8000-000000000001','h',false)$,
+  'e3763000-0000-4000-8000-000000000001','h',false)$$,
   '42501', NULL, 'FID open_scope call denied service_role');
-SELECT throws_ok($SELECT sct_enrollment_private.reserve(
+SELECT throws_ok($$SELECT sct_enrollment_private.reserve(
   'e3763000-0000-4000-8000-000000000001',
   'e3763000-0000-4000-8000-000000000002',
   'e3763000-0000-4000-8000-000000000003',
   'e3763000-0000-4000-8000-000000000099',
-  'hash',60)$,
+  'hash',60)$$,
   '42501', NULL, 'enrollment reserve call denied service_role');
 RESET ROLE;
 

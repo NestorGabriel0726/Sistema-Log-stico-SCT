@@ -301,8 +301,20 @@ void main() {
       (tester) async {
     // Only upstream identity selection is a fixture. Repository factory,
     // provider invalidation, disposal, epoch and lifecycle are production code.
-    final client = SupabaseClient('http://127.0.0.1:54321', 'synthetic-anon-key');
-    addTearDown(client.dispose);
+    // Disable GoTrue auto-refresh — synthetic URL must not leave pending timers.
+    final client = SupabaseClient(
+      'http://127.0.0.1:54321',
+      'synthetic-anon-key',
+      authOptions: const AuthClientOptions(autoRefreshToken: false),
+    );
+    var clientDisposed = false;
+    Future<void> disposeClient() async {
+      if (clientDisposed) return;
+      clientDisposed = true;
+      client.auth.stopAutoRefresh();
+      await client.dispose();
+    }
+    addTearDown(disposeClient);
     final owner = Object();
     final slot = StateProvider<OperationalReadScope?>((_) => null);
     OperationalReadScope makeScope(String user, String env, String session, int generation) =>
@@ -355,6 +367,7 @@ void main() {
     expect(PushClientAccessProbe.providerReads, 0);
     expect(PushClientAccessProbe.adapterResolves, 0);
     expect(PushClientController.debugConstructionCount, 0);
+    await disposeClient();
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump();
     expect(returned.isCurrent, isFalse);
