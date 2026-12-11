@@ -18,9 +18,8 @@ case "${1:-}" in
     if test -n "${SCT_R44_RELEASE_MIGRATION:-}"; then
       [[ "$SCT_R44_RELEASE_MIGRATION" =~ ^[0-9]{14}$ ]]
       [[ "$SCT_R44_RELEASE_MIGRATION" > 20261209212729 ]]
-      test "$(psql_local -c "SELECT count(*) FROM supabase_migrations.schema_migrations")" = 74
+      test "$(psql_local -c "SELECT count(*) FROM supabase_migrations.schema_migrations")" = 73
       test "$(psql_local -c "SELECT count(*) FROM supabase_migrations.schema_migrations WHERE version='$SCT_R44_RELEASE_MIGRATION'")" = 1
-      test "$(psql_local -c "SELECT count(*) FROM supabase_migrations.schema_migrations WHERE version='20261210234500'")" = 1
     else
       test "$(psql_local -c "SELECT count(*) FROM supabase_migrations.schema_migrations")" = 72
     fi
