@@ -749,9 +749,18 @@ jobs:
 
       - name: R3.6-D restricted simulated worker acceptance
         if: always() && !cancelled() && steps.database.outcome == 'success' && (github.ref == 'refs/heads/sct/supabase-integracao-final' || github.ref == 'refs/heads/sct/r36f3-preflight' || (github.ref == 'refs/heads/sct/r36f4-preflight' || (github.ref == 'refs/heads/sct/android-web-windows' || github.ref == 'refs/heads/cursor/r36f4-native-transport-9b59' || github.ref == 'refs/heads/sct/beta-inapp-only')))
+        env:
+          PGHOST: "127.0.0.1"
+          PGPORT: "54322"
+          PGDATABASE: "postgres"
+          PGUSER: "postgres"
+          PGPASSWORD: "postgres"
         run: |
           set -euo pipefail
-          supabase test db supabase/tests/r36d_worker_test.sql
+          if [ "$GITHUB_REF" = "refs/heads/sct/beta-inapp-only" ]; then
+            psql -Xqw -v ON_ERROR_STOP=1 -f supabase/ci/beta_push_disposable_enable.sql
+          fi
+          supabase test db supabase/ci/disposable_push_tests/r36d_worker_test.sql
           deno test --no-prompt supabase/functions/push-notification/worker_test.mjs
           deno test --no-prompt --allow-net=127.0.0.1 --allow-run=psql supabase/tests/integration/r36d_worker_live_test.mjs | tee "$RUNNER_TEMP/r36d-worker.log"
           grep -Fq 'PASS: R3.6-D concurrent restricted service identity and denied direct access' "$RUNNER_TEMP/r36d-worker.log"
@@ -760,8 +769,17 @@ jobs:
 
       - name: R3.6-F3 private FID proof and external fake custody
         if: always() && !cancelled() && steps.database.outcome == 'success' && (github.ref == 'refs/heads/sct/supabase-integracao-final' || github.ref == 'refs/heads/sct/r36f3-preflight' || (github.ref == 'refs/heads/sct/r36f4-preflight' || (github.ref == 'refs/heads/sct/android-web-windows' || github.ref == 'refs/heads/cursor/r36f4-native-transport-9b59' || github.ref == 'refs/heads/sct/beta-inapp-only')))
+        env:
+          PGHOST: "127.0.0.1"
+          PGPORT: "54322"
+          PGDATABASE: "postgres"
+          PGUSER: "postgres"
+          PGPASSWORD: "postgres"
         run: |
           set -euo pipefail
+          if [ "$GITHUB_REF" = "refs/heads/sct/beta-inapp-only" ]; then
+            psql -Xqw -v ON_ERROR_STOP=1 -f supabase/ci/beta_push_disposable_enable.sql
+          fi
           supabase test db supabase/tests/r36f3_fid_proof_test.sql
           deno test --no-prompt supabase/functions/fid-proof/contract_test.mjs
           deno test --no-prompt --allow-net=127.0.0.1 --allow-run=psql supabase/tests/integration/r36f3_fid_live_test.mjs | tee "$RUNNER_TEMP/r36f3-fid.log"
@@ -806,8 +824,17 @@ jobs:
 
       - name: R3.6-F4 actual Auth and fixture gateway session binding
         if: always() && !cancelled() && steps.database.outcome == 'success' && (github.ref == 'refs/heads/sct/supabase-integracao-final' || (github.ref == 'refs/heads/sct/r36f4-preflight' || (github.ref == 'refs/heads/sct/android-web-windows' || github.ref == 'refs/heads/cursor/r36f4-native-transport-9b59' || github.ref == 'refs/heads/sct/beta-inapp-only')))
+        env:
+          PGHOST: "127.0.0.1"
+          PGPORT: "54322"
+          PGDATABASE: "postgres"
+          PGUSER: "postgres"
+          PGPASSWORD: "postgres"
         run: |
           set -euo pipefail
+          if [ "$GITHUB_REF" = "refs/heads/sct/beta-inapp-only" ]; then
+            psql -Xqw -v ON_ERROR_STOP=1 -f supabase/ci/beta_push_disposable_enable.sql
+          fi
           deno test --no-prompt --allow-net=127.0.0.1 --allow-run=psql,supabase supabase/tests/integration/r36f4_auth_live_test.mjs | tee "$RUNNER_TEMP/r36f4-auth.log"
           grep -Fq 'PASS: R3.6-F4 actual Auth token, tamper denial and cross-account/session PostgreSQL scope isolation' "$RUNNER_TEMP/r36f4-auth.log"
           grep -Fq 'PASS: R3.6-F4 authoritative session deletion, original token denial, scope retirement and zero real destinations' "$RUNNER_TEMP/r36f4-auth.log"

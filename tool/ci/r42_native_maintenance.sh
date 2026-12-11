@@ -4,7 +4,7 @@
 set -euo pipefail
 umask 077
 test "${GITHUB_ACTIONS:-}" = true
-# Exact two-branch allowlist; identity control retained, no wildcards.
+# Exact three-branch allowlist; identity control retained, no wildcards.
 . "$(cd "$(dirname "$0")" && pwd -P)/sct_authorized_github_ref.sh"
 test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
 export PGHOST=127.0.0.1 PGPORT=54322 PGDATABASE=postgres PGUSER=postgres PGPASSWORD=postgres
@@ -18,10 +18,11 @@ case "${1:-}" in
     if test -n "${SCT_R44_RELEASE_MIGRATION:-}"; then
       [[ "$SCT_R44_RELEASE_MIGRATION" =~ ^[0-9]{14}$ ]]
       [[ "$SCT_R44_RELEASE_MIGRATION" > 20261209212729 ]]
-      test "$(psql_local -c "SELECT count(*) FROM supabase_migrations.schema_migrations")" = 75
+      test "$(psql_local -c "SELECT count(*) FROM supabase_migrations.schema_migrations")" = 76
       test "$(psql_local -c "SELECT count(*) FROM supabase_migrations.schema_migrations WHERE version='$SCT_R44_RELEASE_MIGRATION'")" = 1
       test "$(psql_local -c "SELECT count(*) FROM supabase_migrations.schema_migrations WHERE version='20261211001500'")" = 1
       test "$(psql_local -c "SELECT count(*) FROM supabase_migrations.schema_migrations WHERE version='20261211004500'")" = 1
+      test "$(psql_local -c "SELECT count(*) FROM supabase_migrations.schema_migrations WHERE version='20261211013000'")" = 1
       test "$(psql_local -c "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relname='idx_passage_passengers_passage' AND c.relkind='i'")" = 1
     else
       test "$(psql_local -c "SELECT count(*) FROM supabase_migrations.schema_migrations")" = 72
