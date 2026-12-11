@@ -1216,6 +1216,7 @@ Future<void> _verifyNotificationSync(String key, String email, String password) 
       expect((await writer.load()).unreadCount, 1);
       stdout.writeln('PASS: R3.3 same-account relogin, persistent history and different-account isolation');
       // Beta in-app-only: Push suites run only in this controlled disposable window.
+      // Fail-closed restore is independent of suite success (finally below).
       final betaInApp = Platform.environment['SCT_BETA_INAPP_ONLY'] == '1';
       if (betaInApp) {
         await _sql("""
@@ -1227,6 +1228,7 @@ Future<void> _verifyNotificationSync(String key, String email, String password) 
            WHERE singleton AND circuit_open;
         """);
       }
+      try {
       NotificationDevicesRepository devices(SupabaseClient client, String env) {
         final stamp = SupabaseRealtimeHub.sessionStamp(client.auth.currentSession);
         return NotificationDevicesRepository(environmentId: env,
@@ -1375,20 +1377,22 @@ Future<void> _verifyNotificationSync(String key, String email, String password) 
         eRepo.retire();
         await eAdapter.close();
       }
-      if (betaInApp) {
-        await _sql("""
-          UPDATE sct_push_private.beta_policy
-             SET push_enqueue_enabled = false, device_register_enabled = false
-           WHERE singleton;
-          UPDATE sct_push_private.worker_control
-             SET circuit_open = true, opened_at = clock_timestamp(), run_id = NULL, run_until = NULL
-           WHERE singleton;
-          DELETE FROM sct_fid_private.allowlist;
-          UPDATE sct_fid_private.control SET enabled = false WHERE singleton;
-        """);
-        expect(await _sql("SELECT (NOT push_enqueue_enabled AND NOT device_register_enabled)::int FROM sct_push_private.beta_policy WHERE singleton"), '1');
-        expect(await _sql('SELECT circuit_open::int FROM sct_push_private.worker_control WHERE singleton'), '1');
-        stdout.writeln('PASS: Beta in-app Push fail-closed restored after controlled disposable suites');
+      } finally {
+        if (betaInApp) {
+          await _sql("""
+            UPDATE sct_push_private.beta_policy
+               SET push_enqueue_enabled = false, device_register_enabled = false
+             WHERE singleton;
+            UPDATE sct_push_private.worker_control
+               SET circuit_open = true, opened_at = clock_timestamp(), run_id = NULL, run_until = NULL
+             WHERE singleton;
+            DELETE FROM sct_fid_private.allowlist;
+            UPDATE sct_fid_private.control SET enabled = false WHERE singleton;
+          """);
+          expect(await _sql("SELECT (NOT push_enqueue_enabled AND NOT device_register_enabled)::int FROM sct_push_private.beta_policy WHERE singleton"), '1');
+          expect(await _sql('SELECT circuit_open::int FROM sct_push_private.worker_control WHERE singleton'), '1');
+          stdout.writeln('PASS: Beta in-app Push fail-closed restored after controlled disposable suites');
+        }
       }
     } finally {
       await sub.cancel();
@@ -2291,9 +2295,9 @@ Future<void> _measureR44Pilot(String key, String creator, String marginEvent,
         'rss_before=$rssBefore rss_ready=$rssReady');
       final cdcClock=Stopwatch()..start();
       await _sql("UPDATE public.vehicles SET name='R44 pilot CDC' WHERE id='$bus'");
-      // Match R4.3E CDC barriers: wait for the reconciled visible value.
-      // A transient authenticated reload may briefly surface AsyncError and
-      // recover on the next refresh; do not fail on the first sighting.
+      // Authorized R4 barrier (current tip): wait for reconciled visible value
+      // (hasValue / valueOrNull), matching R4.3E. Do not fail on the first
+      // transient AsyncError during authenticated reload.
       try {
         await Future.wait(containers.map((c)=>_until((){
           final value=c.read(pilot);
@@ -2355,9 +2359,9 @@ Future<void> _measureR44Pilot(String key, String creator, String marginEvent,
         (_,value)=>markReady('checkins',value),fireImmediately:true),
     ];
     try {
-      // Same barrier as R4.3E / R44 pilot CDC: a transient authenticated reload
-      // may briefly surface AsyncError after channel drain and recover on the
-      // next refresh. Wait for hasValue under the existing 40s budget.
+      // Authorized R4 barrier (current tip): same as R4.3E / R44 pilot CDC —
+      // wait for hasValue under the existing 40s budget; transient AsyncError
+      // after channel drain is not a hard failure.
       try {
         await _until((){
           final value=marginContainer.read(margin);

@@ -4,6 +4,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 // AuthState / LaunchMode / OAuthProvider vêm do pacote supabase_flutter.
 
 import '../../core/config/auth_redirect.dart';
+import '../../core/config/beta_in_app_only.dart';
 import '../../domain/identity_models.dart';
 import '../../domain/models.dart';
 import '../../domain/repositories/auth_repository.dart';
@@ -378,7 +379,9 @@ class SupabaseAuthRepository implements AuthRepository {
     _signingOut = true;
     _clearIdentity();
     try {
-      if (session != null) {
+      if (session != null && !BetaInAppOnly.pushSuspended) {
+        // Beta in-app-only never registers Push devices; skip journal retire
+        // and remote close to avoid unnecessary closed device links.
         await DeviceRevocationJournal.instance.retire(SupabaseRealtimeHub.sessionStamp(session));
         await _releaseDeviceContext('close_notification_device_session', {}, session);
       }

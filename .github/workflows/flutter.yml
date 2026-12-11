@@ -39,8 +39,8 @@ jobs:
         run: |
           set -euo pipefail
           if [ "$GITHUB_REF" = "refs/heads/sct/beta-inapp-only" ]; then
-            ! grep -Fq 'sct_push_simulator.js' web/index.html
-            echo 'PASS: Beta in-app-only web Push simulator not loaded'
+            node --test tool/ci/r36e_web_simulation_beta_fixture_test.mjs
+            echo 'PASS: Beta in-app-only isolated web simulation fixture'
           else
             node --test tool/ci/r36e_web_simulation_test.mjs
           fi

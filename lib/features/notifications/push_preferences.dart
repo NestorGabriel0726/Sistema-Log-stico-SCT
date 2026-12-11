@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/config/beta_in_app_only.dart';
 import '../../data/push_client_providers.dart';
 import '../../domain/repositories/notification_devices_repository.dart';
 import 'push_client_controller.dart';
@@ -35,6 +36,7 @@ class PushPreferencesButton extends ConsumerWidget {
   const PushPreferencesButton({super.key});
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    if (BetaInAppOnly.pushSuspended) return const SizedBox.shrink();
     final controller = ref.watch(pushClientControllerProvider);
     if (controller == null || !controller.isCurrent) return const SizedBox.shrink();
     return IconButton(

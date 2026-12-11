@@ -288,9 +288,9 @@ jobs:
           exit "$EXIT_CODE"
 
       - name: Reset local database and prepare upgrade baseline (no seed)
-        # Realtime independently tests a clean reset of all 76 migrations.
+        # Realtime independently tests a clean reset of all 77 migrations.
         # This job additionally proves the upgrade of the prior 69 and advisor delta.
-        # Migrations 70-76 must stay parked here so reset lands on the 69 baseline.
+        # Migrations 70-77 must stay parked here so reset lands on the 69 baseline.
         shell: bash
         run: |
           set -euo pipefail
@@ -311,9 +311,11 @@ jobs:
             printf '%s  %s\n' '26c1daf206fc777e4d5379e745bd1b69b87db1caafae147c1027c4ca5f64bd78' "$ppidx" | sha256sum -c -
             betapush="supabase/migrations/20261211013000_beta_inapp_push_suspend.sql"
             printf '%s  %s\n' '4818a450291af0e44277e49ec7a324fecc61a99c5e0798a09b484e8ab07af1ee' "$betapush" | sha256sum -c -
+            betaopen="supabase/migrations/20261211020000_beta_inapp_open_context_block.sql"
+            printf '%s  %s\n' '408ae6b73dfbc71f260345ce5fc8eac99288792a2f3abd8807b1b310cc2bba90' "$betaopen" | sha256sum -c -
             temporary="$(mktemp -d "$RUNNER_TEMP/r42-baseline.XXXXXX")"
             restore() {
-              for f in "$migration" "$capacity" "$hardening" "$release" "$nestloop" "$ppidx" "$betapush"; do
+              for f in "$migration" "$capacity" "$hardening" "$release" "$nestloop" "$ppidx" "$betapush" "$betaopen"; do
                 if test -f "$temporary/$(basename "$f")"; then
                   mv "$temporary/$(basename "$f")" "$f"
                 fi
@@ -321,7 +323,7 @@ jobs:
               rmdir "$temporary"
             }
             trap restore EXIT
-            mv "$migration" "$capacity" "$hardening" "$release" "$nestloop" "$ppidx" "$betapush" "$temporary/"
+            mv "$migration" "$capacity" "$hardening" "$release" "$nestloop" "$ppidx" "$betapush" "$betaopen" "$temporary/"
           fi
           supabase db reset --local --no-seed
           if [[ "$GITHUB_REF" == refs/heads/sct/android-web-windows || "$GITHUB_REF" == refs/heads/cursor/r36f4-native-transport-9b59 || "$GITHUB_REF" == refs/heads/sct/beta-inapp-only ]]; then
@@ -337,7 +339,7 @@ jobs:
           bash tool/ci/sct_authorized_github_ref_test.sh
           bash -n tool/ci/r42_release_migration_preflight.sh
           python3 -m py_compile tool/ci/r42_security_advisor_delta.py
-          # The first upgrade must apply exactly version 70. Restore 71-76
+          # The first upgrade must apply exactly version 70. Restore 71-77
           # even on failure; subsequent steps independently upgrade.
           set -euo pipefail
           capacity="supabase/migrations/20261209202749_r42_snapshot_capacity.sql"
@@ -352,9 +354,11 @@ jobs:
           printf '%s  %s\n' '26c1daf206fc777e4d5379e745bd1b69b87db1caafae147c1027c4ca5f64bd78' "$ppidx" | sha256sum -c -
           betapush="supabase/migrations/20261211013000_beta_inapp_push_suspend.sql"
           printf '%s  %s\n' '4818a450291af0e44277e49ec7a324fecc61a99c5e0798a09b484e8ab07af1ee' "$betapush" | sha256sum -c -
+          betaopen="supabase/migrations/20261211020000_beta_inapp_open_context_block.sql"
+          printf '%s  %s\n' '408ae6b73dfbc71f260345ce5fc8eac99288792a2f3abd8807b1b310cc2bba90' "$betaopen" | sha256sum -c -
           temporary="$(mktemp -d "$RUNNER_TEMP/r42-upgrade70.XXXXXX")"
           restore() {
-            for f in "$capacity" "$hardening" "$release" "$nestloop" "$ppidx" "$betapush"; do
+            for f in "$capacity" "$hardening" "$release" "$nestloop" "$ppidx" "$betapush" "$betaopen"; do
               if test -f "$temporary/$(basename "$f")"; then
                 mv "$temporary/$(basename "$f")" "$f"
               fi
@@ -362,7 +366,7 @@ jobs:
             rmdir "$temporary"
           }
           trap restore EXIT
-          mv "$capacity" "$hardening" "$release" "$nestloop" "$ppidx" "$betapush" "$temporary/"
+          mv "$capacity" "$hardening" "$release" "$nestloop" "$ppidx" "$betapush" "$betaopen" "$temporary/"
           bash tool/ci/r42_release_migration_preflight.sh
 
       - name: R4.2 validate checked-in capacity migration and advisor delta
@@ -381,6 +385,8 @@ jobs:
           printf '%s  %s\n' '26c1daf206fc777e4d5379e745bd1b69b87db1caafae147c1027c4ca5f64bd78' "$ppidx" | sha256sum -c -
           betapush="supabase/migrations/20261211013000_beta_inapp_push_suspend.sql"
           printf '%s  %s\n' '4818a450291af0e44277e49ec7a324fecc61a99c5e0798a09b484e8ab07af1ee' "$betapush" | sha256sum -c -
+          betaopen="supabase/migrations/20261211020000_beta_inapp_open_context_block.sql"
+          printf '%s  %s\n' '408ae6b73dfbc71f260345ce5fc8eac99288792a2f3abd8807b1b310cc2bba90' "$betaopen" | sha256sum -c -
           work="$(mktemp -d "$RUNNER_TEMP/r42-capacity.XXXXXX")"
           hardening="supabase/migrations/20261209212729_r42_fixed_helper_search_path.sql"
           printf '%s  %s\n' '19cb1f012131f33c4f35208336a52d6ccdbf662951022a46ec213b89fab5f67f' "$hardening" | sha256sum -c -
@@ -401,10 +407,13 @@ jobs:
             if test -f "$work/$(basename "$betapush")"; then
               mv "$work/$(basename "$betapush")" "$betapush"
             fi
+            if test -f "$work/$(basename "$betaopen")"; then
+              mv "$work/$(basename "$betaopen")" "$betaopen"
+            fi
             rm -rf "$work"
           }
           trap restore EXIT
-          mv "$hardening" "$release" "$nestloop" "$ppidx" "$betapush" "$work/"
+          mv "$hardening" "$release" "$nestloop" "$ppidx" "$betapush" "$betaopen" "$work/"
           test "$(psql -XAtqw -v ON_ERROR_STOP=1 -c 'SELECT count(*) FROM supabase_migrations.schema_migrations')" = 70
           supabase db advisors --local --type security --level warn --fail-on none --output-format json > "$work/before.json" 2>"$work/before.err"
           python3 tool/ci/r42_security_advisor_delta.py "$work/before.json" "$work/before.json"
@@ -471,9 +480,11 @@ jobs:
           printf '%s  %s\n' '26c1daf206fc777e4d5379e745bd1b69b87db1caafae147c1027c4ca5f64bd78' "$ppidx" | sha256sum -c -
           betapush="supabase/migrations/20261211013000_beta_inapp_push_suspend.sql"
           printf '%s  %s\n' '4818a450291af0e44277e49ec7a324fecc61a99c5e0798a09b484e8ab07af1ee' "$betapush" | sha256sum -c -
+          betaopen="supabase/migrations/20261211020000_beta_inapp_open_context_block.sql"
+          printf '%s  %s\n' '408ae6b73dfbc71f260345ce5fc8eac99288792a2f3abd8807b1b310cc2bba90' "$betaopen" | sha256sum -c -
           temporary="$(mktemp -d "$RUNNER_TEMP/r44-baseline72.XXXXXX")"
           restore() {
-            for f in "$release" "$nestloop" "$ppidx" "$betapush"; do
+            for f in "$release" "$nestloop" "$ppidx" "$betapush" "$betaopen"; do
               if test -f "$temporary/$(basename "$f")"; then
                 mv "$temporary/$(basename "$f")" "$f"
               fi
@@ -481,7 +492,7 @@ jobs:
             rmdir "$temporary"
           }
           trap restore EXIT
-          mv "$release" "$nestloop" "$ppidx" "$betapush" "$temporary/"
+          mv "$release" "$nestloop" "$ppidx" "$betapush" "$betaopen" "$temporary/"
           bash tool/ci/r42_helper_search_path_preflight.sh
 
       - name: R4.2-C2M.4 baseline security parity
@@ -521,6 +532,7 @@ jobs:
           bash -n tool/ci/r44_nestloop_migration_preflight.sh
           bash -n tool/ci/r44_passage_passengers_idx_preflight.sh
           bash -n tool/ci/r36_beta_push_suspend_preflight.sh
+          bash -n tool/ci/r36_beta_open_context_preflight.sh
           bash -n tool/ci/r44_release_migration_verify.sh
           nestloop="supabase/migrations/20261211001500_r44b2_capture_nestloop.sql"
           printf '%s  %s\n' '27b54327aee86dc8cddec94cb87b4f942876c24c1c7ba2a699713e596257f243' "$nestloop" | sha256sum -c -
@@ -528,9 +540,11 @@ jobs:
           printf '%s  %s\n' '26c1daf206fc777e4d5379e745bd1b69b87db1caafae147c1027c4ca5f64bd78' "$ppidx" | sha256sum -c -
           betapush="supabase/migrations/20261211013000_beta_inapp_push_suspend.sql"
           printf '%s  %s\n' '4818a450291af0e44277e49ec7a324fecc61a99c5e0798a09b484e8ab07af1ee' "$betapush" | sha256sum -c -
+          betaopen="supabase/migrations/20261211020000_beta_inapp_open_context_block.sql"
+          printf '%s  %s\n' '408ae6b73dfbc71f260345ce5fc8eac99288792a2f3abd8807b1b310cc2bba90' "$betaopen" | sha256sum -c -
           temporary="$(mktemp -d "$RUNNER_TEMP/r44-baseline73.XXXXXX")"
           restore() {
-            for f in "$nestloop" "$ppidx" "$betapush"; do
+            for f in "$nestloop" "$ppidx" "$betapush" "$betaopen"; do
               if test -f "$temporary/$(basename "$f")"; then
                 mv "$temporary/$(basename "$f")" "$f"
               fi
@@ -538,7 +552,7 @@ jobs:
             rmdir "$temporary" 2>/dev/null || true
           }
           trap restore EXIT
-          mv "$nestloop" "$ppidx" "$betapush" "$temporary/"
+          mv "$nestloop" "$ppidx" "$betapush" "$betaopen" "$temporary/"
           bash tool/ci/r44_release_migration_preflight.sh
           # Apply nestloop (74) with idx+beta still parked.
           mv "$temporary/$(basename "$nestloop")" "$nestloop"
@@ -551,12 +565,17 @@ jobs:
           # Apply Beta Push suspend (76).
           mv "$temporary/$(basename "$betapush")" "$betapush"
           bash tool/ci/r36_beta_push_suspend_preflight.sh
+          test "$(psql -XAtqw -v ON_ERROR_STOP=1 -c 'SELECT count(*) FROM supabase_migrations.schema_migrations')" = 76
+          # Apply Beta open_context block (77).
+          mv "$temporary/$(basename "$betaopen")" "$betaopen"
+          bash tool/ci/r36_beta_open_context_preflight.sh
           restore
           trap - EXIT
           test -f "$nestloop"
           test -f "$ppidx"
           test -f "$betapush"
-          test "$(psql -XAtqw -v ON_ERROR_STOP=1 -c 'SELECT count(*) FROM supabase_migrations.schema_migrations')" = 76
+          test -f "$betaopen"
+          test "$(psql -XAtqw -v ON_ERROR_STOP=1 -c 'SELECT count(*) FROM supabase_migrations.schema_migrations')" = 77
           bash tool/ci/r44_release_migration_verify.sh
 
       - name: Inspect PostgreSQL version, pgcrypto schema and ensure pgTAP

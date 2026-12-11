@@ -213,7 +213,7 @@ jobs:
           migration="supabase/migrations/20261209192737_r42_financial_snapshot.sql"
           printf '%s  %s\n' '353dd8230544f2326915f12ff9f246f6c1ce16d0ccb700ca61a5eda090a43330' "$migration" | sha256sum -c -
           psql_local() { psql -XAtqw -h 127.0.0.1 -p 54322 -U postgres -d postgres -v ON_ERROR_STOP=1 "$@"; }
-          test "$(psql_local -c 'SELECT count(*) FROM supabase_migrations.schema_migrations')" = 76
+          test "$(psql_local -c 'SELECT count(*) FROM supabase_migrations.schema_migrations')" = 77
           test "$(psql_local -c "SELECT count(*) FROM supabase_migrations.schema_migrations WHERE version='20261209192737'")" = 1
           test "$(psql_local -c "SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='public' AND p.proname IN ('sct_financial_snapshot_open','sct_financial_snapshot_read','sct_financial_snapshot_close') AND NOT p.prosecdef")" = 3
           capacity="supabase/migrations/20261209202749_r42_snapshot_capacity.sql"
@@ -228,6 +228,7 @@ jobs:
           test "$(psql_local -c "SELECT count(*) FROM supabase_migrations.schema_migrations WHERE version='20261211004500'")" = 1
           test "$(psql_local -c "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relname='idx_passage_passengers_passage' AND c.relkind='i'")" = 1
           test "$(psql_local -c "SELECT count(*) FROM supabase_migrations.schema_migrations WHERE version='20261211013000'")" = 1
+          test "$(psql_local -c "SELECT count(*) FROM supabase_migrations.schema_migrations WHERE version='20261211020000'")" = 1
           test "$(psql_local -c "SELECT (NOT push_enqueue_enabled AND NOT device_register_enabled)::int FROM sct_push_private.beta_policy WHERE singleton")" = 1
           echo 'PASS: R4.2-C2L clean reset preserved all 72 baseline migrations within 76 stable invoker RPCs capacity helper nest-loop and passage_passengers index'
       - name: R4.2-C2L verify migrated helper behavior and security

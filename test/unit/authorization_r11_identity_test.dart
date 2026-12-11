@@ -76,10 +76,16 @@ class _FakeSession extends Fake implements Session {
 
 class _FakeAuthClient extends Fake implements GoTrueClient {
   Session? session;
+  int signOutCalls = 0;
   @override
   Session? get currentSession => session;
   @override
   User? get currentUser => session?.user;
+  @override
+  Future<void> signOut({dynamic scope}) async {
+    signOutCalls++;
+    session = null;
+  }
 }
 
 class _Filter extends Fake implements PostgrestFilterBuilder<dynamic> {
@@ -228,6 +234,20 @@ void main() {
     expect(repo.currentAccount, isNull);
     expect(repo.currentEnvironment, isNull);
     expect(client.calls, ['ensure_profile_exists']);
+  });
+
+  test('Beta in-app-only signOut skips journal retire and device close', () async {
+    const sessionId = 'e3760000-0000-4000-8000-000000000099';
+    final claims = base64Url.encode(utf8.encode(jsonEncode({'session_id': sessionId})));
+    final client = _Client();
+    final repo = SupabaseAuthRepository(client);
+    addTearDown(repo.dispose);
+    client.fakeAuth.session = _FakeSession('e30.$claims.synthetic', 'a-user');
+    await repo.signOut();
+    expect(client.calls, isEmpty);
+    expect(client.fakeAuth.signOutCalls, 1);
+    expect(await DeviceRevocationJournal.instance.isRetired(
+      ('a-user', sessionId), failClosed: false), isFalse);
   });
 
   test('R3.6-B F1 restore reconciles only its own retired session', () async {

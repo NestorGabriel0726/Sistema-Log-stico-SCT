@@ -9,6 +9,8 @@ import '../data/authorization_providers.dart';
 import 'backend_configuration_error_page.dart';
 import 'router.dart';
 import 'operational_ui_boundary.dart';
+import '../core/config/beta_in_app_only.dart';
+import '../features/notifications/in_app_notification_lifecycle.dart';
 import '../features/notifications/push_preferences.dart';
 
 class TransportApp extends ConsumerWidget {
@@ -41,7 +43,11 @@ class TransportApp extends ConsumerWidget {
     return MaterialApp.router(
       key: ObjectKey(epoch),
       builder: (context, child) => OperationalUiBoundary(
-        epoch: epoch, child: PushLifecycleBoundary(child: child ?? const SizedBox.shrink()),
+        epoch: epoch,
+        child: BetaInAppOnly.pushSuspended
+            ? InAppNotificationLifecycleBoundary(
+                child: child ?? const SizedBox.shrink())
+            : PushLifecycleBoundary(child: child ?? const SizedBox.shrink()),
       ),
       title: 'Transporte SCT',
       debugShowCheckedModeBanner: false,

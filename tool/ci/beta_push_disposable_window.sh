@@ -2,12 +2,15 @@
 # Source-only helper for Beta in-app-only disposable Push windows.
 # Validates local CI identity and installs an EXIT trap that restores
 # fail-closed policy even when a suite aborts mid-window.
+# Proves the disposable context is actually open/closed on the local endpoint.
 # No hosted target, no credentials, no network beyond local psql.
 set -euo pipefail
 umask 077
 
 beta_push_disposable_leave() {
   psql -Xqw -v ON_ERROR_STOP=1 -f supabase/ci/beta_push_disposable_disable.sql
+  test "$(psql -XAtqw -v ON_ERROR_STOP=1 -c "SELECT (NOT push_enqueue_enabled AND NOT device_register_enabled)::int FROM sct_push_private.beta_policy WHERE singleton")" = 1
+  test "$(psql -XAtqw -v ON_ERROR_STOP=1 -c 'SELECT circuit_open::int FROM sct_push_private.worker_control WHERE singleton')" = 1
 }
 
 beta_push_disposable_enter() {
@@ -19,4 +22,7 @@ beta_push_disposable_enter() {
   test "${PGUSER:-}" = "postgres"
   trap beta_push_disposable_leave EXIT
   psql -Xqw -v ON_ERROR_STOP=1 -f supabase/ci/beta_push_disposable_enable.sql
+  # Prove the controlled disposable window is really open before suites run.
+  test "$(psql -XAtqw -v ON_ERROR_STOP=1 -c "SELECT (push_enqueue_enabled AND device_register_enabled)::int FROM sct_push_private.beta_policy WHERE singleton")" = 1
+  test "$(psql -XAtqw -v ON_ERROR_STOP=1 -c 'SELECT (NOT circuit_open)::int FROM sct_push_private.worker_control WHERE singleton')" = 1
 }
