@@ -3199,7 +3199,8 @@ Future<void> _verifyR45Chronological(String key, String creator) async {
   }
 }
 
-Future<void> _verifyPassengerPagination(String key) async {
+Future<void> _verifyPassengerPagination(String key,
+    {void Function(String next)? step}) async {
   const event = 'e4410000-0000-4000-8000-000000000001';
   const day = 'e4410000-0000-4000-8000-000000000002';
   const passage = 'e4410000-0000-4000-8000-000000000003';
@@ -4357,6 +4358,7 @@ Future<void> _verifyPassengerPagination(String key) async {
         expect(ids.toSet().length, 5001);
         rootOracle[entry.key] = ids;
       }
+      step?.call('r42c2b_root_volume_fixture');
       // Same disposable prep as R44 finance: bulk root inserts can outrun
       // autoanalyze before the timed event-wide CAPTURE under the fixed 8s
       // budget. Normalize statistics only; no timeout/volume change.
@@ -4595,6 +4597,11 @@ Future<void> _verifyPassengerPagination(String key) async {
           rethrow;
         }
       }
+      // Policy/EXPLAIN diagnostics above can outrun the post-insert ANALYZE.
+      // Re-normalize statistics immediately before the timed event-wide CAPTURE
+      // under the fixed 8s budget. No timeout/volume change.
+      step?.call('r42c2b_root_volume_capture');
+      await _prepareR44Stats('root_volume_pre_capture');
       final rootManifest = Map<String, dynamic>.from(await openRootWithFailureDiagnostics() as Map);
       final rootSid = rootManifest['id'] as String;
       expect(RegExp(r'^[0-9a-f-]{36}$').hasMatch(rootSid), isTrue);
@@ -5417,7 +5424,7 @@ void main() {
       await _verifyNotificationSync(key, email, password);
       step('r33_verified');
       step('r41_passenger_pagination');
-      await _verifyPassengerPagination(key);
+      await _verifyPassengerPagination(key, step: step);
       step('r41_verified');
       step('r43_catalog_pagination');
       await _verifyCatalogPagination(key,id);

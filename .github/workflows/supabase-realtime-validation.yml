@@ -281,13 +281,19 @@ jobs:
           if [ "${SCT_BETA_INAPP_ONLY:-}" = "1" ]; then
             bash -n tool/ci/beta_push_disposable_window_fault_proof.sh
             bash -n tool/ci/beta_realtime_failclosed_fault_proof.sh
+          fi
+          flutter test --no-pub --reporter expanded tool/ci/realtime_private_r21_live_test.dart | tee "$RUNNER_TEMP/r33-sdk-validation.log"
+          # P6 EXIT-trap / injected-fault proofs run after the SDK suite so
+          # disposable policy flips cannot leave residual planner/cache state
+          # ahead of the fixed 8s root-volume CAPTURE. Fail-closed restore
+          # inside the live suite remains mandatory and is grepped below.
+          if [ "${SCT_BETA_INAPP_ONLY:-}" = "1" ]; then
             bash tool/ci/beta_push_disposable_window_fault_proof.sh | tee -a "$RUNNER_TEMP/r33-beta-p6-proofs.log"
             bash tool/ci/beta_realtime_failclosed_fault_proof.sh | tee -a "$RUNNER_TEMP/r33-beta-p6-proofs.log"
             grep -Fq 'PASS: Beta disposable EXIT trap restored fail-closed after injected faults' "$RUNNER_TEMP/r33-beta-p6-proofs.log"
             grep -Fq 'PASS: Beta Realtime injected-fault fail-closed proofs' "$RUNNER_TEMP/r33-beta-p6-proofs.log"
             echo 'PASS: Beta P6 EXIT trap and Realtime injected-fault proofs verified'
           fi
-          flutter test --no-pub --reporter expanded tool/ci/realtime_private_r21_live_test.dart | tee "$RUNNER_TEMP/r33-sdk-validation.log"
           bash tool/ci/r42_native_maintenance.sh verify
           # Require plan comparison as well as unchanged actual performance gates.
           grep -Eq 'R42C2M_JIT_SETTINGS configured:available:threshold=(on|off):(true|false):-?[0-9]+([.][0-9]+)?$' "$RUNNER_TEMP/r33-sdk-validation.log"
