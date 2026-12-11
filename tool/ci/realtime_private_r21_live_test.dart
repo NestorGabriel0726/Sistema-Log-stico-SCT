@@ -1731,6 +1731,10 @@ Future<void> _verifyCatalogPagination(String key, String creator) async {
       WHERE ep.id IN ('${allocationPassenger(1206)}','${allocationPassenger(1208)}');
       COMMIT;
     """);
+    // Bulk allocation inserts can outrun autoanalyze before the timed
+    // operational_allocation_history reads and CDC reloads (R43C_TARGETED
+    // was 15s vs ~2s on green when stats lagged). Normalize only.
+    await _prepareR44Stats('r43c_allocations');
     expect(await client.from('operational_allocation_history').select('id')
         .eq('event_id',allocationEvent).eq('status','ACTIVE').order('id'),hasLength(1000));
     expect(await client.from('operational_allocation_history').select('id')
@@ -2398,6 +2402,7 @@ Future<void> _measureR44Pilot(String key, String creator, String marginEvent,
 Future<void> _prepareR44Stats(String scenario) async {
   const relations=['events','event_days','passages','passage_passengers',
     'event_passengers','passenger_days','payments','payment_allocations',
+    'passenger_allocations','vehicles','vehicle_stops','check_ins',
     'congregation_members'];
   final names=relations.map((n)=>"'$n'").join(',');
   Future<dynamic> statistics() async => jsonDecode(await _sql(
