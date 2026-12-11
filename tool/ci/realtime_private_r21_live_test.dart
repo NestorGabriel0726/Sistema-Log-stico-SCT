@@ -4332,6 +4332,10 @@ Future<void> _verifyPassengerPagination(String key) async {
         expect(ids.toSet().length, 5001);
         rootOracle[entry.key] = ids;
       }
+      // Same disposable prep as R44 finance: bulk root inserts can outrun
+      // autoanalyze before the timed event-wide CAPTURE under the fixed 8s
+      // budget. Normalize statistics only; no timeout/volume change.
+      await _prepareR44Stats('root_volume');
       // An over-limit event must be rejected before the expensive C2A
       // projection, not by a statement cancellation. Unauthorized contexts
       // must still return null rather than disclose that the limit is exceeded.
