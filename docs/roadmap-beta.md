@@ -8,14 +8,14 @@ Entregar um Beta Test funcional, seguro e multiusuário (R7), seguido de simula�
 
 ## Missões
 
-| Missão | Escopo | Situação atualizada em 11/12/2026 (tip oficial e0c3426) | Condição de encerramento |
+| Missão | Escopo | Situação atualizada em 11/12/2026 (Beta homologado em 9a165e0) | Condição de encerramento |
 |---|---|---|---|
 | R0 | Consolidação da integração final | Encerrada | Homologação anterior preservada |
 | R1 | Permissões e segurança | Encerrada | Homologação anterior preservada |
 | R2 | Homologação Realtime | Encerrada | Homologação anterior preservada |
-| R3 | Sistema de Notificações | 1º Beta in-app-only: Push suspenso em `sct/beta-inapp-only`; F4 local/E2–E8 preservados; F5 não iniciada | Notificações internas homologadas no escopo do beta; Push real fora do 1º Beta; regressões aprovadas |
-| R4 | Paginação, desempenho e escalabilidade | Encerrada — R4.1 a R4.5 + R4.4B2c (mig 74–75) homologadas localmente em e0c3426 | Consultas e históricos auditados, volume de piloto e margem testados, consumo e gargalos documentados |
-| R5 | Homologação integrada do sistema | Pendente — depende também do encerramento da R3 | Fluxos operacionais, financeiros, permissões, notificações, sincronização e recuperação aprovados de ponta a ponta |
+| R3 | Sistema de Notificações | Recorte Beta in-app-only homologado em `9a165e0`; Push suspenso; F4 local homologada e E2–E8 abertos; F5 não iniciada | Notificações internas homologadas no escopo do beta; Push real fora do 1º Beta; regressões aprovadas |
+| R4 | Paginação, desempenho e escalabilidade | Encerrada no escopo local — baseline e0c3426 preservada, provas residuais e desempenho revalidados em 9a165e0 | Consultas e históricos auditados, volume de piloto e margem testados, consumo e gargalos documentados |
+| R5 | Homologação integrada do sistema | Pendente — autorização expressa e aceite do recorte R3 in-app-only para esta fase; F4 integral permanece aberta | Fluxos operacionais, financeiros, permissões, notificações, sincronização e recuperação aprovados de ponta a ponta |
 | R6 | Preparação do Supabase São Paulo | Pendente | Autorização expressa, revisão de migrations, backup/recuperação, configuração segura e testes remotos aprovados |
 | R7 | Publicação da versão Beta Test | Pendente | Revisão homologada, distribuição controlada, instalação/atualização e instruções verificadas |
 | R8 | Simulação completa do evento | Pendente | Simulação fictícia multiusuário de toda a operação, inclusive falhas de conexão, encerramento e conciliação |
@@ -816,3 +816,8 @@ Registro exclusivamente documental posterior ao SHA funcional homologado, não m
 ### Transição Beta in-app-only — branch `sct/beta-inapp-only`
 
 Branch exclusiva criada a partir do freeze `sct/android-web-windows`@`92123da` (tip funcional `e0c3426`). Push suspenso no 1º Beta: migration `20261211013000_beta_inapp_push_suspend.sql` (76ª) desabilita enqueue (`sct_push_private.enqueue` gated), registration/proof fail-closed (`PUSH_DISABLED`), worker `circuit_open`, allowlist FID vazia; sucessora `20261211020000_beta_inapp_open_context_block.sql` (77ª) bloqueia `open_notification_device_context` e reafirma `_impl`/FID/enrollment fail-closed. As 76 migrations anteriores permanecem byte a byte. Notificações in-app (R3.2 triggers) preservadas. Flutter não instancia Push controller; Web sem `sct_push_simulator.js`. HTTP `push-notification` permanece 503 `PUSH_DISABLED`. Suítes Push históricas só em janela descartável controlada no CI. `sct/android-web-windows` congelada e intocada. F5/R5/creds/hospedado/cobrança não iniciados. E2–E8 preservados como pendências externas da F4.
+
+
+### Homologação definitiva do recorte Beta in-app-only — 9a165e0 (11/12/2026)
+
+Registro consolidado: [homologacao-beta-inapp-only-20261211.md](homologacao-beta-inapp-only-20261211.md). SHA funcional `9a165e0462cfbb03a59dc161e0d9e366684b3abc`; seis workflows e 11 jobs aprovados; 1.500 Flutter, 1.075 pgTAP, P5 80/80, 78 migrations; três builds, cinco Web, 103 contratos, Secret 798/0. P1–P6, R4 e M78 aprovados no escopo técnico local. Margem financeira 7512 ms (<8000), total 8195 ms, 8437 linhas exatas, folga 488 ms; risco de variação de desempenho preservado. F4 externa E2–E8 permanece aberta, Push OFF. R5–R10 pendentes; R5/F5 não iniciadas. Documento publicado apenas em branch documental derivada do SHA funcional para preservar a referência homologada e não disparar novos testes. Não autoriza produção ou piloto real.
