@@ -13,7 +13,7 @@ Entregar um Beta Test funcional, seguro e multiusuário (R7), seguido de simula�
 | R0 | Consolidação da integração final | Encerrada | Homologação anterior preservada |
 | R1 | Permissões e segurança | Encerrada | Homologação anterior preservada |
 | R2 | Homologação Realtime | Encerrada | Homologação anterior preservada |
-| R3 | Sistema de Notificações | F4 homologada no escopo local descartável CI; aberta a pendências externas E2–E8; F5 não iniciada | Notificações internas e Push integradas e homologadas no escopo do beta; regressões aprovadas |
+| R3 | Sistema de Notificações | 1º Beta in-app-only: Push suspenso em `sct/beta-inapp-only`; F4 local/E2–E8 preservados; F5 não iniciada | Notificações internas homologadas no escopo do beta; Push real fora do 1º Beta; regressões aprovadas |
 | R4 | Paginação, desempenho e escalabilidade | Encerrada — R4.1 a R4.5 + R4.4B2c (mig 74–75) homologadas localmente em e0c3426 | Consultas e históricos auditados, volume de piloto e margem testados, consumo e gargalos documentados |
 | R5 | Homologação integrada do sistema | Pendente — depende também do encerramento da R3 | Fluxos operacionais, financeiros, permissões, notificações, sincronização e recuperação aprovados de ponta a ponta |
 | R6 | Preparação do Supabase São Paulo | Pendente | Autorização expressa, revisão de migrations, backup/recuperação, configuração segura e testes remotos aprovados |
@@ -53,6 +53,15 @@ A próxima validação reutiliza os 18 testes existentes de fontes oficiais no D
 ## Critério de aceite do beta
 
 Operação completa de transporte, finanças e listas; multiusuário e permissões; sincronização resiliente; notificações homologadas no escopo acordado; privacidade e segurança; desempenho medido; distribuição acessível à equipe. Dados reais somente em ambiente autorizado, depois da simulação. Não há estimativa percentual de esforço baseada na contagem de missões.
+
+### Transição 1º Beta — in-app-only (Push suspenso)
+
+Branch exclusiva `sct/beta-inapp-only`, congelada a partir de `sct/android-web-windows`@`92123da` (funcional `e0c3426`). A branch original não é alterada.
+
+- Push enqueue/register fail-closed por padrão (migração 76); emitters internos de `public.notifications`, revoke/logout/session e reconciliação in-app preservados.
+- Suítes históricas R3.5/B/C/D (+208 pgTAP) e F3/F4 sensíveis a device RPCs só em janela descartável local com enable simulado e restore fail-closed (trap EXIT + cleanup independente).
+- Sem F5, R5, credenciais reais, Cloud Run, hospedado, migração remota, cobrança ou envio Push real.
+- R3.5–R3.6-A–F4 local/E2–E8 e R4 (incl. nestloop+idx) preservados; R5/R6 não iniciados.
 
 ### Atualização do marco F4 — 74eb283
 

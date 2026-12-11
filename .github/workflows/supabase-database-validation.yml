@@ -683,7 +683,9 @@ jobs:
         run: |
           set -euo pipefail
           if [ "$GITHUB_REF" = "refs/heads/sct/beta-inapp-only" ]; then
-            psql -Xqw -v ON_ERROR_STOP=1 -f supabase/ci/beta_push_disposable_enable.sql
+            # shellcheck source=tool/ci/beta_push_disposable_window.sh
+            . tool/ci/beta_push_disposable_window.sh
+            beta_push_disposable_enter
           fi
           supabase test db supabase/ci/disposable_push_tests/r35_device_registry_test.sql
           python3 supabase/tests/concurrency/r35_device_concurrency_test.py
@@ -699,7 +701,9 @@ jobs:
         run: |
           set -euo pipefail
           if [ "$GITHUB_REF" = "refs/heads/sct/beta-inapp-only" ]; then
-            psql -Xqw -v ON_ERROR_STOP=1 -f supabase/ci/beta_push_disposable_enable.sql
+            # shellcheck source=tool/ci/beta_push_disposable_window.sh
+            . tool/ci/beta_push_disposable_window.sh
+            beta_push_disposable_enter
           fi
           supabase test db supabase/ci/disposable_push_tests/r36b_device_proof_test.sql
           python3 supabase/tests/concurrency/r36b_device_proof_concurrency_test.py
@@ -715,12 +719,15 @@ jobs:
         run: |
           set -euo pipefail
           if [ "$GITHUB_REF" = "refs/heads/sct/beta-inapp-only" ]; then
-            psql -Xqw -v ON_ERROR_STOP=1 -f supabase/ci/beta_push_disposable_enable.sql
+            # shellcheck source=tool/ci/beta_push_disposable_window.sh
+            . tool/ci/beta_push_disposable_window.sh
+            beta_push_disposable_enter
           fi
           supabase test db supabase/ci/disposable_push_tests/r36c_outbox_test.sql
           python3 supabase/tests/concurrency/r36c_outbox_concurrency_test.py
           if [ "$GITHUB_REF" = "refs/heads/sct/beta-inapp-only" ]; then
-            psql -Xqw -v ON_ERROR_STOP=1 -f supabase/ci/beta_push_disposable_disable.sql
+            beta_push_disposable_leave
+            trap - EXIT
             supabase test db supabase/tests/r36_beta_push_suspended_test.sql
             echo 'PASS: disposable Push suites completed and Beta fail-closed restored'
           fi
@@ -758,7 +765,9 @@ jobs:
         run: |
           set -euo pipefail
           if [ "$GITHUB_REF" = "refs/heads/sct/beta-inapp-only" ]; then
-            psql -Xqw -v ON_ERROR_STOP=1 -f supabase/ci/beta_push_disposable_enable.sql
+            # shellcheck source=tool/ci/beta_push_disposable_window.sh
+            . tool/ci/beta_push_disposable_window.sh
+            beta_push_disposable_enter
           fi
           supabase test db supabase/ci/disposable_push_tests/r36d_worker_test.sql
           deno test --no-prompt supabase/functions/push-notification/worker_test.mjs
@@ -778,7 +787,9 @@ jobs:
         run: |
           set -euo pipefail
           if [ "$GITHUB_REF" = "refs/heads/sct/beta-inapp-only" ]; then
-            psql -Xqw -v ON_ERROR_STOP=1 -f supabase/ci/beta_push_disposable_enable.sql
+            # shellcheck source=tool/ci/beta_push_disposable_window.sh
+            . tool/ci/beta_push_disposable_window.sh
+            beta_push_disposable_enter
           fi
           supabase test db supabase/tests/r36f3_fid_proof_test.sql
           deno test --no-prompt supabase/functions/fid-proof/contract_test.mjs
@@ -833,13 +844,37 @@ jobs:
         run: |
           set -euo pipefail
           if [ "$GITHUB_REF" = "refs/heads/sct/beta-inapp-only" ]; then
-            psql -Xqw -v ON_ERROR_STOP=1 -f supabase/ci/beta_push_disposable_enable.sql
+            # shellcheck source=tool/ci/beta_push_disposable_window.sh
+            . tool/ci/beta_push_disposable_window.sh
+            beta_push_disposable_enter
           fi
           deno test --no-prompt --allow-net=127.0.0.1 --allow-run=psql,supabase supabase/tests/integration/r36f4_auth_live_test.mjs | tee "$RUNNER_TEMP/r36f4-auth.log"
           grep -Fq 'PASS: R3.6-F4 actual Auth token, tamper denial and cross-account/session PostgreSQL scope isolation' "$RUNNER_TEMP/r36f4-auth.log"
           grep -Fq 'PASS: R3.6-F4 authoritative session deletion, original token denial, scope retirement and zero real destinations' "$RUNNER_TEMP/r36f4-auth.log"
           grep -Fq 'PASS: R3.6-F4 independent restricted login, no privilege escalation, direct table and control denial' "$RUNNER_TEMP/r36f4-auth.log"
           echo 'PASS: R3.6-F4 mandatory live Auth fixture markers verified'
+
+      - name: Beta fail-closed independent cleanup
+        if: always() && !cancelled() && steps.database.outcome == 'success' && github.ref == 'refs/heads/sct/beta-inapp-only'
+        env:
+          PGHOST: "127.0.0.1"
+          PGPORT: "54322"
+          PGDATABASE: "postgres"
+          PGUSER: "postgres"
+          PGPASSWORD: "postgres"
+        run: |
+          set -euo pipefail
+          test "${GITHUB_ACTIONS:-}" = true
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$PGHOST" = "127.0.0.1"
+          test "$PGPORT" = "54322"
+          # Independent of per-suite EXIT traps: force fail-closed and re-prove.
+          psql -Xqw -v ON_ERROR_STOP=1 -f supabase/ci/beta_push_disposable_disable.sql
+          test "$(psql -XAtqw -v ON_ERROR_STOP=1 -c "SELECT (NOT push_enqueue_enabled AND NOT device_register_enabled)::int FROM sct_push_private.beta_policy WHERE singleton")" = 1
+          test "$(psql -XAtqw -v ON_ERROR_STOP=1 -c 'SELECT circuit_open::int FROM sct_push_private.worker_control WHERE singleton')" = 1
+          test "$(psql -XAtqw -v ON_ERROR_STOP=1 -c 'SELECT count(*) FROM sct_fid_private.allowlist')" = 0
+          supabase test db supabase/tests/r36_beta_push_suspended_test.sql
+          echo 'PASS: Beta fail-closed independent cleanup verified on local endpoint'
 
       - name: R3.6-F4 I14 versioned enrollment persistence
         if: always() && !cancelled() && steps.database.outcome == 'success' && (github.ref == 'refs/heads/sct/r36f4-preflight' || (github.ref == 'refs/heads/sct/android-web-windows' || github.ref == 'refs/heads/cursor/r36f4-native-transport-9b59' || github.ref == 'refs/heads/sct/beta-inapp-only'))
