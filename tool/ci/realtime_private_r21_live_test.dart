@@ -3253,6 +3253,39 @@ Future<void> _measureR44B2(String pilotEvent,String sourceMarginEvent,
   } on PostgrestException catch(error) {
     if(error.code=='57014') {
       stdout.writeln('R44B2_MARGIN_OPEN_FAILURE code=57014 open_ms=$openMs');
+      // Failure-only independent full RPC, same session, role and 8s limit.
+      // Compare with staging-only diagnostics; never count as a retry/pass.
+      try {
+        final claims=jsonDecode(utf8.decode(base64Url.decode(base64Url.normalize(
+          writer.auth.currentSession!.accessToken.split('.')[1])))) as Map;
+        final uid=writer.auth.currentUser!.id,session=claims['session_id'] as String;
+        for(final value in [uid,session,event,_congregation]) {
+          expect(RegExp(r'^[0-9a-f-]{36}$').hasMatch(value),isTrue);
+        }
+        final countSql="SELECT count(*) FROM sct_financial_snapshot_private.snapshots WHERE owner_id='$uid' AND session_id='$session'";
+        final before=await _sql(countSql);
+        expect(before,'0');
+        for(final mode in ['force_generic_plan','force_custom_plan']) {
+          final watch=Stopwatch()..start();
+          try {
+            final result=await _sql("BEGIN; SET LOCAL ROLE authenticated; "
+              "SET LOCAL statement_timeout='8s'; SET LOCAL plan_cache_mode='$mode'; "
+              "SET LOCAL request.jwt.claim.sub='$uid'; "
+              "SET LOCAL request.jwt.claims='{\"sub\":\"$uid\",\"role\":\"authenticated\",\"session_id\":\"$session\"}'; "
+              "SELECT (public.sct_financial_snapshot_open('$_congregation','$event',NULL) IS NOT NULL)::int; ROLLBACK;");
+            expect(result,'1');
+            stdout.writeln('R54_MARGIN_FULL_RPC profile=$mode outcome=ok elapsed_ms=${watch.elapsedMilliseconds}');
+          } catch(e) {
+            final category=e is _FixtureSqlFailure?e.state:_safeError(e);
+            stdout.writeln('R54_MARGIN_FULL_RPC profile=$mode outcome=error category=$category elapsed_ms=${watch.elapsedMilliseconds}');
+          } finally {expect(await _sql(countSql),before);}
+        }
+        stdout.writeln('PASS: R54 margin full RPC diagnostic rolled back both profiles');
+      } catch(e) {
+        final category=e is _FixtureSqlFailure?e.state:_safeError(e);
+        stdout.writeln('R54_MARGIN_FULL_RPC diagnostic_error=$category');
+      }
+
       try {
         await _diagnoseR44InstalledStaging(writer,event,expectedRows:8437);
       } catch(diagnosticError) {

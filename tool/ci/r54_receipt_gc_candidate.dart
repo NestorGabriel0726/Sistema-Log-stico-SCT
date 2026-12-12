@@ -145,10 +145,12 @@ Future<void> _verifyR54GcCandidate({
   // No SQL DELETE against storage.objects. On ambiguous response the fence
   // stays retired; no blind replay and no re-opening of the path.
   Future<void> removeClaimed(String path) async {
+    stdout.writeln('R54_GC_STAGE remove_ready');
     expect(await ready(path),'1');
     final response=await http.delete(Uri.parse('$_url/storage/v1/object/payment-receipts'),
       headers:{'apikey':key,'Authorization':'Bearer $key','Content-Type':'application/json'},
       body:jsonEncode({'prefixes':[path]}));
+    stdout.writeln('R54_GC_STAGE remove_http status=${response.statusCode}');
     expect(response.statusCode>=200 && response.statusCode<300,isTrue,
       reason:'R54 isolated Storage delete status');
     expect(await _sql("SELECT count(*) FROM storage.objects WHERE bucket_id='payment-receipts' AND name='$path'"),'0');
@@ -156,6 +158,7 @@ Future<void> _verifyR54GcCandidate({
     try {await reader.download(path);} on StorageException catch(error) {
       absent=['400','404'].contains(error.statusCode.toString());
     }
+    stdout.writeln('R54_GC_STAGE remove_absence');
     expect(absent,isTrue);
     expect(await complete(path),'1');
     expect(await complete(path),'0');
@@ -168,12 +171,16 @@ Future<void> _verifyR54GcCandidate({
   await removeClaimed(secondPath);
   var uploadDenied=false;
   try {await put(secondPath);} on StorageException catch(error) {
-    uploadDenied=['400','401','403'].contains(error.statusCode.toString());
+    final status=error.statusCode.toString();
+    stdout.writeln('R54_GC_STAGE retired_upload status=$status');
+    uploadDenied=['400','401','403'].contains(status);
   }
   expect(uploadDenied,isTrue,reason:'R54 retired upload path denied');
   expect(await _sql("SELECT count(*) FROM storage.objects WHERE bucket_id='payment-receipts' AND name='$secondPath'"),'0');
+  stdout.writeln('R54_GC_STAGE protected_ledger');
   expect(await ledger(),preDeleteLedger);
   expect(await _sql("SELECT jsonb_agg(id ORDER BY id)::text FROM public.payment_receipts WHERE storage_path='$firstPath'"),sharedIds);
+  stdout.writeln('R54_GC_STAGE protected_bytes');
   for(final path in [...historicalPaths,firstPath]) {await sameBytes(path);}
   stdout.writeln('PASS: R54 E2 real Storage deletion retired path no reuse and exact protected bytes history');
 

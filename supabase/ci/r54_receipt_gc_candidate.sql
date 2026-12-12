@@ -213,12 +213,15 @@ BEGIN
  IF TG_OP='UPDATE' THEN
    IF OLD.bucket_id='payment-receipts' AND
       (NEW.bucket_id,NEW.name,NEW.version) IS DISTINCT FROM (OLD.bucket_id,OLD.name,OLD.version) THEN
-     RAISE EXCEPTION 'R54_RECEIPT_OBJECT_IMMUTABLE';
+     RETURN NULL;
    END IF;
  END IF;
  IF NEW.bucket_id='payment-receipts' THEN
    IF NOT sct_receipt_gc_private.touch(NEW.name,false) THEN
-     RAISE EXCEPTION 'R54_RECEIPT_PATH_RETIRED';
+     -- Storage v1.96.0 explicitly handles a suppressed write as AccessDenied
+     -- and removes the unpublished version. Do not throw an unclassified
+     -- PostgreSQL exception through the Storage transport.
+     RETURN NULL;
    END IF;
  END IF;
  RETURN NEW;
