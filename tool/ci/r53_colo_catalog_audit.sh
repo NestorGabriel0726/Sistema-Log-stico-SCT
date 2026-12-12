@@ -51,12 +51,25 @@ for name in sorted(set(paths)):
     scanned += 1
     path = Path(name)
     if not path.is_file():
-        # Only the pinned M79 may be parked while reproducing M78.
-        version,digest = Path('supabase/ci/r53_m79_release_identity.txt').read_text().split()
-        assert name == f'supabase/migrations/{version}_r53_contextual_colo_seat_occupancy.sql'
-        parked = Path(__import__('os').environ['RUNNER_TEMP'])/'r53_m79_parked.sql'
-        assert hashlib.sha256(parked.read_bytes()).hexdigest() == digest
-        lines = parked.read_text(encoding='utf-8').splitlines()
+        # Only explicitly pinned successor migrations may be parked while
+        # reproducing M78. Still inventory their exact bytes, never skip them.
+        allowed = {}
+        for release, suffix in (
+            ('m79','r53_contextual_colo_seat_occupancy'),
+            ('m80','r54_capture_generic_plan'),
+        ):
+            stage = 'r53' if release == 'm79' else 'r54'
+            version,digest = Path(f'supabase/ci/{stage}_{release}_release_identity.txt').read_text().split()
+            assert re.fullmatch(r'[0-9]{14}',version)
+            assert re.fullmatch(r'[0-9a-f]{64}',digest)
+            allowed[f'supabase/migrations/{version}_{suffix}.sql'] = (
+                Path(__import__('os').environ['RUNNER_TEMP'])/f'{stage}_{release}_parked.sql',digest)
+        assert name in allowed, 'unexpected missing tracked source: ' + name
+        parked,digest = allowed[name]
+        data = parked.read_bytes()
+        assert hashlib.sha256(data).hexdigest() == digest, 'parked successor hash mismatch: ' + name
+        lines = data.decode('utf-8').splitlines()
+        print(f'PASS: R53 source inventory exact parked successor {name}')
     else:
         lines = path.read_text(encoding='utf-8').splitlines()
     for label, pattern in patterns.items():
