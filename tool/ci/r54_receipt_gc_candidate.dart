@@ -429,7 +429,7 @@ Future<void> _verifyR54GcCandidate({
       if(count!=0) {
         // Classify residue without printing paths, IDs, content or credentials.
         final residue=await Process.run('docker',['exec',container,'sh','-c',
-          r'''set -eu; find "$FILE_STORAGE_BACKEND_PATH" -type f -path "*/payment-receipts/$1*" -exec stat -c "%s %n" {} + | awk '{n++; if ($0 ~ /\.info$/) side++; else if ($1 == 0) empty++; else payload++;} END {printf "files=%d sidecars=%d empty=%d payload=%d\n",n,side,empty,payload}'''',
+          r"""set -eu; find "$FILE_STORAGE_BACKEND_PATH" -type f -path "*/payment-receipts/$1*" -exec stat -c "%s %n" {} + | awk '{n++; if ($0 ~ /\.info$/) side++; else if ($1 == 0) empty++; else payload++;} END {printf "files=%d sidecars=%d empty=%d payload=%d\n",n,side,empty,payload}'""",
           'r54-physical',p]);
         if(residue.exitCode==0) {
           final counts=(residue.stdout as String).trim();
