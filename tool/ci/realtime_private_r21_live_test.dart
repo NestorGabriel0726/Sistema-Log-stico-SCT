@@ -4939,6 +4939,88 @@ Future<void> _verifyPassengerPagination(String key,
         }
         stdout.writeln('PASS: R42C2N full RPC diagnostic rolled back both profiles');
       }
+      // Reproduce the full signed JWT claims (never emit them), actual
+      // authenticator session role, and repeated transactions on one backend.
+      // Previous diagnostics populated legacy claim.sub and a tiny JSON
+      // document; PostgREST may parse the full JWT in auth.uid on each row.
+      // All trials roll back and the real failed HTTP gate stays failed.
+      Future<void> diagnoseRootPersistentContext() async {
+        expect(releaseClaims['sub'],user);
+        expect(releaseClaims['role'],'authenticated');
+        final original=jsonEncode(releaseClaims);
+        final minimal=jsonEncode({'sub':user,'role':'authenticated','session_id':releaseSession});
+        String sqlLiteral(String value)=>"'"+value.replaceAll("'","''")+"'";
+        final before=await _sql("SELECT count(*) FROM sct_financial_snapshot_private.snapshots "
+          "WHERE owner_id='$user' AND session_id='$releaseSession'");
+        expect(before,'0');
+        final uidSource=await _sql("SELECT (position('request.jwt.claim.sub' in prosrc)>0)::int||':'||"
+          "(position('request.jwt.claims' in prosrc)>0)::int FROM pg_proc WHERE oid='auth.uid()'::regprocedure");
+        expect(RegExp(r'^[01]:[01]$').hasMatch(uidSource),isTrue);
+        final fullSize=utf8.encode(original).length,minimalSize=utf8.encode(minimal).length;
+        stdout.writeln('R54_CONTEXT_UID_SOURCE legacy_and_json=$uidSource full_claim_bytes=$fullSize minimal_claim_bytes=$minimalSize');
+        final input=StringBuffer()
+          ..writeln(r'\set ON_ERROR_STOP on')
+          ..writeln('SET SESSION AUTHORIZATION authenticator;')
+          ..writeln(r'\set ON_ERROR_STOP off');
+        // One persistent backend; each trial uses its own transaction
+        // and fixed 8s statement budget. Separate statements avoid counting
+        // context setup in the timed SQL RPC.
+        for(final profile in ['full_json_only','full_with_sub','minimal_json_only','full_json_reused']) {
+          final payload=profile=='minimal_json_only'?minimal:original;
+          final sub=profile=='full_with_sub'?user:'';
+          input.writeln('BEGIN;');
+          input.writeln('SET LOCAL ROLE authenticated;');
+          input.writeln("SET LOCAL statement_timeout='8s';");
+          input.writeln("SET LOCAL request.jwt.claim.sub='$sub';");
+          input.writeln("SET LOCAL request.jwt.claims="+sqlLiteral(payload)+';');
+          input.writeln("SELECT (auth.uid()='$user'::uuid AND auth.jwt()->>'session_id'='$releaseSession' AND current_user='authenticated' AND session_user='authenticator')::int;");
+          input.writeln(r'\echo R54_CONTEXT_AUTH '+profile+r' :SQLSTATE');
+          input.writeln(r'\timing on');
+          input.writeln("SELECT (public.sct_financial_snapshot_open('$_congregation','$financialEvent',NULL) IS NOT NULL)::int;");
+          input.writeln(r'\echo R54_CONTEXT_RPC '+profile+r' :SQLSTATE');
+          input.writeln(r'\timing off');
+          input.writeln('ROLLBACK;');
+        }
+        final process=await Process.start('psql',[
+          '-XAtqw','-h','127.0.0.1','-p','54322','-U','postgres','-d','postgres',
+          '-v','VERBOSITY=verbose',
+        ],environment:{'PGPASSWORD':'postgres'});
+        final output=process.stdout.transform(utf8.decoder).join();
+        final errors=process.stderr.drain<void>();
+        try {
+          process.stdin.write(input.toString());
+          await process.stdin.close();
+          final exit=await process.exitCode;
+          final result=await output;
+          await errors;
+          expect(exit,0,reason:'R54 persistent diagnostic process');
+          final lines=result.split('\n').map((l)=>l.trim()).where((l)=>l.isNotEmpty).toList();
+          var auths=0,rpcs=0;
+          for(var i=0;i<lines.length;i++) {
+            final line=lines[i];
+            if(RegExp(r'^R54_CONTEXT_AUTH (full_json_only|full_with_sub|minimal_json_only|full_json_reused) 00000$').hasMatch(line)) {
+              expect(i>0 && lines[i-1]=='1',isTrue);
+              auths++;
+              stdout.writeln(line);
+            }
+            if(RegExp(r'^R54_CONTEXT_RPC (full_json_only|full_with_sub|minimal_json_only|full_json_reused) (00000|57014)$').hasMatch(line)) {
+              expect(i>0,isTrue);
+              final timing=lines[i-1];
+              expect(RegExp(r'^Time: [0-9.]+ ms(?: \([0-9:.]+\))?$').hasMatch(timing),isTrue);
+              if(line.endsWith('00000')) {expect(i>1 && lines[i-2]=='1',isTrue);}
+              rpcs++;
+              stdout.writeln('$line $timing');
+            }
+          }
+          expect(auths,4);
+          expect(rpcs,4);
+        } finally {
+          process.kill();
+          expect(await _sql("SELECT count(*) FROM sct_financial_snapshot_private.snapshots "
+            "WHERE owner_id='$user' AND session_id='$releaseSession'"),before);
+        }
+        stdout.writeln('PASS: R54 persistent context diagnostics exact authority and rollback no fallback');
+      }
       Future<dynamic> openRootWithFailureDiagnostics() async {
         // Read-only activity sampling during the mandatory real RPC, with
         // fixed categories only. Do not retry, change budgets or log query text.
@@ -5041,6 +5123,7 @@ Future<void> _verifyPassengerPagination(String key,
             }
             try {
               await diagnoseRootRpcPlans();
+              await diagnoseRootPersistentContext();
             } catch (diagnosticError) {
               final category=diagnosticError is _FixtureSqlFailure
                 ?diagnosticError.state:_safeError(diagnosticError);
