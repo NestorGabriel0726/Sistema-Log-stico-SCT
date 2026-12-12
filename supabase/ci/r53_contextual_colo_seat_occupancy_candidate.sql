@@ -85,6 +85,45 @@ BEGIN
     COMMENT ON FUNCTION public.passenger_occupies_seat(public.passenger_category)
       IS 'Legacy M78 category-only predicate; never use for contextual capacity.';
 
+
+    -- Reject invalid new Colo civil context even when there is no allocation
+    -- or payment. On UPDATE this trigger sorts after the existing financial
+    -- guard, retaining passage -> event -> passenger lock order. On INSERT
+    -- the existing compound RPC holds event FOR SHARE; this also protects
+    -- any other authorized insert. The event edit guard below holds the
+    -- incompatible event lock and checks all linked Colo rows.
+    EXECUTE $newguard$
+      CREATE FUNCTION public.trg_r53_validate_colo_context()
+      RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $guard$
+      DECLARE
+          v_start date;
+          v_minimum integer;
+      BEGIN
+          IF NEW.category IS DISTINCT FROM 'COLO'::public.passenger_category THEN
+              RETURN NEW;
+          END IF;
+          IF TG_OP='UPDATE' THEN
+              IF (NEW.category,NEW.birth_date_snapshot,NEW.event_id)
+                 IS NOT DISTINCT FROM (OLD.category,OLD.birth_date_snapshot,OLD.event_id) THEN
+                  RETURN NEW;
+              END IF;
+          END IF;
+          SELECT e.start_date,e.minimum_paying_age INTO v_start,v_minimum
+          FROM public.events e WHERE e.id=NEW.event_id FOR SHARE;
+          IF NOT FOUND OR NEW.birth_date_snapshot IS NULL OR v_start IS NULL
+             OR NEW.birth_date_snapshot>v_start OR v_minimum IS NULL OR v_minimum<0 THEN
+              RAISE EXCEPTION 'R53_INVALID_COLO_CONTEXT';
+          END IF;
+          RETURN NEW;
+      END;
+      $guard$
+    $newguard$;
+    REVOKE ALL ON FUNCTION public.trg_r53_validate_colo_context()
+      FROM PUBLIC,anon,authenticated,service_role;
+    CREATE TRIGGER trg_zz_r53_validate_colo_context
+      BEFORE INSERT OR UPDATE OF category,birth_date_snapshot,event_id ON public.event_passengers
+      FOR EACH ROW EXECUTE FUNCTION public.trg_r53_validate_colo_context();
+
     -- Existing paid Colo may make a vehicle overfull. Refuse installation,
     -- never delete an allocation or adjust a vehicle or payment.
     IF EXISTS (
@@ -173,6 +212,19 @@ BEGIN
     RETURN NEW;$old_event$;
             v_replacement:=$new_event$    PERFORM public._check_passage_finance(p.id)
     FROM public.passages p WHERE p.event_id = NEW.id AND p.status = 'ACTIVE';
+
+    -- A change of event start must not create an invalid civil context,
+    -- including unallocated, unpaid and historical Colo rows.
+    IF (NEW.start_date,NEW.minimum_paying_age)
+       IS DISTINCT FROM (OLD.start_date,OLD.minimum_paying_age) AND EXISTS (
+        SELECT 1 FROM public.event_passengers ep WHERE ep.event_id=NEW.id
+          AND ep.category='COLO'::public.passenger_category
+          AND (ep.birth_date_snapshot IS NULL OR NEW.start_date IS NULL
+               OR ep.birth_date_snapshot>NEW.start_date
+               OR NEW.minimum_paying_age IS NULL OR NEW.minimum_paying_age<0)
+    ) THEN
+        RAISE EXCEPTION 'R53_INVALID_COLO_CONTEXT';
+    END IF;
 
     -- The event row update excludes allocate/relocate/vehicle writers
     -- holding the existing FOR SHARE lock. Preserve financial errors first.

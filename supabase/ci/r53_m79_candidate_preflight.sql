@@ -56,7 +56,7 @@ CREATE FUNCTION pg_temp.r53_catalog() RETURNS jsonb LANGUAGE sql AS $$
     'passenger_occupies_seat','is_colo_fare_exempt','is_paying_passenger',
     'allocate_passenger','relocate_passenger','upsert_vehicle_with_stops',
     'trg_guard_vehicle_identity_and_capacity','trg_preserve_passenger_allocation_coverage',
-    'trg_preserve_event_allocation_coverage','_assert_allocation_financial_gate',
+    'trg_preserve_event_allocation_coverage','trg_r53_validate_colo_context','_assert_allocation_financial_gate',
     '_check_passage_finance','_lock_complete_travel_group','relocate_travel_group',
     'allocate_passenger_for_day','substitute_allocated_passenger',
     'substitute_with_relocation','substitute_new_passenger'
@@ -223,6 +223,31 @@ SELECT pg_temp.r53_expect_error(
 SELECT pg_temp.r53_assert((SELECT data=pg_temp.r53_data() FROM r53_before_denial),
  'event minimum, passenger birth date and zero-fare capacity denials atomic');
 \echo PASS: R53 contextual SQL boundary capacity family relocation zero-fare and exact cents
+
+-- Invalid future birth dates are rejected even without a financial deficit or
+-- active allocation. Exercise the compound RPC, direct fixture UPDATE, and
+-- the event-side edit under the same transaction; nothing is silently fixed.
+UPDATE r53_before_denial SET data=pg_temp.r53_data();
+SELECT pg_temp.r53_expect_error(
+ $q$SELECT public.create_passage_group(
+ pg_temp.r53_key(20),'R53 invalid family',0,'PIX',jsonb_build_array(
+ jsonb_build_object('id','guardian','name','R53 invalid guardian','category','ADULT','day_ids',jsonb_build_array(pg_temp.r53_key(21))),
+ jsonb_build_object('name','R53 invalid future','category','COLO','birth_date','2027-07-11','document_type','CPF','document_number','R5399','responsible_passenger_id','guardian','day_ids',jsonb_build_array(pg_temp.r53_key(21)))
+ ))$q$,'P0001','R53_INVALID_COLO_CONTEXT');
+SELECT pg_temp.r53_expect_error(
+ $q$UPDATE public.event_passengers SET birth_date_snapshot='2027-07-11' WHERE id=(SELECT passenger_id FROM r53_zero_members WHERE name='R53 zero equal')$q$,
+ 'P0001','R53_INVALID_COLO_CONTEXT');
+SELECT pg_temp.r53_expect_error(
+ $q$UPDATE public.events SET start_date='2021-07-09' WHERE id=pg_temp.r53_key(20)$q$,
+ 'P0001','R53_INVALID_COLO_CONTEXT');
+SELECT pg_temp.r53_assert((SELECT data=pg_temp.r53_data() FROM r53_before_denial),
+ 'invalid context registration edit event change atomic');
+SELECT pg_temp.r53_assert(NOT has_function_privilege('anon','public.trg_r53_validate_colo_context()','EXECUTE')
+ AND NOT has_function_privilege('authenticated','public.trg_r53_validate_colo_context()','EXECUTE')
+ AND NOT has_function_privilege('service_role','public.trg_r53_validate_colo_context()','EXECUTE'),
+ 'context guard is not a callable API');
+\echo PASS: R53 invalid civil context rejected on registration passenger and event edits
+
 
 -- Force an error after successful DDL and several successful writes; verify
 -- exact rollback to the nontrivial M78 snapshot (not just function existence).
