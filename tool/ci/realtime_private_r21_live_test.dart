@@ -4720,20 +4720,36 @@ Future<void> _verifyPassengerPagination(String key,
       // Critical path under the fixed 8s CAPTURE budget:
       // authorized API identity parity → ANALYZE → OPEN. Nothing else.
       await verifySourcePolicyParity(client,user, includeExecutor: false);
-      // Plan-only comparison of the exact versioned INSERT, including source
-      // and staging RLS, with the real scope and isolated executor. No raw
-      // EXPLAIN, query, IDs or JWT in logs. No execution of the prepared INSERT.
-      final releaseSql = File('supabase/migrations/20261209192737_r42_financial_snapshot.sql').readAsStringSync();
-      final startCapture = releaseSql.indexOf('  WITH ctx AS MATERIALIZED (');
-      final endCapture = releaseSql.indexOf('FROM records ORDER BY k,id LIMIT 100001;', startCapture);
+      // Use the actually installed capture body, not the original M69
+      // migration: R4.4B2 changed the payment/allocation projection. Never log
+      // the SQL body, plans, row IDs or session claims.
+      final installedCapture = jsonDecode(await _sql(
+          "SELECT pg_catalog.jsonb_build_object('body',p.prosrc,'sha256',"
+          "pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(p.prosrc,'UTF8')),'hex'))::text "
+          "FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_roles r ON r.oid=p.proowner "
+          "WHERE p.oid='sct_financial_snapshot_private.open_snapshot(uuid,uuid,uuid)'::regprocedure "
+          "AND r.rolname='sct_financial_snapshot_executor' AND NOT r.rolsuper "
+          "AND NOT r.rolbypassrls AND NOT r.rolcanlogin AND p.prosecdef")) as Map;
+      final releaseSql = installedCapture['body'] as String;
+      final captureDigest = installedCapture['sha256'] as String;
+      expect(RegExp(r'^[0-9a-f]{64}$').hasMatch(captureDigest),isTrue);
+      expect(releaseSql.contains('CROSS JOIN LATERAL'),isTrue);
+      expect(releaseSql.contains('FROM roots r CROSS JOIN LATERAL'),isTrue);
+      expect(releaseSql.contains('FROM payments py CROSS JOIN LATERAL'),isTrue);
+      const captureStart = '  WITH ctx AS MATERIALIZED (';
+      const captureEnd = 'FROM records ORDER BY k,id LIMIT 100001;';
+      expect(releaseSql.split(captureStart).length,2);
+      expect(releaseSql.split(captureEnd).length,2);
+      final startCapture = releaseSql.indexOf(captureStart);
+      final endCapture = releaseSql.indexOf(captureEnd,startCapture);
       expect(startCapture,greaterThanOrEqualTo(0));
       expect(endCapture,greaterThan(startCapture));
-      final captureSql = releaseSql.substring(startCapture,
-          endCapture + 'FROM records ORDER BY k,id LIMIT 100001;'.length)
+      final captureSql = releaseSql.substring(startCapture,endCapture+captureEnd.length)
           .replaceAll(RegExp(r'\bp_environment_id\b'),r'$1')
           .replaceAll(RegExp(r'\bp_event_id\b'),r'$2')
           .replaceAll(RegExp(r'\bp_passage_id\b'),r'$3')
           .replaceAll(RegExp(r'\bv_id\b'),r'$4');
+      stdout.writeln('R42C2N_CAPTURE_SOURCE installed=pg_proc sha256=$captureDigest');
       Future<dynamic> openRootWithFailureDiagnostics() async {
         try {
           return await openPaged(financialEvent);
@@ -4749,7 +4765,7 @@ Future<void> _verifyPassengerPagination(String key,
               final projection = captureSql.replaceFirst(insert,'');
               final raw = await _sql("BEGIN; SET LOCAL ROLE sct_financial_snapshot_executor; "
                   "SET LOCAL statement_timeout='8s'; SET LOCAL request.jwt.claim.sub='$user'; "
-                  "SET LOCAL request.jwt.claims='{\"sub\":\"$user\",\"role\":\"authenticated\"}'; "
+                  "SET LOCAL request.jwt.claims='{\"sub\":\"$user\",\"role\":\"authenticated\",\"session_id\":\"$releaseSession\"}'; "
                   "PREPARE r42_projection(uuid,uuid,uuid,uuid) AS $projection "
                   "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON, TIMING OFF) EXECUTE r42_projection("
                   "'$_congregation','$financialEvent',NULL,'00000000-0000-4000-8000-000000000001'); ROLLBACK;");
@@ -5028,7 +5044,7 @@ Future<void> _verifyPassengerPagination(String key,
         final planJson = await _sql("BEGIN; SET LOCAL ROLE sct_financial_snapshot_executor; "
             "SET LOCAL statement_timeout='8s'; SET LOCAL plan_cache_mode='$mode'; $jitOverride"
             "SET LOCAL request.jwt.claim.sub='$user'; "
-            "SET LOCAL request.jwt.claims='{\"sub\":\"$user\",\"role\":\"authenticated\"}'; "
+            "SET LOCAL request.jwt.claims='{\"sub\":\"$user\",\"role\":\"authenticated\",\"session_id\":\"$releaseSession\"}'; "
             "PREPARE r42_capture(uuid,uuid,uuid,uuid) AS $captureSql "
             "EXPLAIN (FORMAT JSON) EXECUTE r42_capture('$_congregation','$financialEvent',"
             "NULL,'00000000-0000-4000-8000-000000000001'); ROLLBACK;");
