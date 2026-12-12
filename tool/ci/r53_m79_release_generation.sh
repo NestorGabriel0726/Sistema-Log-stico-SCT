@@ -35,9 +35,18 @@ for path,oid in expected.items():
 PY
 }
 generated=""
+phase=baseline
 restore() {
   local rc=$?
   trap - EXIT
+  if ((rc != 0)); then
+    printf "R53_C6_FAILURE phase=%s exit=%s\n" "$phase" "$rc"
+    for log in "$RUNNER_TEMP"/r53_c6_{incremental,reset,fault}.log; do
+      if [[ -f "$log" ]]; then
+        grep -Eo "R53_[A-Z0-9_]+|SQLSTATE [0-9A-Z]{5}|(ERROR|FATAL): +[0-9A-Z]{5}:|unknown flag: --local" "$log" | sort -u || true
+      fi
+    done
+  fi
   if [[ -n "$generated" ]]; then rm -f -- "$generated"; fi
   # Even if CLI generation fails after creating the file, remove only the
   # uniquely named untracked candidate (never any tracked migration).
@@ -57,9 +66,18 @@ restore() {
 verify_history ""
 verify_m78
 trap restore EXIT
+phase=cli_help
 supabase --version
-supabase migration new --help >/dev/null
-supabase migration up --help | grep -q -- '--local'
+supabase migration new --help > "$RUNNER_TEMP/r53_c6_new.help" 2>&1
+supabase migration up --help > "$RUNNER_TEMP/r53_c6_up.help" 2>&1
+# CLI v3.2.0 retains --local as a deprecated compatibility flag;
+# it need not appear in help (same contract as R4.4B2 preflight).
+phase=local_context
+test "$(psql_local -c "SELECT (current_user='postgres' AND current_database()='postgres')::int")" = 1
+mapfile -t dbs < <(docker ps --format '{{.Names}}' | grep '^supabase_db_')
+test "${#dbs[@]}" = 1
+echo 'PASS: R53 C6 pinned CLI help and local database context verified'
+phase=cli_generate
 supabase migration new r53_contextual_colo_seat_occupancy
 shopt -s nullglob
 files=(supabase/migrations/*_r53_contextual_colo_seat_occupancy.sql)
@@ -89,19 +107,25 @@ catalog_hash() {
     (SELECT jsonb_agg(jsonb_build_array(p.oid::regprocedure::text,p.prosrc,p.prosecdef,p.proconfig,p.proacl) ORDER BY p.oid::regprocedure::text) FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='public' AND p.proname IN ('allocate_passenger_for_day','relocate_allocation_group','upsert_vehicle','trg_preserve_event_allocation_coverage','trg_validate_event_passenger_financial_integrity','trg_preserve_allocation_financial_coverage','trg_validate_event_financial_integrity','trg_validate_vehicle_capacity'))
   )::text,'UTF8')),'hex')"
 }
+phase=incremental_install
 supabase migration up --local > "$RUNNER_TEMP/r53_c6_incremental.log" 2>&1
+phase=incremental_catalog
 verify_m79
 incremental="$(catalog_hash)"
 [[ "$incremental" =~ ^[0-9a-f]{64}$ ]]
 echo "PASS: R53 C6 incremental M78 to M79 version=$version catalog_sha256=$incremental"
+phase=installed_concurrency
 export SCT_R53_DISPOSABLE_CI=1
 python3 supabase/tests/concurrency/r53_contextual_colo_concurrency_test.py | tee "$RUNNER_TEMP/r53_c6_concurrency.log"
 test "$(grep -c '^PASS: R53 C5 ' "$RUNNER_TEMP/r53_c6_concurrency.log")" = 5
 echo 'PASS: R53 C6 installed migration five concurrent RPC cases'
+phase=clean_reset
 supabase db reset --local --no-seed > "$RUNNER_TEMP/r53_c6_reset.log" 2>&1
+phase=clean_catalog
 verify_m79
 test "$(catalog_hash)" = "$incremental"
 test "$(psql_local -c "SELECT count(*) FROM public.congregations WHERE id::text ~ '^e13[5-9]0000-'")" = 0
 verify_history "$generated"
 cmp -s "$source_sql" "$generated"
 echo "PASS: R53 C6 clean M79 reset exact incremental catalog version=$version sha256=$sha"
+phase=complete
