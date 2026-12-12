@@ -1062,7 +1062,9 @@ class LocalAppStore extends ChangeNotifier {
       return const StoreResult.error('Idade mínima para cobrança inválida.');
     }
     if (old.startDate == updated.startDate &&
-        old.minimumPayingAge == updated.minimumPayingAge) return null;
+        old.minimumPayingAge == updated.minimumPayingAge) {
+      return null;
+    }
     for (final p in _passengers.where((p) => p.eventId == old.id)) {
       if (p.category == PassengerCategory.colo && !_validColoContext(p.birthDate, updated)) {
         return StoreResult.error('${p.name}: data de nascimento incompatível com o início do evento.');

@@ -30,9 +30,16 @@ class _FixedHydrationNotifier extends AuthorizationHydrationNotifier {
 }
 
 class _FakeEventsRepo extends Fake implements EventsRepository {
-  _FakeEventsRepo(this.days);
+  _FakeEventsRepo(this.days, {required this.event});
 
   final List<EventDay> days;
+  final TransportEvent event;
+
+  @override
+  Future<TransportEvent?> getEvent(
+    String eventId, {
+    bool includeDeleted = false,
+  }) async => event.id == eventId ? event : null;
 
   @override
   Future<List<EventDay>> daysForEvent(String eventId) async => days;
@@ -163,6 +170,17 @@ void main() {
     label: 'Dia 1',
   );
 
+  final event = TransportEvent(
+    id: eventId,
+    theme: 'Equipe remota R53',
+    kind: EventKind.circuitAssembly,
+    lifecycle: EventLifecycle.open,
+    startDate: day.date,
+    endDate: day.date,
+    dailyFareCents: 0,
+    minimumPayingAge: 6,
+  );
+
   const passengers = [
     Passenger(
       id: epCapId,
@@ -242,7 +260,7 @@ void main() {
                 ),
               ),
               eventsRepositoryProvider.overrideWithValue(
-                _FakeEventsRepo([day]),
+                _FakeEventsRepo([day], event: event),
               ),
               vehiclesRepositoryProvider.overrideWithValue(vehiclesRepo),
               allocationsRepositoryProvider.overrideWithValue(
@@ -342,7 +360,7 @@ void main() {
                 ),
               ),
               eventsRepositoryProvider.overrideWithValue(
-                _FakeEventsRepo([day]),
+                _FakeEventsRepo([day], event: event),
               ),
               vehiclesRepositoryProvider.overrideWithValue(vehiclesRepo),
               allocationsRepositoryProvider.overrideWithValue(
@@ -407,7 +425,7 @@ void main() {
                 ),
               ),
               eventsRepositoryProvider.overrideWithValue(
-                _FakeEventsRepo([day]),
+                _FakeEventsRepo([day], event: event),
               ),
               vehiclesRepositoryProvider.overrideWithValue(vehiclesRepo),
               allocationsRepositoryProvider.overrideWithValue(
@@ -471,7 +489,7 @@ void main() {
                 ),
               ),
               eventsRepositoryProvider.overrideWithValue(
-                _FakeEventsRepo([day]),
+                _FakeEventsRepo([day], event: event),
               ),
               vehiclesRepositoryProvider.overrideWithValue(vehiclesRepo),
               allocationsRepositoryProvider.overrideWithValue(
@@ -542,7 +560,7 @@ void main() {
                 ),
               ),
               eventsRepositoryProvider.overrideWithValue(
-                _FakeEventsRepo([day]),
+                _FakeEventsRepo([day], event: event),
               ),
               vehiclesRepositoryProvider.overrideWithValue(vehiclesRepo),
               allocationsRepositoryProvider.overrideWithValue(
