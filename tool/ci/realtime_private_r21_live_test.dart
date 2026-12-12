@@ -4949,7 +4949,7 @@ Future<void> _verifyPassengerPagination(String key,
         expect(releaseClaims['role'],'authenticated');
         final original=jsonEncode(releaseClaims);
         final minimal=jsonEncode({'sub':user,'role':'authenticated','session_id':releaseSession});
-        String sqlLiteral(String value)=>"'"+value.replaceAll("'","''")+"'";
+        String sqlLiteral(String value)=>"'${value.replaceAll("'","''")}'";
         final before=await _sql("SELECT count(*) FROM sct_financial_snapshot_private.snapshots "
           "WHERE owner_id='$user' AND session_id='$releaseSession'");
         expect(before,'0');
@@ -4972,7 +4972,7 @@ Future<void> _verifyPassengerPagination(String key,
           input.writeln('SET LOCAL ROLE authenticated;');
           input.writeln("SET LOCAL statement_timeout='8s';");
           input.writeln("SET LOCAL request.jwt.claim.sub='$sub';");
-          input.writeln("SET LOCAL request.jwt.claims="+sqlLiteral(payload)+';');
+          input.writeln("SET LOCAL request.jwt.claims=${sqlLiteral(payload)};");
           input.writeln("SELECT (auth.uid()='$user'::uuid AND auth.jwt()->>'session_id'='$releaseSession' AND current_user='authenticated' AND session_user='authenticator')::int;");
           input.writeln(r'\echo R54_CONTEXT_AUTH '+profile+r' :SQLSTATE');
           input.writeln(r'\timing on');
