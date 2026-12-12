@@ -21,6 +21,8 @@ class OverviewSnapshot {
     required List<Allocation> allocations,
     required List<PassageGroup>? passages,
     List<RemotePassageTotals>? serverTotals,
+    // Candidate only: remove the legacy switch at atomic M79 promotion.
+    bool contextualSeatOccupancy = false,
   }) {
     final pax = {for (final p in passengers) p.id: p};
     final dayIds = days.map((d) => d.id).toSet();
@@ -76,7 +78,9 @@ class OverviewSnapshot {
     final stats = <VehicleDayStats>[];
     for (final v in vehicles) {
       for (final d in days) {
-        final count = operationalQuery.occupancy(v.id, d.id, (id) => pax[id]);
+        final count = contextualSeatOccupancy
+            ? operationalQuery.contextualOccupancy(v.id, d.id, (id) => pax[id], event: event)
+            : operationalQuery.occupancy(v.id, d.id, (id) => pax[id]);
         stats.add(VehicleDayStats(vehicleId:v.id,vehicleName:v.name,dayId:d.id,dayLabel:d.label,
           occupied:count.occupiedSeats,capacity:v.localCapacity,peopleTransported:count.peopleTransported,
           coloCount:count.coloCount));

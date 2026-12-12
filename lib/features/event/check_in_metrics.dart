@@ -60,6 +60,26 @@ class CheckInListMetrics {
     required Passenger? Function(String) passengerById,
     required CheckInSegmentStatus Function(String,String) segmentStatus,
   }) {
+    return _fromData(displayList: displayList, passengerById: passengerById,
+        segmentStatus: segmentStatus, occupiesSeat: (p) => p?.occupiesSeat ?? false);
+  }
+
+  /// R5.3 candidate: no missing passenger or event creates a false free seat.
+  static CheckInListMetrics fromContextualData({
+    required List<Allocation> displayList,
+    required Passenger? Function(String) passengerById,
+    required CheckInSegmentStatus Function(String,String) segmentStatus,
+    required TransportEvent? event,
+  }) => _fromData(displayList: displayList, passengerById: passengerById,
+      segmentStatus: segmentStatus,
+      occupiesSeat: (p) => p?.occupiesSeatForEvent(event) ?? true);
+
+  static CheckInListMetrics _fromData({
+    required List<Allocation> displayList,
+    required Passenger? Function(String) passengerById,
+    required CheckInSegmentStatus Function(String,String) segmentStatus,
+    required bool Function(Passenger?) occupiesSeat,
+  }) {
     final active = <Allocation>[];
     var inactive = 0;
     for (final a in displayList) {
@@ -81,10 +101,8 @@ class CheckInListMetrics {
 
     for (final a in active) {
       final p = passengerById(a.passengerId);
-      if (p != null) {
-        if (p.category == PassengerCategory.colo) colo++;
-        if (p.occupiesSeat) seats++;
-      }
+      if (p?.category == PassengerCategory.colo) colo++;
+      if (occupiesSeat(p)) seats++;
       switch (segmentStatus(a.id, 'OUTBOUND')) {
         case CheckInSegmentStatus.attended:
           outAttended++;

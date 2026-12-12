@@ -71,6 +71,15 @@ class OperationalCheckInSnapshot {
         activeAllocations: _byVehicleDay[(vehicleId, dayId)] ?? const <Allocation>[],
         resolvePassenger: passengerById,
       );
+
+  /// R5.3 candidate. Only the matching event may classify an exempt Colo.
+  SeatOccupancyCount contextualOccupancy(String vehicleId, String dayId,
+      {required TransportEvent? event}) =>
+      countContextualSeatOccupancy(
+        activeAllocations: _byVehicleDay[(vehicleId, dayId)] ?? const <Allocation>[],
+        resolvePassenger: passengerById,
+        event: event?.id == eventId ? event : null,
+      );
 }
 
 /// Do not mix previous values with a loading/error feed. In particular, a

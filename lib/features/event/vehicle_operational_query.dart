@@ -25,4 +25,13 @@ class VehicleOperationalQuery {
         activeAllocations: _rows[(vehicleId, dayId)] ?? const <Allocation>[],
         resolvePassenger: passengerById,
       );
+
+  /// Staged R5.3 read model, with no implicit legacy fallback.
+  SeatOccupancyCount contextualOccupancy(String vehicleId, String dayId,
+      Passenger? Function(String) passengerById, {required TransportEvent? event}) =>
+      countContextualSeatOccupancy(
+        activeAllocations: _rows[(vehicleId, dayId)] ?? const <Allocation>[],
+        resolvePassenger: passengerById,
+        event: event,
+      );
 }

@@ -27,3 +27,7 @@ C1 inventário executado; C2 código candidato publicado, C3 contrato puro inici
 ## Complemento C2/C4 — validação de contexto civil
 
 Candidato amplia a proteção de integridade: trigger interno não executável por API, validação de nascimento posterior ao início do evento em cadastro e edição, proteção de mudança da data inicial para todos os Colos vinculados, inclusive sem alocação ou pagamento. Mantém o lock compartilhado do evento e os locks canônicos anteriores. Provas descartáveis de cadastro composto, edição sem alocação, alteração do evento, ACL e rollback exato incluem a nova rotina. Implementação ainda sem homologação; C5 deve demonstrar serialização entre edição do evento e cadastro/edição concorrentes. Nenhuma alteração das 78 migrations ou promoção de M79 nesta intervenção.
+
+## C3 — APIs candidatas de leitura contextual
+
+Contador compartilhado, VehicleOperationalQuery, OperationalCheckInSnapshot, CheckInListMetrics e OverviewSnapshot passam a oferecer caminhos candidatos com contexto explícito de evento, contagem de Colo independente da ocupação, e tratamento conservador de contexto/identidade ausente. Os consumidores M78 existentes continuam com seu contrato anterior até a promoção conjunta M79; as novas APIs não constituem ativação em produção. Testes adicionais verificam limites civis, histórico inativo, escopo de evento, ausência de passageiro e paridade entre projeções. LocalAppStore, telas, provider e demais consumidores ainda exigem migração; remover os caminhos legados na promoção.
