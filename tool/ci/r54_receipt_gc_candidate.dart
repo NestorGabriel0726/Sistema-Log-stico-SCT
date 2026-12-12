@@ -408,28 +408,43 @@ Future<void> _verifyR54GcCandidate({
     final image=await Process.run('docker',['inspect','--format','{{.Config.Image}}',container]);
     expect(image.exitCode,0);
     expect((image.stdout as String).trim(),'public.ecr.aws/supabase/storage-api:v1.96.0');
-    Future<int> physicalCount(String p) async {
+    Future<int> physicalCount(String p,{String phase='probe'}) async {
       expect(RegExp(r'^[0-9a-f-]{36}/[0-9a-f-]{36}/[0-9a-f-]{36}\.png$').hasMatch(p),isTrue);
       final result=await Process.run('docker',['exec',container,'sh','-c',
         r'set -eu; test "$STORAGE_BACKEND" = file; test -d "$FILE_STORAGE_BACKEND_PATH"; files=$(find "$FILE_STORAGE_BACKEND_PATH" -type f -path "*/payment-receipts/$1*"); if [ -z "$files" ]; then echo 0; else printf "%s\n" "$files" | wc -l; fi',
         'r54-physical',p]);
+      stdout.writeln('R54_E5_PHYSICAL phase=$phase exit=${result.exitCode}');
       expect(result.exitCode,0,reason:'R54 local physical backend oracle');
-      return int.parse((result.stdout as String).trim());
+      final count=int.parse((result.stdout as String).trim());
+      stdout.writeln('R54_E5_PHYSICAL phase=$phase count=$count');
+      return count;
     }
-    Future<void> physicalAbsent(String p) async {
+    Future<void> physicalAbsent(String p,{required String phase}) async {
       final clock=Stopwatch()..start();
-      var count=await physicalCount(p);
+      var count=await physicalCount(p,phase:phase);
       while(count!=0 && clock.elapsed<const Duration(seconds:4)) {
         await Future<void>.delayed(const Duration(milliseconds:100));
-        count=await physicalCount(p);
+        count=await physicalCount(p,phase:phase);
+      }
+      if(count!=0) {
+        // Classify residue without printing paths, IDs, content or credentials.
+        final residue=await Process.run('docker',['exec',container,'sh','-c',
+          r'''set -eu; find "$FILE_STORAGE_BACKEND_PATH" -type f -path "*/payment-receipts/$1*" -exec stat -c "%s %n" {} + | awk '{n++; if ($0 ~ /\.info$/) side++; else if ($1 == 0) empty++; else payload++;} END {printf "files=%d sidecars=%d empty=%d payload=%d\n",n,side,empty,payload}'''',
+          'r54-physical',p]);
+        if(residue.exitCode==0) {
+          final counts=(residue.stdout as String).trim();
+          if(RegExp(r'^files=\d+ sidecars=\d+ empty=\d+ payload=\d+$').hasMatch(counts)) {
+            stdout.writeln('R54_E5_RESIDUE phase=$phase $counts');
+          }
+        }
       }
       expect(count,0,reason:'R54 no physical object version or TUS sidecar');
     }
-    expect(await physicalCount(signedControl),greaterThan(0));
-    expect(await physicalCount(tusControl),greaterThan(0));
-    await physicalAbsent(signedPath);
-    await physicalAbsent(tusPath);
-    await physicalAbsent(recoveryPath);
+    expect(await physicalCount(signedControl,phase:'signed_control'),greaterThan(0));
+    expect(await physicalCount(tusControl,phase:'tus_control'),greaterThan(0));
+    await physicalAbsent(signedPath,phase:'signed_rejected');
+    await physicalAbsent(tusPath,phase:'tus_rejected');
+    await physicalAbsent(recoveryPath,phase:'delete_recovered');
     stdout.writeln('PASS: R54 E5 physical backend positive controls and rejected versions absent');
 
     // Signed resumable path uses x-signature only, not the original Auth
@@ -469,7 +484,7 @@ Future<void> _verifyR54GcCandidate({
     stdout.writeln('R54_E5 signed_tus_finish status=$signedTusStatus');
     expect(signedTusStatus>=400 && signedTusStatus<500,isTrue,reason:'R54 signed TUS final write denied');
     expect(await _sql("SELECT count(*) FROM storage.objects WHERE bucket_id='payment-receipts' AND name='$signedTusPath'"),'0');
-    await physicalAbsent(signedTusPath);
+    await physicalAbsent(signedTusPath,phase:'signed_tus_rejected');
     expect(await recover(signedTusPath),'deleted');
     await sameBytes(signedTusControl);
     expect(await ledger(),recoveryLedger);

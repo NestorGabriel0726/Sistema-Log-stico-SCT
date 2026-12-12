@@ -4940,8 +4940,34 @@ Future<void> _verifyPassengerPagination(String key,
         stdout.writeln('PASS: R42C2N full RPC diagnostic rolled back both profiles');
       }
       Future<dynamic> openRootWithFailureDiagnostics() async {
+        // Read-only activity sampling during the mandatory real RPC, with
+        // fixed categories only. Do not retry, change budgets or log query text.
+        var finished=false;
+        final samples=<String,int>{};
+        final observer=(() async {
+          for(var i=0;i<16 && !finished;i++) {
+            await Future<void>.delayed(const Duration(milliseconds:500));
+            if(finished) break;
+            try {
+              final raw=await _sql("SELECT COALESCE(wait_event_type,'CPU')||':'||COALESCE(wait_event,'running')||':'||count(*) "
+                "FROM pg_stat_activity WHERE backend_type='client backend' AND state='active' "
+                "AND pid<>pg_backend_pid() AND query ILIKE '%sct_financial_snapshot_open%' "
+                "GROUP BY wait_event_type,wait_event ORDER BY 1");
+              for(final line in raw.split('\n')) {
+                if(RegExp(r'^[A-Za-z_]+:[A-Za-z0-9_]+:\d+$').hasMatch(line)) {
+                  samples[line]=(samples[line]??0)+1;
+                }
+              }
+            } catch(_) {samples['observer_error']=(samples['observer_error']??0)+1;}
+          }
+        })();
         try {
-          return await openPaged(financialEvent);
+          try {return await openPaged(financialEvent);}
+          finally {
+            finished=true;
+            await observer;
+            stdout.writeln('R54_ROOT_LIVE_ACTIVITY samples=$samples');
+          }
         } on PostgrestException catch (error) {
           if (error.code == '57014') {
             // Diagnose only after the real mandatory RPC has already failed.
