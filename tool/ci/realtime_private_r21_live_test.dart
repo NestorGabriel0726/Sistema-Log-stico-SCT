@@ -3724,7 +3724,7 @@ COMMIT;
 
 Future<void> _verifyPassengerPagination(String key,
     {void Function(String next)? step,
-    Future<void> Function()? installIdentityCandidate}) async {
+    Future<void> Function(bool)? setIdentityCandidate}) async {
   const event = 'e4410000-0000-4000-8000-000000000001';
   const day = 'e4410000-0000-4000-8000-000000000002';
   const passage = 'e4410000-0000-4000-8000-000000000003';
@@ -5318,7 +5318,7 @@ Future<void> _verifyPassengerPagination(String key,
       await _prepareR44Stats('root_volume_pre_capture');
       final baselineManifest = Map<String, dynamic>.from(await openRootWithFailureDiagnostics() as Map);
       var rootManifest = baselineManifest;
-      if (installIdentityCandidate != null) {
+      if (setIdentityCandidate != null) {
         final baselineSid = baselineManifest['id'] as String;
         expect(RegExp(r'^[0-9a-f-]{36}$').hasMatch(baselineSid),isTrue);
         expect(baselineManifest['count'],25013);
@@ -5326,7 +5326,7 @@ Future<void> _verifyPassengerPagination(String key,
         expect(await closePaged(baselineSid),isTrue);
         expect(await _sql("SELECT count(*) FROM sct_financial_snapshot_private.rows WHERE snapshot_id='$baselineSid'"),'0');
         step?.call('r54_identity_candidate_install');
-        await installIdentityCandidate();
+        await setIdentityCandidate(true);
         step?.call('r54_identity_candidate_root');
         // One fixed-budget real signed HTTP call, not a retry of the control.
         await _prepareR44Stats('identity_candidate_root');
@@ -5494,7 +5494,7 @@ Future<void> _verifyPassengerPagination(String key,
       expect(await _sql("SELECT count(*) FROM sct_financial_snapshot_private.rows WHERE snapshot_id='$rootSid'"), '0');
       expect(await readPaged(client, rootSid, 0), isNull);
       stdout.writeln('PASS: R4.2-C2B real root volume 5001 passages links passengers days totals exact identities cents and cleanup');
-      if (installIdentityCandidate != null) {
+      if (setIdentityCandidate != null) {
         // A second planned sample with the same signed JWT and all rows.
         // First capture has already been independently decoded and checked.
         expect(SupabaseRealtimeHub.sessionStamp(client.auth.currentSession),stamp);
@@ -6054,6 +6054,60 @@ Future<void> _verifyPassengerPagination(String key,
       expect(await _sql("SELECT count(*) FROM public.passages WHERE event_id='$financialEvent' AND status<>'CANCELLED'"),'5001');
       await diagnoseRootPersistentContext();
 
+      if (setIdentityCandidate != null) {
+        // Counterbalanced B-A-B on the same warmed fixture and SDK session.
+        // DDL and ANALYZE are outside the measurement in every arm; do not
+        // restart the backend or manufacture legacy claims to help either arm.
+        // Each arm must pass the real HTTP limit and exact manifest parity.
+        step?.call('r54_identity_counterbalanced');
+        final signedToken=client.auth.currentSession!.accessToken;
+        Map<String,dynamic>? reference;
+        Future<int> captureArm(String arm) async {
+          expect(client.auth.currentSession!.accessToken==signedToken,isTrue,
+            reason:'R54 original signed session unchanged');
+          expect(await _sql("SELECT count(*) FROM sct_financial_snapshot_private.snapshots "
+            "WHERE owner_id='$user' AND session_id='$releaseSession'"),'0');
+          await _prepareR44Stats('identity_counterbalanced_$arm');
+          final clock=Stopwatch()..start();
+          final manifest=Map<String,dynamic>.from(await openPaged(financialEvent) as Map);
+          clock.stop();
+          final id=manifest['id'] as String;
+          expect(RegExp(r'^[0-9a-f-]{36}$').hasMatch(id),isTrue);
+          try {
+            expect(clock.elapsedMilliseconds,lessThanOrEqualTo(8000));
+            expect(manifest['count'],25013);
+            expect(manifest['page_hashes'],hasLength(251));
+            final counts=Map<String,dynamic>.from(manifest['counts'] as Map);
+            for (final kind in rootOracle.keys) {
+              expect(counts[kind],5001);
+            }
+            final previous=reference;
+            if (previous==null) {
+              reference=manifest;
+            } else {
+              expect(manifest['counts'],previous['counts']);
+              expect(manifest['page_hashes'],previous['page_hashes']);
+            }
+            stdout.writeln('R54_IDENTITY_COUNTERBALANCED arm=$arm rows=25013 pages=251 elapsed_ms=${clock.elapsedMilliseconds}');
+          } finally {
+            expect(await closePaged(id),isTrue);
+          }
+          expect(await _sql("SELECT count(*) FROM sct_financial_snapshot_private.rows WHERE snapshot_id='$id'"),'0');
+          return clock.elapsedMilliseconds;
+        }
+        final b1=await captureArm('candidate_before');
+        await setIdentityCandidate(false);
+        final a=await captureArm('original_warm');
+        await setIdentityCandidate(true);
+        final b2=await captureArm('candidate_after');
+        // Require a substantial paired gain on both sides of the warm
+        // control, not merely a fast second invocation of the same plan.
+        // This is a candidate acceptance criterion, not a timeout change.
+        expect(b1*2,lessThanOrEqualTo(a));
+        expect(b2*2,lessThanOrEqualTo(a));
+        stdout.writeln('PASS: R54 identity counterbalanced B-A-B exact digests paired gain at least 50 percent');
+      }
+
     } finally {
       await writer.dispose();
       writerStorage.clear();
@@ -6287,9 +6341,9 @@ void main() {
       step('r33_verified');
       step('r41_passenger_pagination');
       await _verifyPassengerPagination(key, step: step,
-        installIdentityCandidate: Platform.environment['SCT_R5_INTEGRATED']=='1' ? () async {
-          await _setR54IdentityCandidate(true);
-          identityCandidateInstalled=true;
+        setIdentityCandidate: Platform.environment['SCT_R5_INTEGRATED']=='1' ? (enabled) async {
+          await _setR54IdentityCandidate(enabled);
+          identityCandidateInstalled=enabled;
         } : null);
       step('r41_verified');
       step('r43_catalog_pagination');
