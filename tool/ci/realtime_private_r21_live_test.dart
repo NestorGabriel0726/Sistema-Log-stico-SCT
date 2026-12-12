@@ -4982,10 +4982,20 @@ Future<void> _verifyPassengerPagination(String key,
           .where((s)=>s.startsWith('PGRST_DB_URI=')).toList();
         expect(uris.length,1,reason:'R54 exactly one local REST DB URI');
         final uri=Uri.tryParse(uris.single.substring('PGRST_DB_URI='.length));
-        // Connect only to the fixed local CI fixture, never a URI-provided host.
-        if(uri==null || !['postgres','postgresql'].contains(uri.scheme) ||
-            ![db,'db'].contains(uri.host) || uri.path!='/postgres' ||
-            (uri.hasPort && uri.port!=5432)) {
+        // Docker names preserve the configured project's case, whereas URI
+        // hosts are case-insensitive. Validate against only the matching
+        // local database (or its db alias), then connect to fixed loopback.
+        if(uri==null) {
+          stdout.writeln('R54_CONTEXT_URI_SHAPE parsed=false');
+          throw StateError('R54 invalid disposable REST URI');
+        }
+        final schemeOk=['postgres','postgresql'].contains(uri.scheme);
+        final hostOk=[db.toLowerCase(),'db'].contains(uri.host.toLowerCase());
+        final pathOk=uri.path=='/postgres';
+        final portOk=!uri.hasPort || uri.port==5432;
+        stdout.writeln('R54_CONTEXT_URI_SHAPE parsed=true scheme_ok=$schemeOk '
+          'host_ok=$hostOk path_ok=$pathOk port_ok=$portOk');
+        if(!schemeOk || !hostOk || !pathOk || !portOk) {
           throw StateError('R54 unexpected disposable REST URI shape');
         }
         final separator=uri.userInfo.indexOf(':');
