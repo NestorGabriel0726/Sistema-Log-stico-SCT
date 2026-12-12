@@ -1483,6 +1483,12 @@ jobs:
           bash -n tool/ci/r54_m81_checked_in_release.sh
           bash tool/ci/r54_m81_checked_in_release.sh database
 
+      - name: R5.4 generate M82 identity release and prove rollback advisors reset
+        if: github.ref == 'refs/heads/sct/r5-integrated'
+        run: |
+          bash -n tool/ci/r54_m82_generate_release.sh
+          bash tool/ci/r54_m82_generate_release.sh
+
       - name: Restore parked release file after failed historical gate
         if: always() && github.ref == 'refs/heads/sct/r5-integrated'
         run: |
