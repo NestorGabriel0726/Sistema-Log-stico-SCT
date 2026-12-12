@@ -104,6 +104,12 @@ generated="${files[0]}"
 version="${BASH_REMATCH[1]}"
 [[ "$version" > 20261212065635 ]]
 test ! -s "$generated"
+# The lock, backfill, policies and triggers must share a single explicit
+# transaction. Verify the unique outer boundaries before either mode applies it.
+test "$(grep -c '^BEGIN;$' "$source")" = 1
+test "$(grep -c '^COMMIT;$' "$source")" = 1
+test "$(tail -n 1 "$source")" = 'COMMIT;'
+test "$(grep -c '^LOCK TABLE public.payment_receipts, storage.objects IN SHARE ROW EXCLUSIVE MODE;$' "$source")" = 1
 cp "$source" "$generated"
 history "$generated"
 digest="$(sha256sum "$generated" | cut -d' ' -f1)"
@@ -117,15 +123,33 @@ verify_installed() {
 }
 if [[ "$mode" = database ]]; then
   phase=rollback
-  cat >> "$generated" <<'SQL'
-DO $fault$ BEGIN RAISE EXCEPTION USING ERRCODE='P0001',MESSAGE='R54_M81_FORCED_ROLLBACK'; END $fault$;
-SQL
+  # Inject the fault INSIDE the explicit transaction, immediately before
+  # COMMIT. Appending a fault after COMMIT would not prove rollback.
+  python3 - "$source" "$generated" <<'PY'
+from pathlib import Path
+import sys
+source, target = map(Path, sys.argv[1:])
+data = source.read_bytes()
+assert target.read_bytes() == data
+commit = b'COMMIT;\n'
+assert data.endswith(commit)
+assert data.splitlines().count(b'BEGIN;') == 1
+assert data.splitlines().count(b'COMMIT;') == 1
+fault = b"DO $fault$ BEGIN RAISE EXCEPTION USING ERRCODE='P0001',MESSAGE='R54_M81_FORCED_ROLLBACK'; END $fault$;\n"
+assert fault not in data
+target.write_bytes(data[:-len(commit)] + fault + commit)
+assert target.read_bytes() == data[:-len(commit)] + fault + commit
+PY
+  echo 'PASS: R54 M81 fault injected immediately before explicit COMMIT'
   if supabase migration up --local > "$work/fault.log" 2>&1; then exit 1; fi
   grep -Fq 'R54_M81_FORCED_ROLLBACK' "$work/fault.log"
   grep -Fq 'SQLSTATE P0001' "$work/fault.log"
   test "$(count_migrations)" = 80
   test "$(old_catalog)" = "$baseline"
   cp "$source" "$generated"
+  cmp -s "$source" "$generated"
+  history "$generated"
+  printf '%s  %s\n' "$digest" "$generated" | sha256sum -c - >/dev/null
   echo 'PASS: R54 M81 CLI P0001 rollback exact M80 catalog and history'
 fi
 phase=incremental

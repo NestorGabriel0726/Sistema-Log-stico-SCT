@@ -1,6 +1,7 @@
--- R5.4-F release candidate; CLI owns the transaction.
+-- R5.4-F release candidate; explicit transaction required for LOCK TABLE.
 -- No scheduler, login, credential, or real worker activation.
 -- Storage bytes are removed only through the Storage API.
+BEGIN;
 DO $guard$
 BEGIN
  IF current_user<>'postgres' OR current_database()<>'postgres'
@@ -274,4 +275,4 @@ REVOKE ALL ON FUNCTION sct_receipt_gc_private.executor_claim(text),sct_receipt_g
 GRANT EXECUTE ON FUNCTION sct_receipt_gc_private.executor_claim(text),sct_receipt_gc_private.executor_dispatch(text),sct_receipt_gc_private.executor_recover(text) TO sct_receipt_gc_executor;
 -- Administrative custody only. No application membership or runtime login.
 GRANT sct_receipt_gc_executor TO postgres WITH INHERIT FALSE, SET TRUE;
-
+COMMIT;
