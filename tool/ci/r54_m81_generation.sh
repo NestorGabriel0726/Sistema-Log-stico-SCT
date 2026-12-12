@@ -78,6 +78,11 @@ cleanup() {
       rm -f -- "$generated"
     fi
     history ""
+    # Realtime has a live disposable pg_cron job. Unschedule before reset
+    # removes its extension; the outer EXIT trap becomes an idempotent no-op.
+    if [[ "$mode" = realtime ]]; then
+      bash tool/ci/r42_native_maintenance.sh stop
+    fi
     supabase db reset --local --no-seed > "$work/restore.log" 2>&1
     bash tool/ci/r54_m80_release_identity.sh installed
     test "$(old_catalog)" = "$baseline"
