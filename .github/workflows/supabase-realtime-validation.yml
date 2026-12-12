@@ -356,6 +356,13 @@ jobs:
               test "$(grep -Fxc "Shell: $marker" "$RUNNER_TEMP/r33-sdk-validation.log")" = 1 || test "$(grep -Fxc "$marker" "$RUNNER_TEMP/r33-sdk-validation.log")" = 1
             done
             echo 'PASS: R5.4 mandatory E4 restricted executor and late upload markers verified'
+            for marker in \
+              'PASS: R54 E5 independent SQL login restricted role exact recovery and revocation' \
+              'PASS: R54 E5 physical backend positive controls and rejected versions absent' \
+              'PASS: R54 E5 signed TUS prior capability denied final bytes absent history preserved'; do
+              test "$(grep -Fxc "Shell: $marker" "$RUNNER_TEMP/r33-sdk-validation.log")" = 1 || test "$(grep -Fxc "$marker" "$RUNNER_TEMP/r33-sdk-validation.log")" = 1
+            done
+            echo 'PASS: R5.4 mandatory E5 independent login physical backend signed TUS verified'
           fi
           # P6 EXIT-trap / injected-fault proofs run after the SDK suite so
           # disposable policy flips cannot leave residual planner/cache state

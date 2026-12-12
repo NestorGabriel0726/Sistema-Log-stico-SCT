@@ -357,6 +357,127 @@ Future<void> _verifyR54GcCandidate({
     for(final p in [...historicalPaths,firstPath]) {await sameBytes(p);}
     stdout.writeln('PASS: R54 E4 resumable upload authorized before claim denied after retirement positive control exact bytes');
 
+    // E5: separately authenticated local PostgreSQL connection, with
+    // random disposable credential and no inherited executor privileges.
+    final login='sct_r54_gc_ci_login';
+    final sqlSecret=List.generate(48,(_)=>Random.secure().nextInt(16).toRadixString(16)).join();
+    var loginCreated=false;
+    Future<ProcessResult> loginQuery(String sql)=>Process.run('psql',[
+      '-XAtqw','-h','127.0.0.1','-p','54322','-U',login,'-d','postgres',
+      '-v','ON_ERROR_STOP=1','-v','VERBOSITY=verbose','-c',sql],
+      environment:{'PGPASSWORD':sqlSecret},includeParentEnvironment:false);
+    Future<String> loginOk(String sql) async {
+      final result=await loginQuery(sql);
+      expect(result.exitCode,0,reason:'R54 independent restricted SQL positive');
+      return (result.stdout as String).trim();
+    }
+    Future<void> loginDenied(String sql) async {
+      final result=await loginQuery(sql);
+      expect(result.exitCode,isNot(0));
+      expect((result.stderr as String).contains('42501'),isTrue,
+        reason:'R54 independent SQL privilege denial');
+    }
+    try {
+      await _sql("CREATE ROLE $login LOGIN NOINHERIT NOBYPASSRLS NOSUPERUSER NOCREATEROLE NOCREATEDB NOREPLICATION PASSWORD '$sqlSecret'");
+      loginCreated=true;
+      await _sql("GRANT $executor TO $login WITH INHERIT FALSE, SET TRUE");
+      expect(await loginOk("SELECT session_user||':'||current_user"),'$login:$login');
+      await loginDenied("SELECT $schema.executor_recover('$recoveryPath')");
+      await loginDenied('SET ROLE postgres');
+      await loginDenied('SET ROLE authenticated');
+      await loginDenied('SET ROLE service_role');
+      expect(await loginOk("BEGIN; SET LOCAL ROLE $executor; SELECT session_user||':'||current_user; SELECT $schema.executor_recover('$recoveryPath'); SELECT $schema.executor_recover('$uncertainPath'); SELECT $schema.executor_claim('$freshPath'); COMMIT;"),'$login:$executor\ndeleted\nquarantined\ntoo_young');
+      await loginDenied("SET ROLE $executor; SELECT $schema.claim('$freshPath',interval '0 seconds')");
+      await loginDenied("SET ROLE $executor; SELECT count(*) FROM $schema.paths");
+      await loginDenied("SET ROLE $executor; UPDATE $schema.worker_identity SET enabled=true");
+      await loginDenied("SET ROLE $executor; DELETE FROM storage.objects WHERE false");
+      await _sql("REVOKE $executor FROM $login");
+      await loginDenied("SET ROLE $executor");
+      stdout.writeln('PASS: R54 E5 independent SQL login restricted role exact recovery and revocation');
+    } finally {
+      if(loginCreated) {await _sql("DROP ROLE $login");}
+    }
+
+    // Read-only physical backend oracle: only the pinned disposable
+    // Storage container, only synthetic receipt keys, count output only.
+    final containers=await Process.run('docker',['ps','--format','{{.Names}}']);
+    expect(containers.exitCode,0);
+    final names=(containers.stdout as String).split('\n').where((n)=>n.startsWith('supabase_storage_')).toList();
+    expect(names,hasLength(1));
+    final container=names.single;
+    final image=await Process.run('docker',['inspect','--format','{{.Config.Image}}',container]);
+    expect(image.exitCode,0);
+    expect((image.stdout as String).trim(),'public.ecr.aws/supabase/storage-api:v1.96.0');
+    Future<int> physicalCount(String p) async {
+      expect(RegExp(r'^[0-9a-f-]{36}/[0-9a-f-]{36}/[0-9a-f-]{36}\.png$').hasMatch(p),isTrue);
+      final result=await Process.run('docker',['exec',container,'sh','-c',
+        r'set -eu; test "$STORAGE_BACKEND" = file; test -d "$FILE_STORAGE_BACKEND_PATH"; files=$(find "$FILE_STORAGE_BACKEND_PATH" -type f -path "*/payment-receipts/$1*"); if [ -z "$files" ]; then echo 0; else printf "%s\n" "$files" | wc -l; fi',
+        'r54-physical',p]);
+      expect(result.exitCode,0,reason:'R54 local physical backend oracle');
+      return int.parse((result.stdout as String).trim());
+    }
+    Future<void> physicalAbsent(String p) async {
+      final clock=Stopwatch()..start();
+      var count=await physicalCount(p);
+      while(count!=0 && clock.elapsed<const Duration(seconds:4)) {
+        await Future<void>.delayed(const Duration(milliseconds:100));
+        count=await physicalCount(p);
+      }
+      expect(count,0,reason:'R54 no physical object version or TUS sidecar');
+    }
+    expect(await physicalCount(signedControl),greaterThan(0));
+    expect(await physicalCount(tusControl),greaterThan(0));
+    await physicalAbsent(signedPath);
+    await physicalAbsent(tusPath);
+    await physicalAbsent(recoveryPath);
+    stdout.writeln('PASS: R54 E5 physical backend positive controls and rejected versions absent');
+
+    // Signed resumable path uses x-signature only, not the original Auth
+    // header. It skips ordinary TUS caller RLS and exercises final fence.
+    final signedTusPath='$eventId/$activePayment/54000000-0000-4000-8000-000000000010.png';
+    final signedTusControl='$eventId/$activePayment/54000000-0000-4000-8000-000000000011.png';
+    Future<Uri> createSignedTus(String p,String signature) async {
+      final b=encodeMeta('payment-receipts'),n=encodeMeta(p),m=encodeMeta('image/png');
+      final result=await http.post(Uri.parse('$_url/storage/v1/upload/resumable/sign'),
+        headers:{'apikey':authKey,'x-signature':signature,'Tus-Resumable':'1.0.0',
+          'Upload-Length':bytes.length.toString(),'Upload-Metadata':'bucketName $b,objectName $n,contentType $m'});
+      expect(result.statusCode,201,reason:'R54 signed TUS creation');
+      final location=result.headers['location'];
+      expect(location,isNotNull);
+      final uri=Uri.parse(_url).resolve(location!);
+      expect(uri.host,'127.0.0.1');
+      expect(uri.port,54321);
+      expect(uri.path.startsWith('/storage/v1/upload/resumable/'),isTrue);
+      return uri;
+    }
+    Future<int> finishSignedTus(Uri uri,String signature) async {
+      final result=await http.patch(uri,headers:{'apikey':authKey,'x-signature':signature,
+        'Tus-Resumable':'1.0.0','Upload-Offset':'0','Content-Type':'application/offset+octet-stream'},body:bytes);
+      return result.statusCode;
+    }
+    final controlSignature=(await sign(signedTusControl)).queryParameters['token']!;
+    final retiredSignature=(await sign(signedTusPath)).queryParameters['token']!;
+    final signedGood=await createSignedTus(signedTusControl,controlSignature);
+    final signedOld=await createSignedTus(signedTusPath,retiredSignature);
+    expect(await finishSignedTus(signedGood,controlSignature),204);
+    await sameBytes(signedTusControl);
+    expect(await physicalCount(signedTusControl),greaterThan(0));
+    await put(signedTusPath);
+    expect(await claim(signedTusPath,grace:false),'claimed');
+    await removeClaimed(signedTusPath);
+    final signedTusStatus=await finishSignedTus(signedOld,retiredSignature);
+    stdout.writeln('R54_E5 signed_tus_finish status=$signedTusStatus');
+    expect(signedTusStatus>=400 && signedTusStatus<500,isTrue,reason:'R54 signed TUS final write denied');
+    expect(await _sql("SELECT count(*) FROM storage.objects WHERE bucket_id='payment-receipts' AND name='$signedTusPath'"),'0');
+    await physicalAbsent(signedTusPath);
+    expect(await recover(signedTusPath),'deleted');
+    await sameBytes(signedTusControl);
+    expect(await ledger(),recoveryLedger);
+    for(final p in [...historicalPaths,firstPath]) {await sameBytes(p);}
+    expect(await _sql("SELECT jsonb_agg(id ORDER BY id)::text FROM public.payment_receipts WHERE storage_path='$firstPath'"),sharedIds);
+    stdout.writeln('PASS: R54 E5 signed TUS prior capability denied final bytes absent history preserved');
+
+
   } finally {
     await _sql("UPDATE $schema.worker_identity SET enabled=false WHERE singleton");
     try {await worker.auth.signOut();} finally {await worker.dispose();}

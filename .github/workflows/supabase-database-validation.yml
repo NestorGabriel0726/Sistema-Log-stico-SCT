@@ -1467,6 +1467,12 @@ jobs:
           bash -n tool/ci/r53_m79_checked_in_release.sh
           bash tool/ci/r53_m79_checked_in_release.sh
 
+      - name: R5.4 candidate M80 CLI generation rollback advisors incremental and clean reset
+        if: github.ref == 'refs/heads/sct/r5-integrated'
+        run: |
+          bash -n tool/ci/r54_m80_generation.sh
+          bash tool/ci/r54_m80_generation.sh
+
       - name: Restore parked release file after failed historical gate
         if: always() && github.ref == 'refs/heads/sct/r5-integrated'
         run: |
