@@ -70,6 +70,8 @@ jobs:
         run: |
           umask 077
           if [ "$GITHUB_REF" = "refs/heads/sct/r5-integrated" ]; then
+            bash -n tool/ci/r54_m81_release_identity.sh
+            bash tool/ci/r54_m81_release_identity.sh park
             bash -n tool/ci/r54_m80_release_identity.sh
             bash tool/ci/r54_m80_release_identity.sh park
           fi
@@ -301,8 +303,8 @@ jobs:
             bash tool/ci/r54_m80_release_identity.sh restore
             supabase migration up --local
             bash tool/ci/r54_m80_release_identity.sh installed
-            bash -n tool/ci/r54_m81_generation.sh
-            bash tool/ci/r54_m81_generation.sh realtime
+            bash -n tool/ci/r54_m81_checked_in_release.sh
+            bash tool/ci/r54_m81_checked_in_release.sh realtime
           fi
           if [ "${SCT_BETA_INAPP_ONLY:-}" = "1" ]; then
             bash -n tool/ci/beta_push_disposable_window_fault_proof.sh
@@ -589,6 +591,9 @@ jobs:
         run: |
           if test -f "$RUNNER_TEMP/r54_m80_parked.sql"; then
             bash tool/ci/r54_m80_release_identity.sh restore
+          fi
+          if test -f "$RUNNER_TEMP/r54_m81_parked.sql"; then
+            bash tool/ci/r54_m81_release_identity.sh restore
           fi
       - name: Stop isolated stack
         if: always()

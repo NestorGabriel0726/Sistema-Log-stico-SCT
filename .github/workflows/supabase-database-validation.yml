@@ -292,6 +292,8 @@ jobs:
         if: github.ref == 'refs/heads/sct/r5-integrated'
         run: |
           bash -n tool/ci/r53_m79_release_identity.sh
+          bash -n tool/ci/r54_m81_release_identity.sh
+          bash tool/ci/r54_m81_release_identity.sh park
           bash -n tool/ci/r54_m80_release_identity.sh
           bash tool/ci/r54_m80_release_identity.sh park
           bash tool/ci/r53_m79_release_identity.sh park
@@ -1475,11 +1477,11 @@ jobs:
           bash -n tool/ci/r54_m80_checked_in_release.sh
           bash tool/ci/r54_m80_checked_in_release.sh
 
-      - name: R5.4 M81 CLI generation rollback advisors incremental and clean reset
+      - name: R5.4 exact checked-in M81 rollback advisors incremental and clean reset
         if: github.ref == 'refs/heads/sct/r5-integrated'
         run: |
-          bash -n tool/ci/r54_m81_generation.sh
-          bash tool/ci/r54_m81_generation.sh database
+          bash -n tool/ci/r54_m81_checked_in_release.sh
+          bash tool/ci/r54_m81_checked_in_release.sh database
 
       - name: Restore parked release file after failed historical gate
         if: always() && github.ref == 'refs/heads/sct/r5-integrated'
@@ -1489,6 +1491,9 @@ jobs:
           fi
           if test -f "$RUNNER_TEMP/r54_m80_parked.sql"; then
             bash tool/ci/r54_m80_release_identity.sh restore
+          fi
+          if test -f "$RUNNER_TEMP/r54_m81_parked.sql"; then
+            bash tool/ci/r54_m81_release_identity.sh restore
           fi
 
       - name: Stop local Supabase stack and clean up resources
