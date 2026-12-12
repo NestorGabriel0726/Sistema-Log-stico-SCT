@@ -3606,8 +3606,125 @@ Future<void> _verifyR45Chronological(String key, String creator) async {
   }
 }
 
+// Disposable R54 performance candidate. Keep every existing authorization
+// helper and its live inputs; evaluate the event predicates over the event
+// dimension rather than over each financial source row. The old expression
+// remains the ordinary authenticated/API branch. No JWT/GUC substitution.
+Future<void> _setR54IdentityCandidate(bool enabled) async {
+  expect(Platform.environment['GITHUB_ACTIONS'],'true');
+  expect(Platform.environment['SCT_R5_INTEGRATED'],'1');
+  final mode=enabled?'install':'restore';
+  // _sql is hard-wired to the disposable 127.0.0.1:54322 postgres fixture.
+  // The owner role and original catalog are verified inside the transaction.
+  final sql=r"""
+BEGIN;
+DO $candidate$
+DECLARE
+  item record;
+  old_row record;
+  reference_row record;
+  after_row record;
+  target_expression text;
+  expected_expression text;
+  candidate_expression text;
+  mode constant text := '__SCT_MODE__';
+BEGIN
+  IF current_user <> 'postgres' OR session_user <> 'postgres'
+    OR current_database() <> 'postgres'
+    OR pg_catalog.current_setting('server_version_num')::int / 10000 <> 17
+    OR mode NOT IN ('install','restore')
+    OR NOT EXISTS (
+      SELECT 1 FROM pg_catalog.pg_roles
+      WHERE rolname='sct_financial_snapshot_executor'
+        AND NOT rolcanlogin AND NOT rolsuper AND NOT rolbypassrls
+    )
+    OR NOT EXISTS (
+      SELECT 1 FROM pg_catalog.pg_policy
+      WHERE polrelid='public.events'::regclass
+        AND polname='events_select_authenticated'
+        AND polcmd='r'
+    )
+  THEN RAISE EXCEPTION 'R54_IDENTITY_CANDIDATE_CONTEXT'; END IF;
+
+  FOR item IN SELECT * FROM (VALUES
+    ('passages','Authorized staff can view passages',
+      $old$public.is_event_coordinator(event_id) OR public.has_event_permission(event_id,'view_financial_data')$old$,
+      $new$event_id IN (SELECT e.id FROM public.events e
+        WHERE public.is_event_coordinator(e.id) OR public.has_event_permission(e.id,'view_financial_data'))$new$),
+    ('event_passengers','Event staff can view event passengers',
+      $old$public.is_event_member(event_id)$old$,
+      $new$event_id IN (SELECT e.id FROM public.events e WHERE public.is_event_member(e.id))$new$),
+    ('passage_passengers','Authorized staff can view passage passengers',
+      $old$CASE WHEN current_user = 'sct_financial_snapshot_executor' THEN
+        (passage_id IN (SELECT p.id FROM public.passages p
+          WHERE public.is_event_coordinator(p.event_id) OR public.has_event_permission(p.event_id,'view_financial_data')))
+        ELSE (EXISTS (SELECT 1 FROM public.passages p WHERE p.id=passage_passengers.passage_id
+          AND (public.is_event_coordinator(p.event_id) OR public.has_event_permission(p.event_id,'view_financial_data')))) END$old$,
+      $new$passage_id IN (SELECT p.id FROM public.passages p
+        WHERE p.event_id IN (SELECT e.id FROM public.events e
+          WHERE public.is_event_coordinator(e.id) OR public.has_event_permission(e.id,'view_financial_data')))$new$),
+    ('passenger_days','Event staff can view passenger days',
+      $old$CASE WHEN current_user = 'sct_financial_snapshot_executor' THEN
+        (event_passenger_id IN (SELECT ep.id FROM public.event_passengers ep WHERE public.is_event_member(ep.event_id)))
+        ELSE (EXISTS (SELECT 1 FROM public.event_passengers ep WHERE ep.id=passenger_days.event_passenger_id
+          AND public.is_event_member(ep.event_id))) END$old$,
+      $new$event_passenger_id IN (SELECT ep.id FROM public.event_passengers ep
+        WHERE ep.event_id IN (SELECT e.id FROM public.events e WHERE public.is_event_member(e.id)))$new$)
+    ) AS v(rel,policy_name,old_predicate,new_predicate)
+  LOOP
+    candidate_expression := pg_catalog.format(
+      'CASE WHEN current_user = %L THEN (%s) ELSE (%s) END',
+      'sct_financial_snapshot_executor',item.new_predicate,item.old_predicate);
+    expected_expression := CASE WHEN mode='install' THEN item.old_predicate ELSE candidate_expression END;
+    target_expression := CASE WHEN mode='install' THEN candidate_expression ELSE item.old_predicate END;
+    SELECT pg_catalog.to_jsonb(p)-'polqual' AS metadata,
+      pg_catalog.pg_get_expr(p.polqual,p.polrelid) AS expression,
+      p.polcmd,p.polroles,p.polpermissive,p.polwithcheck IS NULL AS no_check
+      INTO STRICT old_row
+      FROM pg_catalog.pg_policy p JOIN pg_catalog.pg_class c ON c.oid=p.polrelid
+      WHERE p.polrelid=pg_catalog.to_regclass('public.'||item.rel)
+        AND p.polname=item.policy_name AND c.relrowsecurity;
+    EXECUTE pg_catalog.format('CREATE POLICY r54_identity_reference ON public.%I FOR SELECT TO authenticated USING (%s)',
+      item.rel,expected_expression);
+    SELECT p.polcmd,p.polroles,p.polpermissive,p.polwithcheck IS NULL AS no_check,
+      pg_catalog.pg_get_expr(p.polqual,p.polrelid) AS expression
+      INTO STRICT reference_row FROM pg_catalog.pg_policy p
+      WHERE p.polrelid=pg_catalog.to_regclass('public.'||item.rel)
+        AND p.polname='r54_identity_reference';
+    IF old_row.polcmd IS DISTINCT FROM reference_row.polcmd
+      OR old_row.polroles IS DISTINCT FROM reference_row.polroles
+      OR old_row.polpermissive IS DISTINCT FROM reference_row.polpermissive
+      OR old_row.no_check IS DISTINCT FROM reference_row.no_check
+      OR old_row.expression IS DISTINCT FROM reference_row.expression
+    THEN RAISE EXCEPTION 'R54_IDENTITY_POLICY_DRIFT'; END IF;
+    EXECUTE pg_catalog.format('DROP POLICY r54_identity_reference ON public.%I',item.rel);
+    EXECUTE pg_catalog.format('ALTER POLICY %I ON public.%I USING (%s)',
+      item.policy_name,item.rel,target_expression);
+    EXECUTE pg_catalog.format('CREATE POLICY r54_identity_reference ON public.%I FOR SELECT TO authenticated USING (%s)',
+      item.rel,target_expression);
+    SELECT pg_catalog.to_jsonb(p)-'polqual' AS metadata,
+      pg_catalog.pg_get_expr(p.polqual,p.polrelid) AS expression
+      INTO STRICT after_row FROM pg_catalog.pg_policy p
+      WHERE p.polrelid=pg_catalog.to_regclass('public.'||item.rel) AND p.polname=item.policy_name;
+    IF old_row.metadata IS DISTINCT FROM after_row.metadata
+      OR after_row.expression IS DISTINCT FROM (
+        SELECT pg_catalog.pg_get_expr(p.polqual,p.polrelid) FROM pg_catalog.pg_policy p
+        WHERE p.polrelid=pg_catalog.to_regclass('public.'||item.rel)
+          AND p.polname='r54_identity_reference')
+    THEN RAISE EXCEPTION 'R54_IDENTITY_POLICY_METADATA_DRIFT'; END IF;
+    EXECUTE pg_catalog.format('DROP POLICY r54_identity_reference ON public.%I',item.rel);
+  END LOOP;
+END;
+$candidate$;
+COMMIT;
+""".replaceAll('__SCT_MODE__',mode);
+  await _sql(sql);
+  stdout.writeln('PASS: R54 identity candidate catalog mode=$mode policies=4 unchanged ACL and original API branch');
+}
+
 Future<void> _verifyPassengerPagination(String key,
-    {void Function(String next)? step}) async {
+    {void Function(String next)? step,
+    Future<void> Function()? installIdentityCandidate}) async {
   const event = 'e4410000-0000-4000-8000-000000000001';
   const day = 'e4410000-0000-4000-8000-000000000002';
   const passage = 'e4410000-0000-4000-8000-000000000003';
@@ -5199,7 +5316,36 @@ Future<void> _verifyPassengerPagination(String key,
       // under the fixed 8s budget. No timeout/volume change.
       step?.call('r42c2b_root_volume_capture');
       await _prepareR44Stats('root_volume_pre_capture');
-      final rootManifest = Map<String, dynamic>.from(await openRootWithFailureDiagnostics() as Map);
+      final baselineManifest = Map<String, dynamic>.from(await openRootWithFailureDiagnostics() as Map);
+      var rootManifest = baselineManifest;
+      if (installIdentityCandidate != null) {
+        final baselineSid = baselineManifest['id'] as String;
+        expect(RegExp(r'^[0-9a-f-]{36}$').hasMatch(baselineSid),isTrue);
+        expect(baselineManifest['count'],25013);
+        expect(baselineManifest['page_hashes'],hasLength(251));
+        expect(await closePaged(baselineSid),isTrue);
+        expect(await _sql("SELECT count(*) FROM sct_financial_snapshot_private.rows WHERE snapshot_id='$baselineSid'"),'0');
+        step?.call('r54_identity_candidate_install');
+        await installIdentityCandidate();
+        step?.call('r54_identity_candidate_root');
+        // One fixed-budget real signed HTTP call, not a retry of the control.
+        await _prepareR44Stats('identity_candidate_root');
+        final timer=Stopwatch()..start();
+        rootManifest=Map<String,dynamic>.from(await openPaged(financialEvent) as Map);
+        timer.stop();
+        final candidateSid=rootManifest['id'] as String;
+        expect(RegExp(r'^[0-9a-f-]{36}$').hasMatch(candidateSid),isTrue);
+        try {
+          expect(timer.elapsedMilliseconds,lessThanOrEqualTo(8000));
+          expect(rootManifest['count'],baselineManifest['count']);
+          expect(rootManifest['counts'],baselineManifest['counts']);
+          expect(rootManifest['page_hashes'],baselineManifest['page_hashes']);
+          stdout.writeln('PASS: R54 identity candidate full signed HTTP rows=25013 pages=251 root_count=5001 exact baseline digests elapsed_ms=${timer.elapsedMilliseconds}');
+        } catch (_) {
+          expect(await closePaged(candidateSid),isTrue);
+          rethrow;
+        }
+      }
       final rootSid = rootManifest['id'] as String;
       expect(RegExp(r'^[0-9a-f-]{36}$').hasMatch(rootSid), isTrue);
       try {
@@ -5348,6 +5494,28 @@ Future<void> _verifyPassengerPagination(String key,
       expect(await _sql("SELECT count(*) FROM sct_financial_snapshot_private.rows WHERE snapshot_id='$rootSid'"), '0');
       expect(await readPaged(client, rootSid, 0), isNull);
       stdout.writeln('PASS: R4.2-C2B real root volume 5001 passages links passengers days totals exact identities cents and cleanup');
+      if (installIdentityCandidate != null) {
+        // A second planned sample with the same signed JWT and all rows.
+        // First capture has already been independently decoded and checked.
+        expect(SupabaseRealtimeHub.sessionStamp(client.auth.currentSession),stamp);
+        final timer=Stopwatch()..start();
+        final repeat=Map<String,dynamic>.from(await openPaged(financialEvent) as Map);
+        timer.stop();
+        final repeatSid=repeat['id'] as String;
+        expect(RegExp(r'^[0-9a-f-]{36}$').hasMatch(repeatSid),isTrue);
+        try {
+          expect(timer.elapsedMilliseconds,lessThanOrEqualTo(8000));
+          expect(repeat['count'],baselineManifest['count']);
+          expect(repeat['counts'],baselineManifest['counts']);
+          expect(repeat['page_hashes'],baselineManifest['page_hashes']);
+          expect(await openPaged(financialEvent,environment:_otherCongregation),isNull);
+          expect(await readPaged(client,repeatSid,0,environment:_otherCongregation),isNull);
+          stdout.writeln('PASS: R54 identity candidate independent full signed HTTP repeat exact digests foreign scope denied elapsed_ms=${timer.elapsedMilliseconds}');
+        } finally {
+          expect(await closePaged(repeatSid),isTrue);
+        }
+        expect(await _sql("SELECT count(*) FROM sct_financial_snapshot_private.rows WHERE snapshot_id='$repeatSid'"),'0');
+      }
 
       // Post-CAPTURE: finish authorized executor parity (deferred from pre-OPEN),
       // then revocation parity + plan-only source/capture diagnostics. Kept off
@@ -5909,6 +6077,7 @@ void main() {
     StreamSubscription<int>? oldSnapshot;
     final pkceStorage = _MemoryPkceStorage();
     var stage = 'local_key';
+    var identityCandidateInstalled = false;
     void step(String next) {
       stdout.writeln('R21_SDK completed=$stage next=$next');
       stage = next;
@@ -6117,7 +6286,11 @@ void main() {
       await _verifyNotificationSync(key, email, password);
       step('r33_verified');
       step('r41_passenger_pagination');
-      await _verifyPassengerPagination(key, step: step);
+      await _verifyPassengerPagination(key, step: step,
+        installIdentityCandidate: Platform.environment['SCT_R5_INTEGRATED']=='1' ? () async {
+          await _setR54IdentityCandidate(true);
+          identityCandidateInstalled=true;
+        } : null);
       step('r41_verified');
       step('r43_catalog_pagination');
       await _verifyCatalogPagination(key,id, step: step);
@@ -6125,6 +6298,12 @@ void main() {
       step('r45_chronological');
       await _verifyR45Chronological(key,id);
       step('r45_verified');
+      if (identityCandidateInstalled) {
+        step('r54_identity_candidate_restore');
+        await _setR54IdentityCandidate(false);
+        identityCandidateInstalled=false;
+        stdout.writeln('PASS: R54 identity candidate restored after R42 R43 R44 R45 acceptance');
+      }
       // Dart P6 finally proofs: after the complete SDK suite (R41–R45), so
       // open/restore churn cannot disturb ANALYZE-sensitive R42 CAPTURE or R43C
       // listForEvent. Same shared [_BetaDisposablePushWindow] as Push suites.
@@ -6140,6 +6319,9 @@ void main() {
     } finally {
       // Cleanup must not replace an original diagnostic with a raw SDK error.
       try {
+        if (identityCandidateInstalled) {
+          await _setR54IdentityCandidate(false);
+        }
         await iterator?.cancel();
         await secondIterator?.cancel();
         await oldSnapshot?.cancel();
