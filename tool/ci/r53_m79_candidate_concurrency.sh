@@ -10,10 +10,10 @@ export PGHOST=127.0.0.1 PGPORT=54322 PGDATABASE=postgres PGUSER=postgres PGPASSW
 unset PGSERVICE PGSERVICEFILE PGHOSTADDR SCT_LOCAL_PG_ADMIN_DSN
 psql_local() { psql -XAtqw -v ON_ERROR_STOP=1 "$@"; }
 verify_m78() {
-  test "$(psql_local -c 'SELECT count(*) FROM supabase_migrations.schema_migrations')" = 78
-  test "$(psql_local -c "SELECT (to_regprocedure('public.passenger_occupies_seat(public.passenger_category,date,date,integer)') IS NULL AND to_regprocedure('public.trg_r53_validate_colo_context()') IS NULL)::int")" = 1
-  test "$(psql_local -c "SELECT (NOT push_enqueue_enabled AND NOT device_register_enabled)::int FROM sct_push_private.beta_policy WHERE singleton")" = 1
-  test "$(psql_local -c "SELECT count(*) FROM public.congregations WHERE id::text ~ '^e13[5-9]000-'")" = 0
+  test "$(psql_local -c 'SELECT count(*) FROM supabase_migrations.schema_migrations')" = 78 || return 1
+  test "$(psql_local -c "SELECT (to_regprocedure('public.passenger_occupies_seat(public.passenger_category,date,date,integer)') IS NULL AND to_regprocedure('public.trg_r53_validate_colo_context()') IS NULL)::int")" = 1 || return 1
+  test "$(psql_local -c "SELECT (NOT push_enqueue_enabled AND NOT device_register_enabled)::int FROM sct_push_private.beta_policy WHERE singleton")" = 1 || return 1
+  test "$(psql_local -c "SELECT count(*) FROM public.congregations WHERE id::text ~ '^e13[5-9]0000-'")" = 0 || return 1
 }
 restore_m78() {
   local rc=$?

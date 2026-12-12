@@ -15,12 +15,12 @@ assert os.environ.get("SCT_R53_DISPOSABLE_CI") == "1"
 
 def scenario(n, capacity):
     # Distinct real fixture identities per case, no destructive data repair.
-    prefix = f"e13{n}000-0000-4000-8000-"
+    prefix = f"e13{n}0000-0000-4000-8000-"
     admin, _, congregation, event, day1, day2, vehicle = [
         prefix + f"{i:012}" for i in range(1, 8)
     ]
     fixture = Path(__file__).with_name("e1b4_fixture.inc").read_text(encoding="utf-8")
-    sql(fixture.replace("e1340000", f"e13{n}000")
+    sql(fixture.replace("e1340000", f"e13{n}0000")
         .replace("admin34@", f"r53admin{n}@").replace("helper34@", f"r53helper{n}@"))
     sql(f"UPDATE public.events SET daily_fare_cents=0 WHERE id='{event}'; "
         f"UPDATE public.vehicles SET local_capacity={capacity} WHERE id='{vehicle}'")
