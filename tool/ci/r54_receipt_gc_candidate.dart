@@ -65,7 +65,7 @@ Future<Object> _r54GcRace(String first,String second) async {
       await stderrDone;
     }
   }
-  return await pending!;
+  return await pending;
 }
 
 Future<void> _verifyR54GcCandidate({
@@ -97,8 +97,7 @@ Future<void> _verifyR54GcCandidate({
     fileOptions:const FileOptions(contentType:'image/png',upsert:false)).then<void>((_) {});
   Map<String,dynamic> metadata(String path)=>{'payment_id':activePayment,
     'storage_path':path,'file_name':'r54-gc.png','mime_type':'image/png','uploaded_by':coordinator.id};
-  String insertSql(String path)=>"INSERT INTO public.payment_receipts(payment_id,storage_path,file_name,mime_type,uploaded_by) VALUES ('$activePayment','$path','r54-gc.png','image/png','"
-    +coordinator.id+"')";
+  String insertSql(String path)=>"INSERT INTO public.payment_receipts(payment_id,storage_path,file_name,mime_type,uploaded_by) VALUES ('$activePayment','$path','r54-gc.png','image/png','${coordinator.id}')";
   final before=await ledger();
   expect(await claim(orphanPath),'too_young');
   expect(await countRefs(orphanPath),'0');
