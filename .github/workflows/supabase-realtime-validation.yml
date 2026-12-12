@@ -301,6 +301,8 @@ jobs:
             bash tool/ci/r54_m80_release_identity.sh restore
             supabase migration up --local
             bash tool/ci/r54_m80_release_identity.sh installed
+            bash -n tool/ci/r54_m81_generation.sh
+            bash tool/ci/r54_m81_generation.sh realtime
           fi
           if [ "${SCT_BETA_INAPP_ONLY:-}" = "1" ]; then
             bash -n tool/ci/beta_push_disposable_window_fault_proof.sh
@@ -370,6 +372,9 @@ jobs:
             done
             marker='PASS: R54 E5 native TUS termination exact retired unfinished resource without filesystem mutation'
             test "$(grep -Fxc "Shell: $marker" "$RUNNER_TEMP/r33-sdk-validation.log")" = 1 || test "$(grep -Fxc "$marker" "$RUNNER_TEMP/r33-sdk-validation.log")" = 1
+            for m81_marker in 'PASS: R54 M81 unverified expiry activation denied' 'PASS: R54 M81 installed migration real Storage concurrency and E5 proofs'; do
+              test "$(grep -Fxc "Shell: $m81_marker" "$RUNNER_TEMP/r33-sdk-validation.log")" = 1 || test "$(grep -Fxc "$m81_marker" "$RUNNER_TEMP/r33-sdk-validation.log")" = 1
+            done
             marker='PASS: R54 E5 native expiry without user signature exact abandoned resource and metadata cleanup'
             test "$(grep -Fxc "Shell: $marker" "$RUNNER_TEMP/r33-sdk-validation.log")" = 1 || test "$(grep -Fxc "$marker" "$RUNNER_TEMP/r33-sdk-validation.log")" = 1
             echo 'PASS: R5.4 mandatory E5 independent login physical backend signed TUS verified'

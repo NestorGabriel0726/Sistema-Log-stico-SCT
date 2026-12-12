@@ -76,8 +76,8 @@ Future<void> _verifyR54GcCandidate({
   required Future<String> Function() ledger,
 }) async {
   final key=await _r54LocalStorageKey();
-  final install=await File('supabase/ci/r54_receipt_gc_candidate.sql').readAsString();
-  await _sql(install);
+  // The release migration is installed by the disposable CLI before this journey.
+  expect(await _sql('SELECT count(*) FROM supabase_migrations.schema_migrations'),'81');
   const schema='sct_receipt_gc_private';
   expect(await _sql("SELECT count(*) FROM pg_namespace WHERE nspname='$schema' AND NOT has_schema_privilege('authenticated',oid,'USAGE') AND NOT has_schema_privilege('anon',oid,'USAGE') AND NOT has_schema_privilege('service_role',oid,'USAGE')"),'1');
   expect(await _sql("SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='$schema' AND p.proname IN ('claim','ready','complete','touch','reference_guard') AND (has_function_privilege('authenticated',p.oid,'EXECUTE') OR has_function_privilege('anon',p.oid,'EXECUTE') OR has_function_privilege('service_role',p.oid,'EXECUTE'))"),'0');
@@ -204,6 +204,13 @@ Future<void> _verifyR54GcCandidate({
     await put(uncertainPath);
     final recoveryLedger=await ledger();
     await _sql("UPDATE $schema.worker_identity SET user_id='$workerId' WHERE singleton");
+    var unverifiedDenied=false;
+    try {await _sql("UPDATE $schema.worker_identity SET enabled=true WHERE singleton");}
+    on _FixtureSqlFailure catch(error) {unverifiedDenied=error.state=='23514';}
+    expect(unverifiedDenied,isTrue);
+    // Synthetic activation evidence for the local native-expiry fixture only.
+    await _sql("UPDATE $schema.worker_identity SET native_expiry_verified=true WHERE singleton");
+    stdout.writeln('PASS: R54 M81 unverified expiry activation denied');
     expect(await claim(recoveryPath,grace:false),'claimed');
     expect(await claim(uncertainPath,grace:false),'claimed');
     Future<String> dispatch(String p)=>_sql("SELECT $schema.begin_dispatch('$p')::int");
@@ -548,6 +555,7 @@ Future<void> _verifyR54GcCandidate({
     for(final p in [...historicalPaths,firstPath]) {await sameBytes(p);}
     expect(await _sql("SELECT jsonb_agg(id ORDER BY id)::text FROM public.payment_receipts WHERE storage_path='$firstPath'"),sharedIds);
     stdout.writeln('PASS: R54 E5 signed TUS prior capability denied final bytes absent history preserved');
+    stdout.writeln('PASS: R54 M81 installed migration real Storage concurrency and E5 proofs');
 
 
   } finally {

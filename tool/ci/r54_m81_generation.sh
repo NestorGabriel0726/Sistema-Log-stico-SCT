@@ -1,0 +1,148 @@
+#!/usr/bin/env bash
+# Generate exact release through the pinned CLI, never a linked database.
+set -euo pipefail
+umask 077
+test "$GITHUB_ACTIONS" = true
+test "$GITHUB_REF" = refs/heads/sct/r5-integrated
+. "$(cd "$(dirname "$0")" && pwd -P)/sct_authorized_github_ref.sh"
+cd "$(git rev-parse --show-toplevel)"
+test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+export PGHOST=127.0.0.1 PGPORT=54322 PGDATABASE=postgres PGUSER=postgres PGPASSWORD=postgres
+unset PGSERVICE PGSERVICEFILE PGHOSTADDR SCT_LOCAL_PG_ADMIN_DSN SUPABASE_ACCESS_TOKEN
+mode="$1"
+[[ "$mode" = database || "$mode" = realtime ]]
+source=supabase/ci/r54_m81_receipt_gc_release.sql
+work="$(mktemp -d "$RUNNER_TEMP/r54-m81.XXXXXX")"
+generated=""
+phase=baseline
+psql_local() { psql -XAtqw -v ON_ERROR_STOP=1 "$@"; }
+count_migrations() { psql_local -c 'SELECT count(*) FROM supabase_migrations.schema_migrations'; }
+history() {
+python3 - "$1" <<'PY'
+from pathlib import Path
+import hashlib,sys
+expected={}
+for line in Path('supabase/ci/r53_m78_git_blobs.txt').read_text().splitlines():
+    oid,path=line.split()
+    assert path not in expected
+    expected[path]=oid
+assert len(expected)==78
+for path,oid in expected.items():
+    data=Path(path).read_bytes()
+    assert hashlib.sha1(b'blob '+str(len(data)).encode()+b'\0'+data).hexdigest()==oid
+for stage,m,suffix in [('r53','m79','r53_contextual_colo_seat_occupancy'),('r54','m80','r54_capture_generic_plan')]:
+    version,digest=Path(f'supabase/ci/{stage}_{m}_release_identity.txt').read_text().split()
+    p=Path(f'supabase/migrations/{version}_{suffix}.sql')
+    assert hashlib.sha256(p.read_bytes()).hexdigest()==digest
+    expected[p.as_posix()]=digest
+assert len(expected)==80
+extra=sys.argv[1]
+actual={p.as_posix() for p in Path('supabase/migrations').glob('*.sql')}
+assert actual==set(expected)|({extra} if extra else set())
+PY
+}
+old_catalog() {
+  psql_local -c "SELECT encode(sha256(convert_to(jsonb_build_array(
+    (SELECT jsonb_agg(version ORDER BY version) FROM supabase_migrations.schema_migrations),
+    (SELECT jsonb_agg(jsonb_build_array(policyname,permissive,roles,cmd,qual,with_check) ORDER BY policyname) FROM pg_policies WHERE schemaname='storage' AND tablename='objects'),
+    (SELECT jsonb_agg(pg_get_triggerdef(oid) ORDER BY tgname) FROM pg_trigger WHERE NOT tgisinternal AND tgrelid IN ('storage.objects'::regclass,'public.payment_receipts'::regclass)),
+    to_regnamespace('sct_receipt_gc_private') IS NULL,
+    NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='sct_receipt_gc_executor')
+  )::text,'UTF8')),'hex')"
+}
+release_catalog() {
+  psql_local -c "SELECT encode(sha256(convert_to(jsonb_build_array(
+    (SELECT jsonb_agg(jsonb_build_array(p.oid::regprocedure::text,pg_get_functiondef(p.oid),p.proacl::text) ORDER BY p.oid::regprocedure::text) FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='sct_receipt_gc_private'),
+    (SELECT jsonb_agg(jsonb_build_array(table_name,column_name,ordinal_position,data_type,column_default,is_nullable) ORDER BY table_name,ordinal_position) FROM information_schema.columns WHERE table_schema='sct_receipt_gc_private'),
+    (SELECT jsonb_agg(pg_get_constraintdef(c.oid) ORDER BY c.conname) FROM pg_constraint c JOIN pg_namespace n ON n.oid=c.connamespace WHERE n.nspname='sct_receipt_gc_private'),
+    (SELECT jsonb_agg(jsonb_build_array(policyname,permissive,roles,cmd,qual,with_check) ORDER BY policyname) FROM pg_policies WHERE schemaname='storage' AND tablename='objects'),
+    (SELECT jsonb_agg(pg_get_triggerdef(oid) ORDER BY tgname) FROM pg_trigger WHERE NOT tgisinternal AND tgrelid IN ('storage.objects'::regclass,'public.payment_receipts'::regclass))
+  )::text,'UTF8')),'hex')"
+}
+history ""
+bash tool/ci/r54_m80_release_identity.sh installed
+baseline="$(old_catalog)"
+cleanup() {
+  local rc=$?
+  trap - EXIT
+  if ((rc!=0)); then
+    printf 'R54_M81_FAILURE phase=%s exit=%s\n' "$phase" "$rc"
+    for log in "$work"/*.log; do
+      [[ -f "$log" ]] || continue
+      grep -Eo 'R54_[A-Z0-9_]+|SQLSTATE [0-9A-Z]{5}|(ERROR|FATAL): +[0-9A-Z]{5}:' "$log" | sort -u || true
+    done
+  fi
+  if [[ "$mode" = database || "$rc" != 0 ]]; then
+    if [[ -n "$generated" ]]; then
+      if git ls-files --error-unmatch "$generated" >/dev/null 2>&1; then exit 1; fi
+      rm -f -- "$generated"
+    fi
+    history ""
+    supabase db reset --local --no-seed > "$work/restore.log" 2>&1
+    bash tool/ci/r54_m80_release_identity.sh installed
+    test "$(old_catalog)" = "$baseline"
+    echo 'PASS: R54 M81 disposable generation restored exact M80 history and baseline catalog'
+  fi
+  rm -rf "$work"
+  exit "$rc"
+}
+trap cleanup EXIT
+phase=cli
+supabase --version
+supabase migration new --help > "$work/new.help" 2>&1
+supabase migration up --help > "$work/up.help" 2>&1
+supabase db advisors --help > "$work/advisors.help" 2>&1
+phase=advisors_before
+supabase db advisors --local --type security --level warn --fail-on none --output-format json > "$work/before.json" 2>"$work/before.err"
+phase=generate
+supabase migration new r54_receipt_gc
+shopt -s nullglob
+files=(supabase/migrations/*_r54_receipt_gc.sql)
+test "${#files[@]}" = 1
+generated="${files[0]}"
+[[ "$generated" =~ ^supabase/migrations/([0-9]{14})_r54_receipt_gc\.sql$ ]]
+version="${BASH_REMATCH[1]}"
+[[ "$version" > 20261212065635 ]]
+test ! -s "$generated"
+cp "$source" "$generated"
+history "$generated"
+digest="$(sha256sum "$generated" | cut -d' ' -f1)"
+printf 'R54_M81_GENERATED mode=%s version=%s sha256=%s path=%s\n' "$mode" "$version" "$digest" "$generated"
+verify_installed() {
+  test "$(count_migrations)" = 81
+  test "$(psql_local -c "SELECT count(*) FROM supabase_migrations.schema_migrations WHERE version='$version'")" = 1
+  history "$generated"
+  cmp -s "$source" "$generated"
+  psql_local -f supabase/ci/r54_m81_installed_audit.sql
+}
+if [[ "$mode" = database ]]; then
+  phase=rollback
+  cat >> "$generated" <<'SQL'
+DO $fault$ BEGIN RAISE EXCEPTION USING ERRCODE='P0001',MESSAGE='R54_M81_FORCED_ROLLBACK'; END $fault$;
+SQL
+  if supabase migration up --local > "$work/fault.log" 2>&1; then exit 1; fi
+  grep -Fq 'R54_M81_FORCED_ROLLBACK' "$work/fault.log"
+  grep -Fq 'SQLSTATE P0001' "$work/fault.log"
+  test "$(count_migrations)" = 80
+  test "$(old_catalog)" = "$baseline"
+  cp "$source" "$generated"
+  echo 'PASS: R54 M81 CLI P0001 rollback exact M80 catalog and history'
+fi
+phase=incremental
+supabase migration up --local > "$work/install.log" 2>&1
+verify_installed
+incremental="$(release_catalog)"
+printf 'R54_M81_INCREMENTAL catalog=%s\n' "$incremental"
+phase=advisors_after
+supabase db advisors --local --type security --level warn --fail-on none --output-format json > "$work/after.json" 2>"$work/after.err"
+python3 tool/ci/r42_security_advisor_delta.py "$work/before.json" "$work/after.json"
+if [[ "$mode" = database ]]; then
+  phase=reset
+  supabase db reset --local --no-seed > "$work/reset.log" 2>&1
+  verify_installed
+  test "$(release_catalog)" = "$incremental"
+  echo "PASS: R54 M81 clean reset exact incremental catalog sha256=$incremental"
+else
+  echo 'PASS: R54 M81 CLI-generated migration installed before actual SDK journey'
+fi
+phase=complete
