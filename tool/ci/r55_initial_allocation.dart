@@ -53,6 +53,13 @@ Future<void> _verifyR55InitialAllocation({
   Future<void> deny(Future<StoreResult> Function() action, String code) async {
     final before = await persisted(), beforeFinance = await finance();
     final result = await action();
+    // Report only a closed allowlist of fixed domain codes, never raw SDK data.
+    const knownCodes = {'FINANCIAL_COVERAGE_PENDING','PERMISSION_DENIED',
+      'STOP_NOT_FOUND_FOR_VEHICLE','COLO_REQUIRES_RESPONSIBLE_ALLOCATION',
+      'TRAVEL_GROUP_VEHICLE_MISMATCH','PASSENGER_ALREADY_ALLOCATED',
+      'VEHICLE_FULL','INVALID_RPC_RESPONSE','TRAVEL_GROUP_CONFIRMATION_REQUIRED'};
+    final observed = knownCodes.contains(result.errorCode) ? result.errorCode : 'other';
+    stdout.writeln('R55_J07_DENIAL stage=$stage expected=$code observed=$observed ok=${result.ok}');
     expect(result.ok, isFalse, reason: 'R55 denied allocation');
     expect(result.errorCode, code);
     expect(await persisted(), before);
@@ -124,11 +131,19 @@ Future<void> _verifyR55InitialAllocation({
     await allocate(equal,d1,carId,carStop);
     await allocate(minor,d1,carId,carStop);
     await allocate(under,d1,carId,carStop); // exempt child even when seats are full
-    await deny(()=>writer.allocate(passengerId:guardian,dayId:d1,vehicleId:busId,stopId:busStop),'PASSENGER_ALREADY_ALLOCATED');
+    // The group wrapper checks the already allocated dependent Colos before
+    // the inner allocate_passenger duplicate guard. Keep both exact denials.
+    stage = 'family_vehicle_mismatch';
+    await deny(()=>writer.allocate(passengerId:guardian,dayId:d1,vehicleId:busId,stopId:busStop),'TRAVEL_GROUP_VEHICLE_MISMATCH');
+    stage = 'allocation_day2';
     await allocate(guardian,d2,busId,busStop);
     await allocate(above,d2,busId,busStop);
     await allocate(student,d2,busId,busStop);
     await allocate(under,d2,busId,busStop);
+    // Same vehicle/day with spare seats isolates duplicate guard from
+    // vehicle-full and family mismatch guards.
+    stage = 'duplicate_same_vehicle';
+    await deny(()=>writer.allocate(passengerId:guardian,dayId:d2,vehicleId:busId,stopId:busStop),'PASSENGER_ALREADY_ALLOCATED');
 
     stage = 'oracle';
     final expected = {
