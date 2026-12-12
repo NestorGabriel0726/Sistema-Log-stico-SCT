@@ -367,13 +367,7 @@ Future<void> _verifyR5FinancialJourney({
     expect(orphanPaths,hasLength(1));
     final orphanPath=orphanPaths.single;
     expect(orphanPath,startsWith('$eid/$faultId/'));
-    expect(RegExp(r'^[0-9a-f-]+/[0-9a-f-]+/[0-9a-f-]+\.png
-    final line=RegExp(r'r5_financial_journey\.dart(?::|\s+)(\d+):\d+').firstMatch(stack.toString())?.group(1)??'unavailable';
-    stdout.writeln('R54 failed stage=$stage category=${_safeError(error)} line=$line');
-    rethrow;
-  }
-}
-).hasMatch(orphanPath),isTrue);
+    expect(RegExp(r'^[0-9a-f-]+/[0-9a-f-]+/[0-9a-f-]+\.png$').hasMatch(orphanPath),isTrue);
     expect(await _sql("SELECT count(*) FROM public.payment_receipts WHERE storage_path='$orphanPath'"),'0');
     expect(await ledger(),ledgerBeforeOrphan);
     expect(await coordinator.client.storage.from(SupabaseReceiptsRepository.bucket)
