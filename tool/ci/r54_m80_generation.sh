@@ -86,8 +86,16 @@ generated="${files[0]}"
 version="${BASH_REMATCH[1]}"
 [[ "$version" > 20261212020618 ]]
 test ! -s "$generated"
-# SQL migration excludes only the psql-specific marker.
-sed '/^\\echo /d' supabase/ci/r54_capture_generic_candidate.sql > "$work/reviewed.sql"
+# The CLI owns the transaction. The psql candidate's explicit COMMIT
+# would persist the ALTER before the appended rollback fault. Strip ONLY
+# the outer transaction and psql marker; preserve the guarded DO body.
+source=supabase/ci/r54_capture_generic_candidate.sql
+test "$(grep -c '^BEGIN;$' "$source")" = 1
+test "$(grep -c '^COMMIT;$' "$source")" = 1
+test "$(grep -c '^\\echo ' "$source")" = 1
+sed -e '/^BEGIN;$/d' -e '/^COMMIT;$/d' -e '/^\\echo /d' "$source" > "$work/reviewed.sql"
+test "$(grep -c '^\$guard\$;$' "$work/reviewed.sql")" = 1
+echo 'PASS: R54 M80 CLI transaction ownership exact guarded SQL body preserved'
 cp "$work/reviewed.sql" "$generated"
 verify_history "$generated"
 digest="$(sha256sum "$generated" | cut -d' ' -f1)"
@@ -99,8 +107,14 @@ SQL
 if supabase migration up --local > "$work/fault.log" 2>&1; then exit 1; fi
 grep -Fq 'R54_M80_FORCED_ROLLBACK' "$work/fault.log"
 grep -Fq 'SQLSTATE P0001' "$work/fault.log"
-test "$(count_migrations)" = 79
-test "$(catalog)" = "$baseline"
+phase=rollback_history
+actual_count="$(count_migrations)"
+echo "R54_M80_ROLLBACK_HISTORY count=$actual_count expected=79"
+test "$actual_count" = 79
+phase=rollback_catalog
+actual_catalog="$(catalog)"
+echo "R54_M80_ROLLBACK_CATALOG actual=$actual_catalog expected=$baseline"
+test "$actual_catalog" = "$baseline"
 cp "$work/reviewed.sql" "$generated"
 echo 'PASS: R54 M80 CLI forced rollback preserved M79 catalog and history'
 phase=incremental
