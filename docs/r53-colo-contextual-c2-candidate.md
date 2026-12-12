@@ -31,3 +31,7 @@ Candidato amplia a proteção de integridade: trigger interno não executável p
 ## C3 — APIs candidatas de leitura contextual
 
 Contador compartilhado, VehicleOperationalQuery, OperationalCheckInSnapshot, CheckInListMetrics e OverviewSnapshot passam a oferecer caminhos candidatos com contexto explícito de evento, contagem de Colo independente da ocupação, e tratamento conservador de contexto/identidade ausente. Os consumidores M78 existentes continuam com seu contrato anterior até a promoção conjunta M79; as novas APIs não constituem ativação em produção. Testes adicionais verificam limites civis, histórico inativo, escopo de evento, ausência de passageiro e paridade entre projeções. LocalAppStore, telas, provider e demais consumidores ainda exigem migração; remover os caminhos legados na promoção.
+
+## C5 — concorrência específica candidata
+
+Cinco corridas RPC com sessões independentes e espera de lock observada: limiar antes/depois da alocação, dois Colos pagantes concorrendo pela última vaga, data do evento antes/depois de cadastro de recém-nascido. Oráculos persistidos de capacidade, pessoas, categoria Colo, vínculo na mesma passagem e centavos exatos (tarifa zero). Executar ao final dos gates históricos em stack local descartável; reset limpo M78 antes e restauração verificada via EXIT trap mesmo em falha. Nenhuma ampliação de timeout; ainda pendente de execução CI.

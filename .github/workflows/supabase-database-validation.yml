@@ -1448,6 +1448,12 @@ jobs:
           echo 'PASS: R3.6-F4 Node integrated TLS negative and recovery gates (2 markers; disposable only)'
           echo 'PASS: R3.6-F4 Node native transport parity gates complete (Deno suite preserved)'
 
+      - name: R5.3-C5 contextual candidate multi-session concurrency and clean M78 restoration
+        if: github.ref == 'refs/heads/sct/r5-integrated'
+        run: |
+          bash -n tool/ci/r53_m79_candidate_concurrency.sh
+          bash tool/ci/r53_m79_candidate_concurrency.sh
+
       - name: Stop local Supabase stack and clean up resources
         if: always()
         run: |
