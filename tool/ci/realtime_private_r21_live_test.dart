@@ -4944,7 +4944,8 @@ Future<void> _verifyPassengerPagination(String key,
       // authenticator session role, and repeated transactions on one backend.
       // Previous diagnostics populated legacy claim.sub and a tiny JSON
       // document; PostgREST may parse the full JWT in auth.uid on each row.
-      // All trials roll back and the real failed HTTP gate stays failed.
+      // All trials roll back. Run on failure and after successful financial
+      // acceptance, without replacing the mandatory HTTP gate.
       Future<void> diagnoseRootPersistentContext() async {
         expect(releaseClaims['sub'],user);
         expect(releaseClaims['role'],'authenticated');
@@ -4972,7 +4973,7 @@ Future<void> _verifyPassengerPagination(String key,
         final rests=names.where((s)=>RegExp(r'^supabase_rest_[A-Za-z0-9_.-]+$').hasMatch(s)).toList();
         expect(rests.length,1,reason:'R54 exactly one disposable REST container');
         final rest=rests.single;
-        final db='supabase_db_'+rest.substring('supabase_rest_'.length);
+        final db='supabase_db_${rest.substring('supabase_rest_'.length)}';
         expect(names.contains(db),isTrue,reason:'R54 matching disposable database');
         final config=await Process.run('docker',['inspect','--format',
           '{{range .Config.Env}}{{println .}}{{end}}',rest]);
@@ -5008,7 +5009,7 @@ Future<void> _verifyPassengerPagination(String key,
           input.writeln("SET LOCAL statement_timeout='8s';");
           input.writeln("SET LOCAL request.jwt.claim.sub='$sub';");
           input.writeln("SET LOCAL request.jwt.claims=${sqlLiteral(payload)};");
-          input.writeln("SELECT coalesce((auth.uid()='$user'::uuid AND auth.jwt()->>'session_id'='$releaseSession' AND current_user='authenticated' AND session_user='authenticator')::int,0) AS auth_ok "+r'\gset');
+          input.writeln("SELECT coalesce((auth.uid()='$user'::uuid AND auth.jwt()->>'session_id'='$releaseSession' AND current_user='authenticated' AND session_user='authenticator')::int,0) AS auth_ok " r'\gset');
           input.writeln(r'\echo R54_CONTEXT_AUTH '+profile+r' :SQLSTATE :auth_ok');
           input.writeln(r'\if :auth_ok');
           input.writeln(r'\set ON_ERROR_STOP off');
@@ -5866,11 +5867,14 @@ Future<void> _verifyPassengerPagination(String key,
         dashContainer.dispose();
       }
 
-
-
-
-
-
+      // Capture the comparison even when the real HTTP gate passes. Run
+      // only after the financial acceptance scenarios, with the original
+      // session and fixture intact. Never substitute it for HTTP acceptance.
+      step?.call('r54_root_persistent_context');
+      expect(SupabaseRealtimeHub.sessionStamp(client.auth.currentSession),stamp);
+      await financialScope.requireFinance(financialEvent);
+      expect(await _sql("SELECT count(*) FROM public.passages WHERE event_id='$financialEvent' AND status<>'CANCELLED'"),'5001');
+      await diagnoseRootPersistentContext();
 
     } finally {
       await writer.dispose();
