@@ -7,12 +7,14 @@ class _R54WriteBoundary extends http.BaseClient {
   final http.Client _inner = http.Client();
   String? _path;
   bool _beforeSend = false;
+  String _method = 'POST';
   int attempts = 0;
   int successfulUpstream = 0;
 
-  void arm(String path, {bool beforeSend = false}) {
+  void arm(String path, {bool beforeSend = false, String method = 'POST'}) {
     if (_path != null) throw StateError('R54 fault already armed');
     _path = path;
+    _method = method;
     _beforeSend = beforeSend;
     attempts = 0;
     successfulUpstream = 0;
@@ -30,7 +32,7 @@ class _R54WriteBoundary extends http.BaseClient {
 
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
-    if (request.method != 'POST' || request.url.path != _path) {
+    if (request.method != _method || request.url.path != _path) {
       return _inner.send(request);
     }
     attempts++;

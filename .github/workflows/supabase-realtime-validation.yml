@@ -349,6 +349,13 @@ jobs:
             marker='PASS: R54 E3 restricted real Auth identity default off revocation protected paths and recovery without replay'
             test "$(grep -Fxc "Shell: $marker" "$RUNNER_TEMP/r33-sdk-validation.log")" = 1 || test "$(grep -Fxc "$marker" "$RUNNER_TEMP/r33-sdk-validation.log")" = 1
             echo 'PASS: R5.4 mandatory E3 restricted recovery marker verified'
+            for marker in \
+              'PASS: R54 E4 restricted SQL executor fixed grace and actual HTTP DELETE response loss no replay' \
+              'PASS: R54 E4 signed upload authorized before claim denied after retirement positive control exact bytes' \
+              'PASS: R54 E4 resumable upload authorized before claim denied after retirement positive control exact bytes'; do
+              test "$(grep -Fxc "Shell: $marker" "$RUNNER_TEMP/r33-sdk-validation.log")" = 1 || test "$(grep -Fxc "$marker" "$RUNNER_TEMP/r33-sdk-validation.log")" = 1
+            done
+            echo 'PASS: R5.4 mandatory E4 restricted executor and late upload markers verified'
           fi
           # P6 EXIT-trap / injected-fault proofs run after the SDK suite so
           # disposable policy flips cannot leave residual planner/cache state

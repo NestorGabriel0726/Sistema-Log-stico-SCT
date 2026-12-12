@@ -224,13 +224,22 @@ Future<void> _verifyR54GcCandidate({
       try {await workerBucket.remove([p]);} on StorageException catch (_) {}
       await sameBytes(p);
     }
-    // One real DELETE; discard its body and recover independently.
+    // Deliver failure to the caller only after upstream committed success.
     final token=worker.auth.currentSession!.accessToken;
-    final lost=await http.delete(Uri.parse('$_url/storage/v1/object/payment-receipts'),
-      headers:{'apikey':authKey,'Authorization':'Bearer $token','Content-Type':'application/json'},
-      body:jsonEncode({'prefixes':[recoveryPath]}));
-    expect(lost.statusCode>=200 && lost.statusCode<300,isTrue,
-      reason:'R54 restricted real upstream delete');
+    final transport=_R54WriteBoundary();
+    try {
+      transport.arm('/storage/v1/object/payment-receipts',method:'DELETE');
+      var lost=false;
+      try {
+        await transport.delete(Uri.parse('$_url/storage/v1/object/payment-receipts'),
+          headers:{'apikey':authKey,'Authorization':'Bearer $token','Content-Type':'application/json'},
+          body:jsonEncode({'prefixes':[recoveryPath]}));
+      } on StateError catch(error) {
+        lost=error.message=='R54 injected loss of committed response';
+      }
+      expect(lost,isTrue,reason:'R54 caller saw committed response loss');
+      transport.verifyAndDisarm(commits:1);
+    } finally {transport.close();}
     expect(await _sql("SELECT count(*) FROM storage.objects WHERE bucket_id='payment-receipts' AND name='$recoveryPath'"),'0');
     var missing=false;
     try {await reader.download(recoveryPath);} on StorageException catch(error) {
@@ -245,6 +254,102 @@ Future<void> _verifyR54GcCandidate({
     expect(await ledger(),recoveryLedger);
     for(final p in [...historicalPaths,firstPath]) {await sameBytes(p);}
     stdout.writeln('PASS: R54 E3 restricted real Auth identity default off revocation protected paths and recovery without replay');
+
+    const executor='sct_receipt_gc_executor';
+    expect(await _sql("SELECT count(*) FROM pg_roles WHERE rolname='$executor' AND NOT rolcanlogin AND NOT rolinherit AND NOT rolbypassrls AND NOT rolsuper AND NOT rolcreaterole AND NOT rolcreatedb"),'1');
+    expect(await _sql("SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='$schema' AND has_function_privilege('$executor',p.oid,'EXECUTE')"),'3');
+    expect(await _sql("SELECT (NOT has_table_privilege('$executor','$schema.paths','SELECT') AND NOT has_table_privilege('$executor','$schema.worker_identity','UPDATE') AND NOT has_table_privilege('$executor','public.payment_receipts','INSERT') AND NOT has_table_privilege('$executor','storage.objects','DELETE'))::int"),'1');
+    Future<String> executorCall(String expression)=>_sql("BEGIN; SET LOCAL ROLE $executor; SELECT $expression; COMMIT;");
+    final freshPath='$eventId/$activePayment/54000000-0000-4000-8000-000000000005.png';
+    await put(freshPath);
+    expect(await executorCall("$schema.executor_claim('$freshPath')"),'too_young');
+    expect(await executorCall("$schema.executor_dispatch('$freshPath')::int"),'0');
+    expect(await executorCall("$schema.executor_recover('$recoveryPath')"),'deleted');
+    expect(await executorCall("$schema.executor_recover('$uncertainPath')"),'quarantined');
+    var rawDenied=false;
+    try {await executorCall("$schema.claim('$freshPath',interval '0 seconds')");}
+    on _FixtureSqlFailure catch(error) {rawDenied=error.state=='42501';}
+    expect(rawDenied,isTrue);
+    await _sql("UPDATE $schema.worker_identity SET enabled=false WHERE singleton");
+    expect(await executorCall("$schema.executor_claim('$freshPath')"),'disabled');
+    await _sql("UPDATE $schema.worker_identity SET enabled=true WHERE singleton");
+    stdout.writeln('PASS: R54 E4 restricted SQL executor fixed grace and actual HTTP DELETE response loss no replay');
+
+    // Authorize before a separate upload/claim/deletion; prove old signed
+    // capability cannot recreate the retired key. Real positive control.
+    final signedPath='$eventId/$activePayment/54000000-0000-4000-8000-000000000006.png';
+    final signedControl='$eventId/$activePayment/54000000-0000-4000-8000-000000000007.png';
+    final coordinatorToken=coordinator.client.auth.currentSession!.accessToken;
+    final userHeaders={'apikey':authKey,'Authorization':'Bearer $coordinatorToken'};
+    Future<Uri> sign(String p) async {
+      final result=await http.post(Uri.parse('$_url/storage/v1/object/upload/sign/payment-receipts/$p'),
+        headers:userHeaders);
+      expect(result.statusCode,200);
+      final signed=jsonDecode(result.body) as Map;
+      final signedToken=signed['token'];
+      expect(signedToken is String && signedToken.isNotEmpty,isTrue);
+      return Uri.parse('$_url/storage/v1/object/upload/sign/payment-receipts/$p')
+        .replace(queryParameters:{'token':signedToken as String});
+    }
+    Future<int> uploadSigned(Uri uri) async {
+      final result=await http.put(uri,headers:{'apikey':authKey,'Content-Type':'image/png'},body:bytes);
+      return result.statusCode;
+    }
+    final controlUrl=await sign(signedControl);
+    final oldUrl=await sign(signedPath);
+    final controlStatus=await uploadSigned(controlUrl);
+    expect(controlStatus>=200 && controlStatus<300,isTrue);
+    await sameBytes(signedControl);
+    await put(signedPath);
+    expect(await claim(signedPath,grace:false),'claimed');
+    await removeClaimed(signedPath);
+    final lateStatus=await uploadSigned(oldUrl);
+    expect(lateStatus>=400 && lateStatus<500,isTrue,reason:'R54 signed retired upload denied');
+    expect(await _sql("SELECT count(*) FROM storage.objects WHERE bucket_id='payment-receipts' AND name='$signedPath'"),'0');
+    expect(await recover(signedPath),'deleted');
+    await sameBytes(signedControl);
+    stdout.writeln('PASS: R54 E4 signed upload authorized before claim denied after retirement positive control exact bytes');
+
+    // Actual TUS creation before claim, completion after retirement.
+    final tusPath='$eventId/$activePayment/54000000-0000-4000-8000-000000000008.png';
+    final tusControl='$eventId/$activePayment/54000000-0000-4000-8000-000000000009.png';
+    String encodeMeta(String value)=>base64Encode(utf8.encode(value));
+    Future<Uri> createTus(String p) async {
+      final b=encodeMeta('payment-receipts'),n=encodeMeta(p),m=encodeMeta('image/png');
+      final metadata='bucketName $b,objectName $n,contentType $m';
+      final result=await http.post(Uri.parse('$_url/storage/v1/upload/resumable'),
+        headers:{...userHeaders,'Tus-Resumable':'1.0.0','Upload-Length':bytes.length.toString(),
+          'Upload-Metadata':metadata});
+      expect(result.statusCode,201,reason:'R54 real TUS creation');
+      final location=result.headers['location'];
+      expect(location,isNotNull);
+      final uri=Uri.parse(_url).resolve(location!);
+      expect(uri.host,'127.0.0.1');
+      expect(uri.port,54321);
+      expect(uri.path.startsWith('/storage/v1/upload/resumable/'),isTrue);
+      return uri;
+    }
+    Future<int> finishTus(Uri uri) async {
+      final result=await http.patch(uri,headers:{...userHeaders,'Tus-Resumable':'1.0.0',
+        'Upload-Offset':'0','Content-Type':'application/offset+octet-stream'},body:bytes);
+      return result.statusCode;
+    }
+    final goodTus=await createTus(tusControl);
+    final oldTus=await createTus(tusPath);
+    expect(await finishTus(goodTus),204);
+    await sameBytes(tusControl);
+    await put(tusPath);
+    expect(await claim(tusPath,grace:false),'claimed');
+    await removeClaimed(tusPath);
+    final tusStatus=await finishTus(oldTus);
+    expect(tusStatus>=400 && tusStatus<600,isTrue,reason:'R54 prior TUS authorization denied at finish');
+    expect(await _sql("SELECT count(*) FROM storage.objects WHERE bucket_id='payment-receipts' AND name='$tusPath'"),'0');
+    expect(await recover(tusPath),'deleted');
+    await sameBytes(tusControl);
+    expect(await ledger(),recoveryLedger);
+    for(final p in [...historicalPaths,firstPath]) {await sameBytes(p);}
+    stdout.writeln('PASS: R54 E4 resumable upload authorized before claim denied after retirement positive control exact bytes');
+
   } finally {
     await _sql("UPDATE $schema.worker_identity SET enabled=false WHERE singleton");
     try {await worker.auth.signOut();} finally {await worker.dispose();}

@@ -205,4 +205,52 @@ END;
 $$;
 REVOKE ALL ON FUNCTION sct_receipt_gc_private.recover(text) FROM PUBLIC,anon,authenticated,service_role;
 
+-- E4: final-write fence for signed/resumable superuser routes. Scoped
+-- to receipt objects, no direct application DML against storage.objects.
+CREATE FUNCTION sct_receipt_gc_private.object_write_guard()
+RETURNS trigger LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path='' AS $$
+BEGIN
+ IF TG_OP='UPDATE' THEN
+   IF OLD.bucket_id='payment-receipts' AND
+      (NEW.bucket_id,NEW.name,NEW.version) IS DISTINCT FROM (OLD.bucket_id,OLD.name,OLD.version) THEN
+     RAISE EXCEPTION 'R54_RECEIPT_OBJECT_IMMUTABLE';
+   END IF;
+ END IF;
+ IF NEW.bucket_id='payment-receipts' THEN
+   IF NOT sct_receipt_gc_private.touch(NEW.name,false) THEN
+     RAISE EXCEPTION 'R54_RECEIPT_PATH_RETIRED';
+   END IF;
+ END IF;
+ RETURN NEW;
+END;
+$$;
+REVOKE ALL ON FUNCTION sct_receipt_gc_private.object_write_guard() FROM PUBLIC,anon,authenticated,service_role;
+CREATE TRIGGER r54_receipt_object_write_guard BEFORE INSERT OR UPDATE OF bucket_id,name,version
+ON storage.objects FOR EACH ROW EXECUTE FUNCTION sct_receipt_gc_private.object_write_guard();
+
+-- Separate SQL role: no login, no bypass, no application-role membership.
+CREATE ROLE sct_receipt_gc_executor NOLOGIN NOINHERIT NOBYPASSRLS NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION;
+GRANT USAGE ON SCHEMA sct_receipt_gc_private TO sct_receipt_gc_executor;
+CREATE FUNCTION sct_receipt_gc_private.executor_claim(p_path text)
+RETURNS text LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path='' AS $$
+BEGIN
+ IF NOT EXISTS(SELECT 1 FROM sct_receipt_gc_private.worker_identity WHERE enabled) THEN
+   RETURN 'disabled';
+ END IF;
+ RETURN sct_receipt_gc_private.claim_mature(p_path);
+END;
+$$;
+CREATE FUNCTION sct_receipt_gc_private.executor_dispatch(p_path text)
+RETURNS boolean LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path='' AS $$
+ SELECT sct_receipt_gc_private.begin_dispatch(p_path)
+$$;
+CREATE FUNCTION sct_receipt_gc_private.executor_recover(p_path text)
+RETURNS text LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path='' AS $$
+ SELECT sct_receipt_gc_private.recover(p_path)
+$$;
+REVOKE ALL ON FUNCTION sct_receipt_gc_private.executor_claim(text),sct_receipt_gc_private.executor_dispatch(text),sct_receipt_gc_private.executor_recover(text) FROM PUBLIC,anon,authenticated,service_role;
+GRANT EXECUTE ON FUNCTION sct_receipt_gc_private.executor_claim(text),sct_receipt_gc_private.executor_dispatch(text),sct_receipt_gc_private.executor_recover(text) TO sct_receipt_gc_executor;
+-- Disposable SET LOCAL ROLE proof; no production login is provisioned.
+GRANT sct_receipt_gc_executor TO postgres;
+
 COMMIT;
