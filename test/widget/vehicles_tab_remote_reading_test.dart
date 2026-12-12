@@ -37,7 +37,7 @@ class _FakeEventsRepo implements EventsRepository {
   int daysCalls = 0;
 
   @override
-  Future<TransportEvent?> getEvent(String eventId) async {
+  Future<TransportEvent?> getEvent(String eventId, {bool includeDeleted = false}) async {
     final matching = days.where((d) => d.eventId == eventId).toList();
     if (matching.isEmpty) return null;
     return TransportEvent(id: eventId, theme: 'Remote vehicle', kind: EventKind.circuitAssembly,

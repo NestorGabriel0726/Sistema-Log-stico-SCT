@@ -35,7 +35,7 @@ baseline_digest() {
     (SELECT jsonb_agg(to_jsonb(p) ORDER BY p.oid) FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='public' AND p.proname IN ('passenger_occupies_seat','trg_r53_validate_colo_context','allocate_passenger','relocate_passenger','upsert_vehicle_with_stops','trg_guard_vehicle_identity_and_capacity','trg_preserve_passenger_allocation_coverage','trg_preserve_event_allocation_coverage')),
     (SELECT to_jsonb(c) FROM pg_class c WHERE c.oid='public.vehicle_daily_capacity_summary'::regclass),
     pg_get_viewdef('public.vehicle_daily_capacity_summary'::regclass,false),
-    (SELECT jsonb_agg(to_jsonb(m) ORDER BY m.version) FROM supabase_migrations.schema_migrations),
+    (SELECT jsonb_agg(to_jsonb(m) ORDER BY m.version) FROM supabase_migrations.schema_migrations m),
     (SELECT jsonb_agg(to_jsonb(b)) FROM sct_push_private.beta_policy b)
   )::text,'UTF8')),'hex')"
 }

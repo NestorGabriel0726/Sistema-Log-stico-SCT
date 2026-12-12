@@ -4873,6 +4873,35 @@ Future<void> _verifyPassengerPagination(String key,
           .replaceAll(RegExp(r'\bp_passage_id\b'),r'$3')
           .replaceAll(RegExp(r'\bv_id\b'),r'$4');
       stdout.writeln('R42C2N_CAPTURE_SOURCE installed=pg_proc sha256=$captureDigest');
+      // The standalone projection and staging previously completed in
+      // 2.1s and 2.4s while the mandatory HTTP RPC timed out at 8s.
+      // Measure the whole public RPC in a fresh SQL connection with the
+      // identical signed session identity and non-bypass authenticated role.
+      // Never substitute this diagnostic for the actual transport gate.
+      Future<void> diagnoseRootRpcPlans() async {
+        final before = await _sql("SELECT count(*) FROM sct_financial_snapshot_private.snapshots "
+            "WHERE owner_id='$user' AND session_id='$releaseSession'");
+        expect(before,'0');
+        for (final mode in ['force_custom_plan','force_generic_plan']) {
+          final clock = Stopwatch()..start();
+          try {
+            final raw = await _sql("BEGIN; SET LOCAL ROLE authenticated; "
+                "SET LOCAL statement_timeout='8s'; SET LOCAL plan_cache_mode='$mode'; "
+                "SET LOCAL request.jwt.claim.sub='$user'; "
+                "SET LOCAL request.jwt.claims='{\"sub\":\"$user\",\"role\":\"authenticated\",\"session_id\":\"$releaseSession\"}'; "
+                "SELECT (public.sct_financial_snapshot_open('$_congregation','$financialEvent',NULL) IS NOT NULL)::int; ROLLBACK;");
+            expect(raw,'1');
+            stdout.writeln('R42C2N_FULL_RPC_DIAGNOSTIC profile=$mode outcome=ok elapsed_ms=${clock.elapsedMilliseconds}');
+          } catch (error) {
+            final category=error is _FixtureSqlFailure?error.state:_safeError(error);
+            stdout.writeln('R42C2N_FULL_RPC_DIAGNOSTIC profile=$mode outcome=error category=$category elapsed_ms=${clock.elapsedMilliseconds}');
+          } finally {
+            expect(await _sql("SELECT count(*) FROM sct_financial_snapshot_private.snapshots "
+                "WHERE owner_id='$user' AND session_id='$releaseSession'"),before);
+          }
+        }
+        stdout.writeln('PASS: R42C2N full RPC diagnostic rolled back both profiles');
+      }
       Future<dynamic> openRootWithFailureDiagnostics() async {
         try {
           return await openPaged(financialEvent);
@@ -4946,6 +4975,13 @@ Future<void> _verifyPassengerPagination(String key,
               expect(await _sql("SELECT count(*) FROM sct_financial_snapshot_private.rows "
                   "WHERE snapshot_id='$diagnosticSid'"), '0');
               stdout.writeln('PASS: R42C2N staging diagnostic transaction left no rows');
+            }
+            try {
+              await diagnoseRootRpcPlans();
+            } catch (diagnosticError) {
+              final category=diagnosticError is _FixtureSqlFailure
+                ?diagnosticError.state:_safeError(diagnosticError);
+              stdout.writeln('R42C2N_FULL_RPC_DIAGNOSTIC outcome=error category=$category');
             }
           }
           rethrow;
