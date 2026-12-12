@@ -37,5 +37,5 @@ test "$(psql_local -c 'SELECT count(*) FROM supabase_migrations.schema_migration
 test "$(psql_local -c "SELECT (to_regprocedure('public.passenger_occupies_seat(public.passenger_category,date,date,integer)') IS NULL)::int")" = 1
 test "$(psql_local -c "SELECT (NOT push_enqueue_enabled AND NOT device_register_enabled)::int FROM sct_push_private.beta_policy WHERE singleton")" = 1
 test "$(psql_local -c "SELECT count(*) FROM public.congregations WHERE id='e1340000-0000-4000-8000-000000000003'")" = 0
-test "$(psql_local -c \"SELECT (to_regprocedure('public.trg_r53_validate_colo_context()') IS NULL)::int\")" = 1
+test "$(psql_local -c "SELECT (to_regprocedure('public.trg_r53_validate_colo_context()') IS NULL)::int")" = 1
 echo 'PASS: R53 candidate no persistent schema or fixture mutation; M78 and Push OFF retained'
