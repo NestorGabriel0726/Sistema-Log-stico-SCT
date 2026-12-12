@@ -39,7 +39,34 @@ class _R54WriteBoundary extends http.BaseClient {
     }
     final response = await _inner.send(request);
     if (response.statusCode < 200 || response.statusCode >= 300) {
-      return response;
+      // Sanitize diagnostics: expose only status and an allowlisted code,
+      // never request/response payloads, credentials, paths or identities.
+      final body=await response.stream.toBytes();
+      var code='other';
+      try {
+        final decoded=jsonDecode(utf8.decode(body));
+        if(decoded is Map) {
+          for(final allowed in ['SNAPSHOT_PAYER_NAME_MISMATCH',
+            'PERMISSION_DENIED','INVALID_PAYMENT_AMOUNT',
+            'PASSAGE_NOT_ACTIVE','PAYMENT_ALREADY_VOIDED',
+            'PASSENGER_DAY_ALLOCATION_EXCEEDS_DAILY_FARE',
+            'PAYMENT_ALLOCATION_EXCEEDS_PAYMENT_AMOUNT','57014','55P03',
+            '40P01','40001','PGRST003']) {
+            if(decoded['message']==allowed || decoded['code']==allowed) {
+              code=allowed;
+              break;
+            }
+          }
+        }
+      } catch (_) {
+        // Non-JSON response: retain status only.
+      }
+      stdout.writeln('R54 upstream rejected status=${response.statusCode} code=$code');
+      return http.StreamedResponse(Stream.value(body),response.statusCode,
+        contentLength:body.length,request:response.request,
+        headers:response.headers,isRedirect:response.isRedirect,
+        persistentConnection:response.persistentConnection,
+        reasonPhrase:response.reasonPhrase);
     }
     await response.stream.drain<void>();
     successfulUpstream++;
@@ -294,10 +321,22 @@ Future<void> _verifyR5FinancialJourney({
     final boundary=coordinator.financialBoundary;
     final beforeFault=(await read(helper)).paymentRecords.map((r)=>r.id!).toSet();
     final faultDate=CivilDate.fromLocalDateTime(DateTime(2027,6,5));
+    // Negative control: the canonical payer contract must reject a conflicting
+    // snapshot without any ledger mutation, before arming response loss.
+    final officialPayerName=await _sql("SELECT btrim(full_name) FROM public.people WHERE id='$payer'");
+    expect(officialPayerName,'R5 student');
+    final beforeInvalidPayer=await ledger();
+    await _r5Denied(() async => await coordinator.client.rpc('record_payment',params:{
+      'p_passage_id':pid,'p_amount_cents':123,'p_payment_method':'CASH',
+      'p_payment_date':faultDate.value,'p_payer_person_id':payer,
+      'p_payer_name_snapshot':'R54 fault payer','p_allocations_known':false,
+      'p_allocations':null,
+    }),'SNAPSHOT_PAYER_NAME_MISMATCH');
+    expect(await ledger(),beforeInvalidPayer);
     boundary.arm('/rest/v1/rpc/record_payment');
     final lostPayment=await repo.addPayment(passageId:pid,extraCents:123,
       method:PaymentMethod.cash,paymentDate:faultDate,
-      payerId:payer,payerNameSnapshot:'R54 fault payer');
+      payerId:payer,payerNameSnapshot:officialPayerName);
     boundary.verifyAndDisarm(commits:1);
     expect(lostPayment.ok,isFalse,reason:'lost response must not claim success');
     final faultRecords=(await read(helper)).paymentRecords
@@ -307,7 +346,7 @@ Future<void> _verifyR5FinancialJourney({
     final faultId=_r5Uuid(faultRecord.id!);
     expect(faultRecord.amountCents,123);
     expect(faultRecord.payerId,payer);
-    expect(faultRecord.payerNameSnapshot,'R54 fault payer');
+    expect(faultRecord.payerNameSnapshot,officialPayerName);
     expect(faultRecord.paymentDate?.value,faultDate.value);
     expect(faultRecord.hasUnknownAllocations,isTrue);
     await assertState(paid:7123,pix:3000,cash:4123,
@@ -390,6 +429,7 @@ Future<void> _verifyR5FinancialJourney({
       .singleWhere((r)=>r.id==faultId);
     expect(faultHistory.voidReason,'R54 fault reversal');
     expect(faultHistory.payerId,payer);
+    expect(faultHistory.payerNameSnapshot,officialPayerName);
     expect(faultHistory.amountCents,123);
     expect((await (helperUpload as RemoteReceiptAccess).listForPayment(faultId)).single.id,
       recoveredAttachment.id);
