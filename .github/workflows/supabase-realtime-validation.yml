@@ -293,6 +293,9 @@ jobs:
           # Prove the independent versioned SQL before the expensive SDK suite.
           # The original retention and all SDK gates still run afterward.
           bash tool/ci/r42_native_maintenance.sh verify-release
+          if [ "$GITHUB_REF" = "refs/heads/sct/r5-integrated" ]; then
+            PGPASSWORD=postgres psql -Xqw -h 127.0.0.1 -p 54322 -U postgres -d postgres -v ON_ERROR_STOP=1 -f supabase/ci/r54_capture_generic_candidate.sql
+          fi
           if [ "${SCT_BETA_INAPP_ONLY:-}" = "1" ]; then
             bash -n tool/ci/beta_push_disposable_window_fault_proof.sh
             bash -n tool/ci/beta_realtime_failclosed_fault_proof.sh
