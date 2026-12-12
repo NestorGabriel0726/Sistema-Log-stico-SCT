@@ -118,6 +118,19 @@ Future<void> _verifyR5FinancialJourney({
   final secondDestination = PaymentAllocationSpec(
     passengerId: guardianId, dayId: d1, amountCents: 4000);
   var stage = 'initial';
+  Future<T> timed<T>(String path,String actor,Future<T> Function() action) async {
+    final timer=Stopwatch()..start();
+    stdout.writeln('R54_J05_TIMING_BEGIN stage=$stage path=$path actor=$actor');
+    var completed=false;
+    try {
+      final result=await action();
+      completed=true;
+      return result;
+    } finally {
+      timer.stop();
+      stdout.writeln('R54_J05_TIMING stage=$stage path=$path actor=$actor elapsed_ms=${timer.elapsedMilliseconds} completed=$completed');
+    }
+  }
   Future<String> ledger() => _sql("""
     SELECT jsonb_build_object(
       'payments',(SELECT coalesce(jsonb_agg(to_jsonb(y) ORDER BY y.id),'[]'::jsonb) FROM public.payments y WHERE y.passage_id='$pid'),
@@ -129,9 +142,10 @@ Future<void> _verifyR5FinancialJourney({
     "FROM storage.objects WHERE bucket_id='payment-receipts' AND split_part(name,'/',1)='$eid'");
   Future<PassageGroup> read(_R5Actor actor) async {
     final r = actor.container.read(passagesRepositoryProvider);
-    final groups = await r.listPassages(eid);
+    final role=identical(actor,helper)?'helper':'coordinator';
+    final groups = await timed('legacy_list',role,()=>r.listPassages(eid));
     expect(groups.map((g) => g.id).toList(), [pid]);
-    final detail = (await r.getPassage(pid))!;
+    final detail = (await timed('legacy_detail',role,()=>r.getPassage(pid)))!;
     expect(detail.id, pid);
     expect(detail.passengerIds.toSet(), pax.values.map((p) => p.id).toSet());
     String signature(PassageGroup group) => jsonEncode([
@@ -173,7 +187,8 @@ Future<void> _verifyR5FinancialJourney({
       expect({for (final r in group.paymentRecords) r.id!:r.amountCents}, active);
       expect({for (final r in group.voidedPaymentRecords) r.id!:r.amountCents}, voided);
       expect(PaymentAllocationTotals.byPassengerDay(group.paymentRecords), destinations);
-      final totals = await loadSupabaseFinancialTotals(actor.scope!, eid);
+      final totals = await timed('legacy_totals',identical(actor,helper)?'helper':'coordinator',
+        ()=>loadSupabaseFinancialTotals(actor.scope!, eid));
       final overview = OverviewSnapshot.fromData(event:event, days:days,
         passengers:pax.values.toList(), vehicles:vehicles, allocations:const [],
         passages:[group], serverTotals:totals);
@@ -195,9 +210,9 @@ Future<void> _verifyR5FinancialJourney({
   Future<String> receive(int amount, PaymentMethod method, CivilDate date,
       String payerName, List<PaymentAllocationSpec>? specs, {String? payerId}) async {
     final before = (await read(helper)).paymentRecords.map((r)=>r.id!).toSet();
-    final result = await repo.addPayment(passageId:pid, extraCents:amount,
+    final result = await timed('record_payment','coordinator',()=>repo.addPayment(passageId:pid, extraCents:amount,
       method:method, paymentDate:date,payerId:payerId,
-      payerNameSnapshot:payerName,paymentAllocations:specs);
+      payerNameSnapshot:payerName,paymentAllocations:specs));
     expect(result.ok,isTrue,reason:'R54 actual repository payment; do not retry');
     final records = (await read(helper)).paymentRecords;
     final added = records.where((r)=>!before.contains(r.id)).toList();

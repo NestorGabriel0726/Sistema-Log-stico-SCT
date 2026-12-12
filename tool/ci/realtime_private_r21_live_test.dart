@@ -6089,6 +6089,59 @@ Future<void> _verifyPassengerPagination(String key,
         step?.call('r54_identity_counterbalanced');
         final signedToken=client.auth.currentSession!.accessToken;
         Map<String,dynamic>? reference;
+        final smallReferences=<String,String>{};
+        final legacyRepo=SupabasePassagesRepository(client,readScope:()=>financialScope);
+        Future<void> smallArm(String arm) async {
+          expect(client.auth.currentSession!.accessToken==signedToken,isTrue);
+          // The same loaded database and authenticated session as the large
+          // proof, but small financial requests (one passage and two people).
+          // Time legacy API and snapshot separately; no writes or fixture reset.
+          for(final targeted in [false,true]) {
+            final label=targeted?'snapshot_detail':'snapshot_event';
+            final timer=Stopwatch()..start();
+            final manifest=Map<String,dynamic>.from(await openPaged(dashEvent,
+              root:targeted?dashPassage:null) as Map);
+            timer.stop();
+            final id=manifest['id'] as String;
+            expect(RegExp(r'^[0-9a-f-]{36}$').hasMatch(id),isTrue);
+            try {
+              expect(timer.elapsedMilliseconds,lessThanOrEqualTo(8000));
+              expect((manifest['counts'] as Map)['passages'],1);
+              final signature=jsonEncode([manifest['count'],manifest['counts'],manifest['page_hashes']]);
+              expect(signature,smallReferences.putIfAbsent(label,()=>signature));
+              stdout.writeln('R54_M82_SMALL_SCOPE arm=$arm path=$label rows=${manifest['count']} elapsed_ms=${timer.elapsedMilliseconds}');
+            } finally {
+              expect(await closePaged(id,eventId:dashEvent),isTrue);
+            }
+            expect(await _sql("SELECT count(*) FROM sct_financial_snapshot_private.rows WHERE snapshot_id='$id'"),'0');
+          }
+          String signature(PassageGroup g)=>jsonEncode([g.id,g.paidCents,
+            (g.passengerIds.toList()..sort()),
+            for(final r in [...g.paymentRecords,...g.voidedPaymentRecords]
+              ..sort((a,b)=>a.id!.compareTo(b.id!)))
+              [r.id,r.amountCents,r.method.name,r.voidReason,r.paymentDate?.value]]);
+          final listTimer=Stopwatch()..start();
+          final groups=await legacyRepo.listPassages(dashEvent);
+          listTimer.stop();
+          expect(groups.map((g)=>g.id).toList(),[dashPassage]);
+          final listed=signature(groups.single);
+          expect(listed,smallReferences.putIfAbsent('legacy_list',()=>listed));
+          stdout.writeln('R54_M82_SMALL_SCOPE arm=$arm path=legacy_list elapsed_ms=${listTimer.elapsedMilliseconds}');
+          final detailTimer=Stopwatch()..start();
+          final detail=await legacyRepo.getPassage(dashPassage);
+          detailTimer.stop();
+          expect(detail,isNotNull);
+          expect(signature(detail!),listed);
+          stdout.writeln('R54_M82_SMALL_SCOPE arm=$arm path=legacy_detail elapsed_ms=${detailTimer.elapsedMilliseconds}');
+          final totalsTimer=Stopwatch()..start();
+          final totals=await loadSupabaseFinancialTotals(financialScope,dashEvent);
+          totalsTimer.stop();
+          expect(totals.map((t)=>t.passageId).toList(),[dashPassage]);
+          final totalsSignature=jsonEncode([totals.single.passageId,totals.single.expectedCents,totals.single.paidCents]);
+          expect(totalsSignature,smallReferences.putIfAbsent('legacy_totals',()=>totalsSignature));
+          expect(totals.single.paidCents,groups.single.paidCents);
+          stdout.writeln('R54_M82_SMALL_SCOPE arm=$arm path=legacy_totals elapsed_ms=${totalsTimer.elapsedMilliseconds}');
+        }
         Future<int> captureArm(String arm) async {
           expect(client.auth.currentSession!.accessToken==signedToken,isTrue,
             reason:'R54 original signed session unchanged');
@@ -6123,10 +6176,14 @@ Future<void> _verifyPassengerPagination(String key,
           return clock.elapsedMilliseconds;
         }
         final b1=await captureArm('candidate_before');
+        await smallArm('candidate_before');
         await setIdentityCandidate(false);
         final a=await captureArm('original_warm');
+        await smallArm('original_warm');
         await setIdentityCandidate(true);
         final b2=await captureArm('candidate_after');
+        await smallArm('candidate_after');
+        stdout.writeln('PASS: R54 M82 small scope B-A-B legacy and snapshot exact parity');
         // Require a substantial paired gain on both sides of the warm
         // control, not merely a fast second invocation of the same plan.
         // This is a candidate acceptance criterion, not a timeout change.
