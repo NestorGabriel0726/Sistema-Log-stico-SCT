@@ -25,6 +25,9 @@ void main() {
   const dayId = 'day-remote-w1';
   const dayLabel = 'Sábado 15/08';
   const vehicleName = 'Ônibus Remoto W1';
+  final event = TransportEvent(id: eventId, theme: 'Remote export', kind: EventKind.circuitAssembly,
+    lifecycle: EventLifecycle.open, startDate: DateTime(2026, 8, 15),
+    endDate: DateTime(2026, 8, 15), dailyFareCents: 0, minimumPayingAge: 6);
 
   final remoteDays = [
     EventDay(
@@ -152,7 +155,7 @@ void main() {
 
   Widget wrapSheet({required List<Override> overrides}) {
     return ProviderScope(
-      overrides: overrides,
+      overrides: [eventDetailProvider(eventId).overrideWith((_) async => event), ...overrides],
       child: const MaterialApp(
         home: Scaffold(
           body: PassengerListExportSheet(

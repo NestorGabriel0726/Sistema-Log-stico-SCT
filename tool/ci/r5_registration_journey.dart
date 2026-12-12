@@ -254,19 +254,21 @@ Future<void> _verifyR5RegistrationJourney({
     stdout.writeln('PASS: R5 J03 actual event days vehicles stops schedules staff and independent authority');
 
     stage = 'j04_seat_contract';
-    // R5.1 requires paid Colo to occupy a seat. The homologated baseline
-    // has a category-only seat function. Observe, do not silently redefine
-    // the business requirement or rewrite any of the 78 migrations.
-    final under = pax['R5 under']!, equal = pax['R5 equal']!, above = pax['R5 above']!;
-    expect(under.occupiesSeat,isFalse);
-    expect(guardian.occupiesSeat && pax['R5 minor']!.occupiesSeat && student.occupiesSeat,isTrue);
-    final server = await _sql("SELECT public.passenger_occupies_seat('COLO'::public.passenger_category)::int");
-    expect(['0','1'].contains(server),isTrue);
-    expect(equal.occupiesSeat == (server == '1') && above.occupiesSeat == (server == '1'),isTrue);
-    final satisfied = equal.occupiesSeat && above.occupiesSeat;
-    stdout.writeln('R5_J04_SEAT_CONTRACT status=${satisfied ? "met" : "blocked"} paid_colo_server=$server paid_colo_client=${equal.occupiesSeat ? 1 : 0}');
-    // The observation is a gate for the review, NOT a PASS of the complete
-    // J04. No R5.4 or R5.3 homologation until the discrepancy is resolved.
+    // R5.1/R5.3: exact parity over all six persisted categories and their
+    // civil event context, not an observation of the obsolete unary helper.
+    final expectedSeats = <String, bool>{
+      'R5 guardian': true, 'R5 minor': true, 'R5 student': true,
+      'R5 under': false, 'R5 equal': true, 'R5 above': true,
+    };
+    for (final entry in expectedSeats.entries) {
+      final passenger = pax[entry.key]!;
+      final passengerId = _r5Uuid(passenger.id);
+      final server = await _sql("SELECT public.passenger_occupies_seat(ep.category,ep.birth_date_snapshot,e.start_date,e.minimum_paying_age)::int FROM public.event_passengers ep JOIN public.events e ON e.id=ep.event_id WHERE ep.id='$passengerId' AND e.id='$event'");
+      expect(server, entry.value ? '1' : '0');
+      expect(passenger.occupiesSeatForEvent(readEvent), entry.value);
+    }
+    stdout.writeln('R5_J04_SEAT_CONTRACT status=met paid_colo_server=1 paid_colo_client=1');
+    stdout.writeln('PASS: R53 J04 six persisted passenger identities exact contextual server client seat parity');
     await _betaAssertFailClosedState();
   } catch (error, stack) {
     // Emit the inner diagnostic before propagating to the outer J01/J02

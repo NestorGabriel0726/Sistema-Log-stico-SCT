@@ -107,6 +107,7 @@ abstract class PassengerListExportService {
 
     return generateFromData(
       eventId: eventId,
+      event: store.eventById(eventId),
       vehicle: vehicle,
       vehicleId: vehicleId,
       days: days,
@@ -135,6 +136,7 @@ abstract class PassengerListExportService {
     })
   >
   generateFromData({
+    TransportEvent? event,
     required String eventId,
     required Vehicle? vehicle,
     required String vehicleId,
@@ -198,6 +200,7 @@ abstract class PassengerListExportService {
     }
 
     final prepared = PassengerListExportBuilder.prepareFromData(
+      event: event,
       vehicle: vehicle,
       vehicleId: vehicleId,
       dayId: dayId,

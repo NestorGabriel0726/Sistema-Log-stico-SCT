@@ -618,6 +618,7 @@ class _VehiclesTabState extends ConsumerState<VehiclesTab> {
       );
     }
 
+    final eventAsync = ref.watchOperational(eventDetailProvider(widget.eventId));
     final daysAsync = ref.watchOperational(eventDaysProvider(widget.eventId));
     final vehiclesAsync = ref.watchOperational(eventVehiclesProvider(widget.eventId));
     final allocationsAsync = ref.watchOperational(
@@ -626,6 +627,7 @@ class _VehiclesTabState extends ConsumerState<VehiclesTab> {
     final passengersAsync = ref.watchOperational(eventPassengersProvider(widget.eventId));
 
     final firstError =
+        eventAsync.asError?.error ??
         vehiclesAsync.asError?.error ??
         daysAsync.asError?.error ??
         allocationsAsync.asError?.error ??
@@ -637,6 +639,7 @@ class _VehiclesTabState extends ConsumerState<VehiclesTab> {
         subtitle: firstError.toString(),
         action: OutlinedButton.icon(
           onPressed: () {
+            ref.invalidateOperationalEventDetail(widget.eventId);
             ref.invalidate(eventVehiclesProvider(widget.eventId));
             ref.invalidateOperationalEventDays(widget.eventId);
             ref.invalidate(eventAllocationsProvider(widget.eventId));
@@ -649,6 +652,7 @@ class _VehiclesTabState extends ConsumerState<VehiclesTab> {
     }
 
     final isLoading =
+        eventAsync.isLoading || !eventAsync.hasValue ||
         !vehiclesAsync.hasValue ||
         !daysAsync.hasValue ||
         !allocationsAsync.hasValue ||
@@ -666,6 +670,10 @@ class _VehiclesTabState extends ConsumerState<VehiclesTab> {
       );
     }
 
+    final event = eventAsync.requireValue;
+    if (event == null || event.id != widget.eventId) {
+      return const EmptyState(icon: Icons.lock_outline, title: 'Dados do evento indisponíveis');
+    }
     final days = daysAsync.requireValue;
     final allVehicles = vehiclesAsync.requireValue;
     final allAllocations = allocationsAsync.requireValue;
@@ -759,8 +767,8 @@ class _VehiclesTabState extends ConsumerState<VehiclesTab> {
               final rows = dayId == null
                   ? <Allocation>[]
                   : operationalQuery.rows(v.id, dayId);
-              final occupancy = operationalQuery.occupancy(v.id, dayId ?? '',
-                  (id) => passengersById[id]);
+              final occupancy = operationalQuery.contextualOccupancy(v.id, dayId ?? '',
+                  (id) => passengersById[id], event: event);
               final occupiedSeats = occupancy.occupiedSeats;
               final peopleTransported = occupancy.peopleTransported;
               final coloCount = occupancy.coloCount;

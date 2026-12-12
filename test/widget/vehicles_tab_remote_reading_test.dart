@@ -37,6 +37,15 @@ class _FakeEventsRepo implements EventsRepository {
   int daysCalls = 0;
 
   @override
+  Future<TransportEvent?> getEvent(String eventId) async {
+    final matching = days.where((d) => d.eventId == eventId).toList();
+    if (matching.isEmpty) return null;
+    return TransportEvent(id: eventId, theme: 'Remote vehicle', kind: EventKind.circuitAssembly,
+      lifecycle: EventLifecycle.open, startDate: matching.first.date, endDate: matching.last.date,
+      dailyFareCents: 0, minimumPayingAge: 6);
+  }
+
+  @override
   Future<List<EventDay>> daysForEvent(String eventId) {
     daysCalls++;
     return Future.value(days);
@@ -211,6 +220,7 @@ _remoteFixture() {
       passageId: 'pass-rem-1',
       name: 'Bebê Remoto',
       category: PassengerCategory.colo,
+      birthDate: DateTime(2024, 12, 12),
       responsiblePassengerId: 'pax-rem-1',
       dayIds: const ['day-rem-1'],
     ),

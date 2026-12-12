@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/formatters.dart';
+import '../../../core/utils/allocation_seat_occupancy.dart';
 import '../../../core/config/backend_mode.dart';
 import '../../../data/authorization_providers.dart';
 import '../../../domain/authorization/sct_permission.dart';
@@ -439,7 +440,7 @@ class _CheckInTabState extends ConsumerState<CheckInTab> {
         return const Center(child:CircularProgressIndicator());
       }
       final loadedEvent=eventAsync.requireValue;
-      if (loadedEvent==null) {
+      if (loadedEvent==null || loadedEvent.id!=widget.eventId) {
         return const EmptyState(icon:Icons.lock_outline,title:'Check-in bloqueado',
           subtitle:'O coordenador ainda não liberou o check-in para o seu perfil.');
       }
@@ -547,16 +548,10 @@ class _CheckInTabState extends ConsumerState<CheckInTab> {
         day: currentDay,
         vehicles: vehicles,
         occupancyFor: (vehicleId) {
-          final active = allocationsForVehicleDay(vehicleId, _dayId!)
-              .where((a) => a.isActive);
-          var people = 0;
-          var seats = 0;
-          for (final a in active) {
-            people++;
-            final p = passengerById(a.passengerId);
-            if (p != null && p.occupiesSeat) seats++;
-          }
-          return (people: people, seats: seats);
+          final count = countContextualSeatOccupancy(
+            activeAllocations: allocationsForVehicleDay(vehicleId, _dayId!),
+            resolvePassenger: passengerById, event: event);
+          return (people: count.peopleTransported, seats: count.occupiedSeats);
         },
         onBack: _backToDays,
         onSelect: _selectVehicle,
@@ -606,8 +601,8 @@ class _CheckInTabState extends ConsumerState<CheckInTab> {
     );
 
     // Indicadores alinhados à lista filtrada (somente ativos operacionais)
-    final metrics = CheckInListMetrics.fromData(
-      displayList: displayList,passengerById:passengerById,segmentStatus:segmentStatus,
+    final metrics = CheckInListMetrics.fromContextualData(
+      displayList: displayList,passengerById:passengerById,segmentStatus:segmentStatus,event:event,
     );
     final scopeLabel = _hasContentFilters
         ? 'Lista filtrada · ${currentVehicle.name} · ${currentDay.label}'

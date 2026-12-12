@@ -621,7 +621,7 @@ void main() {
           .firstWhere((p) => p.name == 'Novo MENOR');
       expect(minor.birthDate, isNull);
       expect(minor.isPayingPassenger, isTrue);
-      expect(PassengerDomain.occupiesSeat(minor.category), isTrue);
+      expect(minor.occupiesSeatForEvent(store.eventById(s.eventId)), isTrue);
       final after = store.passageById(s.passageId)!;
       expect(store.expectedCentsForPassage(after), beforeExpected + 3150);
       expect(after.paidCents, 6300 + 3150);

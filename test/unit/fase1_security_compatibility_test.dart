@@ -266,9 +266,9 @@ void main() {
         ),
         isFalse,
       );
-      expect(PassengerDomain.occupiesSeat(PassengerCategory.colo), isFalse);
+      expect(PassengerDomain.occupiesSeatInContext(PassengerCategory.colo, birthDate: DateTime(2021, 12, 1), eventDate: eventDate, minimumPayingAge: 6), isFalse);
 
-      // Colo >= 6 anos → paga e não ocupa assento
+      // Colo >= 6 anos → paga e ocupa assento
       expect(
         PassengerDomain.isPayingPassenger(
           PassengerCategory.colo,
@@ -278,6 +278,8 @@ void main() {
         ),
         isTrue,
       );
+
+      expect(PassengerDomain.occupiesSeatInContext(PassengerCategory.colo, birthDate: DateTime(2020, 11, 20), eventDate: eventDate, minimumPayingAge: 6), isTrue);
 
       // Menor < 6 anos → paga e ocupa assento
       expect(
@@ -289,7 +291,7 @@ void main() {
         ),
         isTrue,
       );
-      expect(PassengerDomain.occupiesSeat(PassengerCategory.minor), isTrue);
+      expect(PassengerDomain.occupiesSeatInContext(PassengerCategory.minor, birthDate: null, eventDate: null, minimumPayingAge: null), isTrue);
     });
 
     test('vehicleFromRow lê colunas reais operational_* do SQL (Etapa C)', () {

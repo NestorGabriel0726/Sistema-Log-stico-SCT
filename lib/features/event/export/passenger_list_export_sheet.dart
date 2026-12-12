@@ -154,6 +154,7 @@ class _PassengerListExportSheetState
 
   Widget _buildRemoteBody(BuildContext context, ThemeData theme) {
     final access = ref.watch(eventEffectiveAccessProvider(widget.eventId));
+    final eventAsync = ref.watchOperational(eventDetailProvider(widget.eventId));
     final vehiclesAsync = ref.watchOperational(eventVehiclesProvider(widget.eventId));
     final daysAsync = ref.watchOperational(eventDaysProvider(widget.eventId));
     final allocationsAsync = ref.watchOperational(
@@ -162,7 +163,7 @@ class _PassengerListExportSheetState
     final passengersAsync = ref.watchOperational(eventPassengersProvider(widget.eventId));
 
     final hasError =
-        access.hasError ||
+        access.hasError || eventAsync.hasError ||
         vehiclesAsync.hasError ||
         daysAsync.hasError ||
         allocationsAsync.hasError ||
@@ -202,7 +203,7 @@ class _PassengerListExportSheetState
 
     final isLoading =
         access.isLoading ||
-        !access.isReady ||
+        !access.isReady || eventAsync.isLoading || !eventAsync.hasValue ||
         vehiclesAsync.isLoading ||
         daysAsync.isLoading ||
         allocationsAsync.isLoading ||
@@ -247,6 +248,10 @@ class _PassengerListExportSheetState
       );
     }
 
+    final event = eventAsync.valueOrNull;
+    if (event == null || event.id != widget.eventId) {
+      return _buildUnauthorized(context, theme, 'Contexto do evento indisponível.');
+    }
     final vehicles = vehiclesAsync.valueOrNull ?? const <Vehicle>[];
     final days = daysAsync.valueOrNull ?? const <EventDay>[];
     final allocations = allocationsAsync.valueOrNull ?? const <Allocation>[];
@@ -289,6 +294,7 @@ class _PassengerListExportSheetState
   }
 
   void _retryRemoteLoad() {
+    ref.invalidateOperationalEventDetail(widget.eventId);
     ref.invalidate(eventVehiclesProvider(widget.eventId));
     ref.invalidateOperationalEventDays(widget.eventId);
     ref.invalidate(eventAllocationsProvider(widget.eventId));
@@ -474,7 +480,10 @@ class _PassengerListExportSheetState
         access.canExportVehicleList(widget.vehicleId) &&
         currentAccess.isReady &&
         currentAccess.canExportVehicleList(widget.vehicleId);
-    final vehicleMatchesEvent = vehicle.eventId == widget.eventId;
+    final eventAsync = ref.readOperational(eventDetailProvider(widget.eventId));
+    final event = eventAsync.valueOrNull;
+    final vehicleMatchesEvent = vehicle.eventId == widget.eventId &&
+        !eventAsync.isLoading && !eventAsync.hasError && event?.id == widget.eventId;
 
     final activeAllocations = allocations
         .where(
@@ -490,6 +499,7 @@ class _PassengerListExportSheetState
 
     final generated = await PassengerListExportService.generateFromData(
       eventId: widget.eventId,
+      event: event,
       vehicle: vehicleMatchesEvent ? vehicle : null,
       vehicleId: widget.vehicleId,
       days: days,

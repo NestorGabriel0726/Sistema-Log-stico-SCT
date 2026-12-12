@@ -292,7 +292,7 @@ void main() {
           6000,
         );
         // Menor 1 dia * 3000 = 3000 (pagante e ocupa assento)
-        expect(byId['p-minor']!.occupiesSeat, isTrue);
+        expect(byId['p-minor']!.occupiesSeatForEvent(fx.event), isTrue);
         expect(
           PassageFinancialCalculator.expectedCentsForPassenger(
             byId['p-minor']!,
@@ -301,7 +301,7 @@ void main() {
           3000,
         );
         // Colo 3 anos na data inicial (< 5): não ocupa assento e isento (0)
-        expect(byId['p-colo']!.occupiesSeat, isFalse);
+        expect(byId['p-colo']!.occupiesSeatForEvent(fx.event), isFalse);
         expect(
           PassageFinancialCalculator.expectedCentsForPassenger(
             byId['p-colo']!,
@@ -313,7 +313,7 @@ void main() {
         final coloPagante = byId['p-colo']!.copyWith(
           birthDate: DateTime(2020, 1, 1),
         );
-        expect(coloPagante.occupiesSeat, isFalse);
+        expect(coloPagante.occupiesSeatForEvent(fx.event), isTrue);
         expect(
           PassageFinancialCalculator.expectedCentsForPassenger(
             coloPagante,

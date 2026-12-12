@@ -10,6 +10,7 @@ import '../models.dart';
 class OperationalCheckInSnapshot {
   OperationalCheckInSnapshot({
     required this.eventId,
+    this.event,
     required List<Vehicle> vehicles,
     required List<Passenger> passengers,
     required List<Allocation> allocations,
@@ -18,6 +19,9 @@ class OperationalCheckInSnapshot {
        passengers = List.unmodifiable(passengers),
        allocations = List.unmodifiable(allocations),
        records = List.unmodifiable(records) {
+    if (event != null && event!.id != eventId) {
+      throw const FormatException('Contexto do evento inconsistente.');
+    }
     for (final v in vehicles) {
       if (v.eventId != eventId || _vehicles.containsKey(v.id)) {
         throw const FormatException('Veículos operacionais inconsistentes.');
@@ -48,6 +52,7 @@ class OperationalCheckInSnapshot {
   }
 
   final String eventId;
+  final TransportEvent? event;
   final List<Vehicle> vehicles;
   final List<Passenger> passengers;
   final List<Allocation> allocations;
@@ -67,7 +72,8 @@ class OperationalCheckInSnapshot {
       _segments[(allocationId, direction)] ?? CheckInSegmentStatus.pending;
 
   SeatOccupancyCount occupancy(String vehicleId, String dayId) =>
-      countSeatOccupancy(
+      countContextualSeatOccupancy(
+        event: event,
         activeAllocations: _byVehicleDay[(vehicleId, dayId)] ?? const <Allocation>[],
         resolvePassenger: passengerById,
       );
@@ -86,13 +92,14 @@ class OperationalCheckInSnapshot {
 /// revoked feed must not leave an apparently usable combined workspace.
 AsyncValue<OperationalCheckInSnapshot> combineOperationalCheckIn({
   required String eventId,
+  AsyncValue<TransportEvent?>? event,
   required AsyncValue<List<Vehicle>> vehicles,
   required AsyncValue<List<Passenger>> passengers,
   required AsyncValue<List<Allocation>> allocations,
   required AsyncValue<List<CheckInRecord>> records,
 }) {
   final sources = <AsyncValue<dynamic>>[
-    vehicles, passengers, allocations, records,
+    if (event != null) event, vehicles, passengers, allocations, records,
   ].map(withoutObsoleteOperationalData).toList();
   for (final source in sources) {
     if (source.hasError) {
@@ -105,8 +112,11 @@ AsyncValue<OperationalCheckInSnapshot> combineOperationalCheckIn({
     return const AsyncLoading<OperationalCheckInSnapshot>();
   }
   try {
+    if (event != null && event.requireValue?.id != eventId) {
+      throw const FormatException('Contexto do evento indisponível.');
+    }
     return AsyncData(OperationalCheckInSnapshot(
-      eventId: eventId, vehicles: vehicles.requireValue,
+      eventId: eventId, event: event?.requireValue, vehicles: vehicles.requireValue,
       passengers: passengers.requireValue, allocations: allocations.requireValue,
       records: records.requireValue,
     ));

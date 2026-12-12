@@ -154,11 +154,6 @@ abstract class PassengerDomain {
     );
   }
 
-  /// Legacy M78 category-only rule. Retained temporarily for the baseline
-  /// consumers until contextual SQL and Flutter are promoted together.
-  static bool occupiesSeat(PassengerCategory category) =>
-      category != PassengerCategory.colo;
-
   /// Contextual seat rule for R5.3: independent of price and payment status.
   /// Only a Colo with valid civil age strictly below the configured minimum
   /// leaves a seat free. Missing/invalid context is conservative.
@@ -1214,7 +1209,6 @@ class Passenger {
               minimumPayingAge: event.minimumPayingAge,
             );
 
-  bool get occupiesSeat => PassengerDomain.occupiesSeat(category);
   bool get needsResponsible => PassengerDomain.needsResponsible(category);
   bool get missingDocument =>
       documentNumber == null || documentNumber!.trim().isEmpty;
@@ -1918,6 +1912,5 @@ class PassengerDraft {
         minimumPayingAge: event?.minimumPayingAge,
       );
 
-  bool get occupiesSeat => PassengerDomain.occupiesSeat(category);
   bool get needsResponsible => PassengerDomain.needsResponsible(category);
 }

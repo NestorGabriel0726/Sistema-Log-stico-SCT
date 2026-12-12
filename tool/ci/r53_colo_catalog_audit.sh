@@ -49,7 +49,16 @@ for name in sorted(set(paths)):
     if Path(name).suffix not in {'.dart','.sql','.sh','.py','.mjs','.js','.ts','.yml','.yaml','.inc','.ps1'}:
         continue
     scanned += 1
-    lines = Path(name).read_text(encoding='utf-8').splitlines()
+    path = Path(name)
+    if not path.is_file():
+        # Only the pinned M79 may be parked while reproducing M78.
+        version,digest = Path('supabase/ci/r53_m79_release_identity.txt').read_text().split()
+        assert name == f'supabase/migrations/{version}_r53_contextual_colo_seat_occupancy.sql'
+        parked = Path(__import__('os').environ['RUNNER_TEMP'])/'r53_m79_parked.sql'
+        assert hashlib.sha256(parked.read_bytes()).hexdigest() == digest
+        lines = parked.read_text(encoding='utf-8').splitlines()
+    else:
+        lines = path.read_text(encoding='utf-8').splitlines()
     for label, pattern in patterns.items():
         nums = [str(i) for i, line in enumerate(lines,1) if pattern.search(line)]
         if nums:

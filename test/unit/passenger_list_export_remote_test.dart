@@ -39,6 +39,9 @@ void main() {
   const dayId = 'day-remote-1';
   const dayLabel = 'Sábado 15/08';
   const vehicleId = 'veh-remote-1';
+  final event = TransportEvent(id: eventId, theme: 'Remote export', kind: EventKind.circuitAssembly,
+    lifecycle: EventLifecycle.open, startDate: DateTime(2026, 8, 15),
+    endDate: DateTime(2026, 8, 15), dailyFareCents: 0, minimumPayingAge: 6);
 
   const coordinatorCtx = AuthorizationContext(
     userId: 'user-coord-1',
@@ -125,7 +128,7 @@ void main() {
       category: PassengerCategory.adult,
       dayIds: [dayId],
     );
-    const colo = Passenger(
+    final colo = Passenger(
       id: 'ep-colo-1',
       personId: 'person-colo-1',
       eventId: eventId,
@@ -133,6 +136,7 @@ void main() {
       name: 'Ana Colo',
       documentType: 'Certidão',
       documentNumber: 'CERT-001',
+      birthDate: DateTime(2024, 8, 15),
       category: PassengerCategory.colo,
       responsiblePassengerId: 'ep-cap-1',
       dayIds: [dayId],
@@ -416,6 +420,7 @@ void main() {
         final fixture = buildRemoteFixture();
 
         final result = PassengerListExportBuilder.prepareFromData(
+          event: event,
           vehicle: vehicle,
           vehicleId: vehicleId,
           dayId: dayId,
@@ -495,6 +500,7 @@ void main() {
         final fixture = buildRemoteFixture();
 
         final result = PassengerListExportBuilder.prepareFromData(
+          event: event,
           vehicle: vehicle,
           vehicleId: vehicleId,
           dayId: dayId,
@@ -532,6 +538,7 @@ void main() {
         final fixture = buildRemoteFixture();
 
         final result = PassengerListExportBuilder.prepareFromData(
+          event: event,
           vehicle: vehicle,
           vehicleId: vehicleId,
           dayId: dayId,
@@ -555,6 +562,7 @@ void main() {
         final days = buildDays();
 
         final docxRes = await PassengerListExportService.generateFromData(
+          event: event,
           eventId: eventId,
           vehicle: vehicle,
           vehicleId: vehicleId,
@@ -602,6 +610,7 @@ void main() {
         );
 
         final pdfRes = await PassengerListExportService.generateFromData(
+          event: event,
           eventId: eventId,
           vehicle: vehicle,
           vehicleId: vehicleId,
@@ -627,6 +636,7 @@ void main() {
 
         // Projeção confirma colunas manuais independentes de IDA e VOLTA.
         final built = PassengerListExportBuilder.prepareFromData(
+          event: event,
           vehicle: vehicle,
           vehicleId: vehicleId,
           dayId: dayId,
@@ -652,6 +662,7 @@ void main() {
         final days = buildDays();
 
         final docxRes = await PassengerListExportService.generateFromData(
+          event: event,
           eventId: eventId,
           vehicle: vehicle,
           vehicleId: vehicleId,
@@ -682,6 +693,7 @@ void main() {
         expect(xml, isNot(contains('VOLTA')));
 
         final pdfRes = await PassengerListExportService.generateFromData(
+          event: event,
           eventId: eventId,
           vehicle: vehicle,
           vehicleId: vehicleId,
@@ -723,6 +735,7 @@ void main() {
         );
 
         final denied = await PassengerListExportService.generateFromData(
+          event: event,
           eventId: eventId,
           vehicle: vehicle,
           vehicleId: vehicleId,
@@ -745,6 +758,7 @@ void main() {
           vehEventId: 'ev-other-999',
         );
         final mismatch = await PassengerListExportService.generateFromData(
+          event: event,
           eventId: eventId,
           vehicle: wrongEventVehicle,
           vehicleId: vehicleId,

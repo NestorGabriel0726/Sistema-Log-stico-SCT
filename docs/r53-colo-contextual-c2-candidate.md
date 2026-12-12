@@ -39,3 +39,11 @@ Cinco corridas RPC com sessões independentes e espera de lock observada: limiar
 ## C6 — geração CLI descartável
 
 Gate financeiro dc1845ab: 11/11 jobs aprovados, três rodadas concorrentes e margem 8437 exata; timeout intermitente não reproduzido, causa ainda não demonstrada. Geração M79 pelo CLI fixado no CI após restauração M78, cópia byte-exata do SQL candidato aprovado, impressão de versão e SHA256, instalação incremental, cinco corridas reais com migration instalada, reset limpo com paridade de catálogo e restauração obrigatória de M78. O arquivo gerado ainda não será versionado até recuperar a evidência do job e integrar conjuntamente o candidato Flutter. Nenhum acesso hospedado.
+
+## C3 — remoção dos caminhos de ocupação por categoria
+
+Candidato consolidado elimina getter sem evento, helper unário Flutter e projeção de veículos legada; `fromData` preserva assinatura compatível mas sem isenção implícita. Fixtures explicitam a idade civil e mantêm volumes históricos. J04 deixa de aceitar observação bloqueada: exige paridade contextual individual para as seis identidades persistidas e mantém todas as provas de centavos e vínculos. Esse candidato ainda depende de compilação, auditoria das demais fixtures e da instalação M79; não publicar isoladamente sobre M78.
+
+## C6 — identidade efetivamente gerada
+
+Database Validation 359, job 150444843880: Supabase CLI 3.2.0 gerou supabase/migrations/20261212020618_r53_contextual_colo_seat_occupancy.sql, SHA-256 afb2d66e212e311d386f21b21bcec2ed25b08ea353e7690d98b491eef25dda94. Instalação incremental, cinco corridas RPC sobre M79, reset limpo e restauração M78 aprovados. Catálogo comparado: 5e18f98c44017d3bd7005c77433d0c4da8a086c89aa3819de266ba9bb10d6270. O blob SQL é exatamente o candidato copiado pelo CLI; a identidade é exigida no gate de publicação. Diagnóstico de staging parametrizado também cobre margem de 8437 linhas em caso de 57014. Nenhuma homologação integral do Flutter ou alteração hospedada.

@@ -25,7 +25,7 @@ class CheckInLegCounts {
 /// [inactiveDisplayed] e não entram nos totais de embarque.
 ///
 /// [totalActive] = pessoas transportadas na lista (inclui COLO).
-/// [occupiedSeats] = somente quem [Passenger.occupiesSeat].
+/// [occupiedSeats] = somente quem [Passenger.occupiesSeatForEvent].
 class CheckInListMetrics {
   final int totalActive;
   final int inactiveDisplayed;
@@ -52,19 +52,20 @@ class CheckInListMetrics {
   static CheckInListMetrics fromDisplayList({
     required List<Allocation> displayList,
     required LocalAppStore store,
-  }) => fromData(displayList:displayList, passengerById:store.passengerById,
-      segmentStatus:store.checkInSegmentStatus);
+  }) => _fromData(displayList:displayList, passengerById:store.passengerById,
+      segmentStatus:store.checkInSegmentStatus,
+      occupiesSeat: (p) => p == null || p.occupiesSeatForEvent(store.eventById(p.eventId)));
 
+  /// Compatibilidade de chamada: contexto ausente é conservador, nunca isenta.
   static CheckInListMetrics fromData({
     required List<Allocation> displayList,
     required Passenger? Function(String) passengerById,
     required CheckInSegmentStatus Function(String,String) segmentStatus,
-  }) {
-    return _fromData(displayList: displayList, passengerById: passengerById,
-        segmentStatus: segmentStatus, occupiesSeat: (p) => p?.occupiesSeat ?? false);
-  }
+    TransportEvent? event,
+  }) => fromContextualData(displayList: displayList, passengerById: passengerById,
+      segmentStatus: segmentStatus, event: event);
 
-  /// R5.3 candidate: no missing passenger or event creates a false free seat.
+  /// Nenhum contexto ou passageiro ausente libera vaga.
   static CheckInListMetrics fromContextualData({
     required List<Allocation> displayList,
     required Passenger? Function(String) passengerById,

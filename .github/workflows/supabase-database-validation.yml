@@ -288,6 +288,12 @@ jobs:
           docker ps -a --format '{{.Names}} | {{.Status}}' 2>/dev/null || true
           exit "$EXIT_CODE"
 
+      - name: Preserve exact M78 historical upgrade and regression gates
+        if: github.ref == 'refs/heads/sct/r5-integrated'
+        run: |
+          bash -n tool/ci/r53_m79_release_identity.sh
+          bash tool/ci/r53_m79_release_identity.sh park
+
       - name: Reset local database and prepare upgrade baseline (no seed)
         # Realtime independently tests a clean reset of all 78 migrations.
         # This job additionally proves the upgrade of the prior 69 and advisor delta.
@@ -1454,11 +1460,19 @@ jobs:
           bash -n tool/ci/r53_m79_candidate_concurrency.sh
           bash tool/ci/r53_m79_candidate_concurrency.sh
 
-      - name: R5.3-C6 generate CLI migration candidate and prove incremental plus clean installation
+      - name: R5.3-C6 exact checked-in M79 rollback incremental installation concurrency and clean reset
         if: github.ref == 'refs/heads/sct/r5-integrated'
         run: |
-          bash -n tool/ci/r53_m79_release_generation.sh
-          bash tool/ci/r53_m79_release_generation.sh
+          bash tool/ci/r53_m79_release_identity.sh restore
+          bash -n tool/ci/r53_m79_checked_in_release.sh
+          bash tool/ci/r53_m79_checked_in_release.sh
+
+      - name: Restore parked release file after failed historical gate
+        if: always() && github.ref == 'refs/heads/sct/r5-integrated'
+        run: |
+          if test -f "$RUNNER_TEMP/r53_m79_parked.sql"; then
+            bash tool/ci/r53_m79_release_identity.sh restore
+          fi
 
       - name: Stop local Supabase stack and clean up resources
         if: always()

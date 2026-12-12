@@ -3,11 +3,15 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:transport_logistics/domain/models.dart';
 import 'package:transport_logistics/domain/repositories/operational_checkin_snapshot.dart';
 
+final event = TransportEvent(id: 'event', theme: 'R53', kind: EventKind.circuitAssembly,
+  lifecycle: EventLifecycle.open, startDate: DateTime(2027, 7, 10), endDate: DateTime(2027, 7, 10),
+  dailyFareCents: 0, minimumPayingAge: 6);
 const bus = Vehicle(id: 'bus', eventId: 'event', name: 'Bus',
   physicalCapacity: 1300, localCapacity: 1300);
 Passenger passenger(int n, {PassengerCategory category = PassengerCategory.adult}) =>
     Passenger(id: 'p$n', eventId: 'event', passageId: 'g$n', name: 'P$n',
-      dayIds: const ['day'], category: category);
+      dayIds: const ['day'], category: category,
+      birthDate: category == PassengerCategory.colo ? DateTime(2021, 7, 11) : null);
 Allocation allocation(int n, {AllocationStatus status = AllocationStatus.active}) =>
     Allocation(id: 'a$n', passengerId: 'p$n', vehicleId: 'bus',
       dayId: 'day', position: n + 1, status: status);
@@ -37,7 +41,7 @@ void main() {
   });
 
   test('R4.3E occupation preserves Colo and excludes inactive histories', () {
-    final snapshot = OperationalCheckInSnapshot(eventId: 'event', vehicles: [bus],
+    final snapshot = OperationalCheckInSnapshot(eventId: 'event', event: event, vehicles: [bus],
       passengers: [passenger(0), passenger(1, category: PassengerCategory.colo), passenger(2)],
       allocations: [allocation(0), allocation(1), allocation(2, status: AllocationStatus.relocated)],
       records: []);

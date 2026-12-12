@@ -1200,7 +1200,7 @@ void main() {
         expect(store.passengerById(coloId)!.responsiblePassengerId, s.adultId);
         final novo = store.passengerById(spare)!;
         expect(novo.responsiblePassengerId, isNull);
-        expect(novo.occupiesSeat, isTrue);
+        expect(novo.occupiesSeatForEvent(store.eventById(s.eventId)), isTrue);
         expect(activeOf(store, spare, s.day1).isActive, isTrue);
         final stats = store
             .vehicleDayStats(s.eventId)
@@ -1282,7 +1282,7 @@ void main() {
             .passengersForEvent(s.eventId)
             .firstWhere((p) => p.name == 'Bebê Novo');
         expect(novo.responsiblePassengerId, otherAdult);
-        expect(novo.occupiesSeat, isFalse);
+        expect(novo.occupiesSeatForEvent(store.eventById(s.eventId)), isFalse);
         expect(activeOf(store, novo.id, s.day1).vehicleId, s.vehicle1);
       },
     );
@@ -1457,8 +1457,8 @@ void main() {
           .passengersForEvent(s.eventId)
           .firstWhere((p) => p.name == 'Menor')
           .id;
-      expect(store.passengerById(studentId)!.occupiesSeat, isTrue);
-      expect(store.passengerById(minorId)!.occupiesSeat, isTrue);
+      expect(store.passengerById(studentId)!.occupiesSeatForEvent(store.eventById(s.eventId)), isTrue);
+      expect(store.passengerById(minorId)!.occupiesSeatForEvent(store.eventById(s.eventId)), isTrue);
       expect(store.passengerById(minorId)!.isPayingPassenger, isTrue);
       expect(
         store

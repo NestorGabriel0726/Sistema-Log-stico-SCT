@@ -72,11 +72,14 @@ class PassengerListExportHeader {
   /// Rótulo `HH:mm` correspondente, ou null se não configurado.
   final String? departureLabel;
 
-  /// Passageiros que ocupam assento (exclui Colo).
+  /// Pessoas que ocupam assento, inclusive Colo pagante.
   final int passengerCount;
 
   /// Quantidade de Colos na lista preparada.
   final int coloCount;
+
+  /// Subconjunto dos Colos que também ocupa vaga.
+  final int seatedColoCount;
 
   const PassengerListExportHeader({
     required this.vehicleName,
@@ -87,11 +90,13 @@ class PassengerListExportHeader {
     required this.departureLabel,
     required this.passengerCount,
     this.coloCount = 0,
+    this.seatedColoCount = 0,
   });
 
   /// Texto do indicador: `22 (+3 colos)` ou só `22` sem Colos.
-  String get passengerQuantityLabel =>
-      PassengerDomain.formatPassengerQuantityLabel(
+  String get passengerQuantityLabel => seatedColoCount > 0
+      ? '$passengerCount vagas · ${passengerCount + coloCount - seatedColoCount} pessoas · $coloCount Colos'
+      : PassengerDomain.formatPassengerQuantityLabel(
         seatPassengerCount: passengerCount,
         coloCount: coloCount,
       );

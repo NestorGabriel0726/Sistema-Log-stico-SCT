@@ -51,6 +51,7 @@ abstract class PassengerListExportBuilder {
     ensurePassenger(vehicle.helperPassengerId);
 
     return prepareFromData(
+      event: store.eventById(vehicle.eventId),
       vehicle: vehicle,
       vehicleId: vehicleId,
       dayId: dayId,
@@ -64,6 +65,7 @@ abstract class PassengerListExportBuilder {
 
   /// Preparação pura a partir de dados explícitos (local ou remoto).
   static PassengerListExportResult prepareFromData({
+    TransportEvent? event,
     required Vehicle? vehicle,
     required String vehicleId,
     required String dayId,
@@ -232,6 +234,7 @@ abstract class PassengerListExportBuilder {
       }
     }
 
+    final seatEvent = event?.id == vehicle.eventId ? event : null;
     final header = PassengerListExportHeader(
       vehicleName: vehicle.name,
       captainName: CheckInVehicleTeam.captainDisplayName(
@@ -247,8 +250,9 @@ abstract class PassengerListExportBuilder {
       stopNames: vehicleStops.map((s) => s.name).toList(growable: false),
       departureMinutes: departureMinutes,
       departureLabel: departureLabel,
-      passengerCount: numbered.where((p) => !p.isColo).length,
+      passengerCount: numbered.where((p) => passengerById(p.passengerId)?.occupiesSeatForEvent(seatEvent) ?? true).length,
       coloCount: numbered.where((p) => p.isColo).length,
+      seatedColoCount: numbered.where((p) => p.isColo && (passengerById(p.passengerId)?.occupiesSeatForEvent(seatEvent) ?? true)).length,
     );
 
     return PassengerListExportResult(

@@ -383,6 +383,7 @@ final eventCheckInsProvider = StreamProvider.autoDispose.family<List<CheckInReco
 /// RLS. The individual feeds retain their own authorized read leases.
 final eventOperationalCheckInProvider = Provider.autoDispose
     .family<AsyncValue<OperationalCheckInSnapshot>, String>((ref, eventId) {
+  final event = ref.watch(eventDetailProvider(eventId));
   final vehicles = ref.watch(eventVehiclesProvider(eventId));
   final passengers = ref.watch(eventPassengersProvider(eventId));
   final allocations = ref.watch(eventAllocationsProvider(eventId));
@@ -397,7 +398,7 @@ final eventOperationalCheckInProvider = Provider.autoDispose
       return AsyncError<OperationalCheckInSnapshot>(error, stack);
     }
   }
-  return combineOperationalCheckIn(eventId: eventId, vehicles: vehicles,
+  return combineOperationalCheckIn(eventId: eventId, event: event, vehicles: vehicles,
     passengers: passengers, allocations: allocations, records: records);
 });
 

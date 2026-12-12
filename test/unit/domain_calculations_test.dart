@@ -117,7 +117,7 @@ void main() {
           PassengerCategory.minor,
         ]) {
           expect(PassengerDomain.isPayingPassenger(c), isTrue, reason: c.name);
-          expect(PassengerDomain.occupiesSeat(c), isTrue, reason: c.name);
+          expect(PassengerDomain.occupiesSeatInContext(c, birthDate: null, eventDate: null, minimumPayingAge: null), isTrue, reason: c.name);
         }
         // Sem contexto de idade: não concede isenção.
         expect(
@@ -133,7 +133,7 @@ void main() {
           ),
           isFalse,
         );
-        expect(PassengerDomain.occupiesSeat(PassengerCategory.colo), isFalse);
+        expect(PassengerDomain.occupiesSeatInContext(PassengerCategory.colo, birthDate: DateTime(2024, 1, 1), eventDate: eventDate, minimumPayingAge: 6), isFalse);
         expect(
           PassengerDomain.needsResponsible(PassengerCategory.colo),
           isTrue,

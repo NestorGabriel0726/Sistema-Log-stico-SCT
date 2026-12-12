@@ -20,27 +20,8 @@ class SeatOccupancyCount {
   }
 }
 
-/// Conta pessoas transportadas e vagas ocupadas a partir de alocações ativas.
-///
-/// Passageiros não resolvidos não são classificados como COLO: incrementam
-/// [SeatOccupancyCount.hasUnresolvedPassenger] e contam como vaga ocupada
-/// (conservador) para não subestimar a lotação.
-SeatOccupancyCount countSeatOccupancy({
-  required Iterable<Allocation> activeAllocations,
-  required Passenger? Function(String passengerId) resolvePassenger,
-  Set<String> excludePassengerIds = const {},
-}) {
-  return _countSeatOccupancy(
-    activeAllocations: activeAllocations,
-    resolvePassenger: resolvePassenger,
-    excludePassengerIds: excludePassengerIds,
-    occupiesSeat: (p) => PassengerDomain.occupiesSeat(p.category),
-  );
-}
-
-/// R5.3 candidate: event identity and civil age determine the seat.
-/// A missing/foreign context never frees a seat, independently of fare.
-/// This API is staged until the SQL migration and all writers are promoted.
+/// Conta pessoas e vagas a partir de alocações ativas, usando o contexto
+/// civil do evento. Dados ausentes ou de outro evento nunca liberam vaga.
 SeatOccupancyCount countContextualSeatOccupancy({
   required Iterable<Allocation> activeAllocations,
   required Passenger? Function(String passengerId) resolvePassenger,

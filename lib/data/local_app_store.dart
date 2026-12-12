@@ -541,7 +541,8 @@ class LocalAppStore extends ChangeNotifier {
     String dayId, {
     Set<String> excludePassengerIds = const {},
   }) {
-    return countSeatOccupancy(
+    return countContextualSeatOccupancy(
+      event: eventById(vehicleById(vehicleId)?.eventId ?? ''),
       activeAllocations: _allocations.where(
         (a) => a.vehicleId == vehicleId && a.dayId == dayId && a.isActive,
       ),
@@ -635,7 +636,7 @@ class LocalAppStore extends ChangeNotifier {
       if (p == null) continue;
       passengerIds.add(p.id);
       names.add(p.name);
-      if (p.occupiesSeat) seats += 1;
+      if (p.occupiesSeatForEvent(eventById(responsible.eventId))) seats += 1;
     }
 
     return AllocationTravelGroup(
@@ -938,6 +939,10 @@ class LocalAppStore extends ChangeNotifier {
       if (fieldsErr != null) {
         return StoreResult.error('$label: $fieldsErr');
       }
+      final event = eventById(eventId);
+      if (event == null || !_validColoContext(d.birthDate, event)) {
+        return StoreResult.error('$label: data de nascimento incompatível com o início do evento.');
+      }
       final coloId = d.id ?? 'draft_$i';
       final responsible = _passengerForColoLink(
         responsiblePassengerId: d.responsiblePassengerId,
@@ -1048,6 +1053,57 @@ class LocalAppStore extends ChangeNotifier {
     return StoreResult.ok(id);
   }
 
+  bool _validColoContext(DateTime? birthDate, TransportEvent event) =>
+      birthDate != null && event.minimumPayingAge >= 0 &&
+      !_dateOnly(birthDate).isAfter(_dateOnly(event.startDate));
+
+  StoreResult? _eventContextBlock(TransportEvent old, TransportEvent updated) {
+    if (updated.minimumPayingAge < 0) {
+      return const StoreResult.error('Idade mínima para cobrança inválida.');
+    }
+    if (old.startDate == updated.startDate &&
+        old.minimumPayingAge == updated.minimumPayingAge) return null;
+    for (final p in _passengers.where((p) => p.eventId == old.id)) {
+      if (p.category == PassengerCategory.colo && !_validColoContext(p.birthDate, updated)) {
+        return StoreResult.error('${p.name}: data de nascimento incompatível com o início do evento.');
+      }
+    }
+    // Preserve active allocations and explicit funding before changing dates
+    // or the threshold. Neither payment records nor family links are rewritten.
+    for (final v in vehiclesForEvent(old.id)) {
+      for (final d in daysForEvent(old.id)) {
+        final active = _allocations.where((a) => a.isActive && a.vehicleId == v.id && a.dayId == d.id);
+        final count = countContextualSeatOccupancy(
+          activeAllocations: active, resolvePassenger: passengerById, event: updated);
+        if (count.hasUnresolvedPassenger) return const StoreResult.error('Dados operacionais incompletos.');
+        for (final a in active) {
+          final p = passengerById(a.passengerId)!;
+          final passage = passageById(p.passageId);
+          final before = AllocationFinancialGate.evaluate(passenger: p, dayId: d.id,
+            dayLabel: d.label, event: old, passage: passage);
+          final after = AllocationFinancialGate.evaluate(passenger: p, dayId: d.id,
+            dayLabel: d.label, event: updated, passage: passage);
+          if (after.pendingCents > before.pendingCents) {
+            return const StoreResult.error('A alteração deixaria uma alocação sem cobertura financeira.');
+          }
+        }
+        if (count.occupiedSeats > v.localCapacity || count.occupiedSeats > v.physicalCapacity) {
+          return const StoreResult.error('A alteração ultrapassaria a capacidade do veículo.');
+        }
+      }
+    }
+    for (final p in _passengers.where((p) => p.eventId == old.id)) {
+      if (p.isPayingForEvent(old) && !p.isPayingForEvent(updated)) {
+        final passage = passageById(p.passageId);
+        if (passage != null && passage.paymentRecords.any((r) =>
+            (r.allocations ?? const <PaymentAllocation>[]).any((a) => a.passengerId == p.id && a.amountCents > 0))) {
+          return const StoreResult.error('A alteração invalidaria destinações financeiras existentes.');
+        }
+      }
+    }
+    return null;
+  }
+
   StoreResult updateEvent(TransportEvent updated) {
     if (!_canManageEvent()) {
       return const StoreResult.error('Sem permissão.');
@@ -1055,6 +1111,8 @@ class LocalAppStore extends ChangeNotifier {
     final i = _events.indexWhere((e) => e.id == updated.id);
     if (i < 0) return const StoreResult.error('Evento não encontrado.');
     final old = _events[i];
+    final contextBlock = _eventContextBlock(old, updated);
+    if (contextBlock != null) return contextBlock;
     if (old.startDate != updated.startDate || old.endDate != updated.endDate) {
       final daysResult = _syncEventDays(
         updated.id,
@@ -2231,6 +2289,10 @@ class LocalAppStore extends ChangeNotifier {
       if (!isExistingPassengerId(d.id)) continue;
       final previous = passengerById(d.id!);
       if (previous == null) continue;
+      if (!previous.occupiesSeatForEvent(event) && d.occupiesSeatForEvent(event) &&
+          _allocations.any((a) => a.isActive && a.passengerId == previous.id)) {
+        return StoreResult.error('${previous.name}: retire a alocação antes de alterar a ocupação de vaga.');
+      }
       final wasPaying = previous.isPayingForEvent(event);
       final willPay = PassengerDomain.isPayingPassenger(
         d.category,
@@ -2937,7 +2999,7 @@ class LocalAppStore extends ChangeNotifier {
     );
     if (coloBlock != null) return coloBlock;
 
-    final seatsNeeded = passenger.occupiesSeat ? 1 : 0;
+    final seatsNeeded = passenger.occupiesSeatForEvent(eventById(vehicle.eventId)) ? 1 : 0;
     final capacityBlock = _capacitySeatBlock(
       vehicle: vehicle,
       dayId: dayId,
@@ -3100,7 +3162,7 @@ class LocalAppStore extends ChangeNotifier {
           allocationIds: members.map((m) => m.id).toList(),
           passengerIds: resolvedPassengers.map((p) => p.id).toList(),
           passengerNames: resolvedPassengers.map((p) => p.name).toList(),
-          seatsOccupied: resolvedPassengers.where((p) => p.occupiesSeat).length,
+          seatsOccupied: resolvedPassengers.where((p) => p.occupiesSeatForEvent(eventById(responsible!.eventId))).length,
           peopleCount: members.length,
         );
 
@@ -3382,14 +3444,12 @@ class LocalAppStore extends ChangeNotifier {
       );
       if (financialBlock != null) return financialBlock;
 
-      final existingOccupies = existing.occupiesSeat;
-      final freedSeats = passenger.occupiesSeat ? 1 : 0;
-      final netSeats = (existingOccupies ? 1 : 0) - freedSeats;
-      if (netSeats > 0 && other == null) {
+      final existingSeats = existing.occupiesSeatForEvent(event) ? 1 : 0;
+      if (other == null) {
         final capacityBlock = _capacitySeatBlock(
           vehicle: vehicle,
           dayId: current.dayId,
-          additionalSeats: netSeats,
+          additionalSeats: existingSeats,
           excludePassengerIds: {passenger.id},
         );
         if (capacityBlock != null) return capacityBlock;
@@ -3481,21 +3541,14 @@ class LocalAppStore extends ChangeNotifier {
       );
     }
 
-    final substituteOccupies = PassengerDomain.occupiesSeat(
-      substitute.category,
+    final additionalSeats = substitute.occupiesSeatForEvent(event) ? 1 : 0;
+    final capacityBlock = _capacitySeatBlock(
+      vehicle: vehicle,
+      dayId: current.dayId,
+      additionalSeats: additionalSeats,
+      excludePassengerIds: {passenger.id},
     );
-    final freedSeats = passenger.occupiesSeat ? 1 : 0;
-    final netSeats = substituteOccupies ? 1 : 0;
-    final additionalSeats = netSeats - freedSeats;
-    if (additionalSeats > 0) {
-      final capacityBlock = _capacitySeatBlock(
-        vehicle: vehicle,
-        dayId: current.dayId,
-        additionalSeats: additionalSeats,
-        excludePassengerIds: {passenger.id},
-      );
-      if (capacityBlock != null) return capacityBlock;
-    }
+    if (capacityBlock != null) return capacityBlock;
 
     // Substituição operacional nunca altera responsiblePassengerId de terceiros.
     final newId = _uuid.v4();

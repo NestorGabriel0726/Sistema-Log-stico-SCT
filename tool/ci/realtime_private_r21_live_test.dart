@@ -2211,7 +2211,7 @@ Future<void> _verifyCatalogPagination(String key, String creator,
         final rows=query.rows(v.id,allocationDay);
         final expected=await allocationOracle(bus:v.id);
         expect(rows.map(signature).toList(),expected.map(signature).toList());
-        final count=query.occupancy(v.id,allocationDay,combined.passengerById);
+        final count=query.contextualOccupancy(v.id,allocationDay,combined.passengerById,event:event);
         final sqlCount=int.parse(await _sql("SELECT count(*) FROM public.operational_allocation_history "
           "WHERE event_id='$allocationEvent' AND vehicle_id='${v.id}' AND event_day_id='$allocationDay' AND status='ACTIVE'"));
         expect(count.occupiedSeats,sqlCount);
@@ -2828,7 +2828,7 @@ Future<void> _diagnoseR44Capture(SupabaseClient client,String event,
 /// Diagnose the installed parameterized capture, actual staging and JIT.
 /// A candidate LEFT LATERAL lookup retains every source RLS predicate and
 /// missing-day NULL semantics. All profiles rollback; no acceptance retry.
-Future<void> _diagnoseR44InstalledStaging(SupabaseClient client,String event) async {
+Future<void> _diagnoseR44InstalledStaging(SupabaseClient client,String event,{int expectedRows=504}) async {
   final installed=jsonDecode(await _sql(
     "SELECT jsonb_build_object('body',p.prosrc,'sha256',"
     "encode(sha256(convert_to(p.prosrc,'UTF8')),'hex'))::text "
@@ -2862,7 +2862,7 @@ Future<void> _diagnoseR44InstalledStaging(SupabaseClient client,String event) as
   const sid='00000000-0000-4000-8000-000000000003';
   final initialJit=await _sql("SHOW jit");
   expect(['on','off'].contains(initialJit),isTrue);
-  stdout.writeln('R44B2_INSTALLED_SOURCE sha256=$digest jit=$initialJit');
+  stdout.writeln('R44B2_INSTALLED_SOURCE sha256=$digest jit=$initialJit expected_rows=$expectedRows');
   Future<void> noResidue() async {
     expect(await _sql("SELECT count(*) FROM sct_financial_snapshot_private.snapshots WHERE id='$sid'"),'0');
     expect(await _sql("SELECT count(*) FROM sct_financial_snapshot_private.rows WHERE snapshot_id='$sid'"),'0');
@@ -2896,7 +2896,7 @@ Future<void> _diagnoseR44InstalledStaging(SupabaseClient client,String event) as
         "FROM sct_financial_snapshot_private.rows r WHERE snapshot_id='$sid'; ROLLBACK;");
       final lines=raw.split('\n');
       final signature=jsonDecode(lines.removeLast()) as Map;
-      expect(signature['rows'],504);
+      expect(signature['rows'],expectedRows);
       final hash=signature['sha256'] as String;
       expect(RegExp(r'^[0-9a-f]{64}$').hasMatch(hash),isTrue);
       final document=(jsonDecode(lines.join('\n')) as List).single as Map;
@@ -2913,7 +2913,7 @@ Future<void> _diagnoseR44InstalledStaging(SupabaseClient client,String event) as
       final triggers=(document['Triggers'] as List?)??const [];
       final calls=triggers.fold<num>(0,(sum,t)=>sum+((t['Calls'] as num?)??0));
       signatures[name]=hash;
-      stdout.writeln('R44B2_INSTALLED_STAGING profile=$name rows=504 '
+      stdout.writeln('R44B2_INSTALLED_STAGING profile=$name rows=$expectedRows '
         'execution_ms=${document['Execution Time']} planning_ms=${document['Planning Time']} '
         'shared_hits=${plan['Shared Hit Blocks']??0} shared_reads=${plan['Shared Read Blocks']??0} '
         'temp_reads=${plan['Temp Read Blocks']??0} temp_writes=${plan['Temp Written Blocks']??0} '
@@ -2921,7 +2921,7 @@ Future<void> _diagnoseR44InstalledStaging(SupabaseClient client,String event) as
         'hot_nodes=${hot.take(6).map((n)=>[n['Relation Name'],n['Node Type'],n['Actual Rows'],n['Actual Loops'],n['Shared Hit Blocks']]).toList()}');
     } catch(error) {
       final category=error is _FixtureSqlFailure?error.state:_safeError(error);
-      stdout.writeln('R44B2_INSTALLED_STAGING profile=$name outcome=error category=$category');
+      stdout.writeln('R44B2_INSTALLED_STAGING profile=$name expected_rows=$expectedRows outcome=error category=$category');
     } finally {
       await noResidue();
     }
@@ -3249,6 +3249,13 @@ Future<void> _measureR44B2(String pilotEvent,String sourceMarginEvent,
   } on PostgrestException catch(error) {
     if(error.code=='57014') {
       stdout.writeln('R44B2_MARGIN_OPEN_FAILURE code=57014 open_ms=$openMs');
+      try {
+        await _diagnoseR44InstalledStaging(writer,event,expectedRows:8437);
+      } catch(diagnosticError) {
+        final category=diagnosticError is _FixtureSqlFailure
+          ?diagnosticError.state:_safeError(diagnosticError);
+        stdout.writeln('R44B2_MARGIN_STAGING_DIAGNOSTIC outcome=error category=$category');
+      }
       try {
         await _diagnoseR44Capture(writer,event,expectedRows:8437);
       } catch(diagnosticError) {

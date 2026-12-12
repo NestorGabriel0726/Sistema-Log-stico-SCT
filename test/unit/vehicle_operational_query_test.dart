@@ -3,9 +3,14 @@ import 'package:transport_logistics/domain/models.dart';
 import 'package:transport_logistics/features/event/passengers_query.dart';
 import 'package:transport_logistics/features/event/vehicle_operational_query.dart';
 
+final event = TransportEvent(id: 'event', theme: 'R53', kind: EventKind.circuitAssembly,
+  lifecycle: EventLifecycle.open, startDate: DateTime(2027, 7, 10),
+  endDate: DateTime(2027, 7, 10), dailyFareCents: 0, minimumPayingAge: 6);
+
 Passenger pax(int n, {PassengerCategory category = PassengerCategory.adult}) =>
     Passenger(id: 'p$n', eventId: 'event', passageId: 'g$n',
-      name: 'P$n', category: category, dayIds: const ['day']);
+      name: 'P$n', category: category, dayIds: const ['day'],
+      birthDate: category == PassengerCategory.colo ? DateTime(2021, 7, 11) : null);
 Allocation row(int n, {String vehicle = 'bus', AllocationStatus status = AllocationStatus.active}) =>
     Allocation(id: 'a$n', passengerId: 'p$n', vehicleId: vehicle,
       dayId: 'day', position: n+1, status: status);
@@ -36,12 +41,12 @@ void main() {
     ]);
     expect(query.rows('bus','day'), hasLength(1206));
     expect(query.rows('bus','day').last.isActive, isFalse);
-    final count = query.occupancy('bus','day',(id)=>passengers[id]);
+    final count = query.contextualOccupancy('bus','day',(id)=>passengers[id], event: event);
     expect(count.peopleTransported,1205);
     expect(count.occupiedSeats,1204);
     expect(count.coloCount,1);
-    expect(query.occupancy('other','day',(id)=>passengers[id]).occupiedSeats,1);
-    expect(query.occupancy('other','day',(id)=>passengers[id]).hasUnresolvedPassenger,isTrue);
+    expect(query.contextualOccupancy('other','day',(id)=>passengers[id], event: event).occupiedSeats,1);
+    expect(query.contextualOccupancy('other','day',(id)=>passengers[id], event: event).hasUnresolvedPassenger,isTrue);
   });
   test('R4.3E passenger vehicle scope retains history without foreign vehicles', () {
     final passengers = List.generate(1207, pax);

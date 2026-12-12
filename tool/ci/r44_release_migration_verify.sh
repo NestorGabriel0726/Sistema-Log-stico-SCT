@@ -27,7 +27,11 @@ printf '%s  %s\n' '4818a450291af0e44277e49ec7a324fecc61a99c5e0798a09b484e8ab07af
 printf '%s  %s\n' '408ae6b73dfbc71f260345ce5fc8eac99288792a2f3abd8807b1b310cc2bba90' "$betaopen" | sha256sum -c -
 printf '%s  %s\n' 'c41681d056f1eabb5b68d4f320980b412bff7690e7654003128ffeea27773ae2' "$betaexpand" | sha256sum -c -
 psql_local() { psql -XAtqw -v ON_ERROR_STOP=1 "$@"; }
-test "$(psql_local -c 'SELECT count(*) FROM supabase_migrations.schema_migrations')" = 78
+if [ "$GITHUB_REF" = "refs/heads/sct/r5-integrated" ] && [[ "$(psql_local -c 'SELECT count(*) FROM supabase_migrations.schema_migrations')" = 79 ]]; then
+  bash tool/ci/r53_m79_release_identity.sh installed
+else
+  test "$(psql_local -c 'SELECT count(*) FROM supabase_migrations.schema_migrations')" = 78
+fi
 test "$(psql_local -c "SELECT count(*) FROM supabase_migrations.schema_migrations WHERE version='$version'")" = 1
 test "$(psql_local -c "SELECT count(*) FROM supabase_migrations.schema_migrations WHERE version='$nest_version'")" = 1
 test "$(psql_local -c "SELECT count(*) FROM supabase_migrations.schema_migrations WHERE version='$idx_version'")" = 1

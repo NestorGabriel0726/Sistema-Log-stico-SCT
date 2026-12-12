@@ -36,7 +36,7 @@ void main() {
         ),
         isFalse,
       );
-      expect(PassengerDomain.occupiesSeat(PassengerCategory.colo), isFalse);
+      expect(PassengerDomain.occupiesSeatInContext(PassengerCategory.colo, birthDate: DateTime(2024, 1, 1), eventDate: DateTime(2026, 12, 12), minimumPayingAge: 6), isFalse);
       expect(PassengerDomain.needsResponsible(PassengerCategory.colo), isTrue);
       expect(PassengerCategory.colo.label, 'Colo');
 
@@ -44,7 +44,7 @@ void main() {
         PassengerDomain.isPayingPassenger(PassengerCategory.minor),
         isTrue,
       );
-      expect(PassengerDomain.occupiesSeat(PassengerCategory.minor), isTrue);
+      expect(PassengerDomain.occupiesSeatInContext(PassengerCategory.minor, birthDate: null, eventDate: null, minimumPayingAge: null), isTrue);
       expect(PassengerDomain.needsResponsible(PassengerCategory.minor), isTrue);
 
       expect(

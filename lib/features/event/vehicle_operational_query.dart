@@ -19,14 +19,7 @@ class VehicleOperationalQuery {
           return position != 0 ? position : a.id.compareTo(b.id);
         });
 
-  SeatOccupancyCount occupancy(String vehicleId, String dayId,
-      Passenger? Function(String) passengerById) =>
-      countSeatOccupancy(
-        activeAllocations: _rows[(vehicleId, dayId)] ?? const <Allocation>[],
-        resolvePassenger: passengerById,
-      );
-
-  /// Staged R5.3 read model, with no implicit legacy fallback.
+  /// Lotação contextual, sem fallback por categoria.
   SeatOccupancyCount contextualOccupancy(String vehicleId, String dayId,
       Passenger? Function(String) passengerById, {required TransportEvent? event}) =>
       countContextualSeatOccupancy(
