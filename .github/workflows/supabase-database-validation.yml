@@ -1454,6 +1454,12 @@ jobs:
           bash -n tool/ci/r53_m79_candidate_concurrency.sh
           bash tool/ci/r53_m79_candidate_concurrency.sh
 
+      - name: R5.3-C6 generate CLI migration candidate and prove incremental plus clean installation
+        if: github.ref == 'refs/heads/sct/r5-integrated'
+        run: |
+          bash -n tool/ci/r53_m79_release_generation.sh
+          bash tool/ci/r53_m79_release_generation.sh
+
       - name: Stop local Supabase stack and clean up resources
         if: always()
         run: |

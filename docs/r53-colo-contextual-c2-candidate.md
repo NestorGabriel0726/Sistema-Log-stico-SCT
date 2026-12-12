@@ -35,3 +35,7 @@ Contador compartilhado, VehicleOperationalQuery, OperationalCheckInSnapshot, Che
 ## C5 — concorrência específica candidata
 
 Cinco corridas RPC com sessões independentes e espera de lock observada: limiar antes/depois da alocação, dois Colos pagantes concorrendo pela última vaga, data do evento antes/depois de cadastro de recém-nascido. Oráculos persistidos de capacidade, pessoas, categoria Colo, vínculo na mesma passagem e centavos exatos (tarifa zero). Executar ao final dos gates históricos em stack local descartável; reset limpo M78 antes e restauração verificada via EXIT trap mesmo em falha. Nenhuma ampliação de timeout; ainda pendente de execução CI.
+
+## C6 — geração CLI descartável
+
+Gate financeiro dc1845ab: 11/11 jobs aprovados, três rodadas concorrentes e margem 8437 exata; timeout intermitente não reproduzido, causa ainda não demonstrada. Geração M79 pelo CLI fixado no CI após restauração M78, cópia byte-exata do SQL candidato aprovado, impressão de versão e SHA256, instalação incremental, cinco corridas reais com migration instalada, reset limpo com paridade de catálogo e restauração obrigatória de M78. O arquivo gerado ainda não será versionado até recuperar a evidência do job e integrar conjuntamente o candidato Flutter. Nenhum acesso hospedado.
