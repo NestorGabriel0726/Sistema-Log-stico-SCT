@@ -341,6 +341,9 @@ Future<void> _verifyR54GcCandidate({
         'Upload-Offset':'0','Content-Type':'application/offset+octet-stream'},body:bytes);
       return result.statusCode;
     }
+    // Prior path-bound capability for a disposable native termination proof.
+    // Never provision a new signature on a retired object.
+    final terminationSignature=(await sign(tusPath)).queryParameters['token']!;
     final goodTus=await createTus(tusControl);
     final oldTus=await createTus(tusPath);
     expect(await finishTus(goodTus),204);
@@ -443,8 +446,35 @@ Future<void> _verifyR54GcCandidate({
     expect(await physicalCount(signedControl,phase:'signed_control'),greaterThan(0));
     expect(await physicalCount(tusControl,phase:'tus_control'),greaterThan(0));
     await physicalAbsent(signedPath,phase:'signed_rejected');
-    await physicalAbsent(tusPath,phase:'tus_rejected');
     await physicalAbsent(recoveryPath,phase:'delete_recovered');
+    // POST creates a body and configuration metadata. A denied ordinary
+    // PATCH does not reach onUploadFinish or remove the unfinished resource.
+    expect(await physicalCount(tusPath,phase:'tus_before_termination'),greaterThan(0));
+    final pendingHead=await http.head(oldTus,headers:{...userHeaders,'Tus-Resumable':'1.0.0'});
+    expect(pendingHead.statusCode,200);
+    expect(pendingHead.headers['upload-offset'],'0');
+    expect(pendingHead.headers['upload-length'],bytes.length.toString());
+    expect(await _sql("SELECT count(*) FROM storage.objects WHERE bucket_id='payment-receipts' AND name='$tusPath'"),'0');
+    expect(await countRefs(tusPath),'0');
+    expect(await recover(tusPath),'deleted');
+    final resource=oldTus.pathSegments.last;
+    final decoded=utf8.decode(base64Url.decode(base64Url.normalize(resource)));
+    final prefix='payment-receipts/$tusPath';
+    expect(decoded.startsWith(prefix),isTrue);
+    final tail=decoded.substring(prefix.length);
+    expect(RegExp(r'^[^0-9a-f]+[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$').hasMatch(tail),isTrue);
+    final cancelUri=Uri.parse('$_url/storage/v1/upload/resumable/sign/$resource');
+    final cancelled=await http.delete(cancelUri,headers:{'apikey':authKey,
+      'x-signature':terminationSignature,'Tus-Resumable':'1.0.0'});
+    final cancelStatus=cancelled.statusCode;
+    stdout.writeln('R54_E5_TUS_TERMINATION status=$cancelStatus');
+    expect(cancelStatus,204,reason:'R54 native termination of exact unfinished resource');
+    final gone=await http.head(oldTus,headers:{...userHeaders,'Tus-Resumable':'1.0.0'});
+    expect([404,410].contains(gone.statusCode),isTrue);
+    await physicalAbsent(tusPath,phase:'tus_terminated');
+    expect(await recover(tusPath),'deleted');
+    await sameBytes(tusControl);
+    stdout.writeln('PASS: R54 E5 native TUS termination exact retired unfinished resource without filesystem mutation');
     stdout.writeln('PASS: R54 E5 physical backend positive controls and rejected versions absent');
 
     // Signed resumable path uses x-signature only, not the original Auth
