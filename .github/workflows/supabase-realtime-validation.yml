@@ -364,6 +364,8 @@ jobs:
             done
             marker='PASS: R54 E5 native TUS termination exact retired unfinished resource without filesystem mutation'
             test "$(grep -Fxc "Shell: $marker" "$RUNNER_TEMP/r33-sdk-validation.log")" = 1 || test "$(grep -Fxc "$marker" "$RUNNER_TEMP/r33-sdk-validation.log")" = 1
+            marker='PASS: R54 E5 native expiry without user signature exact abandoned resource and metadata cleanup'
+            test "$(grep -Fxc "Shell: $marker" "$RUNNER_TEMP/r33-sdk-validation.log")" = 1 || test "$(grep -Fxc "$marker" "$RUNNER_TEMP/r33-sdk-validation.log")" = 1
             echo 'PASS: R5.4 mandatory E5 independent login physical backend signed TUS verified'
           fi
           # P6 EXIT-trap / injected-fault proofs run after the SDK suite so

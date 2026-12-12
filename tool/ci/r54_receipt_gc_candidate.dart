@@ -514,7 +514,34 @@ Future<void> _verifyR54GcCandidate({
     stdout.writeln('R54_E5 signed_tus_finish status=$signedTusStatus');
     expect(signedTusStatus>=400 && signedTusStatus<500,isTrue,reason:'R54 signed TUS final write denied');
     expect(await _sql("SELECT count(*) FROM storage.objects WHERE bucket_id='payment-receipts' AND name='$signedTusPath'"),'0');
-    await physicalAbsent(signedTusPath,phase:'signed_tus_rejected');
+    // Signed final rejection can remove the version body but leave native
+    // configstore metadata. Prove cleanup by the Storage-owned expiry
+    // implementation, not by a worker credential or filesystem mutation.
+    Future<void> nativeExpiry(Uri uri,String p,String mode) async {
+      expect(await _sql("SELECT count(*) FROM storage.objects WHERE bucket_id='payment-receipts' AND name='$p'"),'0');
+      expect(await countRefs(p),'0');
+      expect(await recover(p),'deleted');
+      final source=await File('tool/ci/r54_tus_expiry_fixture.cjs').readAsString();
+      final result=await Process.run('docker',['exec','-e','SCT_R54_NATIVE_EXPIRY_CI=1',
+        container,'node','-e',source,'--',uri.pathSegments.last,p,mode]);
+      final exit=result.exitCode;
+      stdout.writeln('R54_E5_NATIVE_EXPIRY mode=$mode exit=$exit');
+      expect(exit,0,reason:'R54 exact native Storage expiry proof');
+      expect((result.stdout as String).trim().split('\n').last,
+        'PASS: R54 native expiry $mode configured grace preserved exact resource');
+      await physicalAbsent(p,phase:'native_expiry_$mode');
+      expect(await recover(p),'deleted');
+    }
+    await nativeExpiry(signedOld,signedTusPath,'missing_body');
+    // Independent abandoned ordinary TUS: no signed URL is minted or used.
+    final abandonedPath='$eventId/$activePayment/54000000-0000-4000-8000-000000000012.png';
+    final abandoned=await createTus(abandonedPath);
+    await put(abandonedPath);
+    expect(await claim(abandonedPath,grace:false),'claimed');
+    await removeClaimed(abandonedPath);
+    expect(await physicalCount(abandonedPath,phase:'abandoned_before_expiry'),greaterThan(0));
+    await nativeExpiry(abandoned,abandonedPath,'unfinished');
+    stdout.writeln('PASS: R54 E5 native expiry without user signature exact abandoned resource and metadata cleanup');
     expect(await recover(signedTusPath),'deleted');
     await sameBytes(signedTusControl);
     expect(await ledger(),recoveryLedger);
