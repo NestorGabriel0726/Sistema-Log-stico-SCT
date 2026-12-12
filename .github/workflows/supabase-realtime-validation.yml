@@ -330,6 +330,14 @@ jobs:
               test "$(grep -Fxc "Shell: $marker" "$RUNNER_TEMP/r33-sdk-validation.log")" = 1 || test "$(grep -Fxc "$marker" "$RUNNER_TEMP/r33-sdk-validation.log")" = 1
             done
             echo 'PASS: R5.4 mandatory candidate C and E response-loss markers verified'
+            for marker in \
+              'PASS: R54 E2 grace ACL client deletion denied and historical references protected' \
+              'PASS: R54 E2 reference first concurrent claim denied and shared identities preserved' \
+              'PASS: R54 E2 claim first concurrent and authenticated late references denied' \
+              'PASS: R54 E2 real Storage deletion retired path no reuse and exact protected bytes history'; do
+              test "$(grep -Fxc "Shell: $marker" "$RUNNER_TEMP/r33-sdk-validation.log")" = 1 || test "$(grep -Fxc "$marker" "$RUNNER_TEMP/r33-sdk-validation.log")" = 1
+            done
+            echo 'PASS: R5.4 mandatory disposable E2 receipt cleanup markers verified'
           fi
           # P6 EXIT-trap / injected-fault proofs run after the SDK suite so
           # disposable policy flips cannot leave residual planner/cache state

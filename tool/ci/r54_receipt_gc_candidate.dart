@@ -1,0 +1,180 @@
+part of 'realtime_private_r21_live_test.dart';
+
+// Disposable E2 acceptance. Privileged credentials are sourced only from
+// the fixed loopback CLI stack and never emitted, persisted or shipped.
+Future<String> _r54LocalStorageKey() async {
+  if (Platform.environment['GITHUB_ACTIONS']!='true' ||
+      Platform.environment['SCT_R21_LIVE_TEST']!='1' ||
+      Platform.environment['SCT_R5_INTEGRATED']!='1') {
+    throw StateError('R54 isolated CI required');
+  }
+  final result=await Process.run('supabase',['status','-o','env']);
+  if(result.exitCode!=0) throw StateError('R54 local status failed');
+  final values=<String,String>{};
+  for(final line in (result.stdout as String).split('\n')) {
+    final match=RegExp(r'^([A-Z_]+)=(?:"([^"]*)"|([^\s]+))$').firstMatch(line.trim());
+    if(match!=null) values[match.group(1)!]=match.group(2)??match.group(3)!;
+  }
+  if(values['API_URL']!=_url) throw StateError('R54 nonlocal storage denied');
+  final key=values['SERVICE_ROLE_KEY'];
+  if(key==null || key.isEmpty) throw StateError('R54 local service key missing');
+  return key;
+}
+
+// Force real lock contention in both orders, not sequential simulations.
+// No timeout is enlarged and no process survives an assertion failure.
+Future<Object> _r54GcRace(String first,String second) async {
+  final holder=await Process.start('psql',[
+    '-XAtq','-w','-h','127.0.0.1','-p','54322','-U','postgres','-d','postgres',
+    '-v','ON_ERROR_STOP=1',
+  ],environment:{'PGPASSWORD':'postgres'});
+  final output=StreamIterator(holder.stdout.transform(utf8.decoder).transform(const LineSplitter()));
+  final stderrDone=holder.stderr.drain<void>();
+  Future<Object>? pending;
+  try {
+    holder.stdin.writeln("BEGIN; $first; SELECT 'R54_GC_READY';");
+    await holder.stdin.flush();
+    var ready=false;
+    for(var i=0;i<3;i++) {
+      if(!await output.moveNext().timeout(const Duration(seconds:3))) break;
+      if(output.current=='R54_GC_READY') {ready=true;break;}
+    }
+    expect(ready,isTrue);
+    pending=_sql("SET application_name='r54_gc_contender'; $second")
+      .then<Object>((v)=>v,onError:(Object e,StackTrace _)=>e);
+    final watch=Stopwatch()..start();
+    var blocked=false;
+    while(watch.elapsed<const Duration(seconds:4)) {
+      if(await _sql("SELECT count(*) FROM pg_stat_activity WHERE application_name='r54_gc_contender' AND wait_event_type='Lock'")=='1') {
+        blocked=true;break;
+      }
+      await Future<void>.delayed(const Duration(milliseconds:40));
+    }
+    expect(blocked,isTrue,reason:'R54 real independent lock contention');
+    holder.stdin.writeln("COMMIT; SELECT 'R54_GC_COMMITTED';");
+    await holder.stdin.flush();
+    expect(await output.moveNext().timeout(const Duration(seconds:3)),isTrue);
+    expect(output.current,'R54_GC_COMMITTED');
+  } finally {
+    try {
+      await holder.stdin.close();
+      await holder.exitCode.timeout(const Duration(seconds:5));
+    } finally {
+      holder.kill();
+      await output.cancel();
+      await stderrDone;
+    }
+  }
+  return await pending!;
+}
+
+Future<void> _verifyR54GcCandidate({
+  required _R5Actor coordinator, required _R5Actor helper,
+  required String eventId, required String activePayment,
+  required String orphanPath, required List<String> historicalPaths,
+  required List<int> bytes, required String digest,
+  required Future<String> Function() ledger,
+}) async {
+  final key=await _r54LocalStorageKey();
+  final install=await File('supabase/ci/r54_receipt_gc_candidate.sql').readAsString();
+  await _sql(install);
+  const schema='sct_receipt_gc_private';
+  expect(await _sql("SELECT count(*) FROM pg_namespace WHERE nspname='$schema' AND NOT has_schema_privilege('authenticated',oid,'USAGE') AND NOT has_schema_privilege('anon',oid,'USAGE') AND NOT has_schema_privilege('service_role',oid,'USAGE')"),'1');
+  expect(await _sql("SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='$schema' AND p.proname IN ('claim','ready','complete','touch','reference_guard') AND (has_function_privilege('authenticated',p.oid,'EXECUTE') OR has_function_privilege('anon',p.oid,'EXECUTE') OR has_function_privilege('service_role',p.oid,'EXECUTE'))"),'0');
+  Future<String> claim(String path,{bool grace=true})=>_sql(
+    grace?"SELECT $schema.claim('$path')":"SELECT $schema.claim('$path',interval '0 seconds')");
+  Future<String> ready(String path)=>_sql("SELECT $schema.ready('$path')::int");
+  Future<String> complete(String path)=>_sql("SELECT $schema.complete('$path')::int");
+  Future<String> countRefs(String path)=>_sql("SELECT count(*) FROM public.payment_receipts WHERE storage_path='$path'");
+  final bucket=coordinator.client.storage.from(SupabaseReceiptsRepository.bucket);
+  final reader=helper.client.storage.from(SupabaseReceiptsRepository.bucket);
+  Future<void> sameBytes(String path) async {
+    final data=await reader.download(path);
+    expect(data,bytes);
+    expect(sha256.convert(data).toString(),digest);
+  }
+  Future<void> put(String path)=>bucket.uploadBinary(path,base64Decode(base64Encode(bytes)),
+    fileOptions:const FileOptions(contentType:'image/png',upsert:false)).then<void>((_) {});
+  Map<String,dynamic> metadata(String path)=>{'payment_id':activePayment,
+    'storage_path':path,'file_name':'r54-gc.png','mime_type':'image/png','uploaded_by':coordinator.id};
+  String insertSql(String path)=>"INSERT INTO public.payment_receipts(payment_id,storage_path,file_name,mime_type,uploaded_by) VALUES ('$activePayment','$path','r54-gc.png','image/png','"
+    +coordinator.id+"')";
+  final before=await ledger();
+  expect(await claim(orphanPath),'too_young');
+  expect(await countRefs(orphanPath),'0');
+  expect(await ready(orphanPath),'0');
+  expect(await complete(orphanPath),'0');
+  for(final path in historicalPaths) {
+    expect(await claim(path,grace:false),'referenced');
+    expect(await ready(path),'0');
+    await sameBytes(path);
+  }
+  // An ordinary authenticated client must not be able to remove bytes.
+  try {await bucket.remove([orphanPath]);} on StorageException catch (_) {}
+  await sameBytes(orphanPath);
+  expect(await ledger(),before);
+  stdout.writeln('PASS: R54 E2 grace ACL client deletion denied and historical references protected');
+
+  final firstPath='$eventId/$activePayment/54000000-0000-4000-8000-000000000001.png';
+  final secondPath='$eventId/$activePayment/54000000-0000-4000-8000-000000000002.png';
+  await put(firstPath);
+  await put(secondPath);
+  final first=await _r54GcRace(insertSql(firstPath),
+    "SELECT $schema.claim('$firstPath',interval '0 seconds')");
+  expect(first,'referenced');
+  // Shared path, two distinct actual metadata rows; no reference is discarded.
+  await coordinator.client.from('payment_receipts').insert(metadata(firstPath));
+  expect(await countRefs(firstPath),'2');
+  final sharedIds=await _sql("SELECT jsonb_agg(id ORDER BY id)::text FROM public.payment_receipts WHERE storage_path='$firstPath'");
+  expect(await claim(firstPath,grace:false),'referenced');
+  await sameBytes(firstPath);
+  stdout.writeln('PASS: R54 E2 reference first concurrent claim denied and shared identities preserved');
+
+  final second=await _r54GcRace("SELECT $schema.claim('$secondPath',interval '0 seconds')",
+    insertSql(secondPath));
+  expect(second,isA<_FixtureSqlFailure>());
+  expect((second as _FixtureSqlFailure).state,'P0001');
+  expect(await ready(secondPath),'1');
+  expect(await countRefs(secondPath),'0');
+  await _r5Denied(() async=>await coordinator.client.from('payment_receipts').insert(metadata(secondPath)),
+    'R54_RECEIPT_PATH_RETIRED');
+  expect(await claim(secondPath,grace:false),'already_retired');
+  expect(await complete(secondPath),'0');
+  stdout.writeln('PASS: R54 E2 claim first concurrent and authenticated late references denied');
+
+  // Only the isolated privileged process sends the deletion, once per claim.
+  // No SQL DELETE against storage.objects. On ambiguous response the fence
+  // stays retired; no blind replay and no re-opening of the path.
+  Future<void> removeClaimed(String path) async {
+    expect(await ready(path),'1');
+    final response=await http.delete(Uri.parse('$_url/storage/v1/object/payment-receipts'),
+      headers:{'apikey':key,'Authorization':'Bearer $key','Content-Type':'application/json'},
+      body:jsonEncode({'prefixes':[path]}));
+    expect(response.statusCode>=200 && response.statusCode<300,isTrue,
+      reason:'R54 isolated Storage delete status');
+    expect(await _sql("SELECT count(*) FROM storage.objects WHERE bucket_id='payment-receipts' AND name='$path'"),'0');
+    var absent=false;
+    try {await reader.download(path);} on StorageException catch(error) {
+      absent=['400','404'].contains(error.statusCode.toString());
+    }
+    expect(absent,isTrue);
+    expect(await complete(path),'1');
+    expect(await complete(path),'0');
+    expect(await claim(path,grace:false),'already_retired');
+    expect(await countRefs(path),'0');
+  }
+  final preDeleteLedger=await ledger();
+  expect(await claim(orphanPath,grace:false),'claimed');
+  await removeClaimed(orphanPath);
+  await removeClaimed(secondPath);
+  var uploadDenied=false;
+  try {await put(secondPath);} on StorageException catch(error) {
+    uploadDenied=['400','401','403'].contains(error.statusCode.toString());
+  }
+  expect(uploadDenied,isTrue,reason:'R54 retired upload path denied');
+  expect(await _sql("SELECT count(*) FROM storage.objects WHERE bucket_id='payment-receipts' AND name='$secondPath'"),'0');
+  expect(await ledger(),preDeleteLedger);
+  expect(await _sql("SELECT jsonb_agg(id ORDER BY id)::text FROM public.payment_receipts WHERE storage_path='$firstPath'"),sharedIds);
+  for(final path in [...historicalPaths,firstPath]) {await sameBytes(path);}
+  stdout.writeln('PASS: R54 E2 real Storage deletion retired path no reuse and exact protected bytes history');
+}

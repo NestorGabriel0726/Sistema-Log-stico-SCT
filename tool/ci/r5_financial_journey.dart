@@ -437,6 +437,10 @@ Future<void> _verifyR5FinancialJourney({
     expect(await (helperUpload as RemoteReceiptAccess).download(receipt),bytes);
     expect((jsonDecode(await storedPaths()) as List).toSet(),pathsAfterFault);
     stdout.writeln('PASS: R54 C committed reversal response lost one write exact historical identities');
+    stage='receipt_gc_candidate';
+    await _verifyR54GcCandidate(coordinator:coordinator,helper:helper,eventId:eid,
+      activePayment:pix,orphanPath:orphanPath,historicalPaths:[path,recoveredPath],
+      bytes:bytes,digest:digest,ledger:ledger);
     await _betaAssertFailClosedState();
   } catch(error,stack) {
     final line=RegExp(r'r5_financial_journey\.dart(?::|\s+)(\d+):\d+').firstMatch(stack.toString())?.group(1)??'unavailable';
