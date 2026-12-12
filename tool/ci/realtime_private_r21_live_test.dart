@@ -2825,6 +2825,115 @@ Future<void> _diagnoseR44Capture(SupabaseClient client,String event,
   }
 }
 
+/// Diagnose the installed parameterized capture, actual staging and JIT.
+/// A candidate LEFT LATERAL lookup retains every source RLS predicate and
+/// missing-day NULL semantics. All profiles rollback; no acceptance retry.
+Future<void> _diagnoseR44InstalledStaging(SupabaseClient client,String event) async {
+  final installed=jsonDecode(await _sql(
+    "SELECT jsonb_build_object('body',p.prosrc,'sha256',"
+    "encode(sha256(convert_to(p.prosrc,'UTF8')),'hex'))::text "
+    "FROM pg_proc p JOIN pg_roles r ON r.oid=p.proowner "
+    "WHERE p.oid='sct_financial_snapshot_private.open_snapshot(uuid,uuid,uuid)'::regprocedure "
+    "AND r.rolname='sct_financial_snapshot_executor' AND NOT r.rolsuper "
+    "AND NOT r.rolbypassrls AND NOT r.rolcanlogin AND p.prosecdef")) as Map;
+  final body=installed['body'] as String;
+  final digest=installed['sha256'] as String;
+  expect(RegExp(r'^[0-9a-f]{64}$').hasMatch(digest),isTrue);
+  const first='  WITH ctx AS MATERIALIZED (';
+  const last='FROM records ORDER BY k,id LIMIT 100001;';
+  expect(body.split(first),hasLength(2));
+  expect(body.split(last),hasLength(2));
+  final capture=body.substring(body.indexOf(first),body.indexOf(last)+last.length)
+    .replaceAll(RegExp(r'\bp_environment_id\b'),r'$1')
+    .replaceAll(RegExp(r'\bp_event_id\b'),r'$2')
+    .replaceAll(RegExp(r'\bp_passage_id\b'),r'$3')
+    .replaceAll(RegExp(r'\bv_id\b'),r'$4');
+  const oldJoin='LEFT JOIN public.passenger_days pd ON pd.id=pa.passenger_day_id';
+  const newJoin='LEFT JOIN LATERAL (SELECT src.id,src.event_passenger_id,src.event_day_id '
+    'FROM public.passenger_days src WHERE src.id=pa.passenger_day_id OFFSET 0) pd ON true';
+  expect(capture.split(oldJoin),hasLength(2));
+  final candidate=capture.replaceFirst(oldJoin,newJoin);
+  final claims=jsonDecode(utf8.decode(base64Url.decode(base64Url.normalize(
+    client.auth.currentSession!.accessToken.split('.')[1])))) as Map;
+  final uid=client.auth.currentUser!.id,session=claims['session_id'] as String;
+  for(final value in [uid,session,event,_congregation]) {
+    expect(RegExp(r'^[0-9a-f-]{36}$').hasMatch(value),isTrue);
+  }
+  const sid='00000000-0000-4000-8000-000000000003';
+  final initialJit=await _sql("SHOW jit");
+  expect(['on','off'].contains(initialJit),isTrue);
+  stdout.writeln('R44B2_INSTALLED_SOURCE sha256=$digest jit=$initialJit');
+  Future<void> noResidue() async {
+    expect(await _sql("SELECT count(*) FROM sct_financial_snapshot_private.snapshots WHERE id='$sid'"),'0');
+    expect(await _sql("SELECT count(*) FROM sct_financial_snapshot_private.rows WHERE snapshot_id='$sid'"),'0');
+  }
+  final signatures=<String,String>{};
+  for(final profile in [
+    ('installed_custom','force_custom_plan',initialJit,capture),
+    ('installed_generic','force_generic_plan',initialJit,capture),
+    ('installed_custom_nojit','force_custom_plan','off',capture),
+    ('candidate_custom','force_custom_plan',initialJit,candidate),
+    ('candidate_generic','force_generic_plan',initialJit,candidate),
+  ]) {
+    final (name,mode,jit,statement)=profile;
+    await noResidue();
+    try {
+      final raw=await _sql("BEGIN; SET LOCAL ROLE sct_financial_snapshot_executor; "
+        "SET LOCAL statement_timeout='8s'; SET LOCAL plan_cache_mode='$mode'; SET LOCAL jit='$jit'; "
+        "SET LOCAL request.jwt.claim.sub='$uid'; "
+        "SET LOCAL request.jwt.claims='{\"sub\":\"$uid\",\"role\":\"authenticated\",\"session_id\":\"$session\"}'; "
+        "INSERT INTO sct_financial_snapshot_private.snapshots "
+        "SELECT '$sid'::uuid,auth.uid(),'$session'::uuid,'$_congregation'::uuid,'$event'::uuid,NULL::uuid,"
+        "pg_catalog.clock_timestamp()+interval '5 minutes',g.generation,COALESCE(e.generation,0) "
+        "FROM sct_financial_snapshot_private.authority_generation g "
+        "LEFT JOIN sct_financial_snapshot_private.environment_generation e "
+        "ON e.environment_id='$_congregation' WHERE g.singleton; "
+        "PREPARE r44_staging(uuid,uuid,uuid,uuid) AS $statement "
+        "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON, TIMING OFF) EXECUTE r44_staging("
+        "'$_congregation','$event',NULL,'$sid'); "
+        "SELECT jsonb_build_object('rows',count(*),'sha256',encode(sha256(convert_to("
+        "coalesce(jsonb_agg(to_jsonb(r) ORDER BY r.ordinal),'[]'::jsonb)::text,'UTF8')),'hex'))::text "
+        "FROM sct_financial_snapshot_private.rows r WHERE snapshot_id='$sid'; ROLLBACK;");
+      final lines=raw.split('\n');
+      final signature=jsonDecode(lines.removeLast()) as Map;
+      expect(signature['rows'],504);
+      final hash=signature['sha256'] as String;
+      expect(RegExp(r'^[0-9a-f]{64}$').hasMatch(hash),isTrue);
+      final document=(jsonDecode(lines.join('\n')) as List).single as Map;
+      final plan=document['Plan'] as Map;
+      final nodes=<Map>[];
+      void walk(Map node) {
+        nodes.add(node);
+        for(final child in (node['Plans'] as List? ?? const [])) { walk(child as Map); }
+      }
+      walk(plan);
+      final hot=nodes.where((n)=>n.containsKey('Relation Name')).toList()
+        ..sort((a,b)=>((b['Shared Hit Blocks'] as num?)??0).compareTo((a['Shared Hit Blocks'] as num?)??0));
+      final jitInfo=document['JIT'] as Map?;
+      final triggers=(document['Triggers'] as List?)??const [];
+      final calls=triggers.fold<num>(0,(sum,t)=>sum+((t['Calls'] as num?)??0));
+      signatures[name]=hash;
+      stdout.writeln('R44B2_INSTALLED_STAGING profile=$name rows=504 '
+        'execution_ms=${document['Execution Time']} planning_ms=${document['Planning Time']} '
+        'shared_hits=${plan['Shared Hit Blocks']??0} shared_reads=${plan['Shared Read Blocks']??0} '
+        'temp_reads=${plan['Temp Read Blocks']??0} temp_writes=${plan['Temp Written Blocks']??0} '
+        'jit_functions=${jitInfo?['Functions']??0} trigger_calls=$calls '
+        'hot_nodes=${hot.take(6).map((n)=>[n['Relation Name'],n['Node Type'],n['Actual Rows'],n['Actual Loops'],n['Shared Hit Blocks']]).toList()}');
+    } catch(error) {
+      final category=error is _FixtureSqlFailure?error.state:_safeError(error);
+      stdout.writeln('R44B2_INSTALLED_STAGING profile=$name outcome=error category=$category');
+    } finally {
+      await noResidue();
+    }
+  }
+  if(signatures.length>=2) {
+    expect(signatures.values.toSet(),hasLength(1));
+    stdout.writeln('PASS: R44B2 installed staging diagnostic exact payload parity profiles=${signatures.length}');
+  }
+  await noResidue();
+  stdout.writeln('PASS: R44B2 installed staging diagnostic no residual rows');
+}
+
 /// R4.4B1: real release reads in three concurrent authorized sessions,
 /// three rounds, with two unauthorized sessions. CI-only instrumentation.
 Future<void> _measureR44Finance(String pilotEvent, String sourceMarginEvent, List<SupabaseClient> clients,
@@ -2987,6 +3096,13 @@ Future<void> _measureR44Finance(String pilotEvent, String sourceMarginEvent, Lis
       }));
     } on PostgrestException catch (error) {
       if(error.code=='57014') {
+        try {
+          await _diagnoseR44InstalledStaging(writer,event);
+        } catch (diagnosticError) {
+          final category=diagnosticError is _FixtureSqlFailure
+            ?diagnosticError.state:_safeError(diagnosticError);
+          stdout.writeln('R44B2_INSTALLED_STAGING outcome=error category=$category');
+        }
         try {
           await _diagnoseR44Capture(writer,event);
         } catch (diagnosticError) {
