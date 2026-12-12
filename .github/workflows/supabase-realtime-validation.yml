@@ -312,6 +312,15 @@ jobs:
               exit 1
             fi
             echo 'PASS: R5.3 mandatory J04 contextual server client seat parity verified'
+            for marker in \
+              'PASS: R54 J05 exact partial ambiguous reconciliation and excess' \
+              'PASS: R54 J05 independent SQL identities cents and Dashboard history parity' \
+              'PASS: R54 J05 read-only helper and unauthorized actors rejected without mutation' \
+              'PASS: R54 J06 private Storage real bytes digest metadata and role denial' \
+              'PASS: R54 J05 logical reversal and R54 J06 historical receipt preserved'; do
+              test "$(grep -Fxc "Shell: $marker" "$RUNNER_TEMP/r33-sdk-validation.log")" = 1 || test "$(grep -Fxc "$marker" "$RUNNER_TEMP/r33-sdk-validation.log")" = 1
+            done
+            echo 'PASS: R5.4 mandatory J05 and J06 initial Storage markers verified'
           fi
           # P6 EXIT-trap / injected-fault proofs run after the SDK suite so
           # disposable policy flips cannot leave residual planner/cache state

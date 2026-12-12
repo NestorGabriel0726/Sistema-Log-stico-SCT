@@ -846,3 +846,7 @@ R5.2: `1a1209f4227eb61fe503adeb909ff6b36a5940df` — seis workflows/11 jobs apro
 ### R5.3-C1 executada — C2/C4 candidato e C3 contrato puro
 
 Database #348 em `8e1fef456230d08113e9b98d2c5f34e14e03ed1b`: 78/78 hashes, 637 arquivos, 337 R53_SOURCE, catálogo instalado e 1075 pgTAP. Realtime #307 falhou no gate histórico 57014 (8007 ms), sem alteração de timeout; divergência de assento novamente reproduzida. [Registro C2/C4 e C3](r53-colo-contextual-c2-candidate.md). SQL candidato em transação descartável com rollback exato e testes de compatibilidade; contrato Flutter contextual e novos testes puros, sem migrar consumidores até promover M79. Ainda sem homologação C2–C6; não iniciar R5.4/R6/F5. Autorização M79 preservada.
+
+### R5.3 homologada — R5.4 iniciada
+
+`8e89d83a2942a69bc8b58f7b41f4ee7701532349`: seis workflows/11 jobs (Database 363, Flutter 437, Realtime 322, Secret Scan 224, Firebase 244, Session Gate 248), 1516 Flutter, 1075 pgTAP, 79 migrations, rollback CLI, cinco corridas C5, reset limpo, J04 contextual e gates acumulados aprovados. Risco residual 57014 documentado; diagnósticos intactos. R5.4 J05/J06 iniciada com [auditoria e candidato integrado](r54-financial-receipts-audit.md); C/E/F pendentes. Sem autorização hospedada, sem R5.5/R6/F5.

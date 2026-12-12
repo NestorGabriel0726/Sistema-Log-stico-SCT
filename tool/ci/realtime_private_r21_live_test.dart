@@ -60,9 +60,12 @@ import 'package:transport_logistics/data/repositories/supabase_invitations_repos
 import 'package:transport_logistics/domain/identity_models.dart' show PendingInviteContext;
 import 'package:transport_logistics/domain/authorization/authorization_models.dart' show EventAccessRole, AssignmentScopeKind;
 import 'package:transport_logistics/domain/repositories/access_assignments_repository.dart';
+import 'package:transport_logistics/domain/repositories/passages_repository.dart';
+import 'package:transport_logistics/domain/repositories/receipts_repository.dart';
 
 part 'r5_identity_journey.dart';
 part 'r5_registration_journey.dart';
+part 'r5_financial_journey.dart';
 
 const _url = 'http://127.0.0.1:54321';
 const _congregation = 'e2210000-0000-4000-8000-000000000003';
