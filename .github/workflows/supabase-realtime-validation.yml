@@ -380,6 +380,15 @@ jobs:
             marker='PASS: R54 E5 native expiry without user signature exact abandoned resource and metadata cleanup'
             test "$(grep -Fxc "Shell: $marker" "$RUNNER_TEMP/r33-sdk-validation.log")" = 1 || test "$(grep -Fxc "$marker" "$RUNNER_TEMP/r33-sdk-validation.log")" = 1
             echo 'PASS: R5.4 mandatory E5 independent login physical backend signed TUS verified'
+            for marker in \
+              'PASS: R55 J07 partial explicit payment cannot allocate and exact state preserved' \
+              'PASS: R55 J07 exact six paying days covered without exempt Colo destination' \
+              'PASS: R55 J07 actor scope foreign stop and missing guardian denials exact' \
+              'PASS: R55 J07 exact eight active identities two days vehicles stops and financial invariance' \
+              'PASS: R55 J07 contextual seat people and Dashboard SQL parity four vehicle days'; do
+              test "$(grep -Fxc "Shell: $marker" "$RUNNER_TEMP/r33-sdk-validation.log")" = 1 || test "$(grep -Fxc "$marker" "$RUNNER_TEMP/r33-sdk-validation.log")" = 1
+            done
+            echo 'PASS: R55 mandatory initial J07 allocation markers verified'
           fi
           # P6 EXIT-trap / injected-fault proofs run after the SDK suite so
           # disposable policy flips cannot leave residual planner/cache state

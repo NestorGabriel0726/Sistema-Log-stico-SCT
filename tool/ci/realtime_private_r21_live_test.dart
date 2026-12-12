@@ -67,6 +67,7 @@ part 'r5_identity_journey.dart';
 part 'r5_registration_journey.dart';
 part 'r5_financial_journey.dart';
 part 'r54_receipt_gc_candidate.dart';
+part 'r55_initial_allocation.dart';
 
 const _url = 'http://127.0.0.1:54321';
 const _congregation = 'e2210000-0000-4000-8000-000000000003';
