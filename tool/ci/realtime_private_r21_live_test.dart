@@ -5315,6 +5315,29 @@ Future<void> _verifyPassengerPagination(String key,
       // Re-normalize statistics immediately before the timed event-wide CAPTURE
       // under the fixed 8s budget. No timeout/volume change.
       step?.call('r42c2b_root_volume_capture');
+      Map<String,dynamic>? installedManifest;
+      if (setIdentityCandidate != null) {
+        step?.call('r54_m82_installed_root');
+        await _prepareR44Stats('m82_installed_root');
+        final clock=Stopwatch()..start();
+        final installed=Map<String,dynamic>.from(await openPaged(financialEvent) as Map);
+        clock.stop();
+        final installedSid=installed['id'] as String;
+        expect(RegExp(r'^[0-9a-f-]{36}$').hasMatch(installedSid),isTrue);
+        try {
+          expect(clock.elapsedMilliseconds,lessThanOrEqualTo(8000));
+          expect(installed['count'],25013);
+          expect(installed['page_hashes'],hasLength(251));
+          installedManifest=installed;
+          stdout.writeln('R54_M82_INSTALLED_CAPTURE rows=25013 pages=251 elapsed_ms=${clock.elapsedMilliseconds}');
+        } finally {
+          expect(await closePaged(installedSid),isTrue);
+        }
+        expect(await _sql("SELECT count(*) FROM sct_financial_snapshot_private.rows WHERE snapshot_id='$installedSid'"),'0');
+        // Historical control only. The migration remains recorded and the
+        // original policies are replaced again before acceptance continues.
+        await setIdentityCandidate(false);
+      }
       await _prepareR44Stats('root_volume_pre_capture');
       final baselineManifest = Map<String, dynamic>.from(await openRootWithFailureDiagnostics() as Map);
       var rootManifest = baselineManifest;
@@ -5324,6 +5347,10 @@ Future<void> _verifyPassengerPagination(String key,
         expect(baselineManifest['count'],25013);
         expect(baselineManifest['page_hashes'],hasLength(251));
         expect(await closePaged(baselineSid),isTrue);
+        expect(installedManifest,isNotNull);
+        expect(installedManifest!['counts'],baselineManifest['counts']);
+        expect(installedManifest['page_hashes'],baselineManifest['page_hashes']);
+        stdout.writeln('PASS: R54 M82 installed full signed HTTP exact digest parity');
         expect(await _sql("SELECT count(*) FROM sct_financial_snapshot_private.rows WHERE snapshot_id='$baselineSid'"),'0');
         step?.call('r54_identity_candidate_install');
         await setIdentityCandidate(true);
@@ -6131,7 +6158,7 @@ void main() {
     StreamSubscription<int>? oldSnapshot;
     final pkceStorage = _MemoryPkceStorage();
     var stage = 'local_key';
-    var identityCandidateInstalled = false;
+    var identityCandidateInstalled = Platform.environment['SCT_R5_INTEGRATED']=='1';
     void step(String next) {
       stdout.writeln('R21_SDK completed=$stage next=$next');
       stage = next;
@@ -6352,11 +6379,9 @@ void main() {
       step('r45_chronological');
       await _verifyR45Chronological(key,id);
       step('r45_verified');
-      if (identityCandidateInstalled) {
-        step('r54_identity_candidate_restore');
-        await _setR54IdentityCandidate(false);
-        identityCandidateInstalled=false;
-        stdout.writeln('PASS: R54 identity candidate restored after R42 R43 R44 R45 acceptance');
+      if (Platform.environment['SCT_R5_INTEGRATED']=='1') {
+        expect(identityCandidateInstalled,isTrue);
+        stdout.writeln('PASS: R54 M82 candidate retained after R42 R43 R44 R45 acceptance');
       }
       // Dart P6 finally proofs: after the complete SDK suite (R41–R45), so
       // open/restore churn cannot disturb ANALYZE-sensitive R42 CAPTURE or R43C
@@ -6373,8 +6398,8 @@ void main() {
     } finally {
       // Cleanup must not replace an original diagnostic with a raw SDK error.
       try {
-        if (identityCandidateInstalled) {
-          await _setR54IdentityCandidate(false);
+        if (Platform.environment['SCT_R5_INTEGRATED']=='1' && !identityCandidateInstalled) {
+          await _setR54IdentityCandidate(true);
         }
         await iterator?.cancel();
         await secondIterator?.cancel();
