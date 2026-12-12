@@ -33,7 +33,30 @@ class _R54WriteBoundary extends http.BaseClient {
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
     if (request.method != _method || request.url.path != _path) {
-      return _inner.send(request);
+      // Emit only fixed endpoint labels, not URLs, claims, IDs or bodies.
+      final path=request.url.path;
+      const reads={
+        '/rest/v1/passages':'passages',
+        '/rest/v1/passage_passengers':'links',
+        '/rest/v1/payments':'payments',
+        '/rest/v1/payment_allocations':'allocations',
+        '/rest/v1/passage_financial_summary':'summary',
+        '/rest/v1/rpc/has_event_permission':'authority',
+        '/rest/v1/events':'events',
+      };
+      final label=reads[path];
+      if(label==null || !(request.method=='GET' ||
+          (request.method=='POST' && label=='authority'))) {
+        return _inner.send(request);
+      }
+      final timer=Stopwatch()..start();
+      final response=await _inner.send(request);
+      timer.stop();
+      // Server/transport to headers; the original response is unchanged.
+      if(timer.elapsedMilliseconds>=100) {
+        stdout.writeln('R54_LEGACY_HTTP endpoint=$label status=${response.statusCode} headers_ms=${timer.elapsedMilliseconds}');
+      }
+      return response;
     }
     attempts++;
     if (attempts != 1 || _beforeSend) {

@@ -6184,6 +6184,88 @@ Future<void> _verifyPassengerPagination(String key,
         final b2=await captureArm('candidate_after');
         await smallArm('candidate_after');
         stdout.writeln('PASS: R54 M82 small scope B-A-B legacy and snapshot exact parity');
+
+        // The B-A-B measurements isolate the legacy summary path from M82.
+        // Compare the real installed view with a row-correlated aggregate
+        // candidate under identical full JWT claims, role, and 8s SQL bound.
+        // Read-only, transaction-local JIT control; no API config or DDL change.
+        Future<void> probeLegacySummary() async {
+          expect(client.auth.currentSession!.accessToken==signedToken,isTrue);
+          final claims=jsonEncode(releaseClaims).replaceAll("'","''");
+          expect(releaseClaims['sub'],user);
+          final baseline="SELECT passage_id,event_id,total_expected_cents,total_paid_cents "
+            "FROM public.passage_financial_summary WHERE event_id='$dashEvent' "
+            "AND passage_status<>'CANCELLED'";
+          final candidate="""
+            SELECT p.id AS passage_id,p.event_id,
+              coalesce(f.expected,0)::integer AS total_expected_cents,
+              coalesce(pay.paid,0)::integer AS total_paid_cents
+            FROM public.passages p
+            JOIN public.events e ON e.id=p.event_id
+            LEFT JOIN LATERAL (
+              SELECT sum(CASE WHEN ep.id IS NULL OR NOT public.is_paying_passenger(
+                ep.category,ep.birth_date_snapshot,e.start_date,e.minimum_paying_age)
+                THEN 0::bigint ELSE (SELECT count(pd.id) FROM public.passenger_days pd
+                  WHERE pd.event_passenger_id=ep.id)*e.daily_fare_cents END) AS expected
+              FROM public.passage_passengers pp
+              LEFT JOIN public.event_passengers ep ON ep.id=pp.event_passenger_id
+              WHERE pp.passage_id=p.id
+            ) f ON true
+            LEFT JOIN LATERAL (
+              SELECT sum(py.amount_cents) AS paid FROM public.payments py
+              WHERE py.passage_id=p.id AND py.status='ACTIVE'
+            ) pay ON true
+            WHERE p.event_id='$dashEvent' AND p.status<>'CANCELLED'
+          """;
+          String? oracle;
+          for(final scope in ['event','detail','terminal']) {
+            oracle=null;
+            final predicate=scope=='detail'?" AND q.passage_id='$dashPassage'":
+              scope=='terminal'?" AND q.passage_id>'$dashPassage'":'';
+            for(final arm in ['baseline_default','baseline_jit_off','lateral_default','baseline_repeat']) {
+              final query="SELECT * FROM (${arm=='lateral_default'?candidate:baseline}) q$predicate ORDER BY passage_id LIMIT 200";
+              final prefix="BEGIN READ ONLY; SET LOCAL ROLE authenticated; "
+                "SET LOCAL statement_timeout='8s'; SET LOCAL request.jwt.claim.sub=''; "
+                "SET LOCAL request.jwt.claims='$claims'; ";
+              final settings=arm=='baseline_jit_off'?"SET LOCAL jit=off; ":'';
+              final signature=await _sql("$prefix$settings SELECT coalesce(jsonb_agg(to_jsonb(x) ORDER BY x.passage_id),'[]'::jsonb)::text FROM ($query) x; ROLLBACK;");
+              final rows=jsonDecode(signature) as List;
+              expect(rows.length,scope=='terminal'?0:1);
+              oracle??=signature;
+              expect(signature,oracle,reason:'R54 legacy candidate exact four-column parity');
+              if(rows.isNotEmpty) {
+                expect(rows.single['passage_id'],dashPassage);
+                expect(rows.single['event_id'],dashEvent);
+                expect(rows.single['total_expected_cents'],20000);
+              }
+              final raw=await _sql("$prefix$settings EXPLAIN (ANALYZE, BUFFERS, SETTINGS, FORMAT JSON) $query; ROLLBACK;");
+              final plan=(jsonDecode(raw) as List).single as Map;
+              final jit=plan['JIT'] as Map?;
+              final timing=jit?['Timing'] as Map?;
+              final scans=<String,int>{};
+              void visit(Map node) {
+                final relation=node['Relation Name'];
+                if(relation is String && ['payments','passages','passage_passengers',
+                    'event_passengers','passenger_days','events'].contains(relation)) {
+                  final key='$relation:${node['Node Type']}';
+                  final visited=((node['Actual Rows'] as num?)??0)*((node['Actual Loops'] as num?)??0);
+                  scans[key]=(scans[key]??0)+visited.round();
+                }
+                for(final child in (node['Plans'] as List? ?? const [])) {
+                  visit(child as Map);
+                }
+              }
+              visit(plan['Plan'] as Map);
+              stdout.writeln('R54_LEGACY_PLAN scope=$scope arm=$arm rows=${rows.length} '
+                'planning_ms=${plan['Planning Time']} execution_ms=${plan['Execution Time']} '
+                'jit_functions=${jit?['Functions']??0} jit_ms=${timing?['Total']??0} '
+                'scan_rows=$scans');
+            }
+          }
+          stdout.writeln('PASS: R54 legacy summary candidate exact four-column parity event detail terminal no installed changes');
+        }
+
+        await probeLegacySummary();
         // Require a substantial paired gain on both sides of the warm
         // control, not merely a fast second invocation of the same plan.
         // This is a candidate acceptance criterion, not a timeout change.
