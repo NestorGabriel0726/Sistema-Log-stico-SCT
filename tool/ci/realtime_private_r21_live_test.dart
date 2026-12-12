@@ -4959,62 +4959,112 @@ Future<void> _verifyPassengerPagination(String key,
         expect(RegExp(r'^[01]:[01]$').hasMatch(uidSource),isTrue);
         final fullSize=utf8.encode(original).length,minimalSize=utf8.encode(minimal).length;
         stdout.writeln('R54_CONTEXT_UID_SOURCE legacy_and_json=$uidSource full_claim_bytes=$fullSize minimal_claim_bytes=$minimalSize');
+        // Use the real disposable PostgREST login, not SET SESSION
+        // AUTHORIZATION from the CLI postgres role. Never emit its URI.
+        final roleFlags=await _sql("SELECT "
+          "(SELECT rolsuper::int FROM pg_roles WHERE rolname=current_user)||':'||"
+          "(SELECT rolcanlogin::int FROM pg_roles WHERE rolname='authenticator')");
+        expect(RegExp(r'^[01]:[01]$').hasMatch(roleFlags),isTrue);
+        stdout.writeln('R54_CONTEXT_LOGIN_ROLE postgres_super_authenticator_login=$roleFlags');
+        final containers=await Process.run('docker',['ps','--format','{{.Names}}']);
+        expect(containers.exitCode,0,reason:'R54 local container listing');
+        final names=(containers.stdout as String).split('\n').map((s)=>s.trim()).toList();
+        final rests=names.where((s)=>RegExp(r'^supabase_rest_[A-Za-z0-9_.-]+$').hasMatch(s)).toList();
+        expect(rests.length,1,reason:'R54 exactly one disposable REST container');
+        final rest=rests.single;
+        final db='supabase_db_'+rest.substring('supabase_rest_'.length);
+        expect(names.contains(db),isTrue,reason:'R54 matching disposable database');
+        final config=await Process.run('docker',['inspect','--format',
+          '{{range .Config.Env}}{{println .}}{{end}}',rest]);
+        expect(config.exitCode,0,reason:'R54 local REST config read');
+        final uris=(config.stdout as String).split('\n')
+          .where((s)=>s.startsWith('PGRST_DB_URI=')).toList();
+        expect(uris.length,1,reason:'R54 exactly one local REST DB URI');
+        final uri=Uri.tryParse(uris.single.substring('PGRST_DB_URI='.length));
+        // Connect only to the fixed local CI fixture, never a URI-provided host.
+        if(uri==null || !['postgres','postgresql'].contains(uri.scheme) ||
+            ![db,'db'].contains(uri.host) || uri.path!='/postgres' ||
+            (uri.hasPort && uri.port!=5432)) {
+          throw StateError('R54 unexpected disposable REST URI shape');
+        }
+        final separator=uri.userInfo.indexOf(':');
+        if(separator<0 ||
+            Uri.decodeComponent(uri.userInfo.substring(0,separator))!='authenticator') {
+          throw StateError('R54 unexpected disposable REST login');
+        }
+        final password=Uri.decodeComponent(uri.userInfo.substring(separator+1));
+        expect(password.isNotEmpty,isTrue,reason:'R54 local login available');
         final input=StringBuffer()
-          ..writeln(r'\set ON_ERROR_STOP on')
-          ..writeln('SET SESSION AUTHORIZATION authenticator;')
-          ..writeln(r'\set ON_ERROR_STOP off');
-        // One persistent backend; each trial uses its own transaction
-        // and fixed 8s statement budget. Separate statements avoid counting
-        // context setup in the timed SQL RPC.
-        for(final profile in ['full_json_only','full_with_sub','minimal_json_only','full_json_reused']) {
+          ..writeln(r'\set ON_ERROR_STOP on');
+        // One actual authenticator backend; each trial rolls back. Stop
+        // on context/setup errors; only the measured RPC may time out.
+        const profiles=['full_json_only','full_with_sub','minimal_json_only','full_json_reused'];
+        for(final profile in profiles) {
           final payload=profile=='minimal_json_only'?minimal:original;
           final sub=profile=='full_with_sub'?user:'';
+          input.writeln(r'\echo R54_CONTEXT_BEGIN '+profile);
           input.writeln('BEGIN;');
           input.writeln('SET LOCAL ROLE authenticated;');
           input.writeln("SET LOCAL statement_timeout='8s';");
           input.writeln("SET LOCAL request.jwt.claim.sub='$sub';");
           input.writeln("SET LOCAL request.jwt.claims=${sqlLiteral(payload)};");
-          input.writeln("SELECT (auth.uid()='$user'::uuid AND auth.jwt()->>'session_id'='$releaseSession' AND current_user='authenticated' AND session_user='authenticator')::int;");
-          input.writeln(r'\echo R54_CONTEXT_AUTH '+profile+r' :SQLSTATE');
+          input.writeln("SELECT coalesce((auth.uid()='$user'::uuid AND auth.jwt()->>'session_id'='$releaseSession' AND current_user='authenticated' AND session_user='authenticator')::int,0) AS auth_ok "+r'\gset');
+          input.writeln(r'\echo R54_CONTEXT_AUTH '+profile+r' :SQLSTATE :auth_ok');
+          input.writeln(r'\if :auth_ok');
+          input.writeln(r'\set ON_ERROR_STOP off');
           input.writeln(r'\timing on');
           input.writeln("SELECT (public.sct_financial_snapshot_open('$_congregation','$financialEvent',NULL) IS NOT NULL)::int;");
           input.writeln(r'\echo R54_CONTEXT_RPC '+profile+r' :SQLSTATE');
           input.writeln(r'\timing off');
+          input.writeln(r'\set ON_ERROR_STOP on');
+          input.writeln(r'\endif');
           input.writeln('ROLLBACK;');
         }
         final process=await Process.start('psql',[
-          '-XAtqw','-h','127.0.0.1','-p','54322','-U','postgres','-d','postgres',
-          '-v','VERBOSITY=verbose',
-        ],environment:{'PGPASSWORD':'postgres'});
+          '-XAtw','-h','127.0.0.1','-p','54322','-U','authenticator','-d','postgres',
+          '-v','ON_ERROR_STOP=1','-v','VERBOSITY=verbose',
+        ],environment:{'PGPASSWORD':password});
         final output=process.stdout.transform(utf8.decoder).join();
-        final errors=process.stderr.drain<void>();
+        final errors=process.stderr.transform(utf8.decoder).join();
         try {
           process.stdin.write(input.toString());
+          await process.stdin.flush();
           await process.stdin.close();
           final exit=await process.exitCode;
           final result=await output;
-          await errors;
-          expect(exit,0,reason:'R54 persistent diagnostic process');
+          final stderr=await errors;
+          // Never print raw psql output, SQL text, claims or credentials.
+          final states=RegExp(r'(?:ERROR|FATAL):\s+([0-9A-Z]{5}):')
+            .allMatches(stderr).map((m)=>m.group(1)!).toSet().toList()..sort();
+          stdout.writeln('R54_CONTEXT_PROCESS exit=$exit sqlstates=$states');
           final lines=result.split('\n').map((l)=>l.trim()).where((l)=>l.isNotEmpty).toList();
-          var auths=0,rpcs=0;
+          final begins=<String>[],auths=<String>[],rpcs=<String>[];
           for(var i=0;i<lines.length;i++) {
             final line=lines[i];
-            if(RegExp(r'^R54_CONTEXT_AUTH (full_json_only|full_with_sub|minimal_json_only|full_json_reused) 00000$').hasMatch(line)) {
-              expect(i>0 && lines[i-1]=='1',isTrue);
-              auths++;
+            final begin=RegExp(r'^R54_CONTEXT_BEGIN (full_json_only|full_with_sub|minimal_json_only|full_json_reused)$').firstMatch(line);
+            if(begin!=null) {begins.add(begin.group(1)!);stdout.writeln(line);}
+            final auth=RegExp(r'^R54_CONTEXT_AUTH (full_json_only|full_with_sub|minimal_json_only|full_json_reused) ([0-9A-Z]{5}) ([01])$').firstMatch(line);
+            if(auth!=null) {
               stdout.writeln(line);
+              expect(auth.group(2),'00000');
+              expect(auth.group(3),'1',reason:'R54 exact live subject/session and roles');
+              auths.add(auth.group(1)!);
             }
-            if(RegExp(r'^R54_CONTEXT_RPC (full_json_only|full_with_sub|minimal_json_only|full_json_reused) (00000|57014)$').hasMatch(line)) {
+            final rpc=RegExp(r'^R54_CONTEXT_RPC (full_json_only|full_with_sub|minimal_json_only|full_json_reused) (00000|57014)$').firstMatch(line);
+            if(rpc!=null) {
+              stdout.writeln(line);
               expect(i>0,isTrue);
               final timing=lines[i-1];
               expect(RegExp(r'^Time: [0-9.]+ ms(?: \([0-9:.]+\))?$').hasMatch(timing),isTrue);
-              if(line.endsWith('00000')) {expect(i>1 && lines[i-2]=='1',isTrue);}
-              rpcs++;
-              stdout.writeln('$line $timing');
+              stdout.writeln('R54_CONTEXT_TIMING ${rpc.group(1)} $timing');
+              if(rpc.group(2)=='00000') {expect(i>1 && lines[i-2]=='1',isTrue);}
+              rpcs.add(rpc.group(1)!);
             }
           }
-          expect(auths,4);
-          expect(rpcs,4);
+          expect(exit,0,reason:'R54 persistent diagnostic process');
+          expect(begins,profiles);
+          expect(auths,profiles);
+          expect(rpcs,profiles);
         } finally {
           process.kill();
           expect(await _sql("SELECT count(*) FROM sct_financial_snapshot_private.snapshots "
