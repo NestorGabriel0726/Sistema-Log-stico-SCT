@@ -8,6 +8,8 @@ CREATE TABLE sct_receipt_gc_private.paths (
   ever_referenced boolean NOT NULL DEFAULT false,
   state text NOT NULL DEFAULT 'open' CHECK (state IN ('open','claimed','deleted')),
   object_id uuid,
+  object_version text,
+  dispatched_at timestamptz,
   claimed_at timestamptz,
   deleted_at timestamptz,
   CHECK (state = 'open' OR (NOT ever_referenced AND object_id IS NOT NULL AND claimed_at IS NOT NULL)),
@@ -68,7 +70,7 @@ WITH CHECK (CASE WHEN bucket_id='payment-receipts' THEN sct_receipt_gc_private.u
 CREATE FUNCTION sct_receipt_gc_private.claim(p_path text,p_age interval DEFAULT interval '24 hours')
 RETURNS text LANGUAGE plpgsql VOLATILE SET search_path='' AS $$
 DECLARE f sct_receipt_gc_private.paths%ROWTYPE;
-DECLARE v_id uuid; v_created timestamptz; v_updated timestamptz;
+DECLARE v_id uuid; v_version text; v_created timestamptz; v_updated timestamptz;
 BEGIN
   IF pg_catalog.current_setting('transaction_isolation') <> 'read committed'
      OR p_age IS NULL OR p_age < interval '0 seconds' THEN
@@ -84,13 +86,13 @@ BEGIN
   IF f.ever_referenced OR EXISTS(SELECT 1 FROM public.payment_receipts WHERE storage_path=p_path) THEN
     RETURN 'referenced';
   END IF;
-  SELECT id,created_at,updated_at INTO v_id,v_created,v_updated
+  SELECT id,version,created_at,updated_at INTO v_id,v_version,v_created,v_updated
     FROM storage.objects WHERE bucket_id='payment-receipts' AND name=p_path;
   IF NOT FOUND THEN RETURN 'missing'; END IF;
   IF v_created IS NULL OR v_updated IS NULL OR greatest(v_created,v_updated)>pg_catalog.clock_timestamp()-p_age THEN
     RETURN 'too_young';
   END IF;
-  UPDATE sct_receipt_gc_private.paths SET state='claimed',object_id=v_id,claimed_at=pg_catalog.clock_timestamp()
+  UPDATE sct_receipt_gc_private.paths SET state='claimed',object_id=v_id,object_version=v_version,claimed_at=pg_catalog.clock_timestamp()
   WHERE path=p_path;
   RETURN 'claimed';
 END;
@@ -104,6 +106,7 @@ RETURNS boolean LANGUAGE sql VOLATILE SET search_path='' AS $$
 SELECT EXISTS (
   SELECT 1 FROM sct_receipt_gc_private.paths f JOIN storage.objects o
     ON o.id=f.object_id AND o.bucket_id='payment-receipts' AND o.name=f.path
+    AND o.version IS NOT DISTINCT FROM f.object_version
   WHERE f.path=p_path AND f.state='claimed' AND NOT f.ever_referenced
     AND NOT EXISTS(SELECT 1 FROM public.payment_receipts r WHERE r.storage_path=f.path)
 );
@@ -121,4 +124,85 @@ BEGIN
 END;
 $$;
 REVOKE ALL ON FUNCTION sct_receipt_gc_private.complete(text) FROM PUBLIC,anon,authenticated,service_role;
+-- E3 candidate: explicit identity binding, default-off and dispatch fencing.
+CREATE TABLE sct_receipt_gc_private.worker_identity (
+ singleton boolean PRIMARY KEY DEFAULT true CHECK(singleton),
+ user_id uuid UNIQUE REFERENCES auth.users(id) ON DELETE RESTRICT,
+ enabled boolean NOT NULL DEFAULT false,
+ CHECK (NOT enabled OR user_id IS NOT NULL)
+);
+ALTER TABLE sct_receipt_gc_private.worker_identity ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE sct_receipt_gc_private.worker_identity FROM PUBLIC,anon,authenticated,service_role;
+INSERT INTO sct_receipt_gc_private.worker_identity(singleton) VALUES(true);
+
+CREATE FUNCTION sct_receipt_gc_private.is_worker()
+RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $$
+ SELECT EXISTS(SELECT 1 FROM sct_receipt_gc_private.worker_identity w WHERE w.user_id=auth.uid())
+$$;
+REVOKE ALL ON FUNCTION sct_receipt_gc_private.is_worker() FROM PUBLIC,anon,authenticated,service_role;
+GRANT EXECUTE ON FUNCTION sct_receipt_gc_private.is_worker() TO authenticated;
+
+CREATE FUNCTION sct_receipt_gc_private.worker_can_remove(p_bucket text,p_path text,p_id uuid,p_version text)
+RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $$
+ SELECT p_bucket='payment-receipts' AND EXISTS (
+   SELECT 1 FROM sct_receipt_gc_private.worker_identity w
+   JOIN auth.sessions s ON s.user_id=w.user_id
+   WHERE w.enabled AND w.user_id=auth.uid() AND s.id::text=auth.jwt()->>'session_id'
+ ) AND EXISTS(
+   SELECT 1 FROM sct_receipt_gc_private.paths f
+   WHERE f.path=p_path AND f.state='claimed' AND f.dispatched_at IS NOT NULL
+     AND f.object_id=p_id AND f.object_version IS NOT DISTINCT FROM p_version AND NOT f.ever_referenced
+     AND NOT EXISTS(SELECT 1 FROM public.payment_receipts r WHERE r.storage_path=f.path)
+ )
+$$;
+REVOKE ALL ON FUNCTION sct_receipt_gc_private.worker_can_remove(text,text,uuid,text) FROM PUBLIC,anon,authenticated,service_role;
+GRANT EXECUTE ON FUNCTION sct_receipt_gc_private.worker_can_remove(text,text,uuid,text) TO authenticated;
+CREATE POLICY r54_worker_select ON storage.objects FOR SELECT TO authenticated
+USING(sct_receipt_gc_private.worker_can_remove(bucket_id,name,id,version));
+CREATE POLICY r54_worker_delete ON storage.objects FOR DELETE TO authenticated
+USING(sct_receipt_gc_private.worker_can_remove(bucket_id,name,id,version));
+CREATE POLICY r54_worker_select_fence ON storage.objects AS RESTRICTIVE FOR SELECT TO authenticated
+USING(NOT sct_receipt_gc_private.is_worker() OR sct_receipt_gc_private.worker_can_remove(bucket_id,name,id,version));
+CREATE POLICY r54_worker_delete_fence ON storage.objects AS RESTRICTIVE FOR DELETE TO authenticated
+USING(NOT sct_receipt_gc_private.is_worker() OR sct_receipt_gc_private.worker_can_remove(bucket_id,name,id,version));
+CREATE POLICY r54_worker_insert_fence ON storage.objects AS RESTRICTIVE FOR INSERT TO authenticated
+WITH CHECK(NOT sct_receipt_gc_private.is_worker());
+CREATE POLICY r54_worker_update_fence ON storage.objects AS RESTRICTIVE FOR UPDATE TO authenticated
+USING(NOT sct_receipt_gc_private.is_worker()) WITH CHECK(NOT sct_receipt_gc_private.is_worker());
+
+-- Owner-only candidate controls; production SQL executor still to be isolated.
+CREATE FUNCTION sct_receipt_gc_private.claim_mature(p_path text)
+RETURNS text LANGUAGE sql VOLATILE SET search_path='' AS $$
+ SELECT sct_receipt_gc_private.claim(p_path,interval '24 hours')
+$$;
+REVOKE ALL ON FUNCTION sct_receipt_gc_private.claim_mature(text) FROM PUBLIC,anon,authenticated,service_role;
+CREATE FUNCTION sct_receipt_gc_private.begin_dispatch(p_path text)
+RETURNS boolean LANGUAGE plpgsql VOLATILE SET search_path='' AS $$
+BEGIN
+ UPDATE sct_receipt_gc_private.paths f SET dispatched_at=pg_catalog.clock_timestamp()
+ WHERE f.path=p_path AND f.dispatched_at IS NULL AND f.state='claimed'
+   AND sct_receipt_gc_private.ready(p_path)
+   AND EXISTS(SELECT 1 FROM sct_receipt_gc_private.worker_identity w WHERE w.enabled);
+ RETURN FOUND;
+END;
+$$;
+REVOKE ALL ON FUNCTION sct_receipt_gc_private.begin_dispatch(text) FROM PUBLIC,anon,authenticated,service_role;
+-- A surviving object after uncertain dispatch remains quarantined.
+CREATE FUNCTION sct_receipt_gc_private.recover(p_path text)
+RETURNS text LANGUAGE plpgsql VOLATILE SET search_path='' AS $$
+DECLARE f sct_receipt_gc_private.paths%ROWTYPE;
+BEGIN
+ SELECT * INTO f FROM sct_receipt_gc_private.paths WHERE path=p_path FOR UPDATE;
+ IF NOT FOUND OR f.state='open' THEN RETURN 'not_claimed'; END IF;
+ IF f.state='deleted' THEN RETURN 'deleted'; END IF;
+ IF f.dispatched_at IS NULL THEN
+   IF sct_receipt_gc_private.ready(p_path) THEN RETURN 'awaiting_dispatch'; END IF;
+   RETURN 'quarantined';
+ END IF;
+ IF sct_receipt_gc_private.complete(p_path) THEN RETURN 'deleted'; END IF;
+ RETURN 'quarantined';
+END;
+$$;
+REVOKE ALL ON FUNCTION sct_receipt_gc_private.recover(text) FROM PUBLIC,anon,authenticated,service_role;
+
 COMMIT;

@@ -61,6 +61,11 @@ jobs:
           fi
           docker ps --format '{{.Names}}' | grep -q '^supabase_realtime_'
           echo "Realtime container is running"
+          storage="$(docker ps --format '{{.Names}}' | grep '^supabase_storage_')"
+          test "$(printf '%s\n' "$storage" | wc -l)" -eq 1
+          image="$(docker inspect --format '{{.Config.Image}}' "$storage")"
+          [[ "$image" =~ ^[a-zA-Z0-9._/@:-]+$ ]]
+          printf 'R54 storage_image=%s\n' "$image"
       - name: Reset local database without seed
         run: |
           umask 077
@@ -338,6 +343,9 @@ jobs:
               test "$(grep -Fxc "Shell: $marker" "$RUNNER_TEMP/r33-sdk-validation.log")" = 1 || test "$(grep -Fxc "$marker" "$RUNNER_TEMP/r33-sdk-validation.log")" = 1
             done
             echo 'PASS: R5.4 mandatory disposable E2 receipt cleanup markers verified'
+            marker='PASS: R54 E3 restricted real Auth identity default off revocation protected paths and recovery without replay'
+            test "$(grep -Fxc "Shell: $marker" "$RUNNER_TEMP/r33-sdk-validation.log")" = 1 || test "$(grep -Fxc "$marker" "$RUNNER_TEMP/r33-sdk-validation.log")" = 1
+            echo 'PASS: R5.4 mandatory E3 restricted recovery marker verified'
           fi
           # P6 EXIT-trap / injected-fault proofs run after the SDK suite so
           # disposable policy flips cannot leave residual planner/cache state

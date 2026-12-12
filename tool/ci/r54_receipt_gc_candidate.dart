@@ -176,4 +176,78 @@ Future<void> _verifyR54GcCandidate({
   expect(await _sql("SELECT jsonb_agg(id ORDER BY id)::text FROM public.payment_receipts WHERE storage_path='$firstPath'"),sharedIds);
   for(final path in [...historicalPaths,firstPath]) {await sameBytes(path);}
   stdout.writeln('PASS: R54 E2 real Storage deletion retired path no reuse and exact protected bytes history');
+
+  // Real dedicated Auth identity, without service_role for E3.
+  final authKey=await _localKey();
+  final secret=List.generate(40,(_)=>Random.secure().nextInt(16).toRadixString(16)).join();
+  final worker=SupabaseClient(_url,authKey,authOptions:AuthClientOptions(
+    authFlowType:AuthFlowType.pkce,pkceAsyncStorage:_MemoryPkceStorage(),autoRefreshToken:false));
+  try {
+    final suffix=DateTime.now().microsecondsSinceEpoch;
+    final email='r54-gc-$suffix@example.test';
+    await worker.auth.signUp(email:email,password:secret);
+    if(worker.auth.currentSession==null) {
+      await worker.auth.signInWithPassword(email:email,password:secret);
+    }
+    final workerId=_r5Uuid(worker.auth.currentUser!.id);
+    final workerBucket=worker.storage.from(SupabaseReceiptsRepository.bucket);
+    final recoveryPath='$eventId/$activePayment/54000000-0000-4000-8000-000000000003.png';
+    final uncertainPath='$eventId/$activePayment/54000000-0000-4000-8000-000000000004.png';
+    await put(recoveryPath);
+    await put(uncertainPath);
+    final recoveryLedger=await ledger();
+    await _sql("UPDATE $schema.worker_identity SET user_id='$workerId' WHERE singleton");
+    expect(await claim(recoveryPath,grace:false),'claimed');
+    expect(await claim(uncertainPath,grace:false),'claimed');
+    Future<String> dispatch(String p)=>_sql("SELECT $schema.begin_dispatch('$p')::int");
+    Future<String> recover(String p)=>_sql("SELECT $schema.recover('$p')");
+    expect(await recover(recoveryPath),'awaiting_dispatch');
+    expect(await dispatch(recoveryPath),'0');
+    try {await workerBucket.remove([recoveryPath]);} on StorageException catch (_) {}
+    await sameBytes(recoveryPath);
+    await _sql("UPDATE $schema.worker_identity SET enabled=true WHERE singleton");
+    expect(await recover(recoveryPath),'awaiting_dispatch');
+    expect(await dispatch(recoveryPath),'1');
+    expect(await dispatch(recoveryPath),'0');
+    expect(await recover(recoveryPath),'quarantined');
+    expect(await dispatch(uncertainPath),'1');
+    expect(await dispatch(uncertainPath),'0');
+    // No DELETE for uncertainPath: interruption after durable intent.
+    expect(await recover(uncertainPath),'quarantined');
+    await sameBytes(uncertainPath);
+    // Revocation using the original JWT.
+    await _sql("UPDATE $schema.worker_identity SET enabled=false WHERE singleton");
+    try {await workerBucket.remove([recoveryPath]);} on StorageException catch (_) {}
+    await sameBytes(recoveryPath);
+    await _sql("UPDATE $schema.worker_identity SET enabled=true WHERE singleton");
+    for(final p in [...historicalPaths,firstPath]) {
+      try {await workerBucket.remove([p]);} on StorageException catch (_) {}
+      await sameBytes(p);
+    }
+    // One real DELETE; discard its body and recover independently.
+    final token=worker.auth.currentSession!.accessToken;
+    final lost=await http.delete(Uri.parse('$_url/storage/v1/object/payment-receipts'),
+      headers:{'apikey':authKey,'Authorization':'Bearer $token','Content-Type':'application/json'},
+      body:jsonEncode({'prefixes':[recoveryPath]}));
+    expect(lost.statusCode>=200 && lost.statusCode<300,isTrue,
+      reason:'R54 restricted real upstream delete');
+    expect(await _sql("SELECT count(*) FROM storage.objects WHERE bucket_id='payment-receipts' AND name='$recoveryPath'"),'0');
+    var missing=false;
+    try {await reader.download(recoveryPath);} on StorageException catch(error) {
+      missing=['400','404'].contains(error.statusCode.toString());
+    }
+    expect(missing,isTrue);
+    expect(await recover(recoveryPath),'deleted');
+    expect(await recover(recoveryPath),'deleted');
+    expect(await dispatch(recoveryPath),'0');
+    expect(await recover(uncertainPath),'quarantined');
+    await sameBytes(uncertainPath);
+    expect(await ledger(),recoveryLedger);
+    for(final p in [...historicalPaths,firstPath]) {await sameBytes(p);}
+    stdout.writeln('PASS: R54 E3 restricted real Auth identity default off revocation protected paths and recovery without replay');
+  } finally {
+    await _sql("UPDATE $schema.worker_identity SET enabled=false WHERE singleton");
+    try {await worker.auth.signOut();} finally {await worker.dispose();}
+  }
+
 }
