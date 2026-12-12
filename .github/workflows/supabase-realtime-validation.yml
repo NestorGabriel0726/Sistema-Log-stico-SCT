@@ -321,6 +321,15 @@ jobs:
               test "$(grep -Fxc "Shell: $marker" "$RUNNER_TEMP/r33-sdk-validation.log")" = 1 || test "$(grep -Fxc "$marker" "$RUNNER_TEMP/r33-sdk-validation.log")" = 1
             done
             echo 'PASS: R5.4 mandatory J05 and J06 initial Storage markers verified'
+            for marker in \
+              'PASS: R54 C committed payment response lost one write exact independent reconciliation' \
+              'PASS: R54 C committed allocation response lost one write exact destination' \
+              'PASS: R54 E committed receipt metadata response lost one write exact path and bytes' \
+              'PASS: R54 E genuine orphan detected no metadata mutation or client deletion' \
+              'PASS: R54 C committed reversal response lost one write exact historical identities'; do
+              test "$(grep -Fxc "Shell: $marker" "$RUNNER_TEMP/r33-sdk-validation.log")" = 1 || test "$(grep -Fxc "$marker" "$RUNNER_TEMP/r33-sdk-validation.log")" = 1
+            done
+            echo 'PASS: R5.4 mandatory candidate C and E response-loss markers verified'
           fi
           # P6 EXIT-trap / injected-fault proofs run after the SDK suite so
           # disposable policy flips cannot leave residual planner/cache state

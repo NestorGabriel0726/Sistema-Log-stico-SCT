@@ -5,7 +5,7 @@ part of 'realtime_private_r21_live_test.dart';
 class _R5Actor {
   _R5Actor(String key, this.email, this.password)
       : storage = _MemoryPkceStorage() {
-    client = SupabaseClient(_url, key, authOptions: AuthClientOptions(
+    client = SupabaseClient(_url, key, httpClient: financialBoundary, authOptions: AuthClientOptions(
       authFlowType: AuthFlowType.pkce, pkceAsyncStorage: storage,
       autoRefreshToken: false,
     ));
@@ -18,6 +18,7 @@ class _R5Actor {
 
   final String email, password;
   final _MemoryPkceStorage storage;
+  final financialBoundary = _R54WriteBoundary();
   late final SupabaseClient client;
   late final ProviderContainer container;
   bool closed = false;
@@ -73,6 +74,7 @@ class _R5Actor {
         try {
           await client.dispose();
         } finally {
+          financialBoundary.close();
           storage.clear();
         }
       }

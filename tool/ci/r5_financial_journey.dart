@@ -1,5 +1,55 @@
 part of 'realtime_private_r21_live_test.dart';
 
+// CI-only fault boundary. A successful real upstream response is drained
+// before the SDK sees a failure. StateError deliberately is not a retryable
+// HTTP status. Count every matching request, including unexpected retries.
+class _R54WriteBoundary extends http.BaseClient {
+  final http.Client _inner = http.Client();
+  String? _path;
+  bool _beforeSend = false;
+  int attempts = 0;
+  int successfulUpstream = 0;
+
+  void arm(String path, {bool beforeSend = false}) {
+    if (_path != null) throw StateError('R54 fault already armed');
+    _path = path;
+    _beforeSend = beforeSend;
+    attempts = 0;
+    successfulUpstream = 0;
+  }
+
+  void verifyAndDisarm({required int commits}) {
+    try {
+      expect(attempts, 1, reason: 'R54 exactly one write attempt');
+      expect(successfulUpstream, commits, reason: 'R54 actual upstream success');
+    } finally {
+      _path = null;
+      _beforeSend = false;
+    }
+  }
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    if (request.method != 'POST' || request.url.path != _path) {
+      return _inner.send(request);
+    }
+    attempts++;
+    if (attempts != 1 || _beforeSend) {
+      throw StateError('R54 injected pre-forward failure');
+    }
+    final response = await _inner.send(request);
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      return response;
+    }
+    await response.stream.drain<void>();
+    successfulUpstream++;
+    throw StateError('R54 injected loss of committed response');
+  }
+
+  @override
+  void close() => _inner.close();
+}
+
 // R5.4 J05/J06-A: same canonical event, passage and real actors from J03/J04.
 // SQL is read-only, independent oracle. No service_role, no retries of writes,
 // no credentials or payloads in output. The later J06 fault/cleanup gate is
@@ -237,6 +287,122 @@ Future<void> _verifyR5FinancialJourney({
     expect(jsonDecode(await storedPaths()),[path]);
     stdout.writeln('PASS: R54 J05 independent SQL identities cents and Dashboard history parity');
     stdout.writeln('PASS: R54 J05 logical reversal and R54 J06 historical receipt preserved');
+
+    // C: independent post-commit failures on the same authenticated actor.
+    // Never repeat the mutation: use an independently read exact identity.
+    stage='payment_response_loss';
+    final boundary=coordinator.financialBoundary;
+    final beforeFault=(await read(helper)).paymentRecords.map((r)=>r.id!).toSet();
+    final faultDate=CivilDate.fromLocalDateTime(DateTime(2027,6,5));
+    boundary.arm('/rest/v1/rpc/record_payment');
+    final lostPayment=await repo.addPayment(passageId:pid,extraCents:123,
+      method:PaymentMethod.cash,paymentDate:faultDate,
+      payerId:payer,payerNameSnapshot:'R54 fault payer');
+    boundary.verifyAndDisarm(commits:1);
+    expect(lostPayment.ok,isFalse,reason:'lost response must not claim success');
+    final faultRecords=(await read(helper)).paymentRecords
+      .where((r)=>!beforeFault.contains(r.id)).toList();
+    expect(faultRecords,hasLength(1));
+    final faultRecord=faultRecords.single;
+    final faultId=_r5Uuid(faultRecord.id!);
+    expect(faultRecord.amountCents,123);
+    expect(faultRecord.payerId,payer);
+    expect(faultRecord.payerNameSnapshot,'R54 fault payer');
+    expect(faultRecord.paymentDate?.value,faultDate.value);
+    expect(faultRecord.hasUnknownAllocations,isTrue);
+    await assertState(paid:7123,pix:3000,cash:4123,
+      active:{pix:3000,cash:4000,faultId:123},voided:{excess:80000},
+      destinations:{'$guardianId|$d1':7000});
+    expect(await _sql("SELECT count(*) FROM public.payments WHERE id='$faultId' AND passage_id='$pid' AND amount_cents=123 AND status='ACTIVE'"),'1');
+    stdout.writeln('PASS: R54 C committed payment response lost one write exact independent reconciliation');
+
+    stage='allocation_response_loss';
+    boundary.arm('/rest/v1/rpc/reconcile_payment_allocations');
+    final lostAllocation=await maintenance.reconcilePaymentAllocations(
+      paymentId:faultId,paymentAllocations:[
+        PaymentAllocationSpec(passengerId:guardianId,dayId:d2,amountCents:123)]);
+    boundary.verifyAndDisarm(commits:1);
+    expect(lostAllocation.ok,isFalse);
+    await assertState(paid:7123,pix:3000,cash:4123,
+      active:{pix:3000,cash:4000,faultId:123},voided:{excess:80000},
+      destinations:{'$guardianId|$d1':7000,'$guardianId|$d2':123});
+    final exactAllocation=await _sql("SELECT jsonb_agg(jsonb_build_array(a.id,pd.event_passenger_id,pd.event_day_id,a.amount_cents) ORDER BY a.id)::text FROM public.payment_allocations a JOIN public.passenger_days pd ON pd.id=a.passenger_day_id WHERE a.payment_id='$faultId'");
+    final faultAllocations=jsonDecode(exactAllocation) as List;
+    expect(faultAllocations,hasLength(1));
+    _r5Uuid(faultAllocations.single[0] as String);
+    expect(faultAllocations.single.sublist(1),[guardianId,d2,123]);
+    stdout.writeln('PASS: R54 C committed allocation response lost one write exact destination');
+
+    // E1: metadata committed but HTTP response lost; repository reconciles
+    // the exact immutable path. E2: genuine Storage upload, metadata never
+    // forwarded; identify orphan without unsafe client-side deletion.
+    stage='receipt_metadata_response_loss';
+    boundary.arm('/rest/v1/payment_receipts');
+    final recovered=await upload.uploadReceipt(eventId:eid,paymentId:faultId,
+      fileName:'r54-recovered.png',bytes:bytes,mimeType:'image/png');
+    boundary.verifyAndDisarm(commits:1);
+    expect(recovered.ok,isTrue);
+    final recoveredPath=recovered.message;
+    final recoveredAttachment=(await (helperUpload as RemoteReceiptAccess)
+      .listForPayment(faultId)).single;
+    expect(recoveredAttachment.storagePath,recoveredPath);
+    expect(recoveredAttachment.fileName,'r54-recovered.png');
+    expect(await _sql("SELECT count(*) FROM public.payment_receipts WHERE storage_path='$recoveredPath' AND payment_id='$faultId'"),'1');
+    expect(await (helperUpload as RemoteReceiptAccess).download(recoveredAttachment),bytes);
+    expect(sha256.convert(await (helperUpload as RemoteReceiptAccess)
+      .download(recoveredAttachment)).toString(),digest);
+    stdout.writeln('PASS: R54 E committed receipt metadata response lost one write exact path and bytes');
+
+    stage='receipt_orphan_detection';
+    final pathsBeforeFault=(jsonDecode(await storedPaths()) as List).cast<String>().toSet();
+    final ledgerBeforeOrphan=await ledger();
+    boundary.arm('/rest/v1/payment_receipts',beforeSend:true);
+    final orphanResult=await upload.uploadReceipt(eventId:eid,paymentId:faultId,
+      fileName:'r54-orphan.png',bytes:bytes,mimeType:'image/png');
+    boundary.verifyAndDisarm(commits:0);
+    expect(orphanResult.ok,isFalse);
+    final pathsAfterFault=(jsonDecode(await storedPaths()) as List).cast<String>().toSet();
+    expect(pathsAfterFault.containsAll(pathsBeforeFault),isTrue);
+    final orphanPaths=pathsAfterFault.difference(pathsBeforeFault);
+    expect(orphanPaths,hasLength(1));
+    final orphanPath=orphanPaths.single;
+    expect(orphanPath,startsWith('$eid/$faultId/'));
+    expect(RegExp(r'^[0-9a-f-]+/[0-9a-f-]+/[0-9a-f-]+\.png
+    final line=RegExp(r'r5_financial_journey\.dart(?::|\s+)(\d+):\d+').firstMatch(stack.toString())?.group(1)??'unavailable';
+    stdout.writeln('R54 failed stage=$stage category=${_safeError(error)} line=$line');
+    rethrow;
+  }
+}
+).hasMatch(orphanPath),isTrue);
+    expect(await _sql("SELECT count(*) FROM public.payment_receipts WHERE storage_path='$orphanPath'"),'0');
+    expect(await ledger(),ledgerBeforeOrphan);
+    expect(await coordinator.client.storage.from(SupabaseReceiptsRepository.bucket)
+      .download(orphanPath),bytes);
+    // No privileged deletion claimed: global race-safe reference fencing
+    // is a separate required E gate. The disposable stack owns final teardown.
+    stdout.writeln('PASS: R54 E genuine orphan detected no metadata mutation or client deletion');
+
+    stage='reversal_response_loss';
+    boundary.arm('/rest/v1/rpc/void_payment');
+    final lostVoid=await maintenance.voidPayment(paymentId:faultId,
+      reason:'R54 fault reversal');
+    boundary.verifyAndDisarm(commits:1);
+    expect(lostVoid.ok,isFalse);
+    await assertState(paid:7000,pix:3000,cash:4000,
+      active:{pix:3000,cash:4000},voided:{excess:80000,faultId:123},
+      destinations:{'$guardianId|$d1':7000});
+    expect(await _sql("SELECT jsonb_agg(jsonb_build_array(a.id,pd.event_passenger_id,pd.event_day_id,a.amount_cents) ORDER BY a.id)::text FROM public.payment_allocations a JOIN public.passenger_days pd ON pd.id=a.passenger_day_id WHERE a.payment_id='$faultId'"),exactAllocation);
+    final faultHistory=(await read(helper)).voidedPaymentRecords
+      .singleWhere((r)=>r.id==faultId);
+    expect(faultHistory.voidReason,'R54 fault reversal');
+    expect(faultHistory.payerId,payer);
+    expect(faultHistory.amountCents,123);
+    expect((await (helperUpload as RemoteReceiptAccess).listForPayment(faultId)).single.id,
+      recoveredAttachment.id);
+    expect(await (helperUpload as RemoteReceiptAccess).download(recoveredAttachment),bytes);
+    expect(await (helperUpload as RemoteReceiptAccess).download(receipt),bytes);
+    expect((jsonDecode(await storedPaths()) as List).toSet(),pathsAfterFault);
+    stdout.writeln('PASS: R54 C committed reversal response lost one write exact historical identities');
     await _betaAssertFailClosedState();
   } catch(error,stack) {
     final line=RegExp(r'r5_financial_journey\.dart(?::|\s+)(\d+):\d+').firstMatch(stack.toString())?.group(1)??'unavailable';
