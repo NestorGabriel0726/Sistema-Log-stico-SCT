@@ -18,7 +18,7 @@ Continues the exact authenticated J01–J09 event on `sct/r5-integrated` after R
 
 ## Candidate
 
-Harness to land as `tool/ci/r57_resilience_closing.dart` (part of the live realtime suite), invoked after J09 on the same actors/event. Mandatory markers (planned, workflow-gated once printed):
+Harness `tool/ci/r57_resilience_closing.dart` (part of the live realtime suite), invoked after J09 on the same actors/event. Pushed on tip `7e9e61f6fabe43a49cef5bd3d20e4960ecc14e07`. Mandatory markers (workflow-gated):
 
 1. `PASS: R57 J10 in-app notification concurrent mark-read session isolation and Push fail-closed`
 2. `PASS: R57 J10 authorized mutation during outage reconciliation without duplicate retry`
