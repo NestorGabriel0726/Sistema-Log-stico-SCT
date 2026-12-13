@@ -13,7 +13,7 @@ Updated: 2026-12-13.
 
 | Role | Value |
 |------|-------|
-| Checkout HEAD | `9ef05b61402e9e634475f45d00a1ba6faa9e0159` (R6.5–R6.11 plans; tip may advance) |
+| Checkout HEAD | `b34d0a904d99eeae88e23a1b2ea99b312c36f98b` (R6 docs tip; CI 11/11) |
 | R5 functional evidence | `290f065203d1f164b60313da500661ab137e96bd` (ancestor OK) |
 | R5 docs tip | `afdb389…` (ancestor OK / current tip) |
 | Freeze `92123da` | ancestor OK |
@@ -69,6 +69,7 @@ No paid spend or plan upgrade without explicit Nestor approval. Free-plan limits
 | Tip | Gate | Result |
 |-----|------|--------|
 | `afdb389` | 6 workflows / 11 jobs | success |
+| `b34d0a9` | 6 workflows / 11 jobs | success (R6.1–R6.11 docs tip) |
 | `290f065` | R5 J12 functional | accepted |
 
 ## Next / unlock
