@@ -32,3 +32,7 @@ Stabilization path to this tip (no timeout↑ / volume↓):
 - `9cf6f26` — day label asserted in sanitized filename (M7 header has no day body field); remote departure wired into `generateFromData`.
 
 R5.6 closed. No new migrations; 83 migrations and historical baselines unchanged. Next: R5.7 / J10–J11 on the same canonical event.
+
+## Residual seated-count align — retained on `75f23641ab954e42a36eebeb09cb8d40cded4493`
+
+Nestor `79e44ae` added bus/car `passengerCount` parity vs ACTIVE SQL name lengths. Header `passengerCount` is seated seats (paying Colo included); exempt Colo remain in ACTIVE names and in document body. Tip `432f77a` failed R56 `m7_documents` line 373 after warm OPEN succeeded. Fix `75f2364` keeps the parity gate and name-presence asserts; compares `passengerCount` to live `occupiesSeatForEvent` seated rows. Gates not weakened. Realtime job `151045878285` printed all three R56 markers.

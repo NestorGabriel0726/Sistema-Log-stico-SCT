@@ -6,9 +6,10 @@ Branch: `sct/r5-integrated` only. No merge to main/freeze. No hosted changes. No
 
 | Role | SHA |
 |------|-----|
-| Final CI tip with full marker matrix | `392aa57b78a04299fece6e344a23e056a77bd750` |
+| Residual CI tip (Nestor R58 + seated-count) | `75f23641ab954e42a36eebeb09cb8d40cded4493` |
+| Prior J12 consolidation tip | `392aa57b78a04299fece6e344a23e056a77bd750` (historical) |
 | R5.7 functional harness | `53b4fb234cdc32a2307f0c09baeac637954aec50` |
-| Realtime-transport job | `150975085826` (run `49080775399`) |
+| Realtime-transport job (residual) | `151045878285` (run `49103228534`) |
 | Suite | `+3: All tests passed` |
 | Jobs | 11/11 success (6/6 workflows) |
 | Migrations on tip | 83 |
@@ -28,13 +29,17 @@ Branch: `sct/r5-integrated` only. No merge to main/freeze. No hosted changes. No
 | R5.7 | J10–J11 | `392aa57b78a04299fece6e344a23e056a77bd750` | `docs/r57-operational-audit.md` |
 | R5.8 | J12 | this document (consolidation on tip above) | this file |
 
-## Marker matrix on final tip `392aa57` (job 150975085826)
+## Marker matrix on residual tip `75f2364` (job 151045878285)
 
-### R57 (J10–J11) — 3/3
+### R58 (Nestor `79e44ae` / `175d6cc`) — 2/2
+1. `PASS: R58 J10 canonical event actual TCP interruption authenticated reconciliation CDC and channel cleanup`
+2. `PASS: R58 J11 archive retains exact receipt metadata and Storage object records`
+- Workflow loop includes both R58 markers under `PASS: R57 mandatory J10 J11 resilience archive markers verified` (175d6cc continues the `do` correctly).
+
+### R57 (J10–J11) — 3/3 retained
 1. `PASS: R57 J10 in-app notification concurrent mark-read session isolation and Push fail-closed`
 2. `PASS: R57 J10 authorized mutation during outage reconciliation without duplicate retry`
 3. `PASS: R57 J11 archive protected delete denial history preservation and cleanup`
-- Workflow: `PASS: R57 mandatory J10 J11 resilience archive markers verified`
 
 ### R56 (J09) — 3/3 retained
 1. `PASS: R56 J09 Dashboard live providers capacity finance SQL parity same event`
@@ -53,15 +58,17 @@ Branch: `sct/r5-integrated` only. No merge to main/freeze. No hosted changes. No
 - `PASS: R55 mandatory J07 family relocation and desist markers verified`
 - `PASS: R55 mandatory J07 independent last-seat race substitution and collective desist markers verified`
 
-### M83 / historical
-- `PASS: R54 M83 mandatory 14 exact ordered SQL HTTP actor parity markers verified`
-- `PASS: R54 M83 checked-in migration installed with 82 exact historical files`
-- `PASS: R54 legacy LATERAL installed M83 retained exact catalog RLS and history`
+### M83 / CAPTURE (same job)
+- M82 installed CAPTURE `elapsed_ms=1119`; warm OPEN `R54_ROOT_ORIGINAL_WARM elapsed_ms=5938` (no 57014).
+- CAPTURE 8s and R5.2 3m budgets unchanged.
 
 ### Prior journey gates (same job)
 - `PASS: R5.2 mandatory J01 J02 markers verified`
 - `PASS: R5.3 mandatory J04 contextual server client seat parity verified`
 - `PASS: R5.4 mandatory J05 and J06 initial Storage markers verified`
+
+### Historical J12 tip `392aa57` (job 150975085826)
+Prior consolidation without Nestor residual R58 markers; retained for lineage only.
 
 ## Gates not weakened
 
@@ -69,6 +76,7 @@ Branch: `sct/r5-integrated` only. No merge to main/freeze. No hosted changes. No
 - Push fail-closed (`_betaAssertFailClosedState`); no F4/Push arming in R5.7.
 - No M82/M83 historical edits; no migration added for R5.6–R5.8.
 - No timeout↑ / security weaken / empty-only homologation.
+- Tip `75f2364` seated-count fix: Nestor’s bus/car `passengerCount` parity gates kept; compare to live **seated** rows (`occupiesSeatForEvent`), not all ACTIVE names. Name-presence still asserts full ACTIVE SQL lists (exempt Colo included). Does not drop or relax M7 content/ACL gates.
 
 ## Explicit blockers / out of scope (for Nestor audit)
 
@@ -81,14 +89,16 @@ Branch: `sct/r5-integrated` only. No merge to main/freeze. No hosted changes. No
 
 ## Decision
 
-R5.1–R5.8 execution on `sct/r5-integrated` is **technically closed** at tip `392aa57` with J01–J11 markers proven in realtime-transport logs and J12 consolidation recorded here. Awaiting Nestor audit / formal aceite; no merge, no R6.
+R5.1–R5.8 execution on `sct/r5-integrated` is **technically closed** for marker proof at residual tip `75f23641ab954e42a36eebeb09cb8d40cded4493` (J01–J11 retained + Nestor R58 J10/J11 markers). Prior consolidation tip `392aa57` remains historical lineage. **Hold for Nestor audit / formal aceite; no merge, no R6, no F5.**
 
-## Residual independent review — candidate, not yet approved
+## Residual independent review — CI green on `75f2364`, awaiting Nestor aceite
 
-Baseline `b1ee514`: 6/6 workflows, 11/11 jobs; 1516 Flutter, 1075 main pgTAP, 83 migrations, 193 informational findings, 14/14 M83. Prior accepted markers retained. Refs freeze/Beta/F4 intact. No hosted environment accessed.
+Baseline residual tip `75f2364`: 6/6 workflows, 11/11 jobs; realtime job `151045878285`; suite `+3: All tests passed`; 83 migrations; freeze `92123da` and Beta `9a165e0` ancestors intact. No hosted environment accessed.
 
-- J09: original live ACL test rejected generation after revocation, not delivery of bytes already generated. Sheet now rechecks current effective access before delivery, after PDF action dialog and at preview layout callback. Two widget regressions cover simulated same-account permission transition while the dialog is open; prior integrated real JWT revoke and M7 tests remain. Native OS bytes already handed off cannot be recalled. Additional SQL count check for all four bus documents. Remaining field/order oracle review pending.
-- J10: prior HTTP lost-response proof preserved; same canonical event now also has actual isolated TCP interruption, authenticated helper observer, coordinator mutation, missed state, recovery, same observer stamp, CDC and channel cleanup. No time budget increased; R2.3 existing proxy and reconnect deadline reused.
-- J11: exact receipt metadata and Storage object records compared before/after archive. Does not claim byte download after archive or post-archive export proof; those contracts still need review. Existing financial receipt byte proofs and outer actor cleanup retained.
-- F4 local self-test: source shows two legitimate publication points (host supervisor then inner stage_root). Previous forge assertion could race with the second publication because it waited only for first publish; this is a concrete candidate explanation, not proof of the historic interleaving. Wait for both existing holder token barriers within the unchanged polling bound; assert forged fixture readback, exact STAGE_OP_MISMATCH and both stages retained. No change to isolation implementation or rejection requirement.
-- Remove the two new lint sources (multi-line if without braces, leading underscore on local function). Expected 191 infos and 1518 Flutter tests; require actual CI evidence. All existing tests and gates preserved. J12 remains OPEN pending residual audit and full CI.
+Nestor residual commits preserved intact: `79e44ae` (export delivery authority recheck, R58 TCP/receipt harness, F4 self-test wait, R56 count gate, lint), `175d6cc` (R58 marker `do` loop continue). Empty retrigger `432f77a` failed on R56 seated vs ACTIVE-name mismatch (not CAPTURE); fix `75f2364` aligned count to seated contract without removing the gate.
+
+- J09: delivery-authority recheck + widget regressions retained; M7 name/ACL/content gates retained; `passengerCount` parity now seated↔seated (exempt Colo still required in name lists). Remaining field/order oracle review pending Nestor.
+- J10: HTTP lost-response + actual TCP interruption markers both printed on `75f2364`.
+- J11: archive receipt metadata/Storage object marker printed on `75f2364`; byte-download / post-archive export contracts still need Nestor review.
+- F4 local self-test: dual publication wait retained from `79e44ae`; F4 E2–E8 external still open; F5 not started.
+- J12: residual marker proof green; formal business acceptance remains Nestor-owned.

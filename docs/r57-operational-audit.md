@@ -37,3 +37,7 @@ Path to this tip (no timeout↑ / volume↓):
 - `392aa57` — candidate tip record; CI green with all three R57 markers.
 
 R5.7 closed. No new migrations; 83 migrations and historical baselines unchanged. Next: R5.8 / J12 consolidated evidence on the same tip family.
+
+## Residual re-proof on `75f2364` (after Nestor R58)
+
+Realtime job `151045878285` re-printed all three R57 markers plus Nestor R58 J10 TCP and J11 receipt/Storage markers. See `docs/r58-integrated-homologation.md`. Hold for Nestor audit.
