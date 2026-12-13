@@ -90,13 +90,13 @@ Branch: `sct/r5-integrated` only. No merge to main/freeze. No hosted changes. No
 - **R6–R10** not started (R5.8 explicitly forbids auto-start of R6).
 - **Hosted / production / real credentials / billing / Push enablement** remain unauthorized.
 - Residual performance risk of CAPTURE 57014 under contention is documented historically; warm-path stabilization held on this tip without raising the gate.
-- J12 is evidence consolidation only: Nestor still owns formal business acceptance beyond CI marker proof.
+- Technical acceptance is limited to the authorized local R5 scope. Real-pilot/business acceptance and production authorization remain separate.
 
 ## Decision
 
-R5.1–R5.8 marker proof on `sct/r5-integrated` is green at residual tip `290f065203d1f164b60313da500661ab137e96bd` (J07/J08/R56/R57 retained + Nestor R58 M7/DOCX/TCP/archive set). Lineage includes `184753a` nested-tr fix and Nestor `5db0f16`/`0ac3077`/`290f065`. **Hold for Nestor audit / formal aceite; no merge, no R6, no F5.**
+R5.1–R5.8 marker proof on `sct/r5-integrated` is green at residual tip `290f065203d1f164b60313da500661ab137e96bd` (J07/J08/R56/R57 retained + Nestor R58 M7/DOCX/TCP/archive set). Lineage includes `184753a` nested-tr fix and Nestor `5db0f16`/`0ac3077`/`290f065`. **J12 technical acceptance APPROVED; R5 officially homologated in the authorized local Beta in-app-only scope on 2026-12-13. No merge, no R6, no F5.**
 
-## Residual independent review — CI green on `290f065`, awaiting Nestor aceite
+## Residual independent review — CI green on `290f065`, technical acceptance approved
 
 Baseline residual tip `290f065`: 6/6 workflows, 11/11 jobs; realtime job `151057292523`; suite `+3: All tests passed`; 83 migrations; freeze `92123da` and Beta `9a165e0` ancestors intact. No hosted environment accessed.
 
@@ -106,7 +106,7 @@ Ancestry confirmed: `5db0f16` → `0ac3077` → `184753a` → `290f065`. Nestor 
 - J10: HTTP lost-response + TCP interruption markers printed.
 - J11: receipt metadata/Storage + historical bytes ACL/archived export markers printed.
 - F4 E2–E8 external still open; F5 not started.
-- J12: residual marker proof green on this tip; formal business acceptance remains Nestor-owned.
+- J12: residual marker proof green on this tip; technical acceptance approved by the authorized final review. Real pilot and business acceptance remain separate.
 
 ## Residual closure candidate — independent audit after 86caf78
 
@@ -114,12 +114,31 @@ Prior `175d6cc` Flutter job 151037652955: 1518 passed, 191 infos, both PDF deliv
 
 New candidate: compare seated counts to independent SQL capacity view; assert exact DOCX primary rows, document columns, row numbering, stop order/identity and private document omission in simplified PDF/DOCX. M3 sorter tests (multi-stop/accents/unknown stop), M5 PDF, M6 DOCX and M71 header contracts remain unchanged and required in full Flutter suite; fixture has limited stop diversity, not a replacement for those tests.
 
-J11: after archive, read original J06 receipt through coordinator/helper and compare exact bytes, deny all four nonfinancial roles with real SDK, read archived event explicitly through current historical repository contract, generate authorized DOCX from freshly fetched historical data (not a claim about UI navigation or native delivery), check financial/allocation invariance. Normal operational event lookup still hides archived event. Two additional mandatory markers. No timeouts, migrations, production changes, dependency or permission changes. R5 still open pending actual CI and audit. No R6/F5.
+J11: after archive, read original J06 receipt through coordinator/helper and compare exact bytes, deny all four nonfinancial roles with real SDK, read archived event explicitly through current historical repository contract, generate authorized DOCX from freshly fetched historical data (not a claim about UI navigation or native delivery), check financial/allocation invariance. Normal operational event lookup still hides archived event. Two additional mandatory markers. No timeouts, migrations, production changes, dependency or permission changes. At that candidate checkpoint R5 was open pending CI and audit; superseded by the final acceptance below. No R6/F5.
 
 ### R58 OOXML structural inspection correction
 
-On `0ac3077`, Realtime #389 job 151052417178 reached J09 and failed at line 477 (primary full DOCX names versus SQL); all three J08 markers and the 25,013-row / 251-page warm path passed. Generator source confirms nested 1x1 checkbox tables for IDA/VOLTA; regex row extraction included nested row boundaries. Replace the fixture extractor with the already locked transitive XML parser, using direct body-table rows and direct cells only. Keep exact names, counts, order, seven/four-column checks, document/privacy checks and both final R58 gates; additionally require empty IDA/VOLTA cells. No production generator or dependency lock change. Database #430 job 151052422736 passed 1075 pgTAP, M82/M83 hashes and F4 lifecycle proof; remaining Windows, Android, Keystore and Firebase jobs passed. Candidate remains pending CI, not homologated.
+On `0ac3077`, Realtime #389 job 151052417178 reached J09 and failed at line 477 (primary full DOCX names versus SQL); all three J08 markers and the 25,013-row / 251-page warm path passed. Generator source confirms nested 1x1 checkbox tables for IDA/VOLTA; regex row extraction included nested row boundaries. Replace the fixture extractor with the already locked transitive XML parser, using direct body-table rows and direct cells only. Keep exact names, counts, order, seven/four-column checks, document/privacy checks and both final R58 gates; additionally require empty IDA/VOLTA cells. No production generator or dependency lock change. Database #430 job 151052422736 passed 1075 pgTAP, M82/M83 hashes and F4 lifecycle proof; remaining Windows, Android, Keystore and Firebase jobs passed. At that checkpoint the candidate was pending CI; superseded by the final acceptance below.
 
 Concurrent commit `184753a` independently corrected nested table extraction with regex and column-count filtering. Preserve it in linear ancestry; replace only the extraction with structural direct-child validation (no filtering malformed primary rows). The initial candidate ref update was rejected by the expected-HEAD guard; no history was overwritten.
 
-Homologated on tip `290f065` (job 151057292523): full R58 M7/DOCX + archive evidence markers printed; 11/11 green. Hold for Nestor formal audit; no merge.
+Homologated on tip `290f065` (job 151057292523): full R58 M7/DOCX + archive evidence markers printed; 11/11 green. Final technical acceptance recorded below; no merge.
+
+## Final J12 technical acceptance — 2026-12-13
+
+**APPROVED — R5.1 through R5.8 closed in the local integrated Beta in-app-only scope.** Authorized final audit: all six workflows and eleven jobs on functional SHA `290f065203d1f164b60313da500661ab137e96bd` succeeded. The five previously verified jobs were not re-run or re-read. Final six jobs verified directly, including logs and mandatory markers:
+
+| Evidence | Job / run | Result |
+|---|---|---|
+| Flutter | 151057049188 / 49106753883 | 1518 passed; 191 analyzer findings; both post-generation PDF revocation regressions pass |
+| Android | 151057049548 / 49106753883 | exact Gradle cache, debug APK, no external credentials |
+| Android Keystore | 151057049457 / 49106753900 | INSTRUMENTATION_CODE=-1, SCT_AM_EXIT=0, unchanged F3 verifier |
+| Firebase | 151057067882 / 49106753946 | exact cache, debug/release offline manifest gates |
+| Database | 151057162534 / 49106754022 | 46 files, 1075 main pgTAP; historical hashes, incremental/reset/rollback, F4 lifecycle gate |
+| Realtime | 151057292523 / 49106753864 | +3 all passed, J01–J11 and mandatory marker loops; R58 4/4, J07 11/11, J08 3/3, M83 14/14 |
+
+All 83 migration paths and Git blob IDs identical to baseline `b1ee514`, as checked in the preceding review. M82 SHA-256 `16ed9b5adf72e2f7c13c5baf50533229b295490e19d5584118a5a1c771222922`; M83 `7a335834a3e34a7a74795d8b985c8093440d40f4cad393dc96d83c91588b5256`; M83 clean-reset view `22582739c31b6c9dc39c3256f89d80fb1a7819265d2d2b11ba043b87c7f93ebd`. M83 all 14 SQL/HTTP actor markers have same_ids=true, same_order=true, columns=12, differing_columns={}. Full LATERAL equivalence 7621 rows; R44B2 exact digest 8437 rows; R42C2B 5205 payments, 6026 allocations, 14852 rows/149 pages; root volume 5001 of each identity/links/passengers/days/totals, 25013 rows/251 pages. M82 capture 787 ms; historical warm 3869 ms (not cold-SLA evidence); R44B2 margin 1205 roots, 1206 payments, 1205 destinations, 12050000 expected, 1205000 received, 300 voided cents, 2115 ms total. No reduced volume or increased deadline. J07 exact 13 historical/five active allocation marker retained.
+
+J09 direct-child OOXML parser, exact primary rows and seven/four-column assertions, blank IDA/VOLTA, SQL occupancy/order and private document projection passed; J10 canonical event TCP interruption/recovery/CDC/cleanup passed; J11 receipt graph and original historical bytes with role denials, authorized archive export through explicit repository reads passed. Existing in-app notification/role gates retained; this is not a claim of exhaustive possible UI/native delivery or notification combinations. F4 local lifecycle proof passed; E2–E8 external obligations remain open. Residual 57014 contention risk documented; no cold latency guarantee. No actual hosted/pilot evidence claimed.
+
+Concurrent documentary commit `880ee668048d205359c04e1e9108cffb558022a1` preserved; comparison against approved functional tip contains only documentation. Final acceptance commit is documentation-only, not a new functional evidence SHA. Freeze/Beta/F4 branches and main unchanged; no merge, deployment, billing, real credentials, Push enablement, R6, or F5. R6 may start only upon separate explicit authorization.
