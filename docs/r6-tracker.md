@@ -69,3 +69,7 @@ Investigated: [r6-capture-57014-investigation.md](r6-capture-57014-investigation
 ## Remote preflight update — 2026-12-13
 
 See [remote preflight evidence](r6-remote-preflight-20261213.md): SP active, zero SCT migrations, 83/83 offline blob/size matches, exact counts, no domain records, no hosted SQL writes. R6.3 still blocked by missing dump/restore capability and credentials in execution environment; R6.4 remote empty-prefix check passes, compatibility/apply not proven. R6.5–R6.12 pending. No spend.
+
+## R6.3 execution-path decision — 2026-12-13
+
+See section 9 of [backup/restore procedure](r63-backup-restore.md). Public repo + main with no workflows + unverified secrets/protection: no secret-bearing Actions workflow. Trusted operator machine selected, three logical exports and isolated verified restore required. R6-BACKUP-TOOLING / R6-BACKUP-PROOF remain OPEN. No spend or hosted write; no migration apply, no R7/F5.
