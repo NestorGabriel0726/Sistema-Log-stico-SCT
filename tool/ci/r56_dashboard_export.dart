@@ -465,7 +465,8 @@ Future<void> _verifyR56DashboardExport({
           for (final row in RegExp(r'<w:tr(?:\s[^>]*)?>(.*?)</w:tr>', dotAll: true).allMatches(xml))
             [
               for (final cell in RegExp(r'<w:tc(?:\s[^>]*)?>(.*?)</w:tc>', dotAll: true).allMatches(row.group(1)!))
-                docxSearchable(cell.group(1)!)
+                RegExp(r'<w:t(?:\s[^>]*)?>(.*?)</w:t>', dotAll: true)
+                    .allMatches(cell.group(1)!).map((m) => m.group(1)!).join()
             ]
         ];
       }
