@@ -81,4 +81,4 @@ Supporting evidence:
 
 ## 7. Local re-proof this environment
 
-Docker **unavailable** in agent VM → cannot re-run local CAPTURE here. Authority remains CI (`ed571e4` 11/11).
+Docker **unavailable** in agent VM → cannot re-run local CAPTURE here. Authority remains CI (`ed571e4` recovered flake; current tip `844c208` 11/11).

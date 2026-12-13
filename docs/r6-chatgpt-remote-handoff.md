@@ -1,7 +1,7 @@
 # R6 — ChatGPT remote handoff packet (Supabase São Paulo)
 
 **Audience:** ChatGPT (or operator) with Supabase integration.  
-**Branch tip baseline:** `ed571e4` (11/11 CI) on `sct/r5-integrated`. Functional R5 evidence: `290f065`.  
+**Branch tip baseline:** `844c2089771e0b9cea7f066ff73263bb9991f882` (11/11 CI; offline exhaustion package) on `sct/r5-integrated`. Prior green empty-retrigger `ed571e4`. Functional R5 evidence: `290f065`.  
 **Agent blocker:** `R6-HOST-AUTH` — Cursor agent has no hosted login; this packet is the remote continuation.
 
 ### Global hard rules

@@ -873,4 +873,4 @@ Documentados: [r62-sizing.md](r62-sizing.md), [r63-backup-restore.md](r63-backup
 
 ### R6 offline exhaustion (13/12/2026) — remote ainda pendente
 
-Progresso local/documental/CI: inventário→runbooks, ledger 83/83 verificado, scripts `tool/r6/*`, investigação CAPTURE 57014 ([r6-capture-57014-investigation.md](r6-capture-57014-investigation.md)), pacote ChatGPT ([r6-chatgpt-remote-handoff.md](r6-chatgpt-remote-handoff.md)), status ([r6-status-consolidated.md](r6-status-consolidated.md)). Tip CI `ed571e4` 11/11. **R6 NÃO homologada integralmente** — R6.5–R6.12 remotos bloqueados em R6-HOST-AUTH. Sem R7/F5; sem upgrade pago.
+Progresso local/documental/CI: inventário→runbooks, ledger 83/83 verificado, scripts `tool/r6/*`, investigação CAPTURE 57014 ([r6-capture-57014-investigation.md](r6-capture-57014-investigation.md)), pacote ChatGPT ([r6-chatgpt-remote-handoff.md](r6-chatgpt-remote-handoff.md)), status ([r6-status-consolidated.md](r6-status-consolidated.md)). Tip CI `844c208` 11/11 (offline exhaustion; prior empty `ed571e4`). **R6 NÃO homologada integralmente** — R6.5–R6.12 remotos bloqueados em R6-HOST-AUTH / handoff ChatGPT. Sem R7/F5; sem upgrade pago.

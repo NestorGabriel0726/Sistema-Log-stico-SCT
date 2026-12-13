@@ -6,7 +6,8 @@ Date: 2026-12-13. Branch: `sct/r5-integrated`.
 
 | Role | SHA |
 |------|-----|
-| Branch tip (pre this docs push) | `ed571e4dffe907633315765d6e5a3dce498c101b` (11/11) |
+| Branch tip (CI green) | `844c2089771e0b9cea7f066ff73263bb9991f882` (11/11) |
+| Prior empty retrigger | `ed571e4dffe907633315765d6e5a3dce498c101b` (11/11) |
 | R5 functional | `290f065203d1f164b60313da500661ab137e96bd` |
 | R5 docs aceite | `afdb389c5d15a3463e000f5277c9e94eaec3f097` |
 

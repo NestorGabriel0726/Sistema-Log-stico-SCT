@@ -11,4 +11,4 @@ Synthesized from `docs/permissions.md`, `docs/realtime.md`, `docs/auth-etapa-a-s
 | Realtime | Private channels; no public access flag alone from migration | R2 CI + docs checklist | Dashboard private_only OFF public |
 | CAPTURE | 8s / 5001 CI stress | Residual 57014 documented | **Do not** run 5001 on Free |
 | Migrations | 83 byte-exact | `tool/r6/verify_migration_integrity.sh` | Remote list=83 |
-| Workflows | 6 / 11 jobs on `sct/r5-integrated` | tip `ed571e4` green | N/A |
+| Workflows | 6 / 11 jobs on `sct/r5-integrated` | tip `844c208` green | N/A |

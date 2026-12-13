@@ -14,7 +14,7 @@ Updated: 2026-12-13 (offline exhaustion pass).
 
 | Role | Value |
 |------|-------|
-| Tip (last CI green) | `ed571e4dffe907633315765d6e5a3dce498c101b` (11/11; empty after 57014 flake) |
+| Tip (last CI green) | `844c2089771e0b9cea7f066ff73263bb9991f882` (11/11; offline exhaustion) |
 | R5 functional | `290f065203d1f164b60313da500661ab137e96bd` |
 | R5 docs aceite | `afdb389c5d15a3463e000f5277c9e94eaec3f097` |
 | Freeze / Beta ancestors | `92123da` / `9a165e0` OK |
@@ -56,11 +56,12 @@ Investigated: [r6-capture-57014-investigation.md](r6-capture-57014-investigation
 
 | Tip | Result |
 |-----|--------|
-| `ed571e4` | 11/11 success |
+| `844c208` | 11/11 success (current tip) |
+| `ed571e4` | 11/11 success (empty after 57014 flake) |
 | `b34d0a9` | 11/11 success (pre-flake package) |
 | `e30c61c` | realtime 57014 flake (docs-only) |
 | `290f065` | R5 functional accepted |
 
 ## Status line
 
-**Local/documentary R6 progress exhausted for this pass. Remote pending. R6 not fully homologated. No R7.**
+**Tip `844c208` 11/11. Local/documentary R6 exhausted. Remote pending (ChatGPT handoff). R6 not fully homologated. No R7/F5. Hold.**
