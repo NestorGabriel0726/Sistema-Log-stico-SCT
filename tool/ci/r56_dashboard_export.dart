@@ -457,21 +457,40 @@ Future<void> _verifyR56DashboardExport({
       }
       // Verify primary cells rather than searching flattened text (a guardian
       // name can also appear in observations and in the header).
-      List<List<String>> primaryRows(Uint8List bytes) {
+      // Full DOCX IDA/VOLTA cells embed nested 1×1 <w:tbl> with their own
+      // <w:tr>; strip those first so outer passenger rows close correctly.
+      List<List<String>> primaryRows(Uint8List bytes, {required int columns}) {
         final file = ZipDecoder().decodeBytes(bytes).findFile('word/document.xml');
         expect(file, isNotNull);
-        final xml = utf8.decode(file!.content as List<int>);
-        return [
+        var xml = utf8.decode(file!.content as List<int>);
+        final nestedTbl = RegExp(
+          r'<w:tbl\b[^>]*>(?:(?!<w:tbl\b).)*?</w:tbl>',
+          dotAll: true,
+        );
+        while (true) {
+          RegExpMatch? nested;
+          for (final match in nestedTbl.allMatches(xml)) {
+            if (!match.group(0)!.contains('Passageiro')) {
+              nested = match;
+              break;
+            }
+          }
+          if (nested == null) break;
+          xml = xml.replaceFirst(nested.group(0)!, '');
+        }
+        final rows = [
           for (final row in RegExp(r'<w:tr(?:\s[^>]*)?>(.*?)</w:tr>', dotAll: true).allMatches(xml))
             [
               for (final cell in RegExp(r'<w:tc(?:\s[^>]*)?>(.*?)</w:tc>', dotAll: true).allMatches(row.group(1)!))
                 RegExp(r'<w:t(?:\s[^>]*)?>(.*?)</w:t>', dotAll: true)
                     .allMatches(cell.group(1)!).map((m) => m.group(1)!).join()
             ]
-        ];
+        ].where((row) => row.length == columns).toList();
+        expect(rows, isNotEmpty, reason: 'passenger table with $columns columns');
+        return rows;
       }
-      final fullRows = primaryRows(fullDocx.bytes);
-      final simpleRows = primaryRows(simpleDocx.bytes);
+      final fullRows = primaryRows(fullDocx.bytes, columns: 7);
+      final simpleRows = primaryRows(simpleDocx.bytes, columns: 4);
       expect(fullRows.first, ['Nº','Passageiro','Documento','Ponto de embarque','Observações','IDA','VOLTA']);
       expect(simpleRows.first, ['Nº','Passageiro','Ponto de embarque','Observações']);
       expect(fullRows.skip(1).map((row) => row[1]).toList(), busNames);
