@@ -6,10 +6,12 @@ Branch: `sct/r5-integrated` only. No merge to main/freeze. No hosted changes. No
 
 | Role | SHA |
 |------|-----|
-| Residual CI tip (Nestor R58 + seated-count) | `75f23641ab954e42a36eebeb09cb8d40cded4493` |
+| Current residual evidence tip | `290f065203d1f164b60313da500661ab137e96bd` |
+| Lineage includes | `5db0f16` / `0ac3077` (Nestor M7+archive) → `184753a` (nested-tr strip) → `290f065` (structural OOXML) |
+| Prior seated-count tip | `75f23641ab954e42a36eebeb09cb8d40cded4493` (historical) |
 | Prior J12 consolidation tip | `392aa57b78a04299fece6e344a23e056a77bd750` (historical) |
 | R5.7 functional harness | `53b4fb234cdc32a2307f0c09baeac637954aec50` |
-| Realtime-transport job (residual) | `151045878285` (run `49103228534`) |
+| Realtime-transport job (current) | `151057292523` (run `49106753864`) |
 | Suite | `+3: All tests passed` |
 | Jobs | 11/11 success (6/6 workflows) |
 | Migrations on tip | 83 |
@@ -29,12 +31,14 @@ Branch: `sct/r5-integrated` only. No merge to main/freeze. No hosted changes. No
 | R5.7 | J10–J11 | `392aa57b78a04299fece6e344a23e056a77bd750` | `docs/r57-operational-audit.md` |
 | R5.8 | J12 | this document (consolidation on tip above) | this file |
 
-## Marker matrix on residual tip `75f2364` (job 151045878285)
+## Marker matrix on residual tip `290f065` (job 151057292523)
 
-### R58 (Nestor `79e44ae` / `175d6cc`) — 2/2
-1. `PASS: R58 J10 canonical event actual TCP interruption authenticated reconciliation CDC and channel cleanup`
-2. `PASS: R58 J11 archive retains exact receipt metadata and Storage object records`
-- Workflow loop includes both R58 markers under `PASS: R57 mandatory J10 J11 resilience archive markers verified` (175d6cc continues the `do` correctly).
+### R58 (Nestor residual, full set) — 4/4
+1. `PASS: R58 J09 M7 exact primary rows SQL occupancy stop order and private document projection`
+2. `PASS: R58 J10 canonical event actual TCP interruption authenticated reconciliation CDC and channel cleanup`
+3. `PASS: R58 J11 archive retains exact receipt metadata and Storage object records`
+4. `PASS: R58 J11 historical receipt bytes ACL and authorized archived data export`
+- Workflow gate: `PASS: R57 mandatory J10 J11 resilience archive markers verified` (loop includes all four R58 markers).
 
 ### R57 (J10–J11) — 3/3 retained
 1. `PASS: R57 J10 in-app notification concurrent mark-read session isolation and Push fail-closed`
@@ -59,7 +63,7 @@ Branch: `sct/r5-integrated` only. No merge to main/freeze. No hosted changes. No
 - `PASS: R55 mandatory J07 independent last-seat race substitution and collective desist markers verified`
 
 ### M83 / CAPTURE (same job)
-- M82 installed CAPTURE `elapsed_ms=1119`; warm OPEN `R54_ROOT_ORIGINAL_WARM elapsed_ms=5938` (no 57014).
+- M82 installed CAPTURE `elapsed_ms=787`; warm OPEN `R54_ROOT_ORIGINAL_WARM elapsed_ms=3869` (no 57014).
 - CAPTURE 8s and R5.2 3m budgets unchanged.
 
 ### Prior journey gates (same job)
@@ -67,8 +71,9 @@ Branch: `sct/r5-integrated` only. No merge to main/freeze. No hosted changes. No
 - `PASS: R5.3 mandatory J04 contextual server client seat parity verified`
 - `PASS: R5.4 mandatory J05 and J06 initial Storage markers verified`
 
-### Historical J12 tip `392aa57` (job 150975085826)
-Prior consolidation without Nestor residual R58 markers; retained for lineage only.
+### Historical tips
+- `75f2364` (job 151045878285): seated-count align + earlier R58 J10/J11 only — historical.
+- `392aa57` (job 150975085826): prior J12 consolidation without Nestor residual R58 — historical.
 
 ## Gates not weakened
 
@@ -89,19 +94,19 @@ Prior consolidation without Nestor residual R58 markers; retained for lineage on
 
 ## Decision
 
-R5.1–R5.8 execution on `sct/r5-integrated` is **technically closed** for marker proof at residual tip `75f23641ab954e42a36eebeb09cb8d40cded4493` (J01–J11 retained + Nestor R58 J10/J11 markers). Prior consolidation tip `392aa57` remains historical lineage. **Hold for Nestor audit / formal aceite; no merge, no R6, no F5.**
+R5.1–R5.8 marker proof on `sct/r5-integrated` is green at residual tip `290f065203d1f164b60313da500661ab137e96bd` (J07/J08/R56/R57 retained + Nestor R58 M7/DOCX/TCP/archive set). Lineage includes `184753a` nested-tr fix and Nestor `5db0f16`/`0ac3077`/`290f065`. **Hold for Nestor audit / formal aceite; no merge, no R6, no F5.**
 
-## Residual independent review — CI green on `75f2364`, awaiting Nestor aceite
+## Residual independent review — CI green on `290f065`, awaiting Nestor aceite
 
-Baseline residual tip `75f2364`: 6/6 workflows, 11/11 jobs; realtime job `151045878285`; suite `+3: All tests passed`; 83 migrations; freeze `92123da` and Beta `9a165e0` ancestors intact. No hosted environment accessed.
+Baseline residual tip `290f065`: 6/6 workflows, 11/11 jobs; realtime job `151057292523`; suite `+3: All tests passed`; 83 migrations; freeze `92123da` and Beta `9a165e0` ancestors intact. No hosted environment accessed.
 
-Nestor residual commits preserved intact: `79e44ae` (export delivery authority recheck, R58 TCP/receipt harness, F4 self-test wait, R56 count gate, lint), `175d6cc` (R58 marker `do` loop continue). Empty retrigger `432f77a` failed on R56 seated vs ACTIVE-name mismatch (not CAPTURE); fix `75f2364` aligned count to seated contract without removing the gate.
+Ancestry confirmed: `5db0f16` → `0ac3077` → `184753a` → `290f065`. Nestor replaced regex strip with structural direct-child OOXML parse (no dropping malformed primary rows) while keeping gates; IDA/VOLTA blank-cell asserts added.
 
-- J09: delivery-authority recheck + widget regressions retained; M7 name/ACL/content gates retained; `passengerCount` parity now seated↔seated (exempt Colo still required in name lists). Remaining field/order oracle review pending Nestor.
-- J10: HTTP lost-response + actual TCP interruption markers both printed on `75f2364`.
-- J11: archive receipt metadata/Storage object marker printed on `75f2364`; byte-download / post-archive export contracts still need Nestor review.
-- F4 local self-test: dual publication wait retained from `79e44ae`; F4 E2–E8 external still open; F5 not started.
-- J12: residual marker proof green; formal business acceptance remains Nestor-owned.
+- J09: delivery-authority, M7 content/ACL, seated↔SQL occupancy, structural primary rows/stop order/private docs — all printed on `290f065`.
+- J10: HTTP lost-response + TCP interruption markers printed.
+- J11: receipt metadata/Storage + historical bytes ACL/archived export markers printed.
+- F4 E2–E8 external still open; F5 not started.
+- J12: residual marker proof green on this tip; formal business acceptance remains Nestor-owned.
 
 ## Residual closure candidate — independent audit after 86caf78
 
@@ -116,3 +121,5 @@ J11: after archive, read original J06 receipt through coordinator/helper and com
 On `0ac3077`, Realtime #389 job 151052417178 reached J09 and failed at line 477 (primary full DOCX names versus SQL); all three J08 markers and the 25,013-row / 251-page warm path passed. Generator source confirms nested 1x1 checkbox tables for IDA/VOLTA; regex row extraction included nested row boundaries. Replace the fixture extractor with the already locked transitive XML parser, using direct body-table rows and direct cells only. Keep exact names, counts, order, seven/four-column checks, document/privacy checks and both final R58 gates; additionally require empty IDA/VOLTA cells. No production generator or dependency lock change. Database #430 job 151052422736 passed 1075 pgTAP, M82/M83 hashes and F4 lifecycle proof; remaining Windows, Android, Keystore and Firebase jobs passed. Candidate remains pending CI, not homologated.
 
 Concurrent commit `184753a` independently corrected nested table extraction with regex and column-count filtering. Preserve it in linear ancestry; replace only the extraction with structural direct-child validation (no filtering malformed primary rows). The initial candidate ref update was rejected by the expected-HEAD guard; no history was overwritten.
+
+Homologated on tip `290f065` (job 151057292523): full R58 M7/DOCX + archive evidence markers printed; 11/11 green. Hold for Nestor formal audit; no merge.
