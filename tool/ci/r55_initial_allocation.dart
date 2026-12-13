@@ -531,22 +531,27 @@ Future<void> _verifyR55InitialAllocation({
     final expectedChecks=<String,CheckInSegmentStatus>{};
     Future<void> verifyLive() async {
       await _until((){
-        final checks=coordinator.container.read(checkProvider).valueOrNull;
-        final combined=coordinator.container.read(combinedProvider).valueOrNull;
-        if(checks==null || combined==null || checks.length!=expectedChecks.length ||
-          combined.records.length!=expectedChecks.length || combined.allocations.length!=13) return false;
+        // Combined feed is Provider<AsyncValue<...>> (not Future/Stream); wait
+        // for current non-obsolete data the same way R4.3E does.
+        final checks=withoutObsoleteOperationalData(coordinator.container.read(checkProvider));
+        final combined=withoutObsoleteOperationalData(coordinator.container.read(combinedProvider));
+        if(!checks.hasValue || checks.hasError || !combined.hasValue || combined.hasError) return false;
+        final checkRowsLive=checks.requireValue;
+        final snap=combined.requireValue;
+        if(checkRowsLive.length!=expectedChecks.length ||
+          snap.records.length!=expectedChecks.length || snap.allocations.length!=13) return false;
         for(final a in active) {
           for(final direction in ['OUTBOUND','RETURN']) {
-            if(combined.segmentStatus(a.id,direction)!=(expectedChecks[checkKey(a.id,direction)]??CheckInSegmentStatus.pending)) return false;
+            if(snap.segmentStatus(a.id,direction)!=(expectedChecks[checkKey(a.id,direction)]??CheckInSegmentStatus.pending)) return false;
           }
         }
-        return checks.every((r)=>expectedChecks[checkKey(r.allocationId,r.direction)]==
+        return checkRowsLive.every((r)=>expectedChecks[checkKey(r.allocationId,r.direction)]==
           (r.isAttended?CheckInSegmentStatus.attended:CheckInSegmentStatus.absent));
       });
       final sqlRecords=(jsonDecode(await checkRows()) as List)
         .map((r)=>checkInFromRow(Map<String,dynamic>.from(r as Map))).toList();
-      final combined=coordinator.container.read(combinedProvider).requireValue;
-      expect(coordinator.container.read(checkProvider).requireValue.map(checkSignature).toList(),
+      final combined=withoutObsoleteOperationalData(coordinator.container.read(combinedProvider)).requireValue;
+      expect(withoutObsoleteOperationalData(coordinator.container.read(checkProvider)).requireValue.map(checkSignature).toList(),
         sqlRecords.map(checkSignature).toList());
       expect(combined.records.map(checkSignature).toList(),sqlRecords.map(checkSignature).toList());
       expect(signature(combined.allocations),signature(finalRows));
@@ -584,8 +589,12 @@ Future<void> _verifyR55InitialAllocation({
       await verifyLive();
     }
     try {
+      // StreamProvider exposes .future; combined Provider<AsyncValue> does not.
       await coordinator.container.read(checkProvider.future);
-      await coordinator.container.read(combinedProvider.future);
+      await _until((){
+        final combined=withoutObsoleteOperationalData(coordinator.container.read(combinedProvider));
+        return combined.hasValue && !combined.hasError && !combined.isLoading;
+      });
       await verifyLive();
       if(await _sql("SELECT (ed.event_date>(now() AT TIME ZONE coalesce(e.timezone,'America/Bahia'))::date)::int FROM public.event_days ed JOIN public.events e ON e.id=ed.event_id WHERE ed.id='$d2'")=='1') {
         await denyCheck(()=>checkWriter.performCheckIn(onBus.id,'OUTBOUND'),'EARLY_CHECKIN_BLOCKED');
