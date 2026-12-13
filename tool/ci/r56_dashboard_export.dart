@@ -56,7 +56,41 @@ Future<void> _verifyR56DashboardExport({
     return (jsonDecode(raw) as List).map((e) => e as String).toList();
   }
 
-  String pdfText(Uint8List bytes) => latin1.decode(bytes, allowInvalid: true);
+  // Same PDF literal extraction as passenger_list_pdf_m5 / m71 unit gates:
+  // dart_pdf stores Tj/TJ chunks; naive latin1.contains misses split names.
+  String _unescapePdfLiteral(String s) => s
+      .replaceAllMapped(RegExp(r'\\([0-7]{1,3})'), (m) {
+        return String.fromCharCode(int.parse(m.group(1)!, radix: 8));
+      })
+      .replaceAll(r'\(', '(')
+      .replaceAll(r'\)', ')')
+      .replaceAll(r'\\', r'\');
+  String pdfExtractedText(Uint8List bytes) {
+    final asText = latin1.decode(bytes, allowInvalid: true);
+    final buf = StringBuffer();
+    for (final m in RegExp(
+      r'\[\(([^\)]*)\)\]\s*TJ|\(([^\)]*)\)\s*Tj',
+    ).allMatches(asText)) {
+      final chunk = m.group(1) ?? m.group(2) ?? '';
+      buf.write(_unescapePdfLiteral(chunk));
+      buf.write(' ');
+    }
+    buf.write(asText);
+    return buf.toString();
+  }
+  bool pdfContains(Uint8List bytes, String needle) {
+    final extracted = pdfExtractedText(bytes);
+    if (extracted.contains(needle)) return true;
+    final collapsed = extracted.replaceAll(RegExp(r'\s+'), ' ');
+    if (collapsed.contains(needle)) return true;
+    final escaped = needle.codeUnits.map((c) {
+      if (c >= 32 && c <= 126 && c != 0x28 && c != 0x29 && c != 0x5C) {
+        return String.fromCharCode(c);
+      }
+      return '\\${c.toRadixString(8).padLeft(3, '0')}';
+    }).join();
+    return extracted.contains(escaped);
+  }
   String docxText(Uint8List bytes) {
     final archive = ZipDecoder().decodeBytes(bytes);
     final buf = StringBuffer();
@@ -67,6 +101,10 @@ Future<void> _verifyR56DashboardExport({
     }
     return buf.toString();
   }
+  // Adjacent w:t runs can split a passenger name across XML nodes.
+  String docxSearchable(String xml) => xml
+      .replaceAll(RegExp(r'</w:t[^>]*>\s*<w:t[^>]*>'), '')
+      .replaceAll(RegExp(r'<[^>]+>'), '');
   void assertNoFinance(String text, String label) {
     for (final needle in const [
       '98760', '74070', '12345', 'total_expected', 'total_paid',
@@ -75,9 +113,18 @@ Future<void> _verifyR56DashboardExport({
       expect(text.contains(needle), isFalse, reason: '$label must omit $needle');
     }
   }
-  void assertContainsNames(String text, List<String> names, String label) {
+  void assertContainsNamesInText(String text, List<String> names, String label) {
     for (final name in names) {
       expect(text.contains(name), isTrue, reason: '$label missing $name');
+    }
+  }
+  void assertContainsNamesInPdf(
+    Uint8List bytes,
+    List<String> names,
+    String label,
+  ) {
+    for (final name in names) {
+      expect(pdfContains(bytes, name), isTrue, reason: '$label missing $name');
     }
   }
 
@@ -305,40 +352,47 @@ Future<void> _verifyR56DashboardExport({
       expect(ZipDecoder().decodeBytes(fullDocx.bytes).findFile('word/document.xml'),
           isNotNull);
 
-      final fullPdfText = pdfText(fullPdf.bytes);
-      final simplePdfText = pdfText(simplePdf.bytes);
+      final fullPdfText = pdfExtractedText(fullPdf.bytes);
+      final simplePdfText = pdfExtractedText(simplePdf.bytes);
       final fullDocxXml = docxText(fullDocx.bytes);
       final simpleDocxXml = docxText(simpleDocx.bytes);
       final carDocxXml = docxText(carDocx.bytes);
+      final fullDocxFlat = docxSearchable(fullDocxXml);
+      final simpleDocxFlat = docxSearchable(simpleDocxXml);
+      final carDocxFlat = docxSearchable(carDocxXml);
 
-      assertContainsNames(fullPdfText, busNames, 'full PDF');
-      assertContainsNames(simplePdfText, busNames, 'simple PDF');
-      assertContainsNames(fullDocxXml, busNames, 'full DOCX');
-      assertContainsNames(simpleDocxXml, busNames, 'simple DOCX');
-      assertContainsNames(carDocxXml, carNames, 'captain other-vehicle DOCX');
+      assertContainsNamesInPdf(fullPdf.bytes, busNames, 'full PDF');
+      assertContainsNamesInPdf(simplePdf.bytes, busNames, 'simple PDF');
+      assertContainsNamesInText(fullDocxFlat, busNames, 'full DOCX');
+      assertContainsNamesInText(simpleDocxFlat, busNames, 'simple DOCX');
+      assertContainsNamesInText(carDocxFlat, carNames, 'captain other-vehicle DOCX');
       for (final name in busNames) {
-        expect(carDocxXml.contains(name), isFalse,
+        expect(carDocxFlat.contains(name), isFalse,
             reason: 'car export must not include bus passenger $name');
       }
-      expect(fullDocxXml.contains(busVehicle.name), isTrue);
-      expect(fullDocxXml.contains(day2.label) || fullPdfText.contains(day2.label),
-          isTrue);
+      expect(fullDocxFlat.contains(busVehicle.name), isTrue);
+      expect(
+        fullDocxFlat.contains(day2.label) || pdfContains(fullPdf.bytes, day2.label),
+        isTrue,
+      );
       for (final stop in busVehicle.stops) {
-        expect(fullDocxXml.contains(stop.name) || fullPdfText.contains(stop.name),
-            isTrue);
+        expect(
+          fullDocxFlat.contains(stop.name) || pdfContains(fullPdf.bytes, stop.name),
+          isTrue,
+        );
       }
       // Alphabetical: names appear in SQL alpha order in full DOCX body.
       var cursor = 0;
       for (final name in busNames) {
-        final at = fullDocxXml.indexOf(name, cursor);
+        final at = fullDocxFlat.indexOf(name, cursor);
         expect(at, greaterThanOrEqualTo(0), reason: 'alpha order for $name');
         cursor = at + name.length;
       }
       assertNoFinance(fullPdfText, 'full PDF');
       assertNoFinance(simplePdfText, 'simple PDF');
-      assertNoFinance(fullDocxXml, 'full DOCX');
-      assertNoFinance(simpleDocxXml, 'simple DOCX');
-      assertNoFinance(carDocxXml, 'car DOCX');
+      assertNoFinance(fullDocxFlat, 'full DOCX');
+      assertNoFinance(simpleDocxFlat, 'simple DOCX');
+      assertNoFinance(carDocxFlat, 'car DOCX');
       expect(await finance(), beforeFinance);
       expect(await persisted(), beforePersisted);
       stdout.writeln(
