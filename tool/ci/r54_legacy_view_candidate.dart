@@ -81,22 +81,78 @@ Future<void> _withR54LegacyViewCandidate({
     // Independent original oracle with real full JWT claims and RLS,
     // no temporary replacement of the installed M83 view.
     final oldQuery=original.trim().replaceFirst(RegExp(r';$'),'');
-    final originalActors=<String>[];
-    for(final actor in actors) {
+    // Compare both SQL definitions in the SAME transaction and claim
+    // context, then separately compare the actual HTTP projection. This
+    // distinguishes business/RLS drift from wire representation differences.
+    // No identifiers, field values, JWTs or raw assertion payloads in logs.
+    const columns=<String>{
+      'passage_id','event_id','buyer_person_id','buyer_name_snapshot',
+      'passage_status','created_at','daily_fare_cents','total_passengers',
+      'total_expected_cents','total_paid_cents','balance_cents','financial_status',
+    };
+    List<Map<String,dynamic>> decodeRows(dynamic raw)=>
+      (raw is String?jsonDecode(raw) as List:raw as List).cast<Map<String,dynamic>>();
+    Map<String,Map<String,dynamic>> indexed(List<Map<String,dynamic>> rows) {
+      final out=<String,Map<String,dynamic>>{};
+      for(final row in rows) {
+        expect(row.keys.toSet(),columns,reason:'R54 exact column contract');
+        final id=_r5Uuid(row['passage_id'] as String);
+        expect(out.containsKey(id),isFalse,reason:'R54 duplicate passage');
+        out[id]=row;
+      }
+      expect(out.length,rows.length);
+      return out;
+    }
+    void compare(List<Map<String,dynamic>> left,List<Map<String,dynamic>> right,
+        {required String label,required String actor,bool wire=false}) {
+      final l=indexed(left),r=indexed(right);
+      final sameIds=l.keys.toSet().difference(r.keys.toSet()).isEmpty &&
+        r.keys.toSet().difference(l.keys.toSet()).isEmpty;
+      final differences=<String,int>{};
+      for(final id in l.keys.where(r.containsKey)) {
+        for(final col in columns) {
+          final x=l[id]![col], y=r[id]![col];
+          // PostgreSQL jsonb and PostgREST JSON may serialize an identical
+          // timestamp differently. Compare exact UTC microseconds on the
+          // wire only. SQL-to-SQL comparisons remain strictly unchanged.
+          final same=wire && col=='created_at' && x is String && y is String
+            ? DateTime.parse(x).toUtc().microsecondsSinceEpoch==
+              DateTime.parse(y).toUtc().microsecondsSinceEpoch
+            : x==y;
+          if(!same) differences[col]=(differences[col]??0)+1;
+        }
+      }
+      stdout.writeln('R54_M83_FINAL_PARITY layer=$label actor=$actor '
+        'left_rows=${left.length} right_rows=${right.length} '
+        'same_ids=$sameIds differing_columns=$differences');
+      expect(sameIds && differences.isEmpty,isTrue,
+        reason:'R54 $label exact rows and every field for $actor');
+    }
+    const labels=['admin','coordinator','helper','captain','assistant','member','external'];
+    expect(actors.length,labels.length);
+    for(var i=0;i<actors.length;i++) {
+      final actor=actors[i],label=labels[i];
       final token=actor.jwt;
       final claims=utf8.decode(base64Url.decode(base64Url.normalize(token.split('.')[1]))).replaceAll("'","''");
       final raw=await _sql("BEGIN READ ONLY; SET LOCAL ROLE authenticated; "
         "SET LOCAL statement_timeout='8s'; SET LOCAL request.jwt.claim.sub=''; "
         "SET LOCAL request.jwt.claims='$claims'; "
-        "SELECT coalesce(jsonb_agg(to_jsonb(v) ORDER BY v.passage_id),'[]'::jsonb)::text "
-        "FROM ($oldQuery) v WHERE event_id='$eid'; ROLLBACK;");
-      final rows=(jsonDecode(raw) as List).cast<Map<String,dynamic>>();
-      originalActors.add(jsonEncode(rows.map((r)=>{
-        for(final key in (r.keys.toList()..sort())) key:r[key]
-      }).toList()));
+        "SELECT jsonb_build_object("
+        "'original',(SELECT coalesce(jsonb_agg(to_jsonb(v) ORDER BY v.passage_id),'[]'::jsonb) "
+        "FROM ($oldQuery) v WHERE event_id='$eid'),"
+        "'installed',(SELECT coalesce(jsonb_agg(to_jsonb(v) ORDER BY v.passage_id),'[]'::jsonb) "
+        "FROM public.passage_financial_summary v WHERE event_id='$eid'))::text; ROLLBACK;");
+      final pair=jsonDecode(raw) as Map;
+      final oldRows=decodeRows(pair['original']);
+      final newRows=decodeRows(pair['installed']);
+      final httpRows=decodeRows(afterActors[i]);
+      compare(oldRows,newRows,label:'sql',actor:label);
+      compare(newRows,httpRows,label:'http',actor:label,wire:true);
+      // Preserve the ordered API contract independently of map comparison.
+      expect(httpRows.map((r)=>r['passage_id']).toList(),
+        newRows.map((r)=>r['passage_id']).toList(),reason:'R54 exact HTTP order');
       expect(actor.jwt,token);
     }
-    expect(originalActors,afterActors);
     expect(await definition(),installed);
     stdout.writeln('PASS: R54 legacy LATERAL final authenticated full-column parity');
   } finally {
