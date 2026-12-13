@@ -273,6 +273,7 @@ Future<void> _verifyR56DashboardExport({
       }) async {
         final access = actor.access(eid);
         final allowed = authorizedOverride ?? access.canExportVehicleList(vehicle.id);
+        final schedule = vehicle.remoteDepartureFor(day.id);
         final generated = await PassengerListExportService.generateFromData(
           event: event,
           eventId: eid,
@@ -286,6 +287,8 @@ Future<void> _verifyR56DashboardExport({
               .toList(),
           passengersById: passengersById,
           options: options,
+          departureMinutes: schedule?.departureMinutes,
+          departureLabel: schedule?.departureLabel,
           authorizationContext: access.context,
           authorizedOverride: allowed,
         );
@@ -395,10 +398,23 @@ Future<void> _verifyR56DashboardExport({
         );
       }
       expect(fullDocxFlat.contains(busVehicle.name), isTrue);
-      expect(
-        fullDocxFlat.contains(day2.label) || pdfContains(fullPdf.bytes, day2.label),
-        isTrue,
-      );
+      // M7 puts the event-day label in the sanitized filename only — the
+      // document header carries vehicle/stops/departure, not day.label.
+      final dayFileToken = PassengerListExportFilename.sanitize(day2.label);
+      expect(dayFileToken, isNotEmpty);
+      expect(fullDocx.fileName.contains(dayFileToken), isTrue,
+          reason: 'full DOCX filename must carry sanitized day label');
+      expect(fullPdf.fileName.contains(dayFileToken), isTrue,
+          reason: 'full PDF filename must carry sanitized day label');
+      final busDeparture = busVehicle.remoteDepartureFor(d2)?.departureLabel;
+      if (busDeparture != null && busDeparture.trim().isNotEmpty) {
+        expect(
+          fullDocxFlat.contains(busDeparture) ||
+              pdfContains(fullPdf.bytes, busDeparture),
+          isTrue,
+          reason: 'header must carry bus/d2 departure $busDeparture',
+        );
+      }
       for (final stop in busVehicle.stops) {
         expect(
           fullDocxFlat.contains(stop.name) || pdfContains(fullPdf.bytes, stop.name),
