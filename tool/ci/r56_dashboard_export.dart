@@ -369,12 +369,31 @@ Future<void> _verifyR56DashboardExport({
       assertContainsNamesInText(fullDocxFlat, busNames, 'full DOCX');
       assertContainsNamesInText(simpleDocxFlat, busNames, 'simple DOCX');
       assertContainsNamesInText(carDocxFlat, carNames, 'captain other-vehicle DOCX');
+      // Header passengerCount is seated seats (incl. paying Colo), not total
+      // ACTIVE people — exempt Colo still appear in names/SQL but not here.
+      int seatedFor(String vehicleId, String dayId) => livePassengers
+          .where(
+            (p) =>
+                liveAllocations.any(
+                  (a) =>
+                      a.isActive &&
+                      a.vehicleId == vehicleId &&
+                      a.dayId == dayId &&
+                      a.passengerId == p.id,
+                ) &&
+                p.occupiesSeatForEvent(event),
+          )
+          .length;
+      final busSeated = seatedFor(busId, d2);
+      final carSeated = seatedFor(carId, d1);
+      expect(busSeated, lessThanOrEqualTo(busNames.length));
+      expect(carSeated, lessThanOrEqualTo(carNames.length));
       for (final document in [fullPdf, simplePdf, fullDocx, simpleDocx]) {
-        expect(document.passengerCount, busNames.length,
-            reason: 'bus export primary count must equal active SQL rows');
+        expect(document.passengerCount, busSeated,
+            reason: 'bus export primary (seated) count must equal live seated rows');
       }
-      expect(carDocx.passengerCount, carNames.length,
-          reason: 'car export primary rows must match SQL active car/d1');
+      expect(carDocx.passengerCount, carSeated,
+          reason: 'car export primary (seated) rows must match live seated car/d1');
       // Bus passengers may appear on the car list only as responsibleName
       // (R5 guardian for R5 minor). That is not a vehicle-list leak.
       final carActivePassengers = livePassengers.where(
