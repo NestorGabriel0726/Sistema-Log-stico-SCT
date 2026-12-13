@@ -507,6 +507,155 @@ Future<void> _verifyR55InitialAllocation({
     await _betaAssertFailClosedState();
     stdout.writeln('PASS: R55 J07 collective family desist exact 13 historical rows five active finance Dashboard parity');
 
+    // J08 continues J07 without direct business SQL writes or clock override.
+    stage='j08_checkin';
+    final active=finalRows.where((a)=>a.isActive).toList();
+    final onBus=active.singleWhere((a)=>a.vehicleId==busId && a.dayId==d2 && a.passengerId==guardian);
+    final onCar=active.singleWhere((a)=>a.vehicleId==carId && a.dayId==d1 && a.passengerId==minor);
+    final stale=finalRows.singleWhere((a)=>a.id==studentAllocation);
+    final checkWriter=coordinator.container.read(checkInRepositoryProvider);
+    final checkProvider=eventCheckInsProvider(eid);
+    final combinedProvider=eventOperationalCheckInProvider(eid);
+    final checkSub=coordinator.container.listen(checkProvider,(_,__){});
+    final combinedSub=coordinator.container.listen(combinedProvider,(_,__){});
+    final allocationBaseline=await persisted();
+    final jwt=assistant.jwt;
+    Future<String> checkRows()=>_sql("""
+      SELECT coalesce(jsonb_agg(to_jsonb(q) ORDER BY id),'[]'::jsonb)::text
+      FROM public.operational_checkin_records q WHERE event_id='$eid'
+    """);
+    List<Object?> checkSignature(CheckInRecord r)=>[
+      r.allocationId,r.direction,r.outcome,r.at.toUtc().microsecondsSinceEpoch,
+    ];
+    String checkKey(String id,String direction)=>'$id|$direction';
+    final expectedChecks=<String,CheckInSegmentStatus>{};
+    Future<void> verifyLive() async {
+      await _until((){
+        final checks=coordinator.container.read(checkProvider).valueOrNull;
+        final combined=coordinator.container.read(combinedProvider).valueOrNull;
+        if(checks==null || combined==null || checks.length!=expectedChecks.length ||
+          combined.records.length!=expectedChecks.length || combined.allocations.length!=13) return false;
+        for(final a in active) {
+          for(final direction in ['OUTBOUND','RETURN']) {
+            if(combined.segmentStatus(a.id,direction)!=(expectedChecks[checkKey(a.id,direction)]??CheckInSegmentStatus.pending)) return false;
+          }
+        }
+        return checks.every((r)=>expectedChecks[checkKey(r.allocationId,r.direction)]==
+          (r.isAttended?CheckInSegmentStatus.attended:CheckInSegmentStatus.absent));
+      });
+      final sqlRecords=(jsonDecode(await checkRows()) as List)
+        .map((r)=>checkInFromRow(Map<String,dynamic>.from(r as Map))).toList();
+      final combined=coordinator.container.read(combinedProvider).requireValue;
+      expect(coordinator.container.read(checkProvider).requireValue.map(checkSignature).toList(),
+        sqlRecords.map(checkSignature).toList());
+      expect(combined.records.map(checkSignature).toList(),sqlRecords.map(checkSignature).toList());
+      expect(signature(combined.allocations),signature(finalRows));
+      expect(await persisted(),allocationBaseline);
+      expect(await allFinance(),allPaid);
+      expect(await finance(),coveredFinance);
+      final overview=OverviewSnapshot.fromData(event:event,days:days,passengers:allPassengers,
+        vehicles:allVehicles,allocations:combined.allocations,passages:allGroups,serverTotals:allTotals);
+      expect(overview.finance.expectedCents,98760);
+      expect(overview.finance.paidCents,98760);
+      expect(overview.finance.pendingCents,0);
+      expect({for(final s in overview.stats)
+        '${s.vehicleId}|${s.dayId}':[s.occupied,s.peopleTransported,s.coloCount,s.capacity-s.occupied]},await capacityOracle());
+    }
+    Future<void> denyCheck(Future<StoreResult> Function() action,String error) async {
+      final before=await checkRows(), beforeAudit=await audit();
+      final result=await action();
+      expect(result.ok,isFalse);
+      expect(result.errorCode,error);
+      expect(await checkRows(),before);
+      expect(await audit(),beforeAudit);
+      expect(await persisted(),allocationBaseline);
+      expect(await allFinance(),allPaid);
+    }
+    Future<void> setOutcome(Allocation a,String direction,CheckInOutcome outcome) async {
+      final result=await checkWriter.setCheckInOutcome(a.id,direction,outcome,confirmEarly:true);
+      expect(result.ok,isTrue);
+      expectedChecks[checkKey(a.id,direction)]=outcome==CheckInOutcome.attended
+        ?CheckInSegmentStatus.attended:CheckInSegmentStatus.absent;
+      await verifyLive();
+    }
+    Future<void> revertOutcome(String id,String direction) async {
+      expect((await checkWriter.revertCheckIn(id,direction)).ok,isTrue);
+      expectedChecks.remove(checkKey(id,direction));
+      await verifyLive();
+    }
+    try {
+      await coordinator.container.read(checkProvider.future);
+      await coordinator.container.read(combinedProvider.future);
+      await verifyLive();
+      if(await _sql("SELECT (ed.event_date>(now() AT TIME ZONE coalesce(e.timezone,'America/Bahia'))::date)::int FROM public.event_days ed JOIN public.events e ON e.id=ed.event_id WHERE ed.id='$d2'")=='1') {
+        await denyCheck(()=>checkWriter.performCheckIn(onBus.id,'OUTBOUND'),'EARLY_CHECKIN_BLOCKED');
+        await denyCheck(()=>assistant.container.read(checkInRepositoryProvider)
+          .performCheckIn(onBus.id,'OUTBOUND',confirmEarly:true),'EARLY_CHECKIN_REQUIRES_COORDINATOR');
+      }
+      expect((await checkWriter.performCheckIn(onBus.id,'OUTBOUND',confirmEarly:true)).ok,isTrue);
+      expectedChecks[checkKey(onBus.id,'OUTBOUND')]=CheckInSegmentStatus.attended;
+      await verifyLive();
+      await setOutcome(onBus,'RETURN',CheckInOutcome.absent);
+      await setOutcome(onCar,'OUTBOUND',CheckInOutcome.absent);
+      await setOutcome(onCar,'RETURN',CheckInOutcome.attended);
+      expect(await checkWriter.hasCheckIn(onBus.id,'OUTBOUND'),isTrue);
+      expect(await checkWriter.hasCheckIn(onBus.id,'RETURN'),isFalse);
+      expect(await checkWriter.hasCheckIn(onCar.id,'OUTBOUND'),isFalse);
+      expect(await checkWriter.hasCheckIn(onCar.id,'RETURN'),isTrue);
+      stdout.writeln('PASS: R55 J08 two vehicle days independent attendance absence CDC SQL Dashboard and finance');
+      stage='j08_permissions';
+      await denyCheck(()=>checkWriter.setCheckInOutcome(stale.id,'OUTBOUND',CheckInOutcome.absent),'ALLOCATION_NOT_FOUND_OR_INACTIVE');
+      await denyCheck(()=>checkWriter.revertCheckIn(stale.id,'OUTBOUND'),'ALLOCATION_NOT_FOUND_OR_INACTIVE');
+      for(final actor in [helper,member,external]) {
+        await denyCheck(()=>actor.container.read(checkInRepositoryProvider)
+          .setCheckInOutcome(onBus.id,'RETURN',CheckInOutcome.absent),'PERMISSION_DENIED');
+      }
+      final settings=await coordinator.client.rpc('patch_event_checkin_settings',params:{
+        'p_event_id':eid,'p_helper_checkin_enabled':true,
+      });
+      expect((settings as Map)['success'],isTrue);
+      await assistant.reconcile();
+      await _until(()=>assistant.access(eid).can(SctPermission.performCheckIn,vehicleId:busId));
+      final helperChecks=assistant.container.read(checkInRepositoryProvider);
+      await denyCheck(()=>helperChecks.setCheckInOutcome(onCar.id,'RETURN',CheckInOutcome.absent),'PERMISSION_DENIED');
+      await denyCheck(()=>helperChecks.revertCheckIn(onBus.id,'OUTBOUND'),'PERMISSION_DENIED');
+      expect((await helperChecks.setCheckInOutcome(onBus.id,'OUTBOUND',CheckInOutcome.absent)).ok,isTrue);
+      expectedChecks[checkKey(onBus.id,'OUTBOUND')]=CheckInSegmentStatus.absent;
+      await verifyLive();
+      final assignment=(await coordinator.assignments.listForUser(
+        congregationId:coordinator.scope!.environmentId,userId:assistant.id))
+        .singleWhere((a)=>a.eventIds.contains(eid) && a.role==EventAccessRole.captainHelper);
+      expect((await coordinator.assignments.setCaptainHelperCheckFlags(
+        assignmentId:assignment.id,checkInAuthorized:false,checkOutAuthorized:true)).ok,isTrue);
+      await assistant.reconcile();
+      await _until(()=>assistant.access(eid).can(SctPermission.performCheckOut,vehicleId:busId) &&
+        !assistant.access(eid).can(SctPermission.performCheckIn,vehicleId:busId));
+      await denyCheck(()=>helperChecks.setCheckInOutcome(onBus.id,'RETURN',CheckInOutcome.absent),'PERMISSION_DENIED');
+      expect((await helperChecks.revertCheckIn(onBus.id,'RETURN')).ok,isTrue);
+      expectedChecks.remove(checkKey(onBus.id,'RETURN'));
+      await verifyLive();
+      expect(await checkWriter.hasCheckIn(onBus.id,'OUTBOUND'),isFalse);
+      expect(assistant.jwt==jwt,isTrue);
+      stdout.writeln('PASS: R55 J08 scoped operation flags deny wrong vehicle stale history and independent reversal');
+      stage='j08_revocation';
+      expect((await coordinator.assignments.revoke(assignment.id)).ok,isTrue);
+      await assistant.reconcile();
+      await _until(()=>assistant.access(eid).isReady && !assistant.access(eid).hasEventAccess);
+      expect(assistant.jwt==jwt,isTrue);
+      await denyCheck(()=>helperChecks.revertCheckIn(onBus.id,'OUTBOUND'),'PERMISSION_DENIED');
+      await denyCheck(()=>helperChecks.setCheckInOutcome(onBus.id,'OUTBOUND',CheckInOutcome.absent),'PERMISSION_DENIED');
+      await revertOutcome(onBus.id,'OUTBOUND');
+      await revertOutcome(onCar.id,'RETURN');
+      await revertOutcome(onCar.id,'OUTBOUND');
+      expect(await checkRows(),'[]');
+      await _betaAssertFailClosedState();
+      stdout.writeln('PASS: R55 J08 original JWT revocation no mutation authorized recovery exact final history and finance');
+    } finally {
+      combinedSub.close();
+      checkSub.close();
+    }
+
+
 
   } catch(error,stack) {
     final line=RegExp(r'r55_initial_allocation\.dart(?::|\s+)(\d+):\d+').firstMatch(stack.toString())?.group(1)??'unavailable';
