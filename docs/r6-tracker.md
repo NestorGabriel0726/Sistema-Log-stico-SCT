@@ -13,7 +13,7 @@ Updated: 2026-12-13.
 
 | Role | Value |
 |------|-------|
-| Checkout HEAD | `afdb389c5d15a3463e000f5277c9e94eaec3f097` |
+| Checkout HEAD | `f5d9dc54098ad8e44177d00facd6fb7b09651c04` (R6.1 docs; tip may advance) |
 | R5 functional evidence | `290f065203d1f164b60313da500661ab137e96bd` (ancestor OK) |
 | R5 docs tip | `afdb389…` (ancestor OK / current tip) |
 | Freeze `92123da` | ancestor OK |
@@ -24,11 +24,11 @@ Updated: 2026-12-13.
 
 | Stage | Objective | Status |
 |-------|-----------|--------|
-| R6.1 | Infra inventory / audit | **Done (documentary)** — hosted unread |
-| R6.2 | Sizing vs Free / pilot | Next |
-| R6.3 | Backup / restore plan (+ exercise when authorized) | Pending |
-| R6.4 | 83 migrations hosted compat | Pending (local ledger ready) |
-| R6.5 | Homologation environment | **Blocked** — no project auth |
+| R6.1 | Infra inventory / audit | **Done** — [r61-infra-inventory.md](r61-infra-inventory.md) |
+| R6.2 | Sizing vs Free / pilot | **Done** — [r62-sizing.md](r62-sizing.md) |
+| R6.3 | Backup / restore plan (+ exercise when authorized) | **Procedure done** — [r63-backup-restore.md](r63-backup-restore.md); exercise blocked |
+| R6.4 | 83 migrations hosted compat | **Local package done** — [r64-migrations-compat.md](r64-migrations-compat.md); apply blocked |
+| R6.5 | Homologation environment | **Blocked** — R6-HOST-AUTH |
 | R6.6 | Auth dashboard / providers | Blocked on env |
 | R6.7 | Security / RLS remote proof | Blocked on env |
 | R6.8 | Storage receipts bucket | Blocked on env |
@@ -73,4 +73,4 @@ No paid spend or plan upgrade without explicit Nestor approval. Free-plan limits
 
 ## Next
 
-R6.2 sizing dossier from public Free limits + R4/R5 pilot volumes, while hosted remains unread.
+R6.5–R6.9 remain blocked on project custody. Continue R6.5 **planning** checklist + Auth/RLS/Storage/Realtime runbooks from docs; no remote mutate. Subscribe CI on docs tips.
