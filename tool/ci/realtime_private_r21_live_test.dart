@@ -8,6 +8,9 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
+// Existing pinned transitive XML parser, CI-only OOXML inspection.
+// ignore: depend_on_referenced_packages
+import 'package:xml/xml.dart' as xml;
 import 'package:crypto/crypto.dart';
 // The pinned SDK already depends on http 1.6.0; CI-only interception, no runtime dependency change.
 // ignore: depend_on_referenced_packages
