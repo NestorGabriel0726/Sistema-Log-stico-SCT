@@ -46,14 +46,14 @@ Future<void> _withR54LegacyViewCandidate({
       jsonb_agg(to_jsonb(v) ORDER BY v.passage_id)::text,'[]'),'UTF8')),'hex')
     FROM public.passage_financial_summary v; ROLLBACK;
   """);
-  Future<List<String>> actorRows() async {
+  Future<List<String>> actorRows({int expectedRoots=1}) async {
     final output=<String>[];
     for(final actor in actors) {
       final before=actor.jwt;
       final rows=await actor.client.from('passage_financial_summary').select()
           .eq('event_id',eid).order('passage_id').timeout(const Duration(seconds:8));
       expect(actor.jwt==before,isTrue);
-      expect(rows.length,lessThanOrEqualTo(1));
+      expect(rows.length,lessThanOrEqualTo(expectedRoots));
       final canonical=rows.map((r)=>{
         for(final key in (r.keys.toList()..sort())) key:r[key]
       }).toList();
@@ -76,7 +76,8 @@ Future<void> _withR54LegacyViewCandidate({
     expect(await actorRows(),baselineActors);
     stdout.writeln('PASS: R54 legacy LATERAL installed M83 exact all columns rows=${baselineRows.split(':').first} actors=${actors.length} unchanged metadata RLS');
     await body();
-    final afterActors=await actorRows();
+    final afterActors=await actorRows(expectedRoots:3);
+    expect((jsonDecode(afterActors.first) as List),hasLength(3));
     // Independent original oracle with real full JWT claims and RLS,
     // no temporary replacement of the installed M83 view.
     final oldQuery=original.trim().replaceFirst(RegExp(r';$'),'');

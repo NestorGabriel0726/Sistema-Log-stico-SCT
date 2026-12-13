@@ -279,7 +279,7 @@ Future<void> _verifyR5RegistrationJourney({
           event: readEvent, passage: passage, pax: pax, days: days,
           vehicles: readVehicles.values.toList());
         stage = 'j07_initial_allocation';
-        await _verifyR55InitialAllocation(coordinator:coordinator,helper:helper,
+        await _verifyR55InitialAllocation(admin:admin,coordinator:coordinator,helper:helper,
           captain:captain,assistant:assistant,member:member,external:external,
           event:readEvent,passage:passage,pax:pax,days:days,
           vehicles:readVehicles.values.toList());

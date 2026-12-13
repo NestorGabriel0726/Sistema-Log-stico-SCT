@@ -3,6 +3,7 @@ part of 'realtime_private_r21_live_test.dart';
 // R5.5 B/C initial J07: continue the exact authenticated J01-J06 event.
 // Business mutations use the app repositories; SQL is an independent oracle.
 Future<void> _verifyR55InitialAllocation({
+  required _R5Actor admin,
   required _R5Actor coordinator,
   required _R5Actor helper,
   required _R5Actor captain,
@@ -342,6 +343,170 @@ Future<void> _verifyR55InitialAllocation({
     expect(finalOverview.finance.pendingCents,0);
     await _betaAssertFailClosedState();
     stdout.writeln('PASS: R55 J07 stale family partial guardian desist denied standalone desist preserves paid history and Dashboard');
+
+    stage='independent_paid_roots';
+    // New roots are additive: the original canonical group and 11 rows
+    // above remain mandatory. A dedicated one-seat vehicle avoids changing
+    // the original capacity fixture or the six paid days.
+    final vehicleRepo=coordinator.container.read(vehiclesRepositoryProvider);
+    final addedVehicle=await vehicleRepo.addVehicle(eventId:eid,name:'R55 last seat',
+      type:VehicleType.car,physicalCapacity:1,localCapacity:1,stops:const [
+        VehicleStop(id:'',name:'R55 last seat point',sequence:1),
+      ]);
+    expect(addedVehicle.ok,isTrue);
+    final raceVehicle=_r5Uuid(addedVehicle.message);
+    final raceStop=_r5Uuid((await vehicleRepo.getVehicle(raceVehicle))!.stops.single.id);
+    final roots=<String>[], contestants=<String>[];
+    final passRepo=coordinator.container.read(passagesRepositoryProvider);
+    for(final name in ['R55 independent A','R55 independent B']) {
+      final before=(await passRepo.listPassages(eid)).map((p)=>p.id).toSet();
+      final created=await passRepo.createPassage(eventId:eid,buyerName:name,
+        paidCents:12345,method:PaymentMethod.pix,
+        passengers:[PassengerDraft(name:name,dayIds:[d1])],
+        registrationDate:CivilDate.fromLocalDateTime(DateTime(2027,6,1)),
+        paymentDate:CivilDate.fromLocalDateTime(DateTime(2027,6,1)),
+        paymentAllocations:[PaymentAllocationSpec(passengerDraftIndex:0,dayId:d1,amountCents:12345)]);
+      expect(created.ok,isTrue,reason:'R55 independently funded passage');
+      final after=(await passRepo.listPassages(eid)).map((p)=>p.id).toSet();
+      expect(after.containsAll(before),isTrue);
+      final root=_r5Uuid(after.difference(before).single);
+      roots.add(root);
+      final participant=_r5Uuid((await passRepo.getPassage(root))!.passengerIds.single);
+      contestants.add(participant);
+      expect(await _sql("SELECT total_expected_cents::text||':'||total_paid_cents::text FROM public.passage_financial_summary WHERE passage_id='$root'"),'12345:12345');
+    }
+    expect(roots.toSet(),hasLength(2));
+    expect(contestants.toSet(),hasLength(2));
+    Future<String> allFinance()=>_sql("""
+      SELECT jsonb_build_object(
+      'totals',(SELECT jsonb_agg(to_jsonb(s) ORDER BY s.passage_id) FROM public.passage_financial_summary s WHERE s.event_id='$eid'),
+      'payments',(SELECT jsonb_agg(to_jsonb(p) ORDER BY p.id) FROM public.payments p JOIN public.passages g ON g.id=p.passage_id WHERE g.event_id='$eid'),
+      'destinations',(SELECT jsonb_agg(to_jsonb(a) ORDER BY a.id) FROM public.payment_allocations a JOIN public.payments p ON p.id=a.payment_id JOIN public.passages g ON g.id=p.passage_id WHERE g.event_id='$eid'),
+      'receipts',(SELECT jsonb_agg(to_jsonb(r) ORDER BY r.id) FROM public.payment_receipts r JOIN public.payments p ON p.id=r.payment_id JOIN public.passages g ON g.id=p.passage_id WHERE g.event_id='$eid'))::text
+    """);
+    final allPaid=await allFinance();
+    expect(await finance(),coveredFinance);
+    stage='last_seat_observed_lock';
+    final adminWriter=admin.container.read(allocationsRepositoryProvider);
+    // Both authenticated HTTP RPCs must be blocked behind a real local
+    // row lock before release. The holder only locks; no business mutation.
+    final holder=await Process.start('psql',[
+      '-XAtq','-w','-h','127.0.0.1','-p','54322','-U','postgres','-d','postgres',
+      '-v','ON_ERROR_STOP=1'],environment:{'PGPASSWORD':'postgres'});
+    final output=StreamIterator(holder.stdout.transform(utf8.decoder).transform(const LineSplitter()));
+    final errors=holder.stderr.drain<void>();
+    List<Future<StoreResult>> pending=[];
+    var observed=false;
+    final jwtA=coordinator.jwt,jwtB=admin.jwt;
+    try {
+      holder.stdin.writeln("BEGIN; SET LOCAL idle_in_transaction_session_timeout='8s'; SELECT id FROM public.vehicles WHERE id='$raceVehicle' FOR UPDATE; SELECT 'R55_SEAT_LOCK_READY';");
+      await holder.stdin.flush();
+      var ready=false;
+      for(var i=0;i<3;i++) {
+        if(!await output.moveNext().timeout(const Duration(seconds:3))) break;
+        if(output.current=='R55_SEAT_LOCK_READY') {ready=true;break;}
+      }
+      expect(ready,isTrue);
+      pending=[
+        writer.allocate(passengerId:contestants[0],dayId:d1,vehicleId:raceVehicle,stopId:raceStop),
+        adminWriter.allocate(passengerId:contestants[1],dayId:d1,vehicleId:raceVehicle,stopId:raceStop),
+      ];
+      final watch=Stopwatch()..start();
+      while(watch.elapsed<const Duration(seconds:4)) {
+        if(await _sql("""
+          SELECT count(*) FROM pg_stat_activity
+          WHERE datname=current_database() AND wait_event_type='Lock'
+            AND query ILIKE '%allocate_passenger_for_day%'
+            AND pid<>pg_backend_pid() AND cardinality(pg_blocking_pids(pid))>0
+        """)=='2') {observed=true;break;}
+        await Future<void>.delayed(const Duration(milliseconds:40));
+      }
+      expect(observed,isTrue,reason:'R55 both independent RPCs observed waiting on database locks');
+      holder.stdin.writeln("COMMIT; SELECT 'R55_SEAT_LOCK_RELEASED';");
+      await holder.stdin.flush();
+      expect(await output.moveNext().timeout(const Duration(seconds:3)),isTrue);
+      expect(output.current,'R55_SEAT_LOCK_RELEASED');
+    } finally {
+      try {await holder.stdin.close();await holder.exitCode.timeout(const Duration(seconds:5));}
+      finally {holder.kill();await output.cancel();await errors;}
+      // Never abandon pending mutations if the barrier fails.
+      if(!observed && pending.isNotEmpty) await Future.wait(pending);
+    }
+    final outcomes=await Future.wait(pending);
+    expect(coordinator.jwt==jwtA && admin.jwt==jwtB,isTrue);
+    expect(outcomes.where((r)=>r.ok),hasLength(1));
+    expect(outcomes.where((r)=>!r.ok).single.errorCode,'VEHICLE_FULL');
+    final winIndex=outcomes.indexWhere((r)=>r.ok), loseIndex=1-winIndex;
+    final winningPassenger=contestants[winIndex], losingPassenger=contestants[loseIndex];
+    final raceRows=await writer.listForVehicleDay(raceVehicle,d1);
+    expect(raceRows,hasLength(1));
+    final winningAllocation=raceRows.single;
+    expect(winningAllocation.passengerId,winningPassenger);
+    expect(winningAllocation.status.name,'active');
+    expect(await allFinance(),allPaid);
+    expect(await _sql("SELECT active_allocations_count::text||':'||available_seats::text FROM public.vehicle_daily_capacity_summary WHERE vehicle_id='$raceVehicle' AND event_day_id='$d1'"),'1:0');
+    stdout.writeln('PASS: R55 J07 independent paid roots observed two lock waiters one last-seat winner one VEHICLE_FULL exact finance');
+
+    stage='independent_substitution';
+    final beforeSub=await persisted(), beforeSubAudit=await audit();
+    final wrongSub=await writer.markDesisted(allocationId:winningAllocation.id,
+      substitute:PassengerDraft(id:losingPassenger,name:'R55 substitute',dayIds:[d1]),
+      substituteStopId:busStop);
+    expect(wrongSub.ok,isFalse);
+    expect(wrongSub.errorCode,'STOP_NOT_FOUND_FOR_VEHICLE');
+    expect(await persisted(),beforeSub);
+    expect(await audit(),beforeSubAudit);
+    expect(await allFinance(),allPaid);
+    final substitute=await writer.markDesisted(allocationId:winningAllocation.id,
+      substitute:PassengerDraft(id:losingPassenger,name:'R55 substitute',dayIds:[d1]),
+      substituteStopId:raceStop);
+    expect(substitute.ok,isTrue,reason:'R55 atomic independently funded substitution');
+    final replaced=await writer.listForVehicleDay(raceVehicle,d1);
+    expect(replaced,hasLength(2));
+    final activeReplacement=replaced.singleWhere((r)=>r.status.name=='active');
+    expect(activeReplacement.passengerId,losingPassenger);
+    expect(replaced.singleWhere((r)=>r.id==winningAllocation.id).status.name,'desisted');
+    final replacementId=_r5Uuid(activeReplacement.id), oldId=_r5Uuid(winningAllocation.id);
+    expect(await _sql("""
+      SELECT count(*) FROM public.passenger_allocations old
+      JOIN public.passenger_allocations new ON new.replacement_from_allocation_id=old.id
+      WHERE old.id='$oldId' AND new.id='$replacementId'
+        AND old.replacement_passenger_id='$losingPassenger'
+        AND old.status='DESISTED' AND new.status='ACTIVE'
+    """),'1');
+    expect(await allFinance(),allPaid);
+    stdout.writeln('PASS: R55 J07 independently paid substitution rollback wrong stop exact replacement links and finance');
+
+    stage='collective_desist';
+    final groupIds=newIds.toList();
+    final beforeCollective=await persisted(), beforeCollectiveAudit=await audit();
+    final deniedGroup=await reader.markDesistedGroup(allocationIds:groupIds,confirmed:true);
+    expect(deniedGroup.ok,isFalse);
+    expect(deniedGroup.errorCode,'PERMISSION_DENIED');
+    expect(await persisted(),beforeCollective);
+    expect(await audit(),beforeCollectiveAudit);
+    final collective=await writer.markDesistedGroup(allocationIds:groupIds,confirmed:true);
+    expect(collective.ok,isTrue,reason:'R55 atomic collective desist');
+    final finalRows=await writer.listForEvent(eid,activeOnly:false);
+    expect(finalRows,hasLength(13));
+    expect(finalRows.where((r)=>newIds.contains(r.id)).every((r)=>r.status.name=='desisted'),isTrue);
+    expect(finalRows.where((r)=>r.status.name=='active'),hasLength(5));
+    expect(await finance(),coveredFinance);
+    expect(await allFinance(),allPaid);
+    final allVehicles=await vehicleRepo.listVehicles(eid);
+    final allPassengers=await coordinator.container.read(passengersRepositoryProvider).listPassengers(eid);
+    final allGroups=await passRepo.listPassages(eid);
+    final allTotals=await loadSupabaseFinancialTotals(coordinator.scope!,eid);
+    final finalDashboard=OverviewSnapshot.fromData(event:event,days:days,passengers:allPassengers,
+      vehicles:allVehicles,allocations:finalRows,passages:allGroups,serverTotals:allTotals);
+    expect(finalDashboard.finance.expectedCents,98760);
+    expect(finalDashboard.finance.paidCents,98760);
+    expect(finalDashboard.finance.pendingCents,0);
+    expect({for(final s in finalDashboard.stats)
+      '${s.vehicleId}|${s.dayId}':[s.occupied,s.peopleTransported,s.coloCount,s.capacity-s.occupied]},await capacityOracle());
+    await _betaAssertFailClosedState();
+    stdout.writeln('PASS: R55 J07 collective family desist exact 13 historical rows five active finance Dashboard parity');
+
 
   } catch(error,stack) {
     final line=RegExp(r'r55_initial_allocation\.dart(?::|\s+)(\d+):\d+').firstMatch(stack.toString())?.group(1)??'unavailable';
