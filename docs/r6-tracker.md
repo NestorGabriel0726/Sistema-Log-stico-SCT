@@ -13,7 +13,7 @@ Updated: 2026-12-13.
 
 | Role | Value |
 |------|-------|
-| Checkout HEAD | `f5d9dc54098ad8e44177d00facd6fb7b09651c04` (R6.1 docs; tip may advance) |
+| Checkout HEAD | `3639e42e428aab712ef87c3942e862455174a9e0`+ (R6.2–R6.4; tip advances) |
 | R5 functional evidence | `290f065203d1f164b60313da500661ab137e96bd` (ancestor OK) |
 | R5 docs tip | `afdb389…` (ancestor OK / current tip) |
 | Freeze `92123da` | ancestor OK |
@@ -28,14 +28,14 @@ Updated: 2026-12-13.
 | R6.2 | Sizing vs Free / pilot | **Done** — [r62-sizing.md](r62-sizing.md) |
 | R6.3 | Backup / restore plan (+ exercise when authorized) | **Procedure done** — [r63-backup-restore.md](r63-backup-restore.md); exercise blocked |
 | R6.4 | 83 migrations hosted compat | **Local package done** — [r64-migrations-compat.md](r64-migrations-compat.md); apply blocked |
-| R6.5 | Homologation environment | **Blocked** — R6-HOST-AUTH |
-| R6.6 | Auth dashboard / providers | Blocked on env |
-| R6.7 | Security / RLS remote proof | Blocked on env |
-| R6.8 | Storage receipts bucket | Blocked on env |
-| R6.9 | Realtime private + in-app-only | Blocked on env |
-| R6.10 | Perf / monitoring | Pending (local gates retained) |
-| R6.11 | Beta prep (no real-user publish) | Pending |
-| R6.12 | Final homologation report; stop | Pending |
+| R6.5 | Homologation environment | **Plan done** — [r65-homologation-env.md](r65-homologation-env.md); **exec blocked** R6-HOST-AUTH |
+| R6.6 | Auth dashboard / providers | **Runbook done** — [r66-r69-hosted-runbooks.md](r66-r69-hosted-runbooks.md); exec blocked |
+| R6.7 | Security / RLS remote proof | Runbook done; exec blocked |
+| R6.8 | Storage receipts bucket | Runbook done; exec blocked |
+| R6.9 | Realtime private + in-app-only | Runbook done; exec blocked |
+| R6.10 | Perf / monitoring | **Plan done** — [r610-r611-beta-perf.md](r610-r611-beta-perf.md); samples blocked |
+| R6.11 | Beta prep (no real-user publish) | Plan done; no real-user publish |
+| R6.12 | Final homologation report; stop | **Cannot close** until hosted stages execute or Nestor accepts partial close with explicit blockers |
 
 ## Projects (IDs without secrets)
 
@@ -71,6 +71,6 @@ No paid spend or plan upgrade without explicit Nestor approval. Free-plan limits
 | `afdb389` | 6 workflows / 11 jobs | success |
 | `290f065` | R5 J12 functional | accepted |
 
-## Next
+## Next / unlock
 
-R6.5–R6.9 remain blocked on project custody. Continue R6.5 **planning** checklist + Auth/RLS/Storage/Realtime runbooks from docs; no remote mutate. Subscribe CI on docs tips.
+**Need from Nestor (safe custody, not chat paste):** Supabase access path (CLI token or approved MCP) + confirmed SP project ref. Until then R6.5–R6.12 remote evidence cannot be produced; documentary packages R6.1–R6.11 planning are on branch. CI subscribed on `sct/r5-integrated`.

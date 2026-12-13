@@ -866,3 +866,7 @@ Matriz J01–J11 + J12 no tip de evidência funcional `290f065203d1f164b60313da5
 ### R5 homologação definitiva + início autorizado da R6 (13/12/2026)
 
 Responsável autorizou R6 end-to-end em `sct/r5-integrated` (sem novo branch, sem merge). Tracker: [r6-tracker.md](r6-tracker.md). Ancestrais `290f065` e `afdb389` confirmados. Hospedado SP: **MCP Supabase recusado**; CLI sem token — blocker **R6-HOST-AUTH**. R6.1 inventário [r61-infra-inventory.md](r61-infra-inventory.md); R6.2 sizing Free [r62-sizing.md](r62-sizing.md); R6.3 backup procedure [r63-backup-restore.md](r63-backup-restore.md); R6.4 ledger/critérios [r64-migrations-compat.md](r64-migrations-compat.md). Free cabe no Beta ≤5 usuários; backups automáticos/PITR/anti-pause são blockers de custo (sem upgrade). Nenhuma mutação remota; 83 migrations preservadas; Push fail-closed.
+
+### R6.2–R6.11 packages (13/12/2026) — hosted exec blocked
+
+Documentados: [r62-sizing.md](r62-sizing.md), [r63-backup-restore.md](r63-backup-restore.md), [r64-migrations-compat.md](r64-migrations-compat.md), [r65-homologation-env.md](r65-homologation-env.md), [r66-r69-hosted-runbooks.md](r66-r69-hosted-runbooks.md), [r610-r611-beta-perf.md](r610-r611-beta-perf.md). MCP Supabase recusado pelo responsável; R6.5–R6.12 sem evidência remota até custódia do project ref. Sem upgrade pago; Free adequado à capacidade do Beta ≤5; backups automáticos/PITR/anti-pause = blockers de custo.
