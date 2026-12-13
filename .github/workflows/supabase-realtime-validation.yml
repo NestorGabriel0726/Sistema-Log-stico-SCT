@@ -407,6 +407,13 @@ jobs:
               test "$(grep -Fxc "Shell: $marker" "$RUNNER_TEMP/r33-sdk-validation.log")" = 1 || test "$(grep -Fxc "$marker" "$RUNNER_TEMP/r33-sdk-validation.log")" = 1
             done
             echo 'PASS: R55 mandatory initial J07 allocation markers verified'
+            for marker in \
+              'PASS: R55 J07 incomplete group wrong stop same vehicle and read-only relocation denied without audit mutation' \
+              'PASS: R55 J07 atomic three-person family relocation exact bidirectional history capacity Dashboard and finance' \
+              'PASS: R55 J07 stale family partial guardian desist denied standalone desist preserves paid history and Dashboard'; do
+              test "$(grep -Fxc "Shell: $marker" "$RUNNER_TEMP/r33-sdk-validation.log")" = 1 || test "$(grep -Fxc "$marker" "$RUNNER_TEMP/r33-sdk-validation.log")" = 1
+            done
+            echo 'PASS: R55 mandatory J07 family relocation and desist markers verified'
           fi
           # P6 EXIT-trap / injected-fault proofs run after the SDK suite so
           # disposable policy flips cannot leave residual planner/cache state

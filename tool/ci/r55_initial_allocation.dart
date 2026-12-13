@@ -57,7 +57,9 @@ Future<void> _verifyR55InitialAllocation({
     const knownCodes = {'FINANCIAL_COVERAGE_PENDING','PERMISSION_DENIED',
       'STOP_NOT_FOUND_FOR_VEHICLE','COLO_REQUIRES_RESPONSIBLE_ALLOCATION',
       'TRAVEL_GROUP_VEHICLE_MISMATCH','PASSENGER_ALREADY_ALLOCATED',
-      'VEHICLE_FULL','INVALID_RPC_RESPONSE','TRAVEL_GROUP_CONFIRMATION_REQUIRED'};
+      'VEHICLE_FULL','INVALID_RPC_RESPONSE','TRAVEL_GROUP_CONFIRMATION_REQUIRED',
+      'CANNOT_RELOCATE_TO_SAME_VEHICLE','ALLOCATION_NOT_FOUND_OR_INACTIVE',
+      'TARGET_VEHICLE_NOT_FOUND'};
     final observed = knownCodes.contains(result.errorCode) ? result.errorCode : 'other';
     stdout.writeln('R55_J07_DENIAL stage=$stage expected=$code observed=$observed ok=${result.ok}');
     expect(result.ok, isFalse, reason: 'R55 denied allocation');
@@ -206,6 +208,141 @@ Future<void> _verifyR55InitialAllocation({
     expect({for(final s in overview.stats) '${s.vehicleId}|${s.dayId}':[s.occupied,s.peopleTransported,s.coloCount,s.capacity-s.occupied]},expectedCapacity);
     await _betaAssertFailClosedState();
     stdout.writeln('PASS: R55 J07 contextual seat people and Dashboard SQL parity four vehicle days');
+
+    // J07 C/D continuation on the very same paid day and original IDs.
+    // The original four capacity cells remain mandatory above; no fixture
+    // reduction, no direct SQL business writes and no new payment.
+    stage='family_relocation';
+    final family=[guardian,equal,under].map((p)=>
+      actual.singleWhere((a)=>a.passengerId==p && a.dayId==d1).id).toList();
+    final originalById={for(final r in rows) r[0] as String:r as List};
+    final originalFamily=family.toSet();
+    expect(originalFamily,hasLength(3));
+    final beforeGroup=await persisted();
+    Future<String> audit()=>_sql("SELECT coalesce(jsonb_agg(to_jsonb(a) ORDER BY a.id),'[]'::jsonb)::text FROM public.audit_logs a WHERE a.event_id='$eid'");
+    Future<void> denyGroup(Future<StoreResult> Function() action,String code) async {
+      final beforeAudit=await audit();
+      await deny(action,code);
+      expect(await audit(),beforeAudit);
+    }
+    await denyGroup(()=>writer.relocateGroup(allocationIds:[family.first],
+      targetVehicleId:busId,targetStopId:busStop,confirmed:true),'TRAVEL_GROUP_CONFIRMATION_REQUIRED');
+    await denyGroup(()=>writer.relocateGroup(allocationIds:family,
+      targetVehicleId:carId,targetStopId:carStop,confirmed:true),'CANNOT_RELOCATE_TO_SAME_VEHICLE');
+    await denyGroup(()=>writer.relocateGroup(allocationIds:family,
+      targetVehicleId:busId,targetStopId:carStop,confirmed:true),'STOP_NOT_FOUND_FOR_VEHICLE');
+    await denyGroup(()=>reader.relocateGroup(allocationIds:family,
+      targetVehicleId:busId,targetStopId:busStop,confirmed:true),'PERMISSION_DENIED');
+    expect(await persisted(),beforeGroup);
+    stdout.writeln('PASS: R55 J07 incomplete group wrong stop same vehicle and read-only relocation denied without audit mutation');
+
+    stage='family_atomic_commit';
+    final moved=await writer.relocateGroup(allocationIds:family,
+      targetVehicleId:busId,targetStopId:busStop,confirmed:true);
+    expect(moved.ok,isTrue,reason:'R55 confirmed family relocation');
+    final history=jsonDecode(await _sql("""
+      SELECT coalesce(jsonb_agg(jsonb_build_object(
+        'id',a.id,'passenger',pd.event_passenger_id,'day',pd.event_day_id,
+        'vehicle',a.vehicle_id,'stop',a.stop_id,'position',a.position,
+        'status',a.status,'from',a.relocated_from_allocation_id,
+        'to',a.relocated_to_allocation_id) ORDER BY a.id),'[]'::jsonb)::text
+      FROM public.passenger_allocations a
+      JOIN public.passenger_days pd ON pd.id=a.passenger_day_id
+      JOIN public.event_passengers ep ON ep.id=pd.event_passenger_id
+      WHERE ep.event_id='$eid'
+    """)) as List;
+    expect(history,hasLength(11));
+    final byId={for(final r in history) r['id'] as String:r as Map};
+    final newIds=<String>{};
+    for(final oldId in family) {
+      final old=byId[oldId]!, prior=originalById[oldId]!;
+      expect([old['passenger'],old['day'],old['vehicle'],old['stop'],old['position']],
+        [prior[1],prior[2],prior[3],prior[4],prior[5]]);
+      expect(old['status'],'RELOCATED');
+      final nextId=_r5Uuid(old['to'] as String);
+      expect(newIds.add(nextId),isTrue);
+      final next=byId[nextId]!;
+      expect([next['passenger'],next['day'],next['vehicle'],next['stop'],next['status'],next['from']],
+        [old['passenger'],d1,busId,busStop,'ACTIVE',oldId]);
+      expect(next['to'],isNull);
+    }
+    expect(newIds,hasLength(3));
+    for(final prior in rows.where((r)=>!originalFamily.contains(r[0]))) {
+      final current=byId[prior[0]]!;
+      expect([current['passenger'],current['day'],current['vehicle'],current['stop'],
+        current['position'],current['status']],[prior[1],prior[2],prior[3],prior[4],prior[5],prior[6]]);
+      expect(current['to'],isNull);
+    }
+    final movedCapacity={
+      '$carId|$d1':[1,1,0,2],
+      '$carId|$d2':[0,0,0,3],
+      '$busId|$d1':[2,3,2,33],
+      '$busId|$d2':[3,4,2,32],
+    };
+    Future<dynamic> capacityOracle()=>_sql("""
+      SELECT jsonb_object_agg(vehicle_id::text||'|'||event_day_id::text,
+        jsonb_build_array(active_allocations_count,total_people_count,colo_allocations_count,available_seats))::text
+      FROM public.vehicle_daily_capacity_summary WHERE event_id='$eid'
+    """).then(jsonDecode);
+    expect(await capacityOracle(),movedCapacity);
+    expect(await finance(),coveredFinance);
+    final movedRead=await reader.listForEvent(eid,activeOnly:false);
+    final movedWrite=await writer.listForEvent(eid,activeOnly:false);
+    final movedOracle={for(final r in history) r['id'] as String:
+      [r['passenger'],r['day'],r['vehicle'],r['stop'],r['position'],
+       (r['status'] as String).toLowerCase()].join('|')};
+    expect(signature(movedRead),movedOracle);
+    expect(signature(movedWrite),movedOracle);
+    final movedOverview=OverviewSnapshot.fromData(event:event,days:days,
+      passengers:pax.values.toList(),vehicles:vehicles,allocations:movedRead,
+      passages:[group],serverTotals:totals);
+    expect({for(final s in movedOverview.stats)
+      '${s.vehicleId}|${s.dayId}':[s.occupied,s.peopleTransported,s.coloCount,s.capacity-s.occupied]},movedCapacity);
+    stdout.writeln('PASS: R55 J07 atomic three-person family relocation exact bidirectional history capacity Dashboard and finance');
+
+    stage='stale_family_and_desist';
+    await denyGroup(()=>writer.relocateGroup(allocationIds:family,
+      targetVehicleId:carId,targetStopId:carStop,confirmed:true),'ALLOCATION_NOT_FOUND_OR_INACTIVE');
+    final movedGuardian=byId[family.first]!['to'] as String;
+    // Group guard may be raised by the deferred integrity trigger before
+    // the wrapper's explicit check. Assert denial and exact rollback,
+    // without choosing between these equivalent closed domain reasons.
+    final beforeDesist=await persisted(), beforeDesistAudit=await audit();
+    final partial=await writer.markDesisted(allocationId:movedGuardian);
+    expect(partial.ok,isFalse);
+    expect(partial.errorCode,isIn(['TRAVEL_GROUP_CONFIRMATION_REQUIRED','COLO_REQUIRES_RESPONSIBLE_ALLOCATION']));
+    expect(await persisted(),beforeDesist);
+    expect(await audit(),beforeDesistAudit);
+    expect(await finance(),coveredFinance);
+    final studentAllocation=actual.singleWhere((a)=>a.passengerId==student && a.dayId==d2).id;
+    final studentDesist=await writer.markDesisted(allocationId:studentAllocation);
+    expect(studentDesist.ok,isTrue,reason:'R55 standalone operational desist');
+    final afterDesist=jsonDecode(await _sql("""
+      SELECT jsonb_agg(jsonb_build_array(a.id,a.status) ORDER BY a.id)::text
+      FROM public.passenger_allocations a JOIN public.passenger_days pd ON pd.id=a.passenger_day_id
+      JOIN public.event_passengers ep ON ep.id=pd.event_passenger_id
+      WHERE ep.event_id='$eid'
+    """)) as List;
+    expect(afterDesist,hasLength(11));
+    expect({for(final r in afterDesist) r[0]:r[1]},
+      {for(final r in history) r['id']:r['id']==studentAllocation?'DESISTED':r['status']});
+    final afterCapacity={...movedCapacity,'$busId|$d2':[2,3,2,33]};
+    expect(await capacityOracle(),afterCapacity);
+    expect(await finance(),coveredFinance);
+    final afterRead=await reader.listForEvent(eid,activeOnly:false);
+    expect(afterRead,hasLength(11));
+    expect(afterRead.singleWhere((a)=>a.id==studentAllocation).status.name,'desisted');
+    final finalOverview=OverviewSnapshot.fromData(event:event,days:days,
+      passengers:pax.values.toList(),vehicles:vehicles,allocations:afterRead,
+      passages:[group],serverTotals:totals);
+    expect({for(final s in finalOverview.stats)
+      '${s.vehicleId}|${s.dayId}':[s.occupied,s.peopleTransported,s.coloCount,s.capacity-s.occupied]},afterCapacity);
+    expect(finalOverview.finance.expectedCents,74070);
+    expect(finalOverview.finance.paidCents,74070);
+    expect(finalOverview.finance.pendingCents,0);
+    await _betaAssertFailClosedState();
+    stdout.writeln('PASS: R55 J07 stale family partial guardian desist denied standalone desist preserves paid history and Dashboard');
+
   } catch(error,stack) {
     final line=RegExp(r'r55_initial_allocation\.dart(?::|\s+)(\d+):\d+').firstMatch(stack.toString())?.group(1)??'unavailable';
     stdout.writeln('R55 failed stage=$stage category=${_safeError(error)} line=$line');
