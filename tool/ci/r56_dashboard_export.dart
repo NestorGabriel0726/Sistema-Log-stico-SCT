@@ -129,7 +129,11 @@ Future<void> _verifyR56DashboardExport({
           withoutObsoleteOperationalData(coordinator.container.read(vehiclesProvider)).requireValue;
       expect(liveAllocations.where((a) => a.isActive), hasLength(5));
       expect(liveDays.map((d) => d.id).toSet(), {d1, d2});
-      expect(liveVehicles.map((v) => v.id).toSet(), {busId, carId});
+      // J07 adds disposable race/substitution vehicles on the same event; the
+      // canonical bus/car must remain, but the live catalog is not size-2.
+      final liveVehicleIds = liveVehicles.map((v) => v.id).toSet();
+      expect(liveVehicleIds, containsAll({busId, carId}));
+      expect(liveVehicles.where((v) => v.id == busId || v.id == carId), hasLength(2));
 
       final dashboard = OverviewSnapshot.fromData(
         event: event,
