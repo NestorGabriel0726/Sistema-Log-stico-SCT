@@ -7,7 +7,7 @@ Updated: 2026-12-13 (offline exhaustion pass).
 ## Authority
 
 - R5 J12 accepted on functional SHA `290f065`; docs aceite `afdb389`.
-- R6 authorized on this branch. **R6 NOT integrally homologated** while remote stages pending (`R6-HOST-AUTH`).
+- R6 authorized on this branch. **R6 NOT integrally homologated** while remote stages pending (`R6-BACKUP-PROOF`).
 - ChatGPT remote packet: [r6-chatgpt-remote-handoff.md](r6-chatgpt-remote-handoff.md).
 
 ## HEADs and ancestry
@@ -49,7 +49,7 @@ Investigated: [r6-capture-57014-investigation.md](r6-capture-57014-investigation
 
 ## Blockers
 
-- **R6-HOST-AUTH** — no Cursor hosted login; remote → ChatGPT handoff
+- **R6-HOST-AUTH** — administrative connector now available; terminal DB custody remains unavailable
 - **R6-COST-*** — auto-backup / PITR / anti-pause need Nestor if required
 
 ## Latest tests
@@ -64,4 +64,8 @@ Investigated: [r6-capture-57014-investigation.md](r6-capture-57014-investigation
 
 ## Status line
 
-**Tip `844c208` 11/11. Local/documentary R6 exhausted. Remote pending (ChatGPT handoff). R6 not fully homologated. No R7/F5. Hold.**
+**Tip `844c208` 11/11. Local/documentary R6 exhausted. SP ACTIVE_HEALTHY; remote read-only preflight completed. Backup/restore proof blocks apply. R6 not fully homologated. No R7/F5. Hold.**
+
+## Remote preflight update — 2026-12-13
+
+See [remote preflight evidence](r6-remote-preflight-20261213.md): SP active, zero SCT migrations, 83/83 offline blob/size matches, exact counts, no domain records, no hosted SQL writes. R6.3 still blocked by missing dump/restore capability and credentials in execution environment; R6.4 remote empty-prefix check passes, compatibility/apply not proven. R6.5–R6.12 pending. No spend.
