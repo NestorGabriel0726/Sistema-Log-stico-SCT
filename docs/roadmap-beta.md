@@ -15,7 +15,7 @@ Entregar um Beta Test funcional, seguro e multiusuário (R7), seguido de simula�
 | R2 | Homologação Realtime | Encerrada | Homologação anterior preservada |
 | R3 | Sistema de Notificações | Recorte Beta in-app-only homologado em `9a165e0`; Push suspenso; F4 local homologada e E2–E8 abertos; F5 não iniciada | Notificações internas homologadas no escopo do beta; Push real fora do 1º Beta; regressões aprovadas |
 | R4 | Paginação, desempenho e escalabilidade | Encerrada no escopo local — baseline e0c3426 preservada, provas residuais e desempenho revalidados em 9a165e0 | Consultas e históricos auditados, volume de piloto e margem testados, consumo e gargalos documentados |
-| R5 | Homologação integrada do sistema | Iniciada — R5.1 auditoria estrutural e matriz registradas; execução integrada ainda pendente; recorte in-app-only autorizado | Fluxos operacionais, financeiros, permissões, notificações, sincronização e recuperação aprovados de ponta a ponta |
+| R5 | Homologação integrada do sistema | Execução R5.1–R5.8 tecnicamente encerrada em `392aa57` (J01–J12); aceite formal do responsável pendente; sem merge; F4 E2–E8 / R6–R10 fora | Fluxos operacionais, financeiros, permissões, notificações, sincronização e recuperação aprovados de ponta a ponta |
 | R6 | Preparação do Supabase São Paulo | Pendente | Autorização expressa, revisão de migrations, backup/recuperação, configuração segura e testes remotos aprovados |
 | R7 | Publicação da versão Beta Test | Pendente | Revisão homologada, distribuição controlada, instalação/atualização e instruções verificadas |
 | R8 | Simulação completa do evento | Pendente | Simulação fictícia multiusuário de toda a operação, inclusive falhas de conexão, encerramento e conciliação |
@@ -850,3 +850,15 @@ Database #348 em `8e1fef456230d08113e9b98d2c5f34e14e03ed1b`: 78/78 hashes, 637 a
 ### R5.3 homologada — R5.4 iniciada
 
 `8e89d83a2942a69bc8b58f7b41f4ee7701532349`: seis workflows/11 jobs (Database 363, Flutter 437, Realtime 322, Secret Scan 224, Firebase 244, Session Gate 248), 1516 Flutter, 1075 pgTAP, 79 migrations, rollback CLI, cinco corridas C5, reset limpo, J04 contextual e gates acumulados aprovados. Risco residual 57014 documentado; diagnósticos intactos. R5.4 J05/J06 iniciada com [auditoria e candidato integrado](r54-financial-receipts-audit.md); C/E/F pendentes. Sem autorização hospedada, sem R5.5/R6/F5.
+
+### R5.4–R5.6 — encerramentos intermediários (referência)
+
+R5.4 fechada com M83 instalado (`5a850fd`); R5.5 J07/J08 em `e4f1c225` ([r55-operational-audit.md](r55-operational-audit.md)); R5.6 J09 em `9cf6f265` ([r56-operational-audit.md](r56-operational-audit.md)). Sem merge; freeze `92123da` e Beta `9a165e0` preservados.
+
+### R5.7 homologada — J10/J11 (13/12/2026)
+
+Tip de evidência `392aa57b78a04299fece6e344a23e056a77bd750` (harness funcional `53b4fb2`); 6/6 workflows · 11/11 jobs; realtime job `150975085826`. Três marcadores R57 impressos; J08×3, R56×3, grupos J07 e M83 14+82 retidos. Push fail-closed; CAPTURE 8s intacto; sem F4/F5. [r57-operational-audit.md](r57-operational-audit.md).
+
+### R5.8 / J12 — consolidação e encerramento técnico da R5 (13/12/2026)
+
+Matriz J01–J11 + J12 documental no mesmo tip de evidência `392aa57`: [r58-integrated-homologation.md](r58-integrated-homologation.md). Execução técnica R5 encerrada em `sct/r5-integrated`. **Não mesclar** para main/freeze; **não iniciar R6** automaticamente. Aceite formal do responsável pendente. Bloqueios explícitos: F4 E2–E8 aberta, F5/R6–R10/hospedado/credenciais reais/cobrança/Push enablement fora de escopo.

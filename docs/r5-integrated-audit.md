@@ -1,5 +1,5 @@
 # R5.1 — Auditoria de contratos e plano de homologação integrada
-Data: 11/12/2026. Status: auditoria estrutural/documental concluída; execução R5.2–R5.8 pendente.
+Data: 11/12/2026 (atualização R5.8: 13/12/2026). Status: auditoria R5.1 concluída; execução R5.2–R5.8 tecnicamente encerrada em `392aa57` — ver [r58-integrated-homologation.md](r58-integrated-homologation.md). Aceite formal do responsável pendente; sem merge, sem R6.
 
 ## 1. Autoridade e baseline
 
@@ -75,4 +75,5 @@ Os seis workflows listam refs exatas; a nova `sct/r5-integrated` não está habi
 
 - Bloquear homologação em qualquer divergência de centavos/IDs, fuga de escopo, operação indevida, dupla ocupação, perda de histórico, resultado obsoleto, Push fora de janela descartável, resíduo de fixture, ou falha obrigatória. Corrigir causa comprovada e testar regressão, sem ampliar timeout, mudar regra ou flexibilizar segurança. Se código/migration for inevitável, registrar necessidade e obter autorização para romper baseline de 78 migrations antes de fazê-lo.
 - Preservar 1500 Flutter e 1075 pgTAP como baseline, adicionar novos testes com contagem separada; 78 migrations byte a byte. Preservar limites existentes (abertura financeira 8 s, paginação R4.3C 20 s) e registrar variação. Última margem 7512 ms, folga 488 ms; sem SLA, sem otimização fora de escopo. Gate de análise mantém warnings/errors fatais conforme CI, 190 infos anteriores registradas.
-- Gate final: todos J01–J12 rastreáveis, seis workflows/11 jobs obrigatórios aplicáveis aprovados no mesmo SHA funcional; builds Android/Web/Windows, Web 5, P1–P6/M78 e F4 local preservados. Não usar homologação histórica para reivindicar teste novo. R5.1 é planejamento estático: nenhum teste novo executado, nenhuma falha funcional corrigida. R5 não encerrada. R6, F5, fontes externas, credenciais, implantação e dados reais fora do escopo.
+- Gate final: todos J01–J12 rastreáveis, seis workflows/11 jobs obrigatórios aplicáveis aprovados no mesmo SHA funcional; builds Android/Web/Windows, Web 5, P1–P6/M78 e F4 local preservados. Não usar homologação histórica para reivindicar teste novo.
+- **R5.8 / J12 (13/12/2026):** tip `392aa57b78a04299fece6e344a23e056a77bd750`, job realtime `150975085826`, 11/11; matriz e bloqueios em [r58-integrated-homologation.md](r58-integrated-homologation.md). Execução técnica R5 encerrada nessa tip; aceite formal do responsável, merge, R6, F5, fontes externas, credenciais, implantação e dados reais permanecem fora do escopo / pendentes.
