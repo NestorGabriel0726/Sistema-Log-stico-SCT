@@ -12,12 +12,23 @@ Mandatory markers (workflow-gated):
 2. `PASS: R56 J09 M7 PDF DOCX complete simplified content vs SQL no finance`
 3. `PASS: R56 J09 export ACL matrix captain other vehicle revocation before delivery`
 
-## Criteria (not yet homologated)
+## Criteria
 
 - Live `eventAllocations` / financial totals / passengers / vehicles / days / passages consumers; Dashboard capacity and finance vs independent SQL; search/filters/history over that graph.
 - Real in-memory PDF/DOCX (complete + simplified); names vs SQL active vehicle-day oracle; no finance leakage; captain same-event other-vehicle export per existing contract.
 - Helper without `exportLists`, revoked assistant, member, and external denied; captain revocation before delivery blocks; captain restored for R5.7.
 
-## Status
+## J09 officially accepted — `9cf6f26509eee2a41a5b5e819142ace68553dc3a`
 
-Candidate only until realtime-transport logs show all three markers with prior J07/J08/M83 gates intact and 6/6 · 11/11 on the functional tip.
+6/6 workflows and 11/11 jobs on tip `9cf6f26` (realtime-transport job 150966445569). Suite `+3: All tests passed`. Workflow gate `PASS: R56 mandatory J09 Dashboard M7 export ACL markers verified`.
+
+All three R56 markers printed after J08 (3/3) and retained J07 markers. M83 mandatory 14 exact ordered SQL/HTTP actor parity markers verified; M83 checked-in migration installed with 82 exact historical files. CAPTURE warm path held (no restored-original 57014; 8s gate unchanged).
+
+Stabilization path to this tip (no timeout↑ / volume↓):
+- `2ad22d3` — CAPTURE warm+ANALYZE + deferred activity sampling (cleared 57014 edge).
+- `dcf7508` — live vehicle catalog `containsAll` bus/car (J07 race vehicles).
+- `1ef5c16` — PDF Tj/TJ name extraction (M5 unit pattern).
+- `35c8899` — allow bus `responsibleName` on car export isolation.
+- `9cf6f26` — day label asserted in sanitized filename (M7 header has no day body field); remote departure wired into `generateFromData`.
+
+R5.6 closed. No new migrations; 83 migrations and historical baselines unchanged. Next: R5.7 / J10–J11 on the same canonical event.
