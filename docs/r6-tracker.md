@@ -13,7 +13,7 @@ Updated: 2026-12-13.
 
 | Role | Value |
 |------|-------|
-| Checkout HEAD | `3639e42e428aab712ef87c3942e862455174a9e0`+ (R6.2–R6.4; tip advances) |
+| Checkout HEAD | `9ef05b61402e9e634475f45d00a1ba6faa9e0159` (R6.5–R6.11 plans; tip may advance) |
 | R5 functional evidence | `290f065203d1f164b60313da500661ab137e96bd` (ancestor OK) |
 | R5 docs tip | `afdb389…` (ancestor OK / current tip) |
 | Freeze `92123da` | ancestor OK |
