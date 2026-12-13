@@ -18,11 +18,13 @@ Continues the exact authenticated J01–J09 event on `sct/r5-integrated` after R
 
 ## Candidate
 
-Harness `tool/ci/r57_resilience_closing.dart` (part of the live realtime suite), invoked after J09 on the same actors/event. Pushed on tip `7e9e61f6fabe43a49cef5bd3d20e4960ecc14e07`. Mandatory markers (workflow-gated):
+Harness `tool/ci/r57_resilience_closing.dart` (part of the live realtime suite), invoked after J09 on the same actors/event. Functional tip `53b4fb234cdc32a2307f0c09baeac637954aec50` (fixes `cd7751e` analyze unused locals + J10 outage StoreResult surface). Mandatory markers (workflow-gated):
 
 1. `PASS: R57 J10 in-app notification concurrent mark-read session isolation and Push fail-closed`
 2. `PASS: R57 J10 authorized mutation during outage reconciliation without duplicate retry`
 3. `PASS: R57 J11 archive protected delete denial history preservation and cleanup`
+
+J10 outage proof uses `_R54WriteBoundary` on `update_transport_event`: product `updateEvent` returns communication `StoreResult` after one committed upstream with dropped body; reconcile via `getEvent` only (no duplicate write).
 
 ## Status
 
