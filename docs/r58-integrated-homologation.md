@@ -1,6 +1,6 @@
 # R5.8 / J12 — consolidated integrated homologation
 
-Branch: `sct/r5-integrated` only. No merge to main/freeze. No hosted changes. No F4 E2–E8 close. No R6 start.
+Branch: `sct/r5-integrated` only. No merge to main/freeze. No hosted changes. No F4 E2–E8 close. R6 was **not** auto-started by this R5 closeout; a later separate authorization may start R6 (see [roadmap-beta.md](roadmap-beta.md) / [r6-tracker.md](r6-tracker.md)).
 
 ## Final evidence tip
 
@@ -87,7 +87,7 @@ Branch: `sct/r5-integrated` only. No merge to main/freeze. No hosted changes. No
 
 - **Do not merge** `sct/r5-integrated` to main/freeze; freeze `92123da` and Beta `9a165e0` remain reference baselines.
 - **F4 external E2–E8** still open; F5 not started.
-- **R6–R10** not started (R5.8 explicitly forbids auto-start of R6).
+- **R6–R10** were not started by R5.8 (auto-start forbidden). R6 may proceed only under separate explicit authorization recorded in the roadmap/tracker.
 - **Hosted / production / real credentials / billing / Push enablement** remain unauthorized.
 - Residual performance risk of CAPTURE 57014 under contention is documented historically; warm-path stabilization held on this tip without raising the gate.
 - Technical acceptance is limited to the authorized local R5 scope. Real-pilot/business acceptance and production authorization remain separate.
@@ -141,4 +141,4 @@ All 83 migration paths and Git blob IDs identical to baseline `b1ee514`, as chec
 
 J09 direct-child OOXML parser, exact primary rows and seven/four-column assertions, blank IDA/VOLTA, SQL occupancy/order and private document projection passed; J10 canonical event TCP interruption/recovery/CDC/cleanup passed; J11 receipt graph and original historical bytes with role denials, authorized archive export through explicit repository reads passed. Existing in-app notification/role gates retained; this is not a claim of exhaustive possible UI/native delivery or notification combinations. F4 local lifecycle proof passed; E2–E8 external obligations remain open. Residual 57014 contention risk documented; no cold latency guarantee. No actual hosted/pilot evidence claimed.
 
-Concurrent documentary commit `880ee668048d205359c04e1e9108cffb558022a1` preserved; comparison against approved functional tip contains only documentation. Final acceptance commit is documentation-only, not a new functional evidence SHA. Freeze/Beta/F4 branches and main unchanged; no merge, deployment, billing, real credentials, Push enablement, R6, or F5. R6 may start only upon separate explicit authorization.
+Concurrent documentary commit `880ee668048d205359c04e1e9108cffb558022a1` preserved; comparison against approved functional tip contains only documentation. Final acceptance commit is documentation-only, not a new functional evidence SHA. Freeze/Beta/F4 branches and main unchanged; no merge, deployment, billing, real credentials, Push enablement, or F5 at R5 closeout. R6 may start only upon separate explicit authorization (recorded 13/12/2026 in roadmap + [r6-tracker.md](r6-tracker.md); R6.1 inventory in [r61-infra-inventory.md](r61-infra-inventory.md)).

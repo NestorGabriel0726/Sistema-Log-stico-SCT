@@ -15,8 +15,8 @@ Entregar um Beta Test funcional, seguro e multiusuário (R7), seguido de simula�
 | R2 | Homologação Realtime | Encerrada | Homologação anterior preservada |
 | R3 | Sistema de Notificações | Recorte Beta in-app-only homologado em `9a165e0`; Push suspenso; F4 local homologada e E2–E8 abertos; F5 não iniciada | Notificações internas homologadas no escopo do beta; Push real fora do 1º Beta; regressões aprovadas |
 | R4 | Paginação, desempenho e escalabilidade | Encerrada no escopo local — baseline e0c3426 preservada, provas residuais e desempenho revalidados em 9a165e0 | Consultas e históricos auditados, volume de piloto e margem testados, consumo e gargalos documentados |
-| R5 | Homologação integrada do sistema | Execução R5.1–R5.8 tecnicamente encerrada em `392aa57` (J01–J12); aceite formal do responsável pendente; sem merge; F4 E2–E8 / R6–R10 fora | Fluxos operacionais, financeiros, permissões, notificações, sincronização e recuperação aprovados de ponta a ponta |
-| R6 | Preparação do Supabase São Paulo | Pendente | Autorização expressa, revisão de migrations, backup/recuperação, configuração segura e testes remotos aprovados |
+| R5 | Homologação integrada do sistema | **Homologada** (13/12/2026): aceite técnico J12 em evidência `290f065`; tip documental `afdb389`; sem merge; F4 E2–E8 permanece aberta | Fluxos operacionais, financeiros, permissões, notificações, sincronização e recuperação aprovados de ponta a ponta |
+| R6 | Preparação do Supabase São Paulo | **Iniciada** (13/12/2026) sob autorização expressa em `sct/r5-integrated`; R6.1 inventário documental concluído; acesso hospedado bloqueado até custódia/auth | Autorização expressa, revisão de migrations, backup/recuperação, configuração segura e testes remotos aprovados |
 | R7 | Publicação da versão Beta Test | Pendente | Revisão homologada, distribuição controlada, instalação/atualização e instruções verificadas |
 | R8 | Simulação completa do evento | Pendente | Simulação fictícia multiusuário de toda a operação, inclusive falhas de conexão, encerramento e conciliação |
 | R9 | Evento piloto real | Pendente | Aceite operacional, registro de problemas e avaliação do piloto |
@@ -861,4 +861,8 @@ Tip de evidência `392aa57b78a04299fece6e344a23e056a77bd750` (harness funcional 
 
 ### R5.8 / J12 — consolidação e encerramento técnico da R5 (13/12/2026)
 
-Matriz J01–J11 + J12 documental no mesmo tip de evidência `392aa57`: [r58-integrated-homologation.md](r58-integrated-homologation.md). Execução técnica R5 encerrada em `sct/r5-integrated`. **Não mesclar** para main/freeze; **não iniciar R6** automaticamente. Aceite formal do responsável pendente. Bloqueios explícitos: F4 E2–E8 aberta, F5/R6–R10/hospedado/credenciais reais/cobrança/Push enablement fora de escopo.
+Matriz J01–J11 + J12 no tip de evidência funcional `290f065203d1f164b60313da500661ab137e96bd` (linhagem Nestor R58; tip documental `afdb389`): [r58-integrated-homologation.md](r58-integrated-homologation.md). **Aceite técnico J12 APPROVED** — R5 homologada no recorte local Beta in-app-only. **Não mesclar** para main/freeze. F4 E2–E8 permanece aberta; F5/R7–R10/cobrança/Push enablement/publicação a usuários reais fora de escopo. Tips históricos `392aa57`/`75f2364` permanecem linhagem, não tip residual.
+
+### R5 homologação definitiva + início autorizado da R6 (13/12/2026)
+
+Responsável autorizou R6 end-to-end em `sct/r5-integrated` (sem novo branch, sem merge). R6.1 inventário/auditoria de infra: [r61-infra-inventory.md](r61-infra-inventory.md); tracker vivo: [r6-tracker.md](r6-tracker.md). Ancestrais `290f065` e `afdb389` confirmados. Hospedado SP (`sa-east-1`, Free, ref ainda não verificada nesta execução): **MCP Supabase recusado**; CLI sem token; sem secrets vinculados — blocker **R6-HOST-AUTH**. Nenhuma mutação remota; 83 migrations preservadas; Push fail-closed. Próximo: R6.2 dimensionamento (documental) enquanto a custódia do project ref permanece pendente.

@@ -1,5 +1,5 @@
 # R5.1 — Auditoria de contratos e plano de homologação integrada
-Data: 11/12/2026 (atualização R5.8 residual: 13/12/2026). Status: auditoria R5.1 concluída; execução R5.2–R5.8 com prova de marcadores no tip residual `290f065` (Nestor R58 M7/DOCX/archive + nested-tr lineage) — ver [r58-integrated-homologation.md](r58-integrated-homologation.md). Tips `75f2364`/`392aa57` permanecem linhagem histórica. Aceite técnico J12 aprovado em 13/12/2026; R5 homologada no recorte local Beta in-app-only — sem merge, sem R6, sem F5.
+Data: 11/12/2026 (atualização R5.8 residual: 13/12/2026). Status: auditoria R5.1 concluída; execução R5.2–R5.8 com prova de marcadores no tip residual `290f065` (Nestor R58 M7/DOCX/archive + nested-tr lineage) — ver [r58-integrated-homologation.md](r58-integrated-homologation.md). Tips `75f2364`/`392aa57` permanecem linhagem histórica. Aceite técnico J12 aprovado em 13/12/2026; R5 homologada no recorte local Beta in-app-only — sem merge, sem F5. R6 iniciada depois sob autorização expressa separada ([r6-tracker.md](r6-tracker.md)).
 
 ## 1. Autoridade e baseline
 
