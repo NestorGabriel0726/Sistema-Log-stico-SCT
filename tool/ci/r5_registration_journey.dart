@@ -269,16 +269,22 @@ Future<void> _verifyR5RegistrationJourney({
     }
     stdout.writeln('R5_J04_SEAT_CONTRACT status=met paid_colo_server=1 paid_colo_client=1');
     stdout.writeln('PASS: R53 J04 six persisted passenger identities exact contextual server client seat parity');
-    stage = 'j05_j06_finance';
-    await _verifyR5FinancialJourney(coordinator: coordinator, helper: helper,
-      captain: captain, assistant: assistant, member: member, external: external,
-      event: readEvent, passage: passage, pax: pax, days: days,
-      vehicles: readVehicles.values.toList());
-    stage = 'j07_initial_allocation';
-    await _verifyR55InitialAllocation(coordinator:coordinator,helper:helper,
-      captain:captain,assistant:assistant,member:member,external:external,
-      event:readEvent,passage:passage,pax:pax,days:days,
-      vehicles:readVehicles.values.toList());
+    stage = 'j05_legacy_view_candidate';
+    await _withR54LegacyViewCandidate(eventId:event,
+      actors:[admin,coordinator,helper,captain,assistant,member,external],
+      body:() async {
+        stage = 'j05_j06_finance';
+        await _verifyR5FinancialJourney(coordinator: coordinator, helper: helper,
+          captain: captain, assistant: assistant, member: member, external: external,
+          event: readEvent, passage: passage, pax: pax, days: days,
+          vehicles: readVehicles.values.toList());
+        stage = 'j07_initial_allocation';
+        await _verifyR55InitialAllocation(coordinator:coordinator,helper:helper,
+          captain:captain,assistant:assistant,member:member,external:external,
+          event:readEvent,passage:passage,pax:pax,days:days,
+          vehicles:readVehicles.values.toList());
+      });
+
     await _betaAssertFailClosedState();
   } catch (error, stack) {
     // Emit the inner diagnostic before propagating to the outer J01/J02

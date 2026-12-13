@@ -68,6 +68,7 @@ part 'r5_registration_journey.dart';
 part 'r5_financial_journey.dart';
 part 'r54_receipt_gc_candidate.dart';
 part 'r55_initial_allocation.dart';
+part 'r54_legacy_view_candidate.dart';
 
 const _url = 'http://127.0.0.1:54321';
 const _congregation = 'e2210000-0000-4000-8000-000000000003';
@@ -6301,8 +6302,8 @@ Future<void> _verifyR54LegacySummaryIndependent(String key) async {
       String? oracle;
       for(final scope in ['event','detail','terminal']) {
         oracle=null;
-        final predicate=scope=='detail'?" AND q.passage_id='$dashPassage'":
-          scope=='terminal'?" AND q.passage_id>'$dashPassage'":'';
+        final predicate=scope=='detail'?" WHERE q.passage_id='$dashPassage'":
+          scope=='terminal'?" WHERE q.passage_id>'$dashPassage'":'';
         for(final arm in ['baseline_default','baseline_jit_off','lateral_default','baseline_repeat']) {
           final query="SELECT * FROM (${arm=='lateral_default'?candidate:baseline}) q$predicate ORDER BY passage_id LIMIT 200";
           final prefix="BEGIN READ ONLY; SET LOCAL ROLE authenticated; "
@@ -6346,7 +6347,12 @@ Future<void> _verifyR54LegacySummaryIndependent(String key) async {
       stdout.writeln('PASS: R54 legacy summary candidate exact four-column parity event detail terminal no installed changes');
     }
     
-    await probeLegacySummary();
+    try {
+      await probeLegacySummary();
+    } on _FixtureSqlFailure catch (error) {
+      stdout.writeln('R54_LEGACY_PLAN_FAILURE sqlstate=${error.state}');
+      rethrow;
+    }
 
   } finally {
     try {
