@@ -1491,6 +1491,12 @@ jobs:
           bash -n tool/ci/r54_m82_checked_in_release.sh
           bash tool/ci/r54_m82_checked_in_release.sh
 
+      - name: R5.4 generate M83 legacy summary release rollback advisors reset
+        if: github.ref == 'refs/heads/sct/r5-integrated'
+        run: |
+          bash -n tool/ci/r54_m83_generate_release.sh
+          bash tool/ci/r54_m83_generate_release.sh
+
       - name: Restore parked release file after failed historical gate
         if: always() && github.ref == 'refs/heads/sct/r5-integrated'
         run: |
