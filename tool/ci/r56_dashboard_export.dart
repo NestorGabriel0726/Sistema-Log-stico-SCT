@@ -555,6 +555,21 @@ Future<void> _verifyR56DashboardExport({
       totalsSub.close();
       allocSub.close();
     }
+
+    await _verifyR57ResilienceClosing(
+      admin: admin,
+      coordinator: coordinator,
+      helper: helper,
+      captain: captain,
+      assistant: assistant,
+      member: member,
+      external: external,
+      event: event,
+      passage: passage,
+      pax: pax,
+      days: days,
+      vehicles: vehicles,
+    );
   } catch (error, stack) {
     final line = RegExp(r'r56_dashboard_export\.dart(?::|\s+)(\d+):\d+')
             .firstMatch(stack.toString())

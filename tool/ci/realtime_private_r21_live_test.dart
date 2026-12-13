@@ -76,6 +76,7 @@ part 'r5_financial_journey.dart';
 part 'r54_receipt_gc_candidate.dart';
 part 'r55_initial_allocation.dart';
 part 'r56_dashboard_export.dart';
+part 'r57_resilience_closing.dart';
 part 'r54_legacy_view_candidate.dart';
 
 const _url = 'http://127.0.0.1:54321';

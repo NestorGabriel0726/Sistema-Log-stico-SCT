@@ -1,0 +1,290 @@
+part of 'realtime_private_r21_live_test.dart';
+
+// R5.7 / J10–J11: same authenticated event after J09 — in-app notifications,
+// outage reconciliation without duplicate retry, Push fail-closed, archive and
+// physical-delete guards with history preservation. No F4/Push arming.
+Future<void> _verifyR57ResilienceClosing({
+  required _R5Actor admin,
+  required _R5Actor coordinator,
+  required _R5Actor helper,
+  required _R5Actor captain,
+  required _R5Actor assistant,
+  required _R5Actor member,
+  required _R5Actor external,
+  required TransportEvent event,
+  required String passage,
+  required Map<String, Passenger> pax,
+  required List<EventDay> days,
+  required List<Vehicle> vehicles,
+}) async {
+  final eid = _r5Uuid(event.id);
+  final pid = _r5Uuid(passage);
+  var stage = 'preconditions';
+
+  Future<String> pushCounts() => _sql(
+      "SELECT (SELECT count(*) FROM sct_push_private.outbox)::text || ':' || "
+      "(SELECT count(*) FROM sct_push_private.jobs)::text");
+  Future<String> finance() => _sql("""
+    SELECT jsonb_build_object(
+      'totals',(SELECT to_jsonb(s) FROM public.passage_financial_summary s
+          WHERE s.passage_id='$pid'),
+      'all',(SELECT jsonb_agg(to_jsonb(s) ORDER BY s.passage_id)
+          FROM public.passage_financial_summary s WHERE s.event_id='$eid')
+    )::text
+  """);
+  Future<String> persisted() => _sql("""
+    SELECT coalesce(jsonb_agg(to_jsonb(a) ORDER BY a.id),'[]'::jsonb)::text
+    FROM public.passenger_allocations a
+    JOIN public.passenger_days pd ON pd.id=a.passenger_day_id
+    JOIN public.event_passengers ep ON ep.id=pd.event_passenger_id
+    WHERE ep.event_id='$eid'
+  """);
+  Future<String> eventStatus() =>
+      _sql("SELECT status::text FROM public.events WHERE id='$eid'");
+  Future<String> eventTheme() =>
+      _sql("SELECT theme FROM public.events WHERE id='$eid'");
+
+  Future<NotificationSnapshot> loadNotifs(_R5Actor actor) async {
+    final repo = actor.container.read(notificationsRepositoryProvider);
+    expect(repo, isNotNull, reason: 'R57 notifications repository required');
+    return repo!.load();
+  }
+
+  Future<void> waitUnreadAtLeast(_R5Actor actor, int minimum) async {
+    final deadline = DateTime.now().add(const Duration(seconds: 40));
+    while (true) {
+      final snap = await loadNotifs(actor);
+      if (snap.unreadCount >= minimum) return;
+      if (DateTime.now().isAfter(deadline)) {
+        throw TimeoutException('R57 notification unread barrier');
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    }
+  }
+
+  try {
+    await _betaAssertFailClosedState();
+    expect(admin.id, isNotEmpty);
+    expect(pax['R5 guardian'], isNotNull);
+    final beforePush = await pushCounts();
+    final beforeFinance = await finance();
+    final beforePersisted = await persisted();
+    expect(await eventStatus(), 'OPEN');
+
+    stage = 'j10_notifications';
+    final coordListen =
+        coordinator.container.listen(notificationsRepositoryProvider, (_, __) {});
+    final helperListen =
+        helper.container.listen(notificationsRepositoryProvider, (_, __) {});
+    final memberListen =
+        member.container.listen(notificationsRepositoryProvider, (_, __) {});
+    final externalListen =
+        external.container.listen(notificationsRepositoryProvider, (_, __) {});
+    try {
+      final beforeCoord = await loadNotifs(coordinator);
+      final beforeHelper = await loadNotifs(helper);
+      final beforeMember = await loadNotifs(member);
+      final beforeExternal = await loadNotifs(external);
+
+      final eventsRepo = coordinator.container.read(eventsRepositoryProvider);
+      final themeMarker =
+          'R57 J10 ${DateTime.now().toUtc().microsecondsSinceEpoch}';
+      expect(
+        (await eventsRepo.updateEvent(event.copyWith(theme: themeMarker))).ok,
+        isTrue,
+        reason: 'R57 authorized theme update',
+      );
+      expect(await eventTheme(), themeMarker);
+
+      await waitUnreadAtLeast(coordinator, beforeCoord.unreadCount + 1);
+      await waitUnreadAtLeast(helper, beforeHelper.unreadCount + 1);
+      final afterCoord = await loadNotifs(coordinator);
+      final afterHelper = await loadNotifs(helper);
+      expect(afterCoord.total, greaterThanOrEqualTo(beforeCoord.total + 1));
+      expect(afterHelper.total, greaterThanOrEqualTo(beforeHelper.total + 1));
+
+      final coordNewest = afterCoord
+          .page(limit: 50)
+          .firstWhere((n) => n.isUnread && n.eventId == eid);
+      final helperNewest = afterHelper
+          .page(limit: 50)
+          .firstWhere((n) => n.isUnread && n.eventId == eid);
+      expect(coordNewest.id == helperNewest.id, isFalse,
+          reason: 'each recipient owns a distinct notification row');
+
+      final parallel = await Future.wait([
+        coordinator.container
+            .read(notificationsRepositoryProvider)!
+            .markRead(coordNewest.id),
+        helper.container
+            .read(notificationsRepositoryProvider)!
+            .markRead(helperNewest.id),
+      ]);
+      expect(parallel, [true, true]);
+      final committedRead = (await loadNotifs(coordinator))
+          .page(limit: 50)
+          .firstWhere((n) => n.id == coordNewest.id)
+          .readAt;
+      expect(committedRead, isNotNull);
+      expect(
+        await coordinator.container
+            .read(notificationsRepositoryProvider)!
+            .markRead(coordNewest.id),
+        isTrue,
+        reason: 'idempotent mark-read',
+      );
+      expect(
+        (await loadNotifs(coordinator))
+            .page(limit: 50)
+            .firstWhere((n) => n.id == coordNewest.id)
+            .readAt,
+        committedRead,
+      );
+
+      final memberAfter = await loadNotifs(member);
+      final externalAfter = await loadNotifs(external);
+      expect(
+        memberAfter.page(limit: 200).any((n) => n.eventId == eid),
+        isFalse,
+        reason: 'member without event assignment must not see EVENT audience',
+      );
+      expect(
+        externalAfter.page(limit: 200).any((n) => n.eventId == eid),
+        isFalse,
+        reason: 'external congregation must not see this event notice',
+      );
+      expect(
+        await member.container
+            .read(notificationsRepositoryProvider)!
+            .markRead(coordNewest.id),
+        isFalse,
+      );
+      expect(
+        await external.container
+            .read(notificationsRepositoryProvider)!
+            .markRead(coordNewest.id),
+        isFalse,
+      );
+
+      expect(await pushCounts(), beforePush);
+      await _betaAssertFailClosedState();
+      stdout.writeln(
+        'PASS: R57 J10 in-app notification concurrent mark-read session isolation and Push fail-closed',
+      );
+
+      stage = 'j10_outage_reconcile';
+      final themeBeforeFault = await eventTheme();
+      final faultTheme =
+          'R57 outage ${DateTime.now().toUtc().microsecondsSinceEpoch}';
+      coordinator.financialBoundary.arm(
+        '/rest/v1/rpc/update_transport_event',
+        beforeSend: false,
+      );
+      Object? fault;
+      try {
+        await eventsRepo.updateEvent(event.copyWith(theme: faultTheme));
+      } catch (error) {
+        fault = error;
+      }
+      expect(fault, isA<StateError>());
+      expect(
+        (fault as StateError).message,
+        'R54 injected loss of committed response',
+      );
+      coordinator.financialBoundary.verifyAndDisarm(commits: 1);
+      expect(await eventTheme(), faultTheme,
+          reason: 'committed update survives lost response');
+      expect(themeBeforeFault == faultTheme, isFalse);
+
+      // Reconcile presentation to canonical SQL — no second write attempt.
+      final refreshed = await eventsRepo.getEvent(eid);
+      expect(refreshed, isNotNull);
+      expect(refreshed!.theme, faultTheme);
+      expect(await finance(), beforeFinance);
+      expect(await persisted(), beforePersisted);
+      expect(await pushCounts(), beforePush);
+      await _betaAssertFailClosedState();
+      stdout.writeln(
+        'PASS: R57 J10 authorized mutation during outage reconciliation without duplicate retry',
+      );
+    } finally {
+      coordListen.close();
+      helperListen.close();
+      memberListen.close();
+      externalListen.close();
+    }
+
+    stage = 'j11_archive';
+    final eventsAdmin = admin.container.read(eventsRepositoryProvider);
+    final eventsCoord = coordinator.container.read(eventsRepositoryProvider);
+    final eventsHelper = helper.container.read(eventsRepositoryProvider);
+    final eventsCaptain = captain.container.read(eventsRepositoryProvider);
+    final eventsMember = member.container.read(eventsRepositoryProvider);
+    final eventsExternal = external.container.read(eventsRepositoryProvider);
+
+    for (final actorRepo in [
+      (eventsHelper, 'helper'),
+      (eventsCaptain, 'captain'),
+      (eventsMember, 'member'),
+      (eventsExternal, 'external'),
+    ]) {
+      final denied = await actorRepo.$1.deleteEvent(eid, confirmed: true);
+      expect(denied.ok, isFalse, reason: '${actorRepo.$2} archive denied');
+      expect(
+        denied.errorCode == 'PERMISSION_DENIED' ||
+            denied.message.toLowerCase().contains('permiss'),
+        isTrue,
+        reason: '${actorRepo.$2} must surface permission denial',
+      );
+    }
+    expect(await eventStatus(), 'OPEN');
+    expect(await finance(), beforeFinance);
+    expect(await persisted(), beforePersisted);
+
+    var physicalDenied = false;
+    try {
+      await coordinator.client.from('events').delete().eq('id', eid);
+    } catch (_) {
+      physicalDenied = true;
+    }
+    expect(physicalDenied, isTrue,
+        reason: 'authenticated physical DELETE blocked');
+    expect(await eventStatus(), 'OPEN');
+    expect(await persisted(), beforePersisted);
+
+    final impact = await eventsCoord.describeDeletionImpact(eid);
+    expect(impact.hasFinancialRecords, isTrue);
+    final confirm = await eventsCoord.deleteEvent(eid, confirmed: false);
+    expect(confirm.needsConfirm, isTrue);
+
+    expect((await eventsCoord.deleteEvent(eid, confirmed: true)).ok, isTrue);
+    expect(await eventStatus(), 'ARCHIVED');
+    expect(await eventsCoord.getEvent(eid), isNull);
+    expect(
+      (await eventsCoord.getEvent(eid, includeDeleted: true))?.isDeleted,
+      isTrue,
+    );
+    expect(await finance(), beforeFinance,
+        reason: 'archive preserves financial summary');
+    expect(await persisted(), beforePersisted,
+        reason: 'archive preserves allocation history');
+
+    expect((await eventsAdmin.deleteEvent(eid, confirmed: true)).ok, isTrue,
+        reason: 'idempotent archive');
+    expect(await eventStatus(), 'ARCHIVED');
+
+    expect(await pushCounts(), beforePush);
+    await _betaAssertFailClosedState();
+    stdout.writeln(
+      'PASS: R57 J11 archive protected delete denial history preservation and cleanup',
+    );
+  } catch (error, stack) {
+    final line = RegExp(r'r57_resilience_closing\.dart(?::|\s+)(\d+):\d+')
+            .firstMatch(stack.toString())
+            ?.group(1) ??
+        'unavailable';
+    stdout.writeln(
+        'R57 failed stage=$stage category=${_safeError(error)} line=$line');
+    rethrow;
+  }
+}
