@@ -366,9 +366,33 @@ Future<void> _verifyR56DashboardExport({
       assertContainsNamesInText(fullDocxFlat, busNames, 'full DOCX');
       assertContainsNamesInText(simpleDocxFlat, busNames, 'simple DOCX');
       assertContainsNamesInText(carDocxFlat, carNames, 'captain other-vehicle DOCX');
+      expect(carDocx.passengerCount, carNames.length,
+          reason: 'car export primary rows must match SQL active car/d1');
+      // Bus passengers may appear on the car list only as responsibleName
+      // (R5 guardian for R5 minor). That is not a vehicle-list leak.
+      final carActivePassengers = livePassengers.where(
+        (p) => liveAllocations.any(
+          (a) =>
+              a.isActive &&
+              a.vehicleId == carId &&
+              a.dayId == d1 &&
+              a.passengerId == p.id,
+        ),
+      );
+      final allowedBusNamesOnCar = <String>{
+        for (final p in carActivePassengers)
+          if ((p.responsibleName ?? '').trim().isNotEmpty)
+            p.responsibleName!.trim(),
+      };
       for (final name in busNames) {
-        expect(carDocxFlat.contains(name), isFalse,
-            reason: 'car export must not include bus passenger $name');
+        if (carNames.contains(name) || allowedBusNamesOnCar.contains(name)) {
+          continue;
+        }
+        expect(
+          carDocxFlat.contains(name),
+          isFalse,
+          reason: 'car export must not include bus passenger $name',
+        );
       }
       expect(fullDocxFlat.contains(busVehicle.name), isTrue);
       expect(
