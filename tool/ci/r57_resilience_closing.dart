@@ -83,8 +83,6 @@ Future<void> _verifyR57ResilienceClosing({
     try {
       final beforeCoord = await loadNotifs(coordinator);
       final beforeHelper = await loadNotifs(helper);
-      final beforeMember = await loadNotifs(member);
-      final beforeExternal = await loadNotifs(external);
 
       final eventsRepo = coordinator.container.read(eventsRepositoryProvider);
       final themeMarker =
@@ -176,21 +174,19 @@ Future<void> _verifyR57ResilienceClosing({
       final themeBeforeFault = await eventTheme();
       final faultTheme =
           'R57 outage ${DateTime.now().toUtc().microsecondsSinceEpoch}';
+      // Product path: EventsRepository.updateEvent maps transport faults to
+      // StoreResult (communication failure). Prove commit + lost response via
+      // the R54 boundary (exactly one successful upstream) then reconcile with
+      // a read — never a second write/retry.
       coordinator.financialBoundary.arm(
         '/rest/v1/rpc/update_transport_event',
         beforeSend: false,
       );
-      Object? fault;
-      try {
-        await eventsRepo.updateEvent(event.copyWith(theme: faultTheme));
-      } catch (error) {
-        fault = error;
-      }
-      expect(fault, isA<StateError>());
-      expect(
-        (fault as StateError).message,
-        'R54 injected loss of committed response',
-      );
+      final lost =
+          await eventsRepo.updateEvent(event.copyWith(theme: faultTheme));
+      expect(lost.ok, isFalse,
+          reason: 'lost committed response surfaces as StoreResult failure');
+      expect(lost.message, 'Falha de comunicação com o servidor.');
       coordinator.financialBoundary.verifyAndDisarm(commits: 1);
       expect(await eventTheme(), faultTheme,
           reason: 'committed update survives lost response');
