@@ -240,6 +240,62 @@ void main() {
       },
     );
 
+    for (final action in ['Salvar arquivo', 'Pré-visualizar']) {
+      testWidgets('nega entrega de PDF já gerado após revogação: $action', (tester) async {
+        var effective = coordinatorAccess;
+        final revoked = buildAccess(
+          loadState: AuthorizationLoadState.ready,
+          context: const AuthorizationContext(
+            userId: 'u-coord',
+            congregationId: 'c1',
+            isCongregationMember: true,
+            membershipActive: true,
+            assignments: [],
+            eventCongregationIds: {eventId: 'c1'},
+            vehicleEventIds: {vehicleId: eventId},
+          ),
+        );
+        await tester.pumpWidget(wrapSheet(overrides: [
+          backendModeProvider.overrideWithValue(BackendMode.supabase),
+          authModeProvider.overrideWithValue(AuthMode.supabase),
+          forbidLocalStoreOverride(),
+          eventEffectiveAccessProvider(eventId).overrideWith((_) => effective),
+          eventVehiclesProvider(eventId).overrideWith((_) => Stream.value(remoteVehicles)),
+          eventDaysProvider(eventId).overrideWith((_) async => remoteDays),
+          eventAllocationsProvider(eventId).overrideWith((_) => Stream.value(remoteAllocations)),
+          eventPassengersProvider(eventId).overrideWith((_) => Stream.value(remotePassengers)),
+        ]));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Completa — Capitão'));
+        await tester.pump();
+        await tester.tap(find.text('PDF'));
+        await tester.pump();
+        await tester.tap(find.text('Ordem alfabética'));
+        await tester.pump();
+        final generate = find.widgetWithText(FilledButton, 'Gerar documento');
+        await tester.ensureVisible(generate);
+        await tester.tap(generate);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(find.text('Documento PDF gerado'), findsOneWidget);
+
+        // Controlled UI-level authorization transition, same account/context.
+        final container = ProviderScope.containerOf(
+          tester.element(find.byType(PassengerListExportSheet)), listen: false);
+        effective = revoked;
+        container.invalidate(eventEffectiveAccessProvider(eventId));
+        await tester.pumpAndSettle();
+        expect(container.read(eventEffectiveAccessProvider(eventId))
+          .canExportVehicleList(vehicleId), isFalse);
+        expect(find.text('Documento PDF gerado'), findsOneWidget);
+        await tester.tap(find.text(action));
+        await tester.pumpAndSettle();
+        expect(find.text('Documento PDF gerado'), findsNothing);
+        expect(find.text('Você não tem mais permissão para entregar este documento.'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      });
+    }
+
     testWidgets('bloqueia exportação quando canExportLists for falso', (
       tester,
     ) async {

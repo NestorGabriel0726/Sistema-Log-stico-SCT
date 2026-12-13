@@ -539,7 +539,9 @@ Future<void> _verifyR55InitialAllocation({
         final checkRowsLive=checks.requireValue;
         final snap=combined.requireValue;
         if(checkRowsLive.length!=expectedChecks.length ||
-          snap.records.length!=expectedChecks.length || snap.allocations.length!=13) return false;
+          snap.records.length!=expectedChecks.length || snap.allocations.length!=13) {
+          return false;
+        }
         for(final a in active) {
           for(final direction in ['OUTBOUND','RETURN']) {
             if(snap.segmentStatus(a.id,direction)!=(expectedChecks[checkKey(a.id,direction)]??CheckInSegmentStatus.pending)) return false;

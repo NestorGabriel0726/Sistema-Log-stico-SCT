@@ -58,7 +58,7 @@ Future<void> _verifyR56DashboardExport({
 
   // Same PDF literal extraction as passenger_list_pdf_m5 / m71 unit gates:
   // dart_pdf stores Tj/TJ chunks; naive latin1.contains misses split names.
-  String _unescapePdfLiteral(String s) => s
+  String unescapePdfLiteral(String s) => s
       .replaceAllMapped(RegExp(r'\\([0-7]{1,3})'), (m) {
         return String.fromCharCode(int.parse(m.group(1)!, radix: 8));
       })
@@ -72,7 +72,7 @@ Future<void> _verifyR56DashboardExport({
       r'\[\(([^\)]*)\)\]\s*TJ|\(([^\)]*)\)\s*Tj',
     ).allMatches(asText)) {
       final chunk = m.group(1) ?? m.group(2) ?? '';
-      buf.write(_unescapePdfLiteral(chunk));
+      buf.write(unescapePdfLiteral(chunk));
       buf.write(' ');
     }
     buf.write(asText);
@@ -369,6 +369,10 @@ Future<void> _verifyR56DashboardExport({
       assertContainsNamesInText(fullDocxFlat, busNames, 'full DOCX');
       assertContainsNamesInText(simpleDocxFlat, busNames, 'simple DOCX');
       assertContainsNamesInText(carDocxFlat, carNames, 'captain other-vehicle DOCX');
+      for (final document in [fullPdf, simplePdf, fullDocx, simpleDocx]) {
+        expect(document.passengerCount, busNames.length,
+            reason: 'bus export primary count must equal active SQL rows');
+      }
       expect(carDocx.passengerCount, carNames.length,
           reason: 'car export primary rows must match SQL active car/d1');
       // Bus passengers may appear on the car list only as responsibleName

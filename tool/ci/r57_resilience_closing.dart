@@ -39,6 +39,16 @@ Future<void> _verifyR57ResilienceClosing({
     JOIN public.event_passengers ep ON ep.id=pd.event_passenger_id
     WHERE ep.event_id='$eid'
   """);
+  Future<String> receiptGraph() => _sql("""
+    SELECT jsonb_build_object(
+      'receipts',(SELECT coalesce(jsonb_agg(to_jsonb(r) ORDER BY r.id),'[]'::jsonb)
+        FROM public.payment_receipts r JOIN public.payments y ON y.id=r.payment_id
+        JOIN public.passages p ON p.id=y.passage_id WHERE p.event_id='$eid'),
+      'objects',(SELECT coalesce(jsonb_agg(to_jsonb(o) ORDER BY o.name),'[]'::jsonb)
+        FROM storage.objects o WHERE o.bucket_id='payment-receipts'
+          AND split_part(o.name,'/',1)='$eid')
+    )::text
+  """);
   Future<String> eventStatus() =>
       _sql("SELECT status::text FROM public.events WHERE id='$eid'");
   Future<String> eventTheme() =>
@@ -69,6 +79,8 @@ Future<void> _verifyR57ResilienceClosing({
     final beforePush = await pushCounts();
     final beforeFinance = await finance();
     final beforePersisted = await persisted();
+    final beforeReceipts = await receiptGraph();
+    expect((jsonDecode(beforeReceipts) as Map)['receipts'], isNotEmpty);
     expect(await eventStatus(), 'OPEN');
 
     stage = 'j10_notifications';
@@ -210,6 +222,79 @@ Future<void> _verifyR57ResilienceClosing({
       externalListen.close();
     }
 
+    stage = 'j10_actual_realtime_recovery';
+    // Independent authenticated observer of the same canonical event. Reuse
+    // the real loopback TCP proxy from R2.3; coordinator keeps its own link.
+    final link = await _LocalLink.start();
+    final storage = _MemoryPkceStorage();
+    final observer = SupabaseClient(link.url, await _localKey(),
+      authOptions: AuthClientOptions(authFlowType: AuthFlowType.pkce,
+        pkceAsyncStorage: storage, autoRefreshToken: false));
+    final hub = SupabaseRealtimeHub(observer);
+    StreamSubscription<void>? transport;
+    StreamSubscription<String>? snapshots;
+    var signals = 0, transportErrors = 0, readErrors = 0;
+    final values = <String>[];
+    try {
+      await observer.auth.signInWithPassword(email: helper.email, password: helper.password);
+      expect(observer.auth.currentUser?.id, helper.id);
+      final stamp = SupabaseRealtimeHub.sessionStamp(observer.auth.currentSession);
+      expect(stamp, isNotNull);
+      transport = hub.watchTables(['events'], eventId: eid).listen(
+        (_) => signals++, onError: (Object _) => transportErrors++);
+      snapshots = hub.watchSnapshots<String>(['events'], () async {
+        final row = await observer.from('events').select('theme').eq('id', eid).single();
+        return row['theme'] as String;
+      }, eventId: eid).listen(values.add, onError: (Object _) => readErrors++);
+      final initial = await eventTheme();
+      await _until(() => signals > 0 && values.isNotEmpty && values.last == initial);
+      await _awaitChannelCount(observer, 2);
+      link.cut();
+      await _until(() => transportErrors > 0);
+      final missed = 'R57 TCP missed ${DateTime.now().toUtc().microsecondsSinceEpoch}';
+      final writer = coordinator.container.read(eventsRepositoryProvider);
+      expect((await writer.updateEvent(event.copyWith(theme: missed))).ok, isTrue);
+      expect(await eventTheme(), missed);
+      await _until(() => readErrors > 0);
+      expect(values.last, initial);
+      expect(values, isNot(contains(missed)));
+      final beforeReconnect = signals;
+      link.restore();
+      await _until(() => signals > beforeReconnect && values.contains(missed), seconds: 65);
+      expect(SupabaseRealtimeHub.sessionStamp(observer.auth.currentSession) == stamp, isTrue);
+      await _awaitChannelCount(observer, 2);
+      final beforeUpdate = signals;
+      final recovered = 'R57 TCP recovered ${DateTime.now().toUtc().microsecondsSinceEpoch}';
+      expect((await writer.updateEvent(event.copyWith(theme: recovered))).ok, isTrue);
+      expect(await eventTheme(), recovered);
+      await _until(() => signals > beforeUpdate && values.contains(recovered));
+      expect(await finance(), beforeFinance);
+      expect(await persisted(), beforePersisted);
+      expect(await receiptGraph(), beforeReceipts);
+      expect(await pushCounts(), beforePush);
+      await _betaAssertFailClosedState();
+      await transport.cancel();
+      transport = null;
+      await snapshots.cancel();
+      snapshots = null;
+      await _awaitChannelCount(observer, 0);
+    } finally {
+      link.restore();
+      try {
+        await transport?.cancel();
+        await snapshots?.cancel();
+        await hub.dispose();
+      } finally {
+        try {
+          await observer.dispose();
+        } finally {
+          await link.dispose();
+          storage.clear();
+        }
+      }
+    }
+    stdout.writeln('PASS: R58 J10 canonical event actual TCP interruption authenticated reconciliation CDC and channel cleanup');
+
     stage = 'j11_archive';
     final eventsAdmin = admin.container.read(eventsRepositoryProvider);
     final eventsCoord = coordinator.container.read(eventsRepositoryProvider);
@@ -268,6 +353,9 @@ Future<void> _verifyR57ResilienceClosing({
     expect((await eventsAdmin.deleteEvent(eid, confirmed: true)).ok, isTrue,
         reason: 'idempotent archive');
     expect(await eventStatus(), 'ARCHIVED');
+    expect(await receiptGraph(), beforeReceipts,
+        reason: 'archive preserves exact receipt metadata and Storage object records');
+    stdout.writeln('PASS: R58 J11 archive retains exact receipt metadata and Storage object records');
 
     expect(await pushCounts(), beforePush);
     await _betaAssertFailClosedState();

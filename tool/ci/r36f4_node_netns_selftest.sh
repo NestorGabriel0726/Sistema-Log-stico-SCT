@@ -856,13 +856,22 @@ function assert(cond,label){if(!cond)throw Error(label);}
   'python3',isolate,'--supervise','--','python3',hold],{stdio:['ignore','ignore','ignore'],env:{PATH:process.env.PATH,HOME:process.env.HOME,LC_ALL:'C'}});
  const childB=spawn('sudo',['-n',...b.sudoAssigns,'SCT_F4_STAGE_TOKEN=LB','PATH='+process.env.PATH,'HOME='+(process.env.HOME||'/var/tmp'),
   'python3',isolate,'--supervise','--','python3',hold],{stdio:['ignore','ignore','ignore'],env:{PATH:process.env.PATH,HOME:process.env.HOME,LC_ALL:'C'}});
- let pubA='',pubB='';
+ // The supervisor publishes before spawning unshare; stage_root publishes
+ // again before starting stage_hold. Wait for both holders' token files,
+ // not just the first publication, or the second legitimate publish can
+ // overwrite the deliberately altered fixture before reclaimSync reads it.
+ let pubA='',pubB='',ready=false;
+ function holderReady(path,token){
+  try{return readFileSync(path+'/preserve/token','utf8')===token;}catch{return false;}
+ }
  for(let i=0;i<100;i++){
   pubA=a.readPublished();pubB=b.readPublished();
-  if(pubA&&pubB)break;
+  if(pubA===a.expectedStage&&pubB===b.expectedStage&&
+     holderReady(pubA,'LA')&&holderReady(pubB,'LB')){ready=true;break;}
   await new Promise(r=>setTimeout(r,50));
  }
  assert(pubA===a.expectedStage&&pubB===b.expectedStage,'OP_PUBLISH');
+ assert(ready,'OP_HOLDERS_NOT_READY');
  assert(existsSync(pubA)&&existsSync(pubB),'OP_STAGES');
  // Wrong op-id against B's path must fail closed and leave B intact.
  const wrong=spawnSync('sudo',['-n','python3',isolate,'--cleanup-stage',pubB,'--op-id',a.opId],{encoding:'utf8',env:{PATH:process.env.PATH,LC_ALL:'C'}});
@@ -871,9 +880,11 @@ function assert(cond,label){if(!cond)throw Error(label);}
  assert(existsSync(pubA),'CROSS_REMOVED_A');
  // Forged publish path (A's slot points at B) must be rejected by reclaimSync.
  writeFileSync(a.publishPath,pubB,{encoding:'utf8',mode:0o600});
+ assert(a.readPublished()===pubB,'FORGE_FIXTURE_NOT_STABLE');
  let forgedErr=null;
  try{a.reclaimSync();}catch(e){forgedErr=e?.message??String(e);}
  assert(forgedErr==='STAGE_OP_MISMATCH','FORGE_NOT_REJECTED');
+ assert(existsSync(pubA)&&existsSync(a.slotPath),'FORGE_REMOVED_A');
  assert(existsSync(pubB),'FORGE_REMOVED_B');
  // Restore correct publish for A's real reclaim; independent of B.
  writeFileSync(a.publishPath,pubA,{encoding:'utf8',mode:0o600});

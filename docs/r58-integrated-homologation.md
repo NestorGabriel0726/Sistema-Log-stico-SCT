@@ -82,3 +82,13 @@ Branch: `sct/r5-integrated` only. No merge to main/freeze. No hosted changes. No
 ## Decision
 
 R5.1–R5.8 execution on `sct/r5-integrated` is **technically closed** at tip `392aa57` with J01–J11 markers proven in realtime-transport logs and J12 consolidation recorded here. Awaiting Nestor audit / formal aceite; no merge, no R6.
+
+## Residual independent review — candidate, not yet approved
+
+Baseline `b1ee514`: 6/6 workflows, 11/11 jobs; 1516 Flutter, 1075 main pgTAP, 83 migrations, 193 informational findings, 14/14 M83. Prior accepted markers retained. Refs freeze/Beta/F4 intact. No hosted environment accessed.
+
+- J09: original live ACL test rejected generation after revocation, not delivery of bytes already generated. Sheet now rechecks current effective access before delivery, after PDF action dialog and at preview layout callback. Two widget regressions cover simulated same-account permission transition while the dialog is open; prior integrated real JWT revoke and M7 tests remain. Native OS bytes already handed off cannot be recalled. Additional SQL count check for all four bus documents. Remaining field/order oracle review pending.
+- J10: prior HTTP lost-response proof preserved; same canonical event now also has actual isolated TCP interruption, authenticated helper observer, coordinator mutation, missed state, recovery, same observer stamp, CDC and channel cleanup. No time budget increased; R2.3 existing proxy and reconnect deadline reused.
+- J11: exact receipt metadata and Storage object records compared before/after archive. Does not claim byte download after archive or post-archive export proof; those contracts still need review. Existing financial receipt byte proofs and outer actor cleanup retained.
+- F4 local self-test: source shows two legitimate publication points (host supervisor then inner stage_root). Previous forge assertion could race with the second publication because it waited only for first publish; this is a concrete candidate explanation, not proof of the historic interleaving. Wait for both existing holder token barriers within the unchanged polling bound; assert forged fixture readback, exact STAGE_OP_MISMATCH and both stages retained. No change to isolation implementation or rejection requirement.
+- Remove the two new lint sources (multi-line if without braces, leading underscore on local function). Expected 191 infos and 1518 Flutter tests; require actual CI evidence. All existing tests and gates preserved. J12 remains OPEN pending residual audit and full CI.
