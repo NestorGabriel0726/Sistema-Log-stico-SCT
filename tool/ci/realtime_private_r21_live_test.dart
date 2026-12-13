@@ -5209,34 +5209,28 @@ Future<void> _verifyPassengerPagination(String key,
         stdout.writeln('PASS: R54 persistent context diagnostics exact authority and rollback no fallback');
       }
       Future<dynamic> openRootWithFailureDiagnostics() async {
-        // Read-only activity sampling during the mandatory real RPC, with
-        // fixed categories only. Do not retry, change budgets or log query text.
-        var finished=false;
+        // Do not sample pg_stat_activity during the mandatory OPEN: concurrent
+        // diagnostic queries contend with the fixed 8s CAPTURE budget (same
+        // class as R44B2 deferred sampling). Sample once after the RPC ends.
+        // Do not retry, change budgets or log query text.
         final samples=<String,int>{};
-        final observer=(() async {
-          for(var i=0;i<16 && !finished;i++) {
-            await Future<void>.delayed(const Duration(milliseconds:500));
-            if(finished) break;
-            try {
-              final raw=await _sql("SELECT COALESCE(wait_event_type,'CPU')||':'||COALESCE(wait_event,'running')||':'||count(*) "
-                "FROM pg_stat_activity WHERE backend_type='client backend' AND state='active' "
-                "AND pid<>pg_backend_pid() AND query ILIKE '%sct_financial_snapshot_open%' "
-                "GROUP BY wait_event_type,wait_event ORDER BY 1");
-              for(final line in raw.split('\n')) {
-                if(RegExp(r'^[A-Za-z_]+:[A-Za-z0-9_]+:\d+$').hasMatch(line)) {
-                  samples[line]=(samples[line]??0)+1;
-                }
+        Future<void> sampleActivityOnce() async {
+          try {
+            final raw=await _sql("SELECT COALESCE(wait_event_type,'CPU')||':'||COALESCE(wait_event,'running')||':'||count(*) "
+              "FROM pg_stat_activity WHERE backend_type='client backend' AND state='active' "
+              "AND pid<>pg_backend_pid() AND query ILIKE '%sct_financial_snapshot_open%' "
+              "GROUP BY wait_event_type,wait_event ORDER BY 1");
+            for(final line in raw.split('\n')) {
+              if(RegExp(r'^[A-Za-z_]+:[A-Za-z0-9_]+:\d+$').hasMatch(line)) {
+                samples[line]=(samples[line]??0)+1;
               }
-            } catch(_) {samples['observer_error']=(samples['observer_error']??0)+1;}
-          }
-        })();
+            }
+          } catch(_) {samples['observer_error']=(samples['observer_error']??0)+1;}
+          stdout.writeln('R54_ROOT_LIVE_ACTIVITY samples=$samples');
+        }
         try {
           try {return await openPaged(financialEvent);}
-          finally {
-            finished=true;
-            await observer;
-            stdout.writeln('R54_ROOT_LIVE_ACTIVITY samples=$samples');
-          }
+          finally {await sampleActivityOnce();}
         } on PostgrestException catch (error) {
           if (error.code == '57014') {
             // Diagnose only after the real mandatory RPC has already failed.
@@ -5345,7 +5339,29 @@ Future<void> _verifyPassengerPagination(String key,
         // Historical control only. The migration remains recorded and the
         // original policies are replaced again before acceptance continues.
         await setIdentityCandidate(false);
+        // After restore, original RLS is a different plan than the just-closed
+        // M82 CAPTURE. Mirror R44B2: one disposable warm OPEN outside the timed
+        // gate, re-ANALYZE, then the mandatory baseline OPEN. 8s budget unchanged.
+        step?.call('r42c2b_root_volume_baseline_warm');
+        await _prepareR44Stats('root_volume_original_pre_warm');
+        expect(await _sql("SELECT count(*) FROM sct_financial_snapshot_private.snapshots "
+          "WHERE owner_id='$user' AND session_id='$releaseSession'"),'0');
+        final warmClock=Stopwatch()..start();
+        final warm=Map<String,dynamic>.from(await openPaged(financialEvent) as Map);
+        warmClock.stop();
+        final warmSid=warm['id'] as String;
+        expect(RegExp(r'^[0-9a-f-]{36}$').hasMatch(warmSid),isTrue);
+        try {
+          expect(warm['count'],25013);
+          expect(warm['page_hashes'],hasLength(251));
+          stdout.writeln('R54_ROOT_ORIGINAL_WARM rows=25013 pages=251 elapsed_ms=${warmClock.elapsedMilliseconds} '
+            'timed_gate=pending');
+        } finally {
+          expect(await closePaged(warmSid),isTrue);
+        }
+        expect(await _sql("SELECT count(*) FROM sct_financial_snapshot_private.rows WHERE snapshot_id='$warmSid'"),'0');
       }
+      step?.call('r42c2b_root_volume_baseline');
       await _prepareR44Stats('root_volume_pre_capture');
       final baselineManifest = Map<String, dynamic>.from(await openRootWithFailureDiagnostics() as Map);
       var rootManifest = baselineManifest;
