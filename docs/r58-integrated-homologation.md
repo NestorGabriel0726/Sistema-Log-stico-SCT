@@ -102,3 +102,11 @@ Nestor residual commits preserved intact: `79e44ae` (export delivery authority r
 - J11: archive receipt metadata/Storage object marker printed on `75f2364`; byte-download / post-archive export contracts still need Nestor review.
 - F4 local self-test: dual publication wait retained from `79e44ae`; F4 E2–E8 external still open; F5 not started.
 - J12: residual marker proof green; formal business acceptance remains Nestor-owned.
+
+## Residual closure candidate — independent audit after 86caf78
+
+Prior `175d6cc` Flutter job 151037652955: 1518 passed, 191 infos, both PDF delivery regressions passed; Database job 151037892978: 1075 main pgTAP, F4 lifecycle barrier passed. Realtime job 151037675881 failed 57014 on restored original warm (fixed 8s). Subsequent `75f2364` six workflows green; actual R58 TCP/receipt markers on 151045878285. Preserve subsequent commits, no reset or merge.
+
+New candidate: compare seated counts to independent SQL capacity view; assert exact DOCX primary rows, document columns, row numbering, stop order/identity and private document omission in simplified PDF/DOCX. M3 sorter tests (multi-stop/accents/unknown stop), M5 PDF, M6 DOCX and M71 header contracts remain unchanged and required in full Flutter suite; fixture has limited stop diversity, not a replacement for those tests.
+
+J11: after archive, read original J06 receipt through coordinator/helper and compare exact bytes, deny all four nonfinancial roles with real SDK, read archived event explicitly through current historical repository contract, generate authorized DOCX from freshly fetched historical data (not a claim about UI navigation or native delivery), check financial/allocation invariance. Normal operational event lookup still hides archived event. Two additional mandatory markers. No timeouts, migrations, production changes, dependency or permission changes. R5 still open pending actual CI and audit. No R6/F5.

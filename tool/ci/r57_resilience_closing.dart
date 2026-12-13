@@ -357,6 +357,66 @@ Future<void> _verifyR57ResilienceClosing({
         reason: 'archive preserves exact receipt metadata and Storage object records');
     stdout.writeln('PASS: R58 J11 archive retains exact receipt metadata and Storage object records');
 
+    stage = 'j11_historical_reads';
+    // Same synthetic receipt whose bytes and identity were checked in J06.
+    final rows = (jsonDecode(beforeReceipts) as Map)['receipts'] as List;
+    final original = rows.singleWhere((r) => r['file_name'] == 'r54-synthetic.png');
+    final receiptId = _r5Uuid(original['id'] as String);
+    final paymentId = _r5Uuid(original['payment_id'] as String);
+    final receiptPath = original['storage_path'] as String;
+    final expectedBytes = base64Decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=');
+    for (final actor in [coordinator, helper]) {
+      final receipts = actor.container.read(receiptsRepositoryProvider) as RemoteReceiptAccess;
+      final listed = (await receipts.listForPayment(paymentId)).singleWhere((r) => r.id == receiptId);
+      expect(listed.storagePath, receiptPath);
+      expect(await receipts.download(listed), expectedBytes);
+    }
+    for (final actor in [captain, assistant, member, external]) {
+      expect(await actor.client.from('payment_receipts').select('id').eq('id',receiptId),isEmpty);
+      var denied = false;
+      try {
+        await actor.client.storage.from(SupabaseReceiptsRepository.bucket).download(receiptPath);
+      } on StorageException catch (error) {
+        denied = ['400','401','403','404'].contains(error.statusCode.toString());
+      }
+      expect(denied,isTrue,reason:'historical receipt must remain private');
+    }
+    expect(await eventsExternal.getEvent(eid,includeDeleted:true),isNull);
+    expect(await eventsCoord.getEvent(eid),isNull);
+    final archived = (await eventsCoord.getEvent(eid,includeDeleted:true))!;
+    expect(archived.isDeleted,isTrue);
+    // Explicit historical repository reads, not the ordinary operational sheet
+    // (which hides archived events). No new export permission is granted.
+    final archivedDays = await eventsCoord.daysForEvent(eid);
+    final archivedVehicles = await coordinator.container.read(vehiclesRepositoryProvider).listVehicles(eid);
+    final archivedPassengers = await coordinator.container.read(passengersRepositoryProvider).listPassengers(eid);
+    final archivedAllocations = await coordinator.container.read(allocationsRepositoryProvider).listForEvent(eid,activeOnly:false);
+    expect(archivedAllocations,hasLength(13));
+    expect(archivedAllocations.where((a)=>a.isActive),hasLength(5));
+    final bus = archivedVehicles.singleWhere((v)=>v.name=='R5 bus');
+    final day = archivedDays.singleWhere((d)=>d.id==days.last.id);
+    final access = coordinator.access(eid);
+    expect(access.canExportVehicleList(bus.id),isTrue);
+    final historicalExport = await PassengerListExportService.generateFromData(
+      event:archived,eventId:eid,vehicle:bus,vehicleId:bus.id,days:archivedDays,
+      dayId:day.id,dayLabel:day.label,
+      allocations:archivedAllocations.where((a)=>a.isActive&&a.vehicleId==bus.id&&a.dayId==day.id).toList(),
+      passengersById:{for(final p in archivedPassengers)p.id:p},
+      options:const PassengerListExportOptions(kind:PassengerListExportKind.full,
+        format:PassengerListExportFormat.docx,sortMode:PassengerListSortMode.alphabetical),
+      authorizationContext:access.context,authorizedOverride:access.canExportVehicleList(bus.id));
+    expect(historicalExport.result.status,PassengerListExportStatus.success);
+    expect(historicalExport.document!.passengerCount,2);
+    final archiveDoc = ZipDecoder().decodeBytes(historicalExport.document!.bytes).findFile('word/document.xml');
+    expect(archiveDoc,isNotNull);
+    final docText = utf8.decode(archiveDoc!.content as List<int>).replaceAll(RegExp(r'<[^>]+>'),'');
+    for(final name in ['R5 above','R5 guardian','R5 under']){
+      expect(docText,contains(name));
+    }
+    expect(await finance(),beforeFinance);
+    expect(await persisted(),beforePersisted);
+    stdout.writeln('PASS: R58 J11 historical receipt bytes ACL and authorized archived data export');
+
     expect(await pushCounts(), beforePush);
     await _betaAssertFailClosedState();
     stdout.writeln(

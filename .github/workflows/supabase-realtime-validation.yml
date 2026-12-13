@@ -447,7 +447,9 @@ jobs:
               'PASS: R57 J10 authorized mutation during outage reconciliation without duplicate retry' \
               'PASS: R57 J11 archive protected delete denial history preservation and cleanup' \
               'PASS: R58 J10 canonical event actual TCP interruption authenticated reconciliation CDC and channel cleanup' \
-              'PASS: R58 J11 archive retains exact receipt metadata and Storage object records'; do
+              'PASS: R58 J11 archive retains exact receipt metadata and Storage object records' \
+              'PASS: R58 J09 M7 exact primary rows SQL occupancy stop order and private document projection' \
+              'PASS: R58 J11 historical receipt bytes ACL and authorized archived data export'; do
               test "$(grep -Fxc "Shell: $marker" "$RUNNER_TEMP/r33-sdk-validation.log")" = 1 || test "$(grep -Fxc "$marker" "$RUNNER_TEMP/r33-sdk-validation.log")" = 1
             done
             echo 'PASS: R57 mandatory J10 J11 resilience archive markers verified'

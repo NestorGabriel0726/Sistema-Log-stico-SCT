@@ -386,6 +386,10 @@ Future<void> _verifyR56DashboardExport({
           .length;
       final busSeated = seatedFor(busId, d2);
       final carSeated = seatedFor(carId, d1);
+      // Independent SQL capacity view already compared with the Dashboard.
+      // The export counter must agree with physical occupancy as well.
+      expect(busSeated, expectedCapacity['$busId|$d2'][0]);
+      expect(carSeated, expectedCapacity['$carId|$d1'][0]);
       expect(busSeated, lessThanOrEqualTo(busNames.length));
       expect(carSeated, lessThanOrEqualTo(carNames.length));
       for (final document in [fullPdf, simplePdf, fullDocx, simpleDocx]) {
@@ -451,6 +455,76 @@ Future<void> _verifyR56DashboardExport({
         expect(at, greaterThanOrEqualTo(0), reason: 'alpha order for $name');
         cursor = at + name.length;
       }
+      // Verify primary cells rather than searching flattened text (a guardian
+      // name can also appear in observations and in the header).
+      List<List<String>> primaryRows(Uint8List bytes) {
+        final file = ZipDecoder().decodeBytes(bytes).findFile('word/document.xml');
+        expect(file, isNotNull);
+        final xml = utf8.decode(file!.content as List<int>);
+        return [
+          for (final row in RegExp(r'<w:tr(?:\s[^>]*)?>(.*?)</w:tr>', dotAll: true).allMatches(xml))
+            [
+              for (final cell in RegExp(r'<w:tc(?:\s[^>]*)?>(.*?)</w:tc>', dotAll: true).allMatches(row.group(1)!))
+                docxSearchable(cell.group(1)!)
+            ]
+        ];
+      }
+      final fullRows = primaryRows(fullDocx.bytes);
+      final simpleRows = primaryRows(simpleDocx.bytes);
+      expect(fullRows.first, ['Nº','Passageiro','Documento','Ponto de embarque','Observações','IDA','VOLTA']);
+      expect(simpleRows.first, ['Nº','Passageiro','Ponto de embarque','Observações']);
+      expect(fullRows.skip(1).map((row) => row[1]).toList(), busNames);
+      final stopRows = jsonDecode(await _sql("""
+        SELECT jsonb_agg(jsonb_build_array(ep.full_name_snapshot,a.stop_id) ORDER BY lower(ep.full_name_snapshot),ep.id)::text
+        FROM public.passenger_allocations a
+        JOIN public.passenger_days pd ON pd.id=a.passenger_day_id
+        JOIN public.event_passengers ep ON ep.id=pd.event_passenger_id
+        WHERE ep.event_id='$eid' AND a.vehicle_id='$busId' AND pd.event_day_id='$d2' AND a.status='ACTIVE'
+      """)) as List;
+      final stopsById = {for (final stop in busVehicle.stops) stop.id: stop};
+      final stopsByName = {
+        for (final row in stopRows) row[0] as String: stopsById[row[1]]
+      };
+      expect(stopsByName.keys.toSet(), busNames.toSet());
+      expect(stopsByName.values.every((stop) => stop != null), isTrue);
+      final byStop = [...busNames]..sort((a,b) {
+        final order = stopsByName[a]!.sequence.compareTo(stopsByName[b]!.sequence);
+        return order == 0 ? a.toLowerCase().compareTo(b.toLowerCase()) : order;
+      });
+      expect(simpleRows.skip(1).map((row) => row[1]).toList(), byStop);
+      for (var i = 1; i < fullRows.length; i++) {
+        final row = fullRows[i];
+        expect(row, hasLength(7));
+        expect(row[0], i.toString().padLeft(2, '0'));
+        expect(row[3], stopsByName[row[1]]!.name);
+        final passenger = livePassengers.singleWhere((p) => p.name == row[1]);
+        final number = passenger.documentNumber?.trim();
+        if (number != null && number.isNotEmpty) {
+          expect(row[2], contains(number));
+          expect(pdfContains(fullPdf.bytes, number), isTrue);
+          expect(simpleDocxFlat.contains(number), isFalse);
+          expect(pdfContains(simplePdf.bytes, number), isFalse);
+        }
+        if (passenger.category == PassengerCategory.colo) {
+          expect(row[4], contains('Colo'));
+          expect(row[4], contains('R5 guardian'));
+        }
+      }
+      for (var i = 1; i < simpleRows.length; i++) {
+        final row = simpleRows[i];
+        expect(row, hasLength(4));
+        expect(row[0], i.toString().padLeft(2, '0'));
+        expect(row[2], stopsByName[row[1]]!.name);
+      }
+      for (final text in [fullDocxFlat, simpleDocxFlat]) {
+        expect(text, contains('R5 guardian'));
+        expect(text, contains('R5 student'));
+      }
+      for (final pdf in [fullPdf, simplePdf]) {
+        expect(pdfContains(pdf.bytes, 'R5 guardian'), isTrue);
+        expect(pdfContains(pdf.bytes, 'R5 student'), isTrue);
+      }
+      stdout.writeln('PASS: R58 J09 M7 exact primary rows SQL occupancy stop order and private document projection');
       assertNoFinance(fullPdfText, 'full PDF');
       assertNoFinance(simplePdfText, 'simple PDF');
       assertNoFinance(fullDocxFlat, 'full DOCX');
