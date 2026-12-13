@@ -445,8 +445,8 @@ jobs:
             for marker in \
               'PASS: R57 J10 in-app notification concurrent mark-read session isolation and Push fail-closed' \
               'PASS: R57 J10 authorized mutation during outage reconciliation without duplicate retry' \
-              'PASS: R57 J11 archive protected delete denial history preservation and cleanup'; do
-              'PASS: R58 J10 canonical event actual TCP interruption authenticated reconciliation CDC and channel cleanup'; do
+              'PASS: R57 J11 archive protected delete denial history preservation and cleanup' \
+              'PASS: R58 J10 canonical event actual TCP interruption authenticated reconciliation CDC and channel cleanup' \
               'PASS: R58 J11 archive retains exact receipt metadata and Storage object records'; do
               test "$(grep -Fxc "Shell: $marker" "$RUNNER_TEMP/r33-sdk-validation.log")" = 1 || test "$(grep -Fxc "$marker" "$RUNNER_TEMP/r33-sdk-validation.log")" = 1
             done
