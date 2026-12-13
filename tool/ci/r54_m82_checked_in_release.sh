@@ -40,7 +40,8 @@ catalog() {
   )::text,'UTF8')),'hex')"
 }
 verify_historical_files() {
-  test "$(git ls-files 'supabase/migrations/*.sql' | wc -l)" -eq 82
+  test "$(git ls-files 'supabase/migrations/*.sql' | wc -l)" -eq 83
+  bash tool/ci/r54_m83_release_identity.sh parked
   bash tool/ci/r54_m82_release_identity.sh history
 }
 verify_historical_files

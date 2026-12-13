@@ -77,7 +77,9 @@ Future<void> _verifyR54GcCandidate({
 }) async {
   final key=await _r54LocalStorageKey();
   // The release migration is installed by the disposable CLI before this journey.
-  expect(await _sql('SELECT count(*) FROM supabase_migrations.schema_migrations'),'82');
+  expect(await _sql('SELECT count(*) FROM supabase_migrations.schema_migrations'),'83');
+  expect(await _sql("SELECT count(*) FROM supabase_migrations.schema_migrations "
+    "WHERE version='20261213005021'"),'1');
   expect(await _sql("SELECT count(*) FROM supabase_migrations.schema_migrations "
     "WHERE version IN ('20261212151320','20261212212959')"),'2');
   expect(await _sql("SELECT count(*) FROM pg_policies WHERE schemaname='public' "

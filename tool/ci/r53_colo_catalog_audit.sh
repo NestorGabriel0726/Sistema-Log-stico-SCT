@@ -59,6 +59,7 @@ for name in sorted(set(paths)):
             ('m80','r54_capture_generic_plan'),
             ('m81','r54_receipt_gc'),
             ('m82','r54_financial_identity_sets'),
+            ('m83','r54_legacy_summary_lateral'),
         ):
             stage = 'r53' if release == 'm79' else 'r54'
             version,digest = Path(f'supabase/ci/{stage}_{release}_release_identity.txt').read_text().split()

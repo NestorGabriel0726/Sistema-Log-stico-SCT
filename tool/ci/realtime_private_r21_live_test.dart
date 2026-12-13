@@ -6212,7 +6212,7 @@ Future<void> _verifyPassengerPagination(String key,
 Future<void> _verifyR54LegacySummaryIndependent(String key) async {
   expect(Platform.environment['GITHUB_ACTIONS'],'true');
   expect(Platform.environment['SCT_R5_INTEGRATED'],'1');
-  expect(await _sql('SELECT count(*) FROM supabase_migrations.schema_migrations'),'82');
+  expect(await _sql('SELECT count(*) FROM supabase_migrations.schema_migrations'),'83');
   expect(await _sql("SELECT count(*) FROM pg_policies WHERE schemaname='public' "
     "AND tablename IN ('passages','event_passengers','passage_passengers','passenger_days') "
     "AND qual LIKE '%sct_financial_snapshot_executor%' AND qual LIKE '%events%'"),'4');
@@ -6275,8 +6275,11 @@ Future<void> _verifyR54LegacySummaryIndependent(String key) async {
       expect(client.auth.currentSession!.accessToken==signedToken,isTrue);
       final claims=jsonEncode(releaseClaims).replaceAll("'","''");
       expect(releaseClaims['sub'],user);
+      final original=_r54OriginalViewDefinition;
+      expect(original,isNotNull);
+      final oldQuery=original!.trim().replaceFirst(RegExp(r';$'),'');
       final baseline="SELECT passage_id,event_id,total_expected_cents,total_paid_cents "
-        "FROM public.passage_financial_summary WHERE event_id='$dashEvent' "
+        "FROM ($oldQuery) old_view WHERE event_id='$dashEvent' "
         "AND passage_status<>'CANCELLED'";
       final candidate="""
         SELECT p.id AS passage_id,p.event_id,

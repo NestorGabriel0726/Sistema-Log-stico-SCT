@@ -1,8 +1,10 @@
 part of 'realtime_private_r21_live_test.dart';
 
+String? _r54OriginalViewDefinition;
+
 // Candidate window is restricted to the local CI database. Keep the
 // installed migration history, M82 RLS, legacy client routing and all
-// existing read/replay/authority checks. Restore the exact view in finally.
+// existing read/replay/authority checks. Install the exact M83 by CLI.
 Future<void> _withR54LegacyViewCandidate({
   required String eventId,
   required List<_R5Actor> actors,
@@ -30,7 +32,11 @@ Future<void> _withR54LegacyViewCandidate({
   expect(original.contains('LATERAL'),isFalse);
   final originalMeta=await metadata(), originalPolicies=await policies();
   expect((jsonDecode(originalMeta) as Map)['class']['reloptions'],contains('security_invoker=true'));
-  final candidate=await File('tool/ci/r54_legacy_summary_candidate.sql').readAsString();
+  _r54OriginalViewDefinition=original;
+  Future<void> cli(List<String> args) async {
+    final result=await Process.run(args.first,args.skip(1).toList());
+    expect(result.exitCode,0,reason:'R54 M83 disposable CLI step');
+  }
 
   // Independent full-column owner digest of every existing row, including
   // cancelled passages and large fixtures. No payload or ID in output.
@@ -59,29 +65,44 @@ Future<void> _withR54LegacyViewCandidate({
   expect(int.parse(baselineRows.split(':').first),greaterThanOrEqualTo(5001));
   final baselineActors=await actorRows();
   try {
-    await _sql("BEGIN; SET LOCAL statement_timeout='8s'; $candidate COMMIT;");
+    await cli(['bash','tool/ci/r54_m83_release_identity.sh','restore']);
+    await cli(['supabase','migration','up','--local']);
+    await cli(['bash','tool/ci/r54_m83_release_identity.sh','installed']);
+    final installed=await definition();
+    expect(installed.contains('LATERAL'),isTrue);
     expect(await metadata(),originalMeta);
     expect(await policies(),originalPolicies);
     expect(await allRows(),baselineRows);
     expect(await actorRows(),baselineActors);
-    stdout.writeln('PASS: R54 legacy LATERAL installed CI candidate exact all columns rows=${baselineRows.split(':').first} actors=${actors.length} unchanged metadata RLS');
+    stdout.writeln('PASS: R54 legacy LATERAL installed M83 exact all columns rows=${baselineRows.split(':').first} actors=${actors.length} unchanged metadata RLS');
     await body();
     final afterActors=await actorRows();
-    // Verify final business state against restored original, not merely the
-    // empty/unpaid initial case. The original remains the independent oracle.
-    await _sql("BEGIN; SET LOCAL statement_timeout='8s'; CREATE OR REPLACE VIEW $relation WITH (security_invoker=true) AS $original; COMMIT;");
-    expect(await definition(),original);
-    expect(await actorRows(),afterActors);
+    // Independent original oracle with real full JWT claims and RLS,
+    // no temporary replacement of the installed M83 view.
+    final oldQuery=original.trim().replaceFirst(RegExp(r';$'),'');
+    final originalActors=<String>[];
+    for(final actor in actors) {
+      final token=actor.jwt;
+      final claims=utf8.decode(base64Url.decode(base64Url.normalize(token.split('.')[1]))).replaceAll("'","''");
+      final raw=await _sql("BEGIN READ ONLY; SET LOCAL ROLE authenticated; "
+        "SET LOCAL statement_timeout='8s'; SET LOCAL request.jwt.claim.sub=''; "
+        "SET LOCAL request.jwt.claims='$claims'; "
+        "SELECT coalesce(jsonb_agg(to_jsonb(v) ORDER BY v.passage_id),'[]'::jsonb)::text "
+        "FROM ($oldQuery) v WHERE event_id='$eid'; ROLLBACK;");
+      final rows=(jsonDecode(raw) as List).cast<Map<String,dynamic>>();
+      originalActors.add(jsonEncode(rows.map((r)=>{
+        for(final key in (r.keys.toList()..sort())) key:r[key]
+      }).toList()));
+      expect(actor.jwt,token);
+    }
+    expect(originalActors,afterActors);
+    expect(await definition(),installed);
     stdout.writeln('PASS: R54 legacy LATERAL final authenticated full-column parity');
   } finally {
-    // Idempotent restoration in both ordinary and exceptional paths.
-    if(await definition()!=original) {
-      await _sql("BEGIN; SET LOCAL statement_timeout='8s'; CREATE OR REPLACE VIEW $relation WITH (security_invoker=true) AS $original; COMMIT;");
-    }
-    expect(await definition(),original);
+    await cli(['bash','tool/ci/r54_m83_release_identity.sh','installed']);
     expect(await metadata(),originalMeta);
     expect(await policies(),originalPolicies);
-    expect(await _sql('SELECT count(*) FROM supabase_migrations.schema_migrations'),'82');
-    stdout.writeln('PASS: R54 legacy LATERAL original view restored exact catalog RLS and M82 history');
+    expect(await _sql('SELECT count(*) FROM supabase_migrations.schema_migrations'),'83');
+    stdout.writeln('PASS: R54 legacy LATERAL installed M83 retained exact catalog RLS and history');
   }
 }
