@@ -435,6 +435,13 @@ jobs:
               test "$(grep -Fxc "Shell: $marker" "$RUNNER_TEMP/r33-sdk-validation.log")" = 1 || test "$(grep -Fxc "$marker" "$RUNNER_TEMP/r33-sdk-validation.log")" = 1
             done
             echo 'PASS: R55 mandatory J08 attendance permission and revocation markers verified'
+            for marker in \
+              'PASS: R56 J09 Dashboard live providers capacity finance SQL parity same event' \
+              'PASS: R56 J09 M7 PDF DOCX complete simplified content vs SQL no finance' \
+              'PASS: R56 J09 export ACL matrix captain other vehicle revocation before delivery'; do
+              test "$(grep -Fxc "Shell: $marker" "$RUNNER_TEMP/r33-sdk-validation.log")" = 1 || test "$(grep -Fxc "$marker" "$RUNNER_TEMP/r33-sdk-validation.log")" = 1
+            done
+            echo 'PASS: R56 mandatory J09 Dashboard M7 export ACL markers verified'
           fi
           # P6 EXIT-trap / injected-fault proofs run after the SDK suite so
           # disposable policy flips cannot leave residual planner/cache state

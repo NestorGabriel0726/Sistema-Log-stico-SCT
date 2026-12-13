@@ -664,7 +664,20 @@ Future<void> _verifyR55InitialAllocation({
       checkSub.close();
     }
 
-
+    await _verifyR56DashboardExport(
+      admin: admin,
+      coordinator: coordinator,
+      helper: helper,
+      captain: captain,
+      assistant: assistant,
+      member: member,
+      external: external,
+      event: event,
+      passage: passage,
+      pax: pax,
+      days: days,
+      vehicles: vehicles,
+    );
 
   } catch(error,stack) {
     final line=RegExp(r'r55_initial_allocation\.dart(?::|\s+)(\d+):\d+').firstMatch(stack.toString())?.group(1)??'unavailable';

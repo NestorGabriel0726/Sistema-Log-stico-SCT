@@ -1,0 +1,468 @@
+part of 'realtime_private_r21_live_test.dart';
+
+// R5.6 / J09: same authenticated event after J08 — live Dashboard consumers,
+// M7 PDF/DOCX content vs independent SQL, export ACL and revocation-before-delivery.
+Future<void> _verifyR56DashboardExport({
+  required _R5Actor admin,
+  required _R5Actor coordinator,
+  required _R5Actor helper,
+  required _R5Actor captain,
+  required _R5Actor assistant,
+  required _R5Actor member,
+  required _R5Actor external,
+  required TransportEvent event,
+  required String passage,
+  required Map<String, Passenger> pax,
+  required List<EventDay> days,
+  required List<Vehicle> vehicles,
+}) async {
+  final eid = _r5Uuid(event.id), pid = _r5Uuid(passage);
+  final d1 = _r5Uuid(days.first.id), d2 = _r5Uuid(days.last.id);
+  final bus = vehicles.singleWhere((v) => v.name == 'R5 bus');
+  final car = vehicles.singleWhere((v) => v.name == 'R5 car');
+  final busId = _r5Uuid(bus.id), carId = _r5Uuid(car.id);
+  final env = _r5Uuid(coordinator.scope!.environmentId);
+  var stage = 'preconditions';
+
+  Future<String> finance() => _sql("""
+    SELECT jsonb_build_object(
+      'totals',(SELECT to_jsonb(s) FROM public.passage_financial_summary s
+          WHERE s.passage_id='$pid'),
+      'all',(SELECT jsonb_agg(to_jsonb(s) ORDER BY s.passage_id)
+          FROM public.passage_financial_summary s WHERE s.event_id='$eid')
+    )::text
+  """);
+  Future<String> persisted() => _sql("""
+    SELECT coalesce(jsonb_agg(to_jsonb(a) ORDER BY a.id),'[]'::jsonb)::text
+    FROM public.passenger_allocations a
+    JOIN public.passenger_days pd ON pd.id=a.passenger_day_id
+    JOIN public.event_passengers ep ON ep.id=pd.event_passenger_id
+    WHERE ep.event_id='$eid'
+  """);
+  Future<dynamic> capacityOracle() => _sql("""
+    SELECT jsonb_object_agg(vehicle_id::text||'|'||event_day_id::text,
+      jsonb_build_array(active_allocations_count,total_people_count,colo_allocations_count,available_seats))::text
+    FROM public.vehicle_daily_capacity_summary WHERE event_id='$eid'
+  """).then(jsonDecode);
+  Future<List<String>> activeNames(String vehicleId, String dayId) async {
+    final raw = await _sql("""
+      SELECT coalesce(jsonb_agg(ep.full_name_snapshot ORDER BY lower(ep.full_name_snapshot), ep.id),'[]'::jsonb)::text
+      FROM public.passenger_allocations a
+      JOIN public.passenger_days pd ON pd.id=a.passenger_day_id
+      JOIN public.event_passengers ep ON ep.id=pd.event_passenger_id
+      WHERE ep.event_id='$eid' AND a.vehicle_id='$vehicleId' AND pd.event_day_id='$dayId'
+        AND a.status='ACTIVE'
+    """);
+    return (jsonDecode(raw) as List).map((e) => e as String).toList();
+  }
+
+  String pdfText(Uint8List bytes) => latin1.decode(bytes, allowInvalid: true);
+  String docxText(Uint8List bytes) {
+    final archive = ZipDecoder().decodeBytes(bytes);
+    final buf = StringBuffer();
+    for (final f in archive.files) {
+      if (!f.isFile) continue;
+      if (!f.name.endsWith('.xml') && !f.name.endsWith('.rels')) continue;
+      buf.write(utf8.decode(f.content as List<int>));
+    }
+    return buf.toString();
+  }
+  void assertNoFinance(String text, String label) {
+    for (final needle in const [
+      '98760', '74070', '12345', 'total_expected', 'total_paid',
+      'R\$', 'centavos', 'pendingCents', 'expectedCents',
+    ]) {
+      expect(text.contains(needle), isFalse, reason: '$label must omit $needle');
+    }
+  }
+  void assertContainsNames(String text, List<String> names, String label) {
+    for (final name in names) {
+      expect(text.contains(name), isTrue, reason: '$label missing $name');
+    }
+  }
+
+  try {
+    await _betaAssertFailClosedState();
+    expect(admin.id, isNotEmpty);
+    expect(pax['R5 guardian'], isNotNull);
+    final beforeFinance = await finance();
+    final beforePersisted = await persisted();
+    final expectedCapacity = await capacityOracle();
+    expect(jsonDecode(beforePersisted) as List, hasLength(13));
+
+    stage = 'dashboard_live';
+    final allocProvider = eventAllocationsProvider(eid);
+    final totalsProvider = eventFinancialTotalsProvider(eid);
+    final passengersProvider = eventPassengersProvider(eid);
+    final vehiclesProvider = eventVehiclesProvider(eid);
+    final daysProvider = eventDaysProvider(eid);
+    final passagesProvider = eventPassagesProvider(eid);
+    final allocSub = coordinator.container.listen(allocProvider, (_, __) {});
+    final totalsSub = coordinator.container.listen(totalsProvider, (_, __) {});
+    final passengersSub = coordinator.container.listen(passengersProvider, (_, __) {});
+    final vehiclesSub = coordinator.container.listen(vehiclesProvider, (_, __) {});
+    final daysSub = coordinator.container.listen(daysProvider, (_, __) {});
+    final passagesSub = coordinator.container.listen(passagesProvider, (_, __) {});
+    try {
+      await coordinator.container.read(allocProvider.future);
+      await coordinator.container.read(totalsProvider.future);
+      await coordinator.container.read(passengersProvider.future);
+      await coordinator.container.read(vehiclesProvider.future);
+      final liveDays = await coordinator.container.read(daysProvider.future);
+      final livePassages = await coordinator.container.read(passagesProvider.future);
+      await _until(() {
+        final a = withoutObsoleteOperationalData(coordinator.container.read(allocProvider));
+        final t = withoutObsoleteOperationalData(coordinator.container.read(totalsProvider));
+        final p = withoutObsoleteOperationalData(coordinator.container.read(passengersProvider));
+        final v = withoutObsoleteOperationalData(coordinator.container.read(vehiclesProvider));
+        return a.hasValue && !a.hasError && t.hasValue && !t.hasError &&
+            p.hasValue && !p.hasError && v.hasValue && !v.hasError &&
+            a.requireValue.length == 13;
+      });
+      final liveAllocations =
+          withoutObsoleteOperationalData(coordinator.container.read(allocProvider)).requireValue;
+      final liveTotals =
+          withoutObsoleteOperationalData(coordinator.container.read(totalsProvider)).requireValue;
+      final livePassengers =
+          withoutObsoleteOperationalData(coordinator.container.read(passengersProvider)).requireValue;
+      final liveVehicles =
+          withoutObsoleteOperationalData(coordinator.container.read(vehiclesProvider)).requireValue;
+      expect(liveAllocations.where((a) => a.isActive), hasLength(5));
+      expect(liveDays.map((d) => d.id).toSet(), {d1, d2});
+      expect(liveVehicles.map((v) => v.id).toSet(), {busId, carId});
+
+      final dashboard = OverviewSnapshot.fromData(
+        event: event,
+        days: liveDays,
+        passengers: livePassengers,
+        vehicles: liveVehicles,
+        allocations: liveAllocations,
+        passages: livePassages,
+        serverTotals: liveTotals,
+      );
+      expect(dashboard.finance.expectedCents, 98760);
+      expect(dashboard.finance.paidCents, 98760);
+      expect(dashboard.finance.pendingCents, 0);
+      expect({
+        for (final s in dashboard.stats)
+          '${s.vehicleId}|${s.dayId}': [
+            s.occupied,
+            s.peopleTransported,
+            s.coloCount,
+            s.capacity - s.occupied,
+          ],
+      }, expectedCapacity);
+
+      // Search / filters / history over the same live consumers (Dashboard tab
+      // rules), not a parallel fixture.
+      final searchable = PassengersQuery.uniqueById(livePassengers);
+      expect(
+        searchable.where((p) => PassengersQuery.matchesSearch(p, 'R5 guardian')),
+        hasLength(1),
+      );
+      expect(
+        searchable.where((p) => PassengersQuery.matchesSearch(p, 'no-such-r56')),
+        isEmpty,
+      );
+      final passageById = {for (final g in livePassages) g.id: g};
+      final passengersById = {for (final p in livePassengers) p.id: p};
+      FinancialStatus? statusOf(String passageId) {
+        final g = passageById[passageId];
+        if (g == null) return null;
+        return PassageFinancialCalculator.financialStatus(
+          passage: g,
+          event: event,
+          passengerById: (id) => passengersById[id],
+        );
+      }
+      final counts = PassengersQuery.countByFilter(
+        passengers: searchable,
+        event: event,
+        financialStatusOfPassage: statusOf,
+      );
+      expect(counts.unpaid, 0);
+      expect(counts.minor, searchable.where(PassengersQuery.matchesMinor).length);
+      expect(counts.student, searchable.where(PassengersQuery.matchesStudent).length);
+      expect(counts.colo, searchable.where(PassengersQuery.matchesColo).length);
+      final captainScoped = PassengersQuery.forVehicleScope(
+        passengers: searchable,
+        allocations: liveAllocations,
+        authorizedVehicleIds: {busId},
+      );
+      expect(captainScoped, isNotEmpty);
+      expect(
+        captainScoped.every((p) => liveAllocations.any(
+              (a) => a.passengerId == p.id && a.vehicleId == busId,
+            )),
+        isTrue,
+      );
+      expect(liveAllocations.where((a) => !a.isActive), hasLength(8));
+      expect(await finance(), beforeFinance);
+      expect(await persisted(), beforePersisted);
+      stdout.writeln(
+        'PASS: R56 J09 Dashboard live providers capacity finance SQL parity same event',
+      );
+
+      stage = 'm7_documents';
+      final busNames = await activeNames(busId, d2);
+      final carNames = await activeNames(carId, d1);
+      expect(busNames, isNotEmpty);
+      expect(carNames, isNotEmpty);
+      final day2 = liveDays.singleWhere((d) => d.id == d2);
+      final day1 = liveDays.singleWhere((d) => d.id == d1);
+      final busVehicle = liveVehicles.singleWhere((v) => v.id == busId);
+      final carVehicle = liveVehicles.singleWhere((v) => v.id == carId);
+
+      Future<PassengerListGeneratedDocument> generate({
+        required _R5Actor actor,
+        required Vehicle vehicle,
+        required EventDay day,
+        required PassengerListExportOptions options,
+        bool? authorizedOverride,
+      }) async {
+        final access = actor.access(eid);
+        final allowed = authorizedOverride ?? access.canExportVehicleList(vehicle.id);
+        final generated = await PassengerListExportService.generateFromData(
+          event: event,
+          eventId: eid,
+          vehicle: vehicle,
+          vehicleId: vehicle.id,
+          days: liveDays,
+          dayId: day.id,
+          dayLabel: day.label,
+          allocations: liveAllocations
+              .where((a) => a.vehicleId == vehicle.id && a.dayId == day.id)
+              .toList(),
+          passengersById: passengersById,
+          options: options,
+          authorizationContext: access.context,
+          authorizedOverride: allowed,
+        );
+        expect(generated.result.status, PassengerListExportStatus.success,
+            reason: 'R56 authorized export ${options.kind}/${options.format}');
+        expect(generated.document, isNotNull);
+        expect(generated.document!.passengerCount, greaterThan(0));
+        return generated.document!;
+      }
+
+      final fullPdf = await generate(
+        actor: coordinator,
+        vehicle: busVehicle,
+        day: day2,
+        options: const PassengerListExportOptions(
+          kind: PassengerListExportKind.full,
+          format: PassengerListExportFormat.pdf,
+          sortMode: PassengerListSortMode.alphabetical,
+        ),
+      );
+      final simplePdf = await generate(
+        actor: coordinator,
+        vehicle: busVehicle,
+        day: day2,
+        options: const PassengerListExportOptions(
+          kind: PassengerListExportKind.simple,
+          format: PassengerListExportFormat.pdf,
+          sortMode: PassengerListSortMode.byStop,
+        ),
+      );
+      final fullDocx = await generate(
+        actor: coordinator,
+        vehicle: busVehicle,
+        day: day2,
+        options: const PassengerListExportOptions(
+          kind: PassengerListExportKind.full,
+          format: PassengerListExportFormat.docx,
+          sortMode: PassengerListSortMode.alphabetical,
+        ),
+      );
+      final simpleDocx = await generate(
+        actor: coordinator,
+        vehicle: busVehicle,
+        day: day2,
+        options: const PassengerListExportOptions(
+          kind: PassengerListExportKind.simple,
+          format: PassengerListExportFormat.docx,
+          sortMode: PassengerListSortMode.byStop,
+        ),
+      );
+      final carDocx = await generate(
+        actor: captain,
+        vehicle: carVehicle,
+        day: day1,
+        options: const PassengerListExportOptions(
+          kind: PassengerListExportKind.full,
+          format: PassengerListExportFormat.docx,
+          sortMode: PassengerListSortMode.alphabetical,
+        ),
+      );
+
+      expect(utf8.decode(fullPdf.bytes.take(5).toList()), '%PDF-');
+      expect(fullDocx.fileName.toLowerCase(), contains('.docx'));
+      expect(ZipDecoder().decodeBytes(fullDocx.bytes).findFile('word/document.xml'),
+          isNotNull);
+
+      final fullPdfText = pdfText(fullPdf.bytes);
+      final simplePdfText = pdfText(simplePdf.bytes);
+      final fullDocxXml = docxText(fullDocx.bytes);
+      final simpleDocxXml = docxText(simpleDocx.bytes);
+      final carDocxXml = docxText(carDocx.bytes);
+
+      assertContainsNames(fullPdfText, busNames, 'full PDF');
+      assertContainsNames(simplePdfText, busNames, 'simple PDF');
+      assertContainsNames(fullDocxXml, busNames, 'full DOCX');
+      assertContainsNames(simpleDocxXml, busNames, 'simple DOCX');
+      assertContainsNames(carDocxXml, carNames, 'captain other-vehicle DOCX');
+      for (final name in busNames) {
+        expect(carDocxXml.contains(name), isFalse,
+            reason: 'car export must not include bus passenger $name');
+      }
+      expect(fullDocxXml.contains(busVehicle.name), isTrue);
+      expect(fullDocxXml.contains(day2.label) || fullPdfText.contains(day2.label),
+          isTrue);
+      for (final stop in busVehicle.stops) {
+        expect(fullDocxXml.contains(stop.name) || fullPdfText.contains(stop.name),
+            isTrue);
+      }
+      // Alphabetical: names appear in SQL alpha order in full DOCX body.
+      var cursor = 0;
+      for (final name in busNames) {
+        final at = fullDocxXml.indexOf(name, cursor);
+        expect(at, greaterThanOrEqualTo(0), reason: 'alpha order for $name');
+        cursor = at + name.length;
+      }
+      assertNoFinance(fullPdfText, 'full PDF');
+      assertNoFinance(simplePdfText, 'simple PDF');
+      assertNoFinance(fullDocxXml, 'full DOCX');
+      assertNoFinance(simpleDocxXml, 'simple DOCX');
+      assertNoFinance(carDocxXml, 'car DOCX');
+      expect(await finance(), beforeFinance);
+      expect(await persisted(), beforePersisted);
+      stdout.writeln(
+        'PASS: R56 J09 M7 PDF DOCX complete simplified content vs SQL no finance',
+      );
+
+      stage = 'export_acl';
+      expect(coordinator.access(eid).canExportVehicleList(busId), isTrue);
+      expect(captain.access(eid).canExportLists, isTrue);
+      expect(captain.access(eid).canAccessVehicle(carId), isFalse);
+      expect(captain.access(eid).canExportVehicleList(carId), isTrue,
+          reason: 'existing same-event captain export contract');
+      expect(helper.access(eid).canExportLists, isFalse);
+      expect(helper.access(eid).canExportVehicleList(busId), isFalse);
+      expect(assistant.access(eid).hasEventAccess, isFalse);
+      expect(assistant.access(eid).canExportVehicleList(busId), isFalse);
+      expect(member.access(eid).canExportVehicleList(busId), isFalse);
+      expect(external.access(eid).canExportVehicleList(busId), isFalse);
+
+      for (final actor in [helper, assistant, member, external]) {
+        final denied = await PassengerListExportService.generateFromData(
+          event: event,
+          eventId: eid,
+          vehicle: busVehicle,
+          vehicleId: busId,
+          days: liveDays,
+          dayId: d2,
+          dayLabel: day2.label,
+          allocations: liveAllocations
+              .where((a) => a.vehicleId == busId && a.dayId == d2)
+              .toList(),
+          passengersById: passengersById,
+          options: const PassengerListExportOptions(
+            kind: PassengerListExportKind.simple,
+            format: PassengerListExportFormat.pdf,
+            sortMode: PassengerListSortMode.alphabetical,
+          ),
+          authorizationContext: actor.access(eid).context,
+          authorizedOverride: actor.access(eid).canExportVehicleList(busId),
+        );
+        expect(denied.result.status, PassengerListExportStatus.unauthorized);
+        expect(denied.document, isNull);
+      }
+
+      final captainJwt = captain.jwt;
+      final delivered = await generate(
+        actor: captain,
+        vehicle: busVehicle,
+        day: day2,
+        options: const PassengerListExportOptions(
+          kind: PassengerListExportKind.simple,
+          format: PassengerListExportFormat.pdf,
+          sortMode: PassengerListSortMode.alphabetical,
+        ),
+      );
+      expect(delivered.bytes, isNotEmpty);
+
+      final captainAssignment = (await coordinator.assignments.listForUser(
+        congregationId: env,
+        userId: captain.id,
+      )).singleWhere((a) =>
+          a.eventIds.contains(eid) && a.role == EventAccessRole.busCaptain);
+      expect((await coordinator.assignments.revoke(captainAssignment.id)).ok, isTrue);
+      await captain.reconcile();
+      await _until(() =>
+          captain.access(eid).isReady && !captain.access(eid).canExportVehicleList(busId));
+      expect(captain.jwt == captainJwt, isTrue);
+
+      final blocked = await PassengerListExportService.generateFromData(
+        event: event,
+        eventId: eid,
+        vehicle: busVehicle,
+        vehicleId: busId,
+        days: liveDays,
+        dayId: d2,
+        dayLabel: day2.label,
+        allocations: liveAllocations
+            .where((a) => a.vehicleId == busId && a.dayId == d2)
+            .toList(),
+        passengersById: passengersById,
+        options: const PassengerListExportOptions(
+          kind: PassengerListExportKind.simple,
+          format: PassengerListExportFormat.pdf,
+          sortMode: PassengerListSortMode.alphabetical,
+        ),
+        authorizationContext: captain.access(eid).context,
+        // Sheet ANDs live canExportVehicleList at delivery time.
+        authorizedOverride: captain.access(eid).canExportVehicleList(busId),
+      );
+      expect(blocked.result.status, PassengerListExportStatus.unauthorized);
+      expect(blocked.document, isNull);
+
+      // Restore captain for R5.7 continuity on the same event.
+      expect(
+        (await coordinator.assignments.assign(
+          congregationId: env,
+          userId: captain.id,
+          role: EventAccessRole.busCaptain,
+          scopeKind: AssignmentScopeKind.specificEvent,
+          eventIds: [eid],
+          vehicleIds: [busId],
+        )).ok,
+        isTrue,
+      );
+      await captain.reconcile();
+      await _until(() => captain.access(eid).canExportVehicleList(busId));
+      expect(captain.jwt == captainJwt, isTrue);
+      expect(await finance(), beforeFinance);
+      expect(await persisted(), beforePersisted);
+      expect(await capacityOracle(), expectedCapacity);
+      await _betaAssertFailClosedState();
+      stdout.writeln(
+        'PASS: R56 J09 export ACL matrix captain other vehicle revocation before delivery',
+      );
+    } finally {
+      passagesSub.close();
+      daysSub.close();
+      vehiclesSub.close();
+      passengersSub.close();
+      totalsSub.close();
+      allocSub.close();
+    }
+  } catch (error, stack) {
+    final line = RegExp(r'r56_dashboard_export\.dart(?::|\s+)(\d+):\d+')
+            .firstMatch(stack.toString())
+            ?.group(1) ??
+        'unavailable';
+    stdout.writeln('R56 failed stage=$stage category=${_safeError(error)} line=$line');
+    rethrow;
+  }
+}

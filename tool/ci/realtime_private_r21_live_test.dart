@@ -5,11 +5,17 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
+import 'dart:typed_data';
 
+import 'package:archive/archive.dart';
 import 'package:crypto/crypto.dart';
 // The pinned SDK already depends on http 1.6.0; CI-only interception, no runtime dependency change.
 // ignore: depend_on_referenced_packages
 import 'package:http/http.dart' as http;
+import 'package:transport_logistics/core/utils/passage_financial_calculator.dart';
+import 'package:transport_logistics/features/event/export/passenger_list_export_models.dart';
+import 'package:transport_logistics/features/event/export/passenger_list_export_options.dart';
+import 'package:transport_logistics/features/event/export/passenger_list_export_service.dart';
 import 'package:transport_logistics/data/repositories/supabase_activity_repository.dart';
 import 'package:transport_logistics/data/repositories/financial_snapshot_page_verifier.dart';
 import 'package:transport_logistics/data/repositories/paged_financial_snapshot_reader.dart';
@@ -68,6 +74,7 @@ part 'r5_registration_journey.dart';
 part 'r5_financial_journey.dart';
 part 'r54_receipt_gc_candidate.dart';
 part 'r55_initial_allocation.dart';
+part 'r56_dashboard_export.dart';
 part 'r54_legacy_view_candidate.dart';
 
 const _url = 'http://127.0.0.1:54321';
