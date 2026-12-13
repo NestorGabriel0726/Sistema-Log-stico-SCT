@@ -870,3 +870,7 @@ Responsável autorizou R6 end-to-end em `sct/r5-integrated` (sem novo branch, se
 ### R6.2–R6.11 packages (13/12/2026) — hosted exec blocked
 
 Documentados: [r62-sizing.md](r62-sizing.md), [r63-backup-restore.md](r63-backup-restore.md), [r64-migrations-compat.md](r64-migrations-compat.md), [r65-homologation-env.md](r65-homologation-env.md), [r66-r69-hosted-runbooks.md](r66-r69-hosted-runbooks.md), [r610-r611-beta-perf.md](r610-r611-beta-perf.md). MCP Supabase recusado pelo responsável; R6.5–R6.12 sem evidência remota até custódia do project ref. Sem upgrade pago; Free adequado à capacidade do Beta ≤5; backups automáticos/PITR/anti-pause = blockers de custo.
+
+### R6 offline exhaustion (13/12/2026) — remote ainda pendente
+
+Progresso local/documental/CI: inventário→runbooks, ledger 83/83 verificado, scripts `tool/r6/*`, investigação CAPTURE 57014 ([r6-capture-57014-investigation.md](r6-capture-57014-investigation.md)), pacote ChatGPT ([r6-chatgpt-remote-handoff.md](r6-chatgpt-remote-handoff.md)), status ([r6-status-consolidated.md](r6-status-consolidated.md)). Tip CI `ed571e4` 11/11. **R6 NÃO homologada integralmente** — R6.5–R6.12 remotos bloqueados em R6-HOST-AUTH. Sem R7/F5; sem upgrade pago.

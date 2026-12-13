@@ -1,0 +1,84 @@
+# R6 — CAPTURE / PostgreSQL 57014 investigation
+
+Date: 2026-12-13. Branch: `sct/r5-integrated`. **No timeout↑. No volume↓. No security weaken.**
+
+## 1. Incident under review
+
+| Field | Value |
+|-------|-------|
+| Tip | `e30c61c` (docs-only vs green `b34d0a9`) |
+| Job | realtime-transport `151086041341` |
+| Stage | `r42c2b_root_volume_baseline_warm` |
+| Signal | PostgREST `code=57014` · `R42C2B_OPEN mode=event … elapsed_ms=8012` |
+| Cascade | R5.2 J01/J02 `TimeoutException` 3m after F7 aborted |
+| Same job prior | `R54_M82_INSTALLED_CAPTURE … elapsed_ms=1470` (healthy) |
+| Diagnostics | db/rest `statement_timeout: 1`; realtime healthy |
+| Retrigger | empty `ed571e4` → **11/11** |
+
+Classification: **CI flake / product stress residual**, not R6 documentary regression.
+
+## 2. What CAPTURE is
+
+`sct_financial_snapshot_private.open_snapshot` materializes a financial graph for an event into private snapshot rows, then pages out. CI stress volume: **5001** active roots → **25013** rows / **251** pages. Fixed SQL `statement_timeout='8s'` inside the live harness path (unchanged). App Beta pilot target remains ~100 passengers — this 5001 path is a **local CI stress gate**, not Free-plan hosted load.
+
+## 3. Evidence-backed cause hypothesis
+
+### Primary hypothesis (high confidence)
+
+**Original (pre-M82) RLS shape on financial tables, after identity-candidate restore, under runner contention, exceeds the fixed 8s statement timeout during event-wide OPEN.**
+
+Supporting evidence:
+
+1. **Same job contrast:** M82 installed CAPTURE completed in **1470 ms**; immediately after `setIdentityCandidate(false)` restores original policies, warm OPEN hit **57014 ~8012 ms** (`tool/ci/realtime_private_r21_live_test.dart` around the `r42c2b_root_volume_baseline_warm` step).
+2. **M82 intent:** `20261212212959_r54_financial_identity_sets.sql` rewrites correlated `EXISTS`/`is_event_*` predicates into `event_id IN (SELECT … FROM events WHERE …)` forms — historically shown to cut capture latency dramatically when installed.
+3. **Warm is preparatory, not acceptance:** comments require a disposable warm OPEN + re-ANALYZE after policy restore before the timed baseline; warm itself still executes the real RPC under Postgres 8s `statement_timeout`, so contention can fail the stage before the timed gate.
+4. **Historical lineage:** R4/R5 docs repeatedly show 5001-root OPEN cancelling at ~8004–8013 ms with db/rest `statement_timeout`, while independent projection/staging/generic-plan SQL often completes in ~2–3 s — capture path cost dominated by **authorized multi-relation materialization under live JWT/RLS**, not a simple table scan.
+5. **Already-shipped mitigations still in tree:** nest-loop LATERAL (`20261211001500`), `force_generic_plan` on `open_snapshot` (`20261212065635` / M80), M82 identity sets, warm+ANALYZE sequence, failure-only diagnostics — none raise the 8s budget.
+
+### Secondary factors (medium)
+
+| Factor | Role |
+|--------|------|
+| Shared CI CPU / IO noise | Explains intermittency (same tip class greens elsewhere) |
+| Cold vs warm plan cache | Warm after policy swap is a **different plan** than M82 path; first original-RLS OPEN can be worst case |
+| PostgREST wrapping | Surfaces SQLSTATE 57014 as HTTP error; not a separate PostgREST bug |
+| Concurrent suite load | Same Dart process continues heavy work; advisory/contention historically documented |
+
+### Rejected / not claimed
+
+| Claim | Why rejected |
+|-------|--------------|
+| R6 docs caused 57014 | Delta was tracker text only |
+| Need timeout↑ | Violates hard gate; masks residual |
+| Need volume↓ | Violates hard gate |
+| Hosted Free Beta will hit this | Pilot ~100 pax ≪ 5001 CI stress |
+
+## 4. Mitigations already in tree vs residual
+
+| Mitigation | Status | Effect |
+|------------|--------|--------|
+| Nest-loop LATERAL capture body | Released migration | Reduces join blow-ups |
+| `plan_cache_mode=force_generic_plan` on open_snapshot | Released (M80) | Stabilizes plan choice |
+| M82 identity-set RLS rewrite | Released | Fast path when installed |
+| Warm OPEN + ANALYZE before timed baseline | Harness | Reduces cold-plan surprise |
+| Failure-only sanitized diagnostics | Harness | Classify without secrets |
+| Empty tip retrigger after docs flake | Process | Recover CI without product change |
+
+**Residual risk:** After temporarily restoring original RLS for baseline comparison, warm OPEN can still 57014 under contention. Mandatory timed baseline then never runs; suite aborts. Risk is **CI stress residual**, documented since R4/R5 — not a new R6 defect.
+
+## 5. Recommended monitoring (no spend)
+
+1. Grep CI logs for `R54_M82_INSTALLED_CAPTURE elapsed_ms=` and `R54_ROOT_ORIGINAL_WARM elapsed_ms=` / `57014`.
+2. Keep `R42C2B db/rest diagnostic_counts` on failure.
+3. Track flake rate of docs-only tips separately from functional tips.
+4. Hosted Beta: monitor Dashboard DB CPU and slow queries only if/when remote exists — do not run 5001 CAPTURE on Free.
+
+## 6. Decision for R6 offline work
+
+- **No code fix justified** this turn: flake already recovered on empty `ed571e4`; root cause class understood; changing RLS/timeout/volume forbidden without stronger product justification.
+- Document residual; keep empty-retrigger policy for docs-only tips.
+- Do **not** claim CAPTURE SLA or cold-path guarantee.
+
+## 7. Local re-proof this environment
+
+Docker **unavailable** in agent VM → cannot re-run local CAPTURE here. Authority remains CI (`ed571e4` 11/11).
