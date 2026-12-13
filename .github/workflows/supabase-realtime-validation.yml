@@ -326,6 +326,13 @@ jobs:
             grep -Fq 'PASS: R54 legacy summary candidate exact four-column parity event detail terminal no installed changes' "$RUNNER_TEMP/r33-sdk-validation.log"
             grep -Fq 'PASS: R54 legacy LATERAL installed M83 exact all columns' "$RUNNER_TEMP/r33-sdk-validation.log"
             grep -Fq 'PASS: R54 legacy LATERAL final authenticated full-column parity' "$RUNNER_TEMP/r33-sdk-validation.log"
+            test "$(grep -Ec '^(Shell: )?R54_M83_FINAL_PARITY layer=' "$RUNNER_TEMP/r33-sdk-validation.log")" = 14
+            for actor in admin coordinator helper captain assistant member external; do
+              for layer in sql http; do
+                test "$(grep -Ec "^(Shell: )?R54_M83_FINAL_PARITY layer=$layer actor=$actor left_rows=[0-3] right_rows=[0-3] same_ids=true same_order=true columns=12 differing_columns=\{\}$" "$RUNNER_TEMP/r33-sdk-validation.log")" = 1
+              done
+            done
+            echo 'PASS: R54 M83 mandatory 14 exact ordered SQL HTTP actor parity markers verified'
             grep -Fq 'PASS: R54 legacy LATERAL installed M83 retained exact catalog RLS and history' "$RUNNER_TEMP/r33-sdk-validation.log"
             bash tool/ci/r54_m83_release_identity.sh installed
           fi

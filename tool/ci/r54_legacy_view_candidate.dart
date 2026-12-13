@@ -51,7 +51,9 @@ Future<void> _withR54LegacyViewCandidate({
     for(final actor in actors) {
       final before=actor.jwt;
       final rows=await actor.client.from('passage_financial_summary').select()
-          .eq('event_id',eid).order('passage_id').timeout(const Duration(seconds:8));
+          .eq('event_id',eid)
+          // postgrest 2.9.1 defaults to DESC; the SQL oracle uses ASC.
+          .order('passage_id',ascending:true).timeout(const Duration(seconds:8));
       expect(actor.jwt==before,isTrue);
       expect(rows.length,lessThanOrEqualTo(expectedRoots));
       final canonical=rows.map((r)=>{
@@ -108,6 +110,9 @@ Future<void> _withR54LegacyViewCandidate({
       final l=indexed(left),r=indexed(right);
       final sameIds=l.keys.toSet().difference(r.keys.toSet()).isEmpty &&
         r.keys.toSet().difference(l.keys.toSet()).isEmpty;
+      final sameOrder=left.length==right.length &&
+        List.generate(left.length,(i)=>left[i]['passage_id']==right[i]['passage_id'])
+          .every((same)=>same);
       final differences=<String,int>{};
       for(final id in l.keys.where(r.containsKey)) {
         for(final col in columns) {
@@ -124,8 +129,8 @@ Future<void> _withR54LegacyViewCandidate({
       }
       stdout.writeln('R54_M83_FINAL_PARITY layer=$label actor=$actor '
         'left_rows=${left.length} right_rows=${right.length} '
-        'same_ids=$sameIds differing_columns=$differences');
-      expect(sameIds && differences.isEmpty,isTrue,
+        'same_ids=$sameIds same_order=$sameOrder columns=${columns.length} differing_columns=$differences');
+      expect(sameIds && sameOrder && differences.isEmpty,isTrue,
         reason:'R54 $label exact rows and every field for $actor');
     }
     const labels=['admin','coordinator','helper','captain','assistant','member','external'];
