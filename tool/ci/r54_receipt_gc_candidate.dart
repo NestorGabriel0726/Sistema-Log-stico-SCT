@@ -77,7 +77,13 @@ Future<void> _verifyR54GcCandidate({
 }) async {
   final key=await _r54LocalStorageKey();
   // The release migration is installed by the disposable CLI before this journey.
-  expect(await _sql('SELECT count(*) FROM supabase_migrations.schema_migrations'),'81');
+  expect(await _sql('SELECT count(*) FROM supabase_migrations.schema_migrations'),'82');
+  expect(await _sql("SELECT count(*) FROM supabase_migrations.schema_migrations "
+    "WHERE version IN ('20261212151320','20261212212959')"),'2');
+  expect(await _sql("SELECT count(*) FROM pg_policies WHERE schemaname='public' "
+    "AND tablename IN ('passages','event_passengers','passage_passengers','passenger_days') "
+    "AND qual LIKE '%sct_financial_snapshot_executor%' AND qual LIKE '%events%'"),'4');
+  stdout.writeln('PASS: R54 receipt GC M81 and M82 installed exact history and optimized policies');
   const schema='sct_receipt_gc_private';
   expect(await _sql("SELECT count(*) FROM pg_namespace WHERE nspname='$schema' AND NOT has_schema_privilege('authenticated',oid,'USAGE') AND NOT has_schema_privilege('anon',oid,'USAGE') AND NOT has_schema_privilege('service_role',oid,'USAGE')"),'1');
   expect(await _sql("SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='$schema' AND p.proname IN ('claim','ready','complete','touch','reference_guard') AND (has_function_privilege('authenticated',p.oid,'EXECUTE') OR has_function_privilege('anon',p.oid,'EXECUTE') OR has_function_privilege('service_role',p.oid,'EXECUTE'))"),'0');
