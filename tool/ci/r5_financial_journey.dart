@@ -141,6 +141,41 @@ Future<void> _verifyR5FinancialJourney({
   final secondDestination = PaymentAllocationSpec(
     passengerId: guardianId, dayId: d1, amountCents: 4000);
   var stage = 'initial';
+  var firstSlowReadReported = false;
+  Future<void> reportSlowReadPlan(String actor) async {
+    // Plan-only observation, not a replacement read or a fallback. Capture
+    // the first transition into a slow read before later writes change stats.
+    final source = actor == 'helper' ? helper : coordinator;
+    final jwt = source.jwt;
+    final claims = utf8.decode(base64Url.decode(base64Url.normalize(jwt.split('.')[1]))).replaceAll("'", "''");
+    try {
+      for (final mode in ['force_custom_plan', 'force_generic_plan']) {
+        final raw = await _sql("BEGIN READ ONLY; SET LOCAL ROLE authenticated; "
+          "SET LOCAL statement_timeout='8s'; SET LOCAL plan_cache_mode='$mode'; "
+          "SET LOCAL request.jwt.claim.sub=''; SET LOCAL request.jwt.claims='$claims'; "
+          "PREPARE r612_j05(uuid) AS SELECT passage_id,event_id,total_expected_cents,total_paid_cents "
+          "FROM public.passage_financial_summary WHERE event_id=\$1 AND passage_status<>'CANCELLED' "
+          "ORDER BY passage_id LIMIT 200; "
+          "EXPLAIN (FORMAT JSON, SETTINGS) EXECUTE r612_j05('$eid'); ROLLBACK;");
+        final plan = (jsonDecode(raw) as List).single as Map;
+        final scans = <String,int>{};
+        void visit(Map node) {
+          final relation = node['Relation Name'];
+          if (relation is String && ['passages','payments','passage_passengers','event_passengers','passenger_days','events'].contains(relation)) {
+            final key = '$relation:${node['Node Type']}';
+            scans[key] = (scans[key] ?? 0) + 1;
+          }
+          for (final child in (node['Plans'] as List? ?? const [])) {
+            visit(child as Map);
+          }
+        }
+        visit(plan['Plan'] as Map);
+        stdout.writeln('R612_J05_SLOW_PLAN actor=$actor mode=$mode scans=$scans');
+      }
+    } catch (error) {
+      stdout.writeln('R612_J05_SLOW_PLAN outcome=error category=${_safeError(error)}');
+    }
+  }
   Future<T> timed<T>(String path,String actor,Future<T> Function() action) async {
     final timer=Stopwatch()..start();
     stdout.writeln('R54_J05_TIMING_BEGIN stage=$stage path=$path actor=$actor');
@@ -148,6 +183,13 @@ Future<void> _verifyR5FinancialJourney({
     try {
       final result=await action();
       completed=true;
+      if (!firstSlowReadReported && path.startsWith('legacy_') && timer.elapsedMilliseconds >= 500) {
+        firstSlowReadReported = true;
+        // Stop the operation timer before the diagnostic. The existing overall
+        // journey timeout remains in force and no mandatory read is skipped.
+        timer.stop();
+        await reportSlowReadPlan(actor);
+      }
       return result;
     } finally {
       timer.stop();

@@ -5353,7 +5353,7 @@ Future<void> _verifyPassengerPagination(String key,
         expect(await _sql("SELECT count(*) FROM sct_financial_snapshot_private.snapshots "
           "WHERE owner_id='$user' AND session_id='$releaseSession'"),'0');
         final warmClock=Stopwatch()..start();
-        final warm=Map<String,dynamic>.from(await openPaged(financialEvent) as Map);
+        final warm=Map<String,dynamic>.from(await openRootWithFailureDiagnostics() as Map);
         warmClock.stop();
         final warmSid=warm['id'] as String;
         expect(RegExp(r'^[0-9a-f-]{36}$').hasMatch(warmSid),isTrue);

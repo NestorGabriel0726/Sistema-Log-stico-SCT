@@ -91,6 +91,7 @@ jobs:
           bash -n tool/ci/r21_rpc_readiness_test.sh
           bash tool/ci/r21_rpc_readiness_test.sh
       - name: Enforce private-only admission in disposable Realtime tenant
+        id: r21_private_admission
         env:
           PGPASSWORD: postgres
         run: |
@@ -288,6 +289,7 @@ jobs:
       - name: Verify actual authenticated WebSocket delivery and isolation
         run: '"$RUNNER_TEMP/r21-venv/bin/python" supabase/tests/integration/realtime_transport_r21_test.py'
       - name: Verify actual Flutter private channel and authenticated read
+        id: r21_flutter_gate
         env:
           SCT_R21_LIVE_TEST: "1"
           SCT_R5_INTEGRATED: ${{ github.ref == 'refs/heads/sct/r5-integrated' && '1' || '0' }}
@@ -319,7 +321,10 @@ jobs:
             bash -n tool/ci/beta_push_disposable_window_fault_proof.sh
             bash -n tool/ci/beta_realtime_failclosed_fault_proof.sh
           fi
-          flutter test --no-pub --reporter expanded tool/ci/realtime_private_r21_live_test.dart | tee "$RUNNER_TEMP/r33-sdk-validation.log"
+          # A timed-out Dart test can leave its Future running in this isolate.
+          # Never allow later stateful tests to race against that abandoned work.
+          # All tests and mandatory markers still run on a successful execution.
+          flutter test --no-pub --fail-fast --reporter expanded tool/ci/realtime_private_r21_live_test.dart | tee "$RUNNER_TEMP/r33-sdk-validation.log"
           if [ "$GITHUB_REF" = "refs/heads/sct/r5-integrated" ]; then
             bash -n tool/ci/r612_m84_capture_m84_toggle.sh
             bash -n tool/ci/r612_m84_capture_compare.sh
@@ -665,6 +670,7 @@ jobs:
             echo "realtime_container=unavailable"
           fi
       - name: Restore exact M80 file after historical gate
+        id: r54_restore_files
         if: always() && github.ref == 'refs/heads/sct/r5-integrated'
         run: |
           if test -f "$RUNNER_TEMP/r54_m80_parked.sql"; then
@@ -680,10 +686,57 @@ jobs:
             bash tool/ci/r54_m83_release_identity.sh restore
           fi
       - name: M84 mandatory integrated Auth Storage Realtime proof
-        if: success() && github.ref == 'refs/heads/sct/r5-integrated'
+        # Independent evidence even when the SDK gate failed. Its failure
+        # remains a job failure; this step cannot turn the job green.
+        if: ${{ !cancelled() && github.ref == 'refs/heads/sct/r5-integrated' && steps.r21_private_admission.outcome == 'success' && steps.r54_restore_files.outcome == 'success' && (steps.r21_flutter_gate.outcome == 'success' || steps.r21_flutter_gate.outcome == 'failure') }}
+        env:
+          R612_SDK_OUTCOME: ${{ steps.r21_flutter_gate.outcome }}
         run: |
+          set -euo pipefail
+          umask 077
           for script in tool/ci/r612*.sh; do bash -n "$script"; done
-          # Reuse the private-only tenant already established by R21.
+          if test "$R612_SDK_OUTCOME" = failure; then
+            # The SDK process has exited; never use its partially mutated data.
+            # Restore all 83 exact files, then reset only the disposable stack.
+            test "$GITHUB_ACTIONS" = true
+            test "$RUNNER_ENVIRONMENT" = github-hosted
+            test "$GITHUB_REF" = refs/heads/sct/r5-integrated
+            source tool/ci/r612_m84_disposable_stack_guard.sh
+            r612_m84_resolve_db
+            if ! supabase db reset --local --no-seed > "$RUNNER_TEMP/r612-reset.log" 2>&1; then
+              echo "::error::Independent M84 clean reset failed"
+              grep -Eo 'SQLSTATE [0-9A-Z]{5}|At statement: [0-9]+' "$RUNNER_TEMP/r612-reset.log" | sort -u || true
+              exit 1
+            fi
+            r612_m84_resolve_db
+            r612_m84_assert_history_83
+            bash tool/ci/r54_m83_release_identity.sh installed
+            # Re-establish private-only through the same release API as R21.
+            name="supabase_realtime_${SCT_M84_DB_CONTAINER#supabase_db_}"
+            docker exec -i "$SCT_M84_DB_CONTAINER" psql -X -w -h /var/run/postgresql -U supabase_admin -d postgres -v ON_ERROR_STOP=1 -f - < supabase/ci/realtime_private_r21_setup.sql
+            source tool/ci/r21_rpc_readiness.sh
+            r21_probe_ready "$name"
+            rpc_code="$(cat <<'ELIXIR'
+          [tenant] = Realtime.Api.list_tenants()
+          id = tenant.external_id
+          {:ok, updated} = Realtime.Api.update_tenant_by_external_id(id, %{"private_only" => true})
+          true = updated.id == tenant.id and updated.private_only == true
+          {:ok, _} = Realtime.Tenants.Cache.invalidate_tenant_cache(id)
+          fresh = Realtime.Tenants.Cache.get_tenant_by_external_id(id)
+          true = fresh.id == tenant.id and fresh.private_only == true
+          IO.puts("R612 private-only runtime verified")
+          ELIXIR
+          )"
+            if ! timeout 60 docker exec "$name" /app/bin/realtime rpc "$rpc_code" > "$RUNNER_TEMP/r612-runtime.log" 2>&1; then
+              echo "::error::Independent M84 private-only setup failed"
+              exit 1
+            fi
+            grep -Fxq 'R612 private-only runtime verified' "$RUNNER_TEMP/r612-runtime.log"
+            test "$(r612_m84_db_at 'SELECT count(*) FROM _realtime.tenants WHERE private_only')" = 1
+            echo 'PASS: R612 independent clean M83 stack after failed SDK gate (SDK failure retained)'
+          fi
+          # Use the verified private-only tenant and exact installed M83.
+          bash tool/ci/r54_m83_release_identity.sh installed
           python3 -m venv "$RUNNER_TEMP/r612-venv"
           "$RUNNER_TEMP/r612-venv/bin/pip" install --quiet websockets==15.0.1
           export PATH="$RUNNER_TEMP/r612-venv/bin:$PATH"
@@ -692,4 +745,4 @@ jobs:
         if: always()
         run: |
           supabase stop --no-backup > /dev/null 2>&1 || true
-          rm -f "$RUNNER_TEMP/r42c2-paged-install.log" "$RUNNER_TEMP/r42c2-install.log" "$RUNNER_TEMP/r33-sdk-validation.log" "$RUNNER_TEMP/r21-start.log" "$RUNNER_TEMP/r21-reset.log" "$RUNNER_TEMP/r21-private.log" "$RUNNER_TEMP/r21-admin.log" "$RUNNER_TEMP/r21-runtime.log"
+          rm -f "$RUNNER_TEMP/r612-reset.log" "$RUNNER_TEMP/r612-runtime.log" "$RUNNER_TEMP/r42c2-paged-install.log" "$RUNNER_TEMP/r42c2-install.log" "$RUNNER_TEMP/r33-sdk-validation.log" "$RUNNER_TEMP/r21-start.log" "$RUNNER_TEMP/r21-reset.log" "$RUNNER_TEMP/r21-private.log" "$RUNNER_TEMP/r21-admin.log" "$RUNNER_TEMP/r21-runtime.log"
