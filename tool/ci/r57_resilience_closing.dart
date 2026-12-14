@@ -395,8 +395,44 @@ Future<void> _verifyR57ResilienceClosing({
     expect(archivedAllocations.where((a)=>a.isActive),hasLength(5));
     final bus = archivedVehicles.singleWhere((v)=>v.name=='R5 bus');
     final day = archivedDays.singleWhere((d)=>d.id==days.last.id);
-    final access = coordinator.access(eid);
+    // Refresh canonical grants, then request historical event metadata explicitly.
+    // Operational hydration deliberately omits ARCHIVED events; never depend on
+    // a pre-archive snapshot or turn on archived events in the operational UI.
+    await coordinator.container.read(authorizationHydrationProvider.notifier).refresh();
+    final operational = coordinator.access(eid);
+    expect(operational.isReady,isTrue);
+    expect(operational.canExportVehicleList(bus.id),isFalse);
+    final ctx = operational.context;
+    expect(ctx.userId,coordinator.id);
+    final env = ctx.congregationId!;
+    final history = await coordinator.client.rpc(
+      'list_environment_event_summaries',
+      params:{'p_congregation_id':env,'p_include_archived':true});
+    expect((history as List).where((r)=>r['event_id']==eid),hasLength(1));
+    final historicalVehicles = await coordinator.client.rpc(
+      'list_environment_vehicle_summaries',
+      params:{'p_congregation_id':env,'p_event_id':eid});
+    expect((historicalVehicles as List).where((r)=>r['vehicle_id']==bus.id && r['event_id']==eid),hasLength(1));
+    // Fresh ACL confirmation after the explicit reads; no synthetic grants.
+    await coordinator.container.read(authorizationHydrationProvider.notifier).refresh();
+    final latest = coordinator.access(eid);
+    expect(latest.isReady,isTrue);
+    expect(latest.context.userId,coordinator.id);
+    expect(latest.context.congregationId,env);
+    expect(latest.canExportVehicleList(bus.id),isFalse);
+    final fresh = latest.context;
+    final access = EventEffectiveAccess(
+      eventId:eid,loadState:latest.loadState,isRemote:true,resolver:latest.resolver,
+      context:AuthorizationContext(
+        userId:fresh.userId,congregationId:fresh.congregationId,
+        isEnvironmentAdmin:fresh.isEnvironmentAdmin,
+        isCongregationMember:fresh.isCongregationMember,
+        membershipActive:fresh.membershipActive,assignments:fresh.assignments,
+        eventCongregationIds:{...fresh.eventCongregationIds,eid:env},
+        vehicleEventIds:{...fresh.vehicleEventIds,bus.id:eid}));
     expect(access.canExportVehicleList(bus.id),isTrue);
+    expect(access.canExportVehicleList('00000000-0000-4000-8000-000000000000'),isFalse);
+    stdout.writeln('PASS: R612 J11 explicit archived metadata fresh ACL operational denial');
     final historicalExport = await PassengerListExportService.generateFromData(
       event:archived,eventId:eid,vehicle:bus,vehicleId:bus.id,days:archivedDays,
       dayId:day.id,dayLabel:day.label,

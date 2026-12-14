@@ -295,3 +295,10 @@ docs/r612-security-definer-behavior-matrix.json contém 77 assinaturas, fingerpr
 ## Segunda vinculação comportamental
 
 Database 152070903970: 46 suítes / 1075 pgTAP aprovados; catálogo exact=77 differences=0 service_acl_exact=true. Indexadas as 34 suítes restantes, total 46/46, 55 funções com referências diretas de fonte. 15 funções com 23 dimensões de prova explícita; demais permanecem pendentes. Identificado que create_sct_environment_test.sql tem provas de catálogo/ACL e pass() declarativos, não prova runtime. Preservar distinção de provas de candidatas e definições históricas. Nenhuma migration alterada. O gate prioritário permanece pendente de execução.
+
+
+## Realtime 152070904046 e correção candidata J11
+
+HEAD 48c0355: 10/11, falha J11 linha 399 (canExportVehicleList). M82 1314 ms, warm original 7725 ms, quatro diagnósticos de contexto passaram; CAPTURE A/B/C/D não alcançado. R612_EARLY_COMPONENT não acionado. M84 integrada e rollback exato passaram apesar da falha SDK. Hidratação operacional lista somente eventos não arquivados por padrão; J11 dependia de snapshot pré-arquivamento. Candidato exige refresh e negativa operacional, consulta explícita assinada p_include_archived=true e vínculo veículo/evento, nova confirmação de ACL, contexto histórico restrito ao teste usando resolver existente e sem atribuição artificial. Não muda produção, nem amplia permissões ou prazo. Necessita CI para confirmar causa e correção.
+
+Novo gate create_sct_environment: chamadas reais SQL authenticated com claims sintéticos, valida identidade ausente, nome inválido, normalização, admin próprio, segunda criação negada, isolamento, grafo e auditoria, rollback de subtransação e fixtures. Concorrência multissessão ainda pendente; não confundir serialização declarada com prova real. Sem alteração dos 1075 pgTAP históricos ou migrations.

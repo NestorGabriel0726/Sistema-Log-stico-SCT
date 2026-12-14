@@ -68,7 +68,7 @@ import 'package:transport_logistics/data/repositories/supabase_passages_reposito
 import 'package:transport_logistics/data/identity_session_controller.dart';
 import 'package:transport_logistics/data/repositories/supabase_invitations_repository.dart' show parseInvitationCreatePayload;
 import 'package:transport_logistics/domain/identity_models.dart' show PendingInviteContext;
-import 'package:transport_logistics/domain/authorization/authorization_models.dart' show EventAccessRole, AssignmentScopeKind;
+import 'package:transport_logistics/domain/authorization/authorization_models.dart' show EventAccessRole, AssignmentScopeKind, AuthorizationContext;
 import 'package:transport_logistics/domain/repositories/access_assignments_repository.dart';
 import 'package:transport_logistics/domain/repositories/passages_repository.dart';
 import 'package:transport_logistics/domain/repositories/receipts_repository.dart';
