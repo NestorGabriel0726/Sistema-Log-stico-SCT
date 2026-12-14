@@ -25,9 +25,9 @@ Updated: 2026-12-14 (R6.3 custody AES-256 and official CA recorded; hosted apply
 |-------|--------|
 | R6.1 Inventory | **Local/doc DONE** — [r61-infra-inventory.md](r61-infra-inventory.md) |
 | R6.2 Sizing | **Doc DONE** — [r62-sizing.md](r62-sizing.md) |
-| R6.3 Backup/restore | **PROVA LOCAL + CUSTÓDIA AES-256** — restore exit 0, hashes after decrypt, CA DER match; integral sign-off still open ([r63-execution-20261214.md](r63-execution-20261214.md)) |
-| R6.4 Migrations | **Ledger + local rehearsal PASS** (83/83, clean local reset) approved at `876edbb`; hosted apply **PENDING** |
-| R6.5 Homologation env | Dry-run written; exec **BLOCKED** until explicit hosted release |
+| R6.3 Backup/restore | **HOMOLOGADA** pelo operador em 2026-12-14; segunda cópia física pendente antes de dados reais |
+| R6.4 Migrations | **Ledger + local rehearsal PASS** (83/83, clean local reset) approved at `876edbb`; hosted prefix **72/83** |
+| R6.5 Homologation env | **PARTIAL / STOPPED** — dry-run 83, apply stopped at `20261210161937` ([r65-hosted-apply-20261214.md](r65-hosted-apply-20261214.md)) |
 | R6.6 Auth | Runbook DONE; exec **PENDING** |
 | R6.7 Security/RLS | Runbook DONE; exec **PENDING** |
 | R6.8 Storage | Runbook DONE; exec **PENDING** |
@@ -68,7 +68,7 @@ Investigated: [r6-capture-57014-investigation.md](r6-capture-57014-investigation
 
 ## Status line
 
-**OpenSSL AES-256-CBC custody accepted at `533df41`. 7-Zip attempts closed. Second physical copy still pending. Official Dashboard CA matches. `533df41` is 11/11; the 57014 warm-OPEN did not recur and no timeout, volume, or assert was changed. Hosted apply still blocked until explicit release. R6 not fully homologated. No R7/F5. Hold.**
+**Operator released the São Paulo apply. CLI 3.2.0 dry-run listed 83 migrations. The real push stopped at `20261210161937` with `R44_CAPTURE_CONTEXT`. History is 72 versions, last `20261209212729`. The failed file rolled back. R6.5 is not homologated. R6.6–R6.12 were not executed. No repair, reset, or hosted restore. R6 not fully homologated. No R7/F5. Hold.**
 
 ## Remote preflight update — 2026-12-13
 
