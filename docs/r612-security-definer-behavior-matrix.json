@@ -10,7 +10,8 @@
   "notes": [
     "12 of 46 previously approved pgTAP suites indexed in first pass. References are discovery only, not individual assertion proof.",
     "Only explicitly reviewed assertions are verified; other dimensions pending. No automatic exemptions or homologation.",
-    "Priority gate unexecuted, synthetic JWT claims, not a replacement for signed HTTP."
+    "Priority gate unexecuted, synthetic JWT claims, not a replacement for signed HTTP.",
+    "Additional 14 approved suites indexed from checkpoint 48c0355; no assertion-level promotion from search matches."
   ],
   "routines": [
     {
@@ -48,7 +49,25 @@
           "evidence": []
         }
       },
-      "passed_suite_references": [],
+      "passed_suite_references": [
+        {
+          "path": "supabase/tests/database_security_test.sql",
+          "lines": [
+            116,
+            141,
+            153
+          ],
+          "status": "passed_suite_reference_only"
+        },
+        {
+          "path": "supabase/tests/fase2_invitation_email_identity_test.sql",
+          "lines": [
+            96,
+            133
+          ],
+          "status": "passed_suite_reference_only"
+        }
+      ],
       "priority_gate_pending": false
     },
     {
@@ -186,7 +205,22 @@
           "evidence": []
         }
       },
-      "passed_suite_references": [],
+      "passed_suite_references": [
+        {
+          "path": "supabase/tests/event_archive_and_delete_guard_test.sql",
+          "lines": [
+            355,
+            363,
+            371,
+            379,
+            387,
+            399,
+            435,
+            472
+          ],
+          "status": "passed_suite_reference_only"
+        }
+      ],
       "priority_gate_pending": false
     },
     {
@@ -229,6 +263,13 @@
           "path": "supabase/tests/fase1_security_compatibility_test.sql",
           "lines": [
             900
+          ],
+          "status": "passed_suite_reference_only"
+        },
+        {
+          "path": "supabase/tests/authorization_etapa_f_security_definer_audit_test.sql",
+          "lines": [
+            78
           ],
           "status": "passed_suite_reference_only"
         }
@@ -282,6 +323,21 @@
           "path": "supabase/tests/authorization_etapa_c_test.sql",
           "lines": [
             84
+          ],
+          "status": "passed_suite_reference_only"
+        },
+        {
+          "path": "supabase/tests/backend_security_integrity_test.sql",
+          "lines": [
+            205,
+            214
+          ],
+          "status": "passed_suite_reference_only"
+        },
+        {
+          "path": "supabase/tests/fase_b24_colo_and_passenger_delete_guards_test.sql",
+          "lines": [
+            593
           ],
           "status": "passed_suite_reference_only"
         }
@@ -478,6 +534,15 @@
             368,
             379,
             391
+          ],
+          "status": "passed_suite_reference_only"
+        },
+        {
+          "path": "supabase/tests/authorization_etapa_d_vehicle_check_test.sql",
+          "lines": [
+            40,
+            44,
+            50
           ],
           "status": "passed_suite_reference_only"
         }
@@ -794,6 +859,22 @@
             458
           ],
           "status": "passed_suite_reference_only"
+        },
+        {
+          "path": "supabase/tests/database_security_test.sql",
+          "lines": [
+            59,
+            65,
+            240
+          ],
+          "status": "passed_suite_reference_only"
+        },
+        {
+          "path": "supabase/tests/fase2_invitation_email_identity_test.sql",
+          "lines": [
+            49
+          ],
+          "status": "passed_suite_reference_only"
         }
       ],
       "priority_gate_pending": false
@@ -863,6 +944,30 @@
           "path": "supabase/tests/fase1_security_compatibility_test.sql",
           "lines": [
             824
+          ],
+          "status": "passed_suite_reference_only"
+        },
+        {
+          "path": "supabase/tests/backend_security_integrity_test.sql",
+          "lines": [
+            148,
+            158,
+            304
+          ],
+          "status": "passed_suite_reference_only"
+        },
+        {
+          "path": "supabase/tests/fase_b24_colo_and_passenger_delete_guards_test.sql",
+          "lines": [
+            120,
+            184,
+            209,
+            235,
+            261,
+            337,
+            379,
+            534,
+            632
           ],
           "status": "passed_suite_reference_only"
         }
@@ -980,7 +1085,16 @@
           "evidence": []
         }
       },
-      "passed_suite_references": [],
+      "passed_suite_references": [
+        {
+          "path": "supabase/tests/backend_security_integrity_test.sql",
+          "lines": [
+            93,
+            106
+          ],
+          "status": "passed_suite_reference_only"
+        }
+      ],
       "priority_gate_pending": false
     },
     {
@@ -1018,7 +1132,15 @@
           "evidence": []
         }
       },
-      "passed_suite_references": [],
+      "passed_suite_references": [
+        {
+          "path": "supabase/tests/fase2_invitation_email_identity_test.sql",
+          "lines": [
+            116
+          ],
+          "status": "passed_suite_reference_only"
+        }
+      ],
       "priority_gate_pending": false
     },
     {
@@ -1140,7 +1262,19 @@
           "evidence": []
         }
       },
-      "passed_suite_references": [],
+      "passed_suite_references": [
+        {
+          "path": "supabase/tests/event_archive_and_delete_guard_test.sql",
+          "lines": [
+            294,
+            320,
+            328,
+            336,
+            344
+          ],
+          "status": "passed_suite_reference_only"
+        }
+      ],
       "priority_gate_pending": false
     },
     {
@@ -1335,6 +1469,35 @@
           "path": "supabase/tests/fase1_security_compatibility_test.sql",
           "lines": [
             929
+          ],
+          "status": "passed_suite_reference_only"
+        },
+        {
+          "path": "supabase/tests/authorization_etapa_f_delete_guard_security_test.sql",
+          "lines": [
+            83
+          ],
+          "status": "passed_suite_reference_only"
+        },
+        {
+          "path": "supabase/tests/authorization_etapa_f_pg_temp_shadowing_test.sql",
+          "lines": [
+            252
+          ],
+          "status": "passed_suite_reference_only"
+        },
+        {
+          "path": "supabase/tests/authorization_etapa_f_revocation_fallback_test.sql",
+          "lines": [
+            100,
+            101
+          ],
+          "status": "passed_suite_reference_only"
+        },
+        {
+          "path": "supabase/tests/authorization_etapa_f_security_definer_audit_test.sql",
+          "lines": [
+            69
           ],
           "status": "passed_suite_reference_only"
         }
@@ -1590,7 +1753,15 @@
           "evidence": []
         }
       },
-      "passed_suite_references": [],
+      "passed_suite_references": [
+        {
+          "path": "supabase/tests/authorization_etapa_f_pg_temp_shadowing_test.sql",
+          "lines": [
+            244
+          ],
+          "status": "passed_suite_reference_only"
+        }
+      ],
       "priority_gate_pending": false
     },
     {
@@ -1666,7 +1837,19 @@
           "evidence": []
         }
       },
-      "passed_suite_references": [],
+      "passed_suite_references": [
+        {
+          "path": "supabase/tests/event_archive_and_delete_guard_test.sql",
+          "lines": [
+            503,
+            506,
+            511,
+            522,
+            524
+          ],
+          "status": "passed_suite_reference_only"
+        }
+      ],
       "priority_gate_pending": false
     },
     {
@@ -2204,6 +2387,38 @@
             704,
             722,
             769
+          ],
+          "status": "passed_suite_reference_only"
+        },
+        {
+          "path": "supabase/tests/authorization_etapa_d_vehicle_check_test.sql",
+          "lines": [
+            32,
+            35
+          ],
+          "status": "passed_suite_reference_only"
+        },
+        {
+          "path": "supabase/tests/authorization_etapa_f_pg_temp_shadowing_test.sql",
+          "lines": [
+            61
+          ],
+          "status": "passed_suite_reference_only"
+        },
+        {
+          "path": "supabase/tests/authorization_etapa_f_security_definer_audit_test.sql",
+          "lines": [
+            202
+          ],
+          "status": "passed_suite_reference_only"
+        },
+        {
+          "path": "supabase/tests/backend_security_integrity_test.sql",
+          "lines": [
+            226,
+            245,
+            258,
+            281
           ],
           "status": "passed_suite_reference_only"
         }
@@ -2901,6 +3116,13 @@
             888
           ],
           "status": "passed_suite_reference_only"
+        },
+        {
+          "path": "supabase/tests/authorization_etapa_e_hydration_test.sql",
+          "lines": [
+            28
+          ],
+          "status": "passed_suite_reference_only"
         }
       ],
       "priority_gate_pending": false
@@ -3031,6 +3253,13 @@
           "lines": [
             738,
             747
+          ],
+          "status": "passed_suite_reference_only"
+        },
+        {
+          "path": "supabase/tests/authorization_etapa_d_vehicle_check_test.sql",
+          "lines": [
+            37
           ],
           "status": "passed_suite_reference_only"
         }
@@ -3367,6 +3596,13 @@
             778
           ],
           "status": "passed_suite_reference_only"
+        },
+        {
+          "path": "supabase/tests/backend_security_integrity_test.sql",
+          "lines": [
+            325
+          ],
+          "status": "passed_suite_reference_only"
         }
       ],
       "priority_gate_pending": false
@@ -3411,6 +3647,20 @@
           "path": "supabase/tests/fase_d43_passengers_and_people_security_test.sql",
           "lines": [
             723
+          ],
+          "status": "passed_suite_reference_only"
+        },
+        {
+          "path": "supabase/tests/fase_b24_colo_and_passenger_delete_guards_test.sql",
+          "lines": [
+            303,
+            414,
+            452,
+            487,
+            502,
+            571,
+            606,
+            661
           ],
           "status": "passed_suite_reference_only"
         }
@@ -3528,7 +3778,19 @@
           "evidence": []
         }
       },
-      "passed_suite_references": [],
+      "passed_suite_references": [
+        {
+          "path": "supabase/tests/backend_security_integrity_test.sql",
+          "lines": [
+            114,
+            125,
+            128,
+            372,
+            392
+          ],
+          "status": "passed_suite_reference_only"
+        }
+      ],
       "priority_gate_pending": false
     },
     {
@@ -3587,6 +3849,28 @@
         }
       ],
       "priority_gate_pending": false
+    }
+  ],
+  "index_batches": [
+    {
+      "source_commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0",
+      "job": 152070903970,
+      "paths": [
+        "supabase/tests/authorization_etapa_d_vehicle_check_test.sql",
+        "supabase/tests/authorization_etapa_e_hydration_test.sql",
+        "supabase/tests/authorization_etapa_f_delete_guard_security_test.sql",
+        "supabase/tests/authorization_etapa_f_marker_durability_test.sql",
+        "supabase/tests/authorization_etapa_f_pg_temp_shadowing_test.sql",
+        "supabase/tests/authorization_etapa_f_revocation_fallback_predicate_test.sql",
+        "supabase/tests/authorization_etapa_f_revocation_fallback_test.sql",
+        "supabase/tests/authorization_etapa_f_security_definer_audit_test.sql",
+        "supabase/tests/backend_security_integrity_test.sql",
+        "supabase/tests/create_sct_environment_test.sql",
+        "supabase/tests/database_security_test.sql",
+        "supabase/tests/event_archive_and_delete_guard_test.sql",
+        "supabase/tests/fase2_invitation_email_identity_test.sql",
+        "supabase/tests/fase_b24_colo_and_passenger_delete_guards_test.sql"
+      ]
     }
   ]
 }
