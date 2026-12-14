@@ -1,6 +1,6 @@
 # R6.5 — Homologation environment (planning)
 
-Date: 2026-12-13. Branch: `sct/r5-integrated`. Status: **checklist ready**; **provision/link blocked** (R6-HOST-AUTH).
+Date: 2026-12-14. Branch: `sct/r5-integrated`. Status: **dry-run written**; **link and db push blocked** until explicit hosted release.
 
 Depends on: [r61-infra-inventory.md](r61-infra-inventory.md), [r62-sizing.md](r62-sizing.md), [r63-backup-restore.md](r63-backup-restore.md), [r64-migrations-compat.md](r64-migrations-compat.md).
 
@@ -43,9 +43,28 @@ Depends on: [r61-infra-inventory.md](r61-infra-inventory.md), [r62-sizing.md](r6
 | Action | Status |
 |--------|--------|
 | Checklist authored | Done |
-| Project confirmed | Blocked |
-| Link / dump / push | Blocked |
+| Project identity read | Done — suffix `mjwn`, `sa-east-1`, Postgres 17.12, SCT history absent, 0 public tables, `pg_database_size` 11155123 |
+| Link / db push | Blocked — no `SCT_R6_EXECUTE_HOSTED` |
 
-## 6. Decision
+## 6. Dry-run (not executed against the hosted project)
 
-**R6.5 planning APPROVED.** Execution waits on R6-HOST-AUTH. Advance documentary Auth/RLS/Storage/Realtime runbooks (R6.6–R6.9) without claiming remote completion.
+1. Confirm the target is São Paulo, suffix `mjwn`, region `sa-east-1`. Refuse any other ref, including Ohio.
+2. `bash tool/r6/verify_migration_integrity.sh` must print PASS for 83 files and aggregate `8343dfad6827dd6666eab823463e9c6172b4393614eb379e294053fb6e9bf3ef`.
+3. M82 file `20261212212959_r54_financial_identity_sets.sql` hash `16ed9b5adf72e2f7c13c5baf50533229b295490e19d5584118a5a1c771222922`.
+4. M83 file `20261213005021_r54_legacy_summary_lateral.sql` hash `7a335834a3e34a7a74795d8b985c8093440d40f4cad393dc96d83c91588b5256`.
+5. `bash tool/r6/hosted_apply_checklist.sh` with `SCT_R6_EXECUTE_HOSTED` unset. It prints the steps and exits 0 before link or push.
+6. Do not run `supabase link`, `db push`, `db reset --linked`, or a hosted dry-run until the operator explicitly releases the hosted apply.
+
+## 7. Apply plan after that release
+
+1. Re-read the catalog. Stop if SCT history is already present, `public` is not empty, or the database size moved without a recorded cause.
+2. The R6.3 archive is the empty pre-apply snapshot. Do not take another dump unless that catalog check fails.
+3. Link only the suffix `mjwn`. Token and database password stay in operator custody and are never printed.
+4. `npx supabase db push` applies the 83 historical migrations in ledger order. Do not edit those files.
+5. `npx supabase migration list` must show 83 remote versions. Recompute M82 and M83 hashes from the files that were applied.
+6. Post-install, read only: extensions pgcrypto 1.3, uuid-ossp 1.1, pg_stat_statements 1.11, plpgsql 1.0, supabase_vault 0.3.2; bucket `payment-receipts` private; advisors recorded, not silently rewritten.
+7. Recovery: stop. Do not hand-edit the hosted database. Do not run `db reset --linked`. Do not restore the empty dump onto São Paulo unless a later explicit decision says the failed push must be abandoned. The encrypted archive remains the recovery source for that decision.
+
+## 8. Decision
+
+**R6.5 dry-run is prepared and not executed.** R6.6–R6.12 stay documentary until the same explicit release. No hosted write in this preparation.

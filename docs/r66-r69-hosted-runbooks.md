@@ -1,6 +1,6 @@
 # R6.6–R6.9 — Hosted Auth / RLS / Storage / Realtime runbooks
 
-Date: 2026-12-13. Branch: `sct/r5-integrated`. Status: **runbooks ready**; **execution blocked** (R6-HOST-AUTH).  
+Date: 2026-12-14. Branch: `sct/r5-integrated`. Status: **runbooks ready**; **execution blocked** until explicit hosted release after integral R6.3 sign-off. Do not link or push while preparing these steps.  
 References: [auth-etapa-a-setup.md](auth-etapa-a-setup.md), [permissions.md](permissions.md), [realtime.md](realtime.md), [deployment.md](deployment.md), [testing.md](testing.md).
 
 ---

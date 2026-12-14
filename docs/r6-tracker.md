@@ -2,12 +2,12 @@
 
 **Branch:** `sct/r5-integrated` only. **No merge** to main/freeze. **No R7–R10.** Beta remains in-app-only (Push/FCM/worker real OFF).
 
-Updated: 2026-12-14 (R6.3 column note corrected; catalogs match; hosted apply still blocked).
+Updated: 2026-12-14 (R6.3 custody AES-256 and official CA recorded; hosted apply still blocked).
 
 ## Authority
 
 - R5 J12 accepted on functional SHA `290f065`; docs aceite `afdb389`.
-- R6 authorized on this branch. **R6 NOT integrally homologated** while remote stages pending (`R6-BACKUP-PROOF`).
+- R6 authorized on this branch. **R6 NOT integrally homologated.** ChatGPT accepted the disposable-target corrections and local R6.4 at `876edbb`. Portable custody and the CA fingerprint are recorded; Realtime on that tip failed and the numeric CI counts were not read from logs.
 - ChatGPT remote packet: [r6-chatgpt-remote-handoff.md](r6-chatgpt-remote-handoff.md).
 
 ## HEADs and ancestry
@@ -25,9 +25,9 @@ Updated: 2026-12-14 (R6.3 column note corrected; catalogs match; hosted apply st
 |-------|--------|
 | R6.1 Inventory | **Local/doc DONE** — [r61-infra-inventory.md](r61-infra-inventory.md) |
 | R6.2 Sizing | **Doc DONE** — [r62-sizing.md](r62-sizing.md) |
-| R6.3 Backup/restore | **PROVA LOCAL PRODUZIDA / AUDITORIA PENDENTE** — dump+restore exit 0; correções só no alvo local ([r63-execution-20261214.md](r63-execution-20261214.md)) |
-| R6.4 Migrations | **Ledger + local rehearsal PASS** (83/83, clean local reset); hosted apply **PENDING** |
-| R6.5 Homologation env | Plan DONE; exec **PENDING** handoff |
+| R6.3 Backup/restore | **PROVA LOCAL + CUSTÓDIA AES-256** — restore exit 0, hashes after decrypt, CA DER match; integral sign-off still open ([r63-execution-20261214.md](r63-execution-20261214.md)) |
+| R6.4 Migrations | **Ledger + local rehearsal PASS** (83/83, clean local reset) approved at `876edbb`; hosted apply **PENDING** |
+| R6.5 Homologation env | Dry-run written; exec **BLOCKED** until explicit hosted release |
 | R6.6 Auth | Runbook DONE; exec **PENDING** |
 | R6.7 Security/RLS | Runbook DONE; exec **PENDING** |
 | R6.8 Storage | Runbook DONE; exec **PENDING** |
@@ -50,14 +50,16 @@ Investigated: [r6-capture-57014-investigation.md](r6-capture-57014-investigation
 ## Blockers
 
 - **R6-HOST-AUTH** — administrative connector now available for catalog reads; terminal DB password still operator-custody only
-- **R6-BACKUP-AUDIT** — local dump/restore proof exists; independent acceptance of the two disposable-target corrections still pending. No hosted apply.
+- **R6-BACKUP-AUDIT** — disposable-target corrections and local R6.4 accepted at `876edbb`. Portable AES-256 custody verified. Realtime job on that tip failed (57014 recorded on `1918e38`). No hosted apply.
 - **R6-COST-*** — auto-backup / PITR / anti-pause need Nestor if required
 
 ## Latest tests
 
 | Tip | Result |
 |-----|--------|
-| `844c208` | 11/11 success (current tip) |
+| `876edbb` | 10/11 success; realtime-transport failed (step 17). Counts 1518/1075/191 not read (logs 403). |
+| `1918e38` | empty retrigger after recorded CAPTURE warm 57014 (~8004 ms). Timeout not raised. |
+| `844c208` | 11/11 success (older green tip) |
 | `ed571e4` | 11/11 success (empty after 57014 flake) |
 | `b34d0a9` | 11/11 success (pre-flake package) |
 | `e30c61c` | realtime 57014 flake (docs-only) |
@@ -65,7 +67,7 @@ Investigated: [r6-capture-57014-investigation.md](r6-capture-57014-investigation
 
 ## Status line
 
-**R6.3 catalogs match after the column-note correction. Volume encryption is not active on this Windows Home PC. Hosted apply still blocked. R6 not fully homologated. No R7/F5. Hold.**
+**R6.3 local proof and portable AES-256 custody are recorded. Official CA DER matches. Hosted database unchanged (11155123 bytes, no SCT history). Realtime on `876edbb` is not green. Hosted apply still blocked. R6 not fully homologated. No R7/F5. Hold.**
 
 ## Remote preflight update — 2026-12-13
 
@@ -77,4 +79,4 @@ See section 9 of [backup/restore procedure](r63-backup-restore.md). Public repo 
 
 ## R6.3 local proof — 2026-12-14
 
-Dump `20261214T030319Z` and isolated restore exit 0 are recorded in [r63-execution-20261214.md](r63-execution-20261214.md). The follow-up audit found a documentation error only: `client_auth_method` carries the NOT NULL default, and `client_assertion_audience` is nullable. The disposable catalog already matched. Dumps were kept. Hosted apply remains the gate.
+Dump `20261214T030319Z` and isolated restore exit 0 are recorded in [r63-execution-20261214.md](r63-execution-20261214.md). ChatGPT accepted the two disposable-target corrections and the local R6.4 rehearsal at `876edbb`. Portable custody is OpenSSL AES-256-CBC with PBKDF2; decrypt exit 0 and the three SHA-256 values matched the manifest before plaintext SQL was removed. DPAPI envelopes remain. No second writable volume. No SSD secure wipe. Hosted apply remains the gate.

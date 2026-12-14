@@ -1,6 +1,6 @@
 # R6.10–R6.11 — Perf/monitoring and Beta prep (planning)
 
-Date: 2026-12-13. Branch: `sct/r5-integrated`. Hosted metrics unread (R6-HOST-AUTH).
+Date: 2026-12-14. Branch: `sct/r5-integrated`. Hosted metrics unread. Execution stays blocked until explicit hosted release. CAPTURE limit remains 8 seconds.
 
 ## R6.10 Perf / monitoring
 
