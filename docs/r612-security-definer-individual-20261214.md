@@ -290,3 +290,8 @@ Inventário comparado com o documento anterior: exatamente 18 nomes restantes da
 ## Matriz comportamental — primeira vinculação
 
 docs/r612-security-definer-behavior-matrix.json contém 77 assinaturas, fingerprints e seis dimensões por função. Indexadas 12 das 46 suites pgTAP aprovadas; referências são pistas, não homologação automática. Nove funções com asserções explicitamente vinculadas. Novo gate descartável supabase/ci/r612_priority_behavior_proof.sql: escopo RLS de pessoas, equipe legada, escrita de permissões, não reativação após revogação, status de dispositivo/sessão expirada, rollback de fixtures. Claims sintéticos sob authenticated; não substitui HTTP assinado. Gate adicional preserva 1075 pgTAP e 83 migrations, verifica fingerprint novamente. Ainda não executado. R612_EARLY_COMPONENT inalterado.
+
+
+## Segunda vinculação comportamental
+
+Database 152070903970: 46 suítes / 1075 pgTAP aprovados; catálogo exact=77 differences=0 service_acl_exact=true. Indexadas as 34 suítes restantes, total 46/46, 55 funções com referências diretas de fonte. 15 funções com 23 dimensões de prova explícita; demais permanecem pendentes. Identificado que create_sct_environment_test.sql tem provas de catálogo/ACL e pass() declarativos, não prova runtime. Preservar distinção de provas de candidatas e definições históricas. Nenhuma migration alterada. O gate prioritário permanece pendente de execução.

@@ -13,7 +13,8 @@
     "Priority gate unexecuted, synthetic JWT claims, not a replacement for signed HTTP.",
     "Additional 14 approved suites indexed from checkpoint 48c0355; no assertion-level promotion from search matches.",
     "Additional 14 approved financial/operational suites indexed; no assertion-level promotion from search matches.",
-    "All 46 historical pgTAP suites now indexed for source references, including suites without a direct public routine match. Individual evidence remains distinct from references."
+    "All 46 historical pgTAP suites now indexed for source references, including suites without a direct public routine match. Individual evidence remains distinct from references.",
+    "Six additional functions have manually reviewed pgTAP assertions. create_sct_environment suite uses pass() placeholders for behavior; not evidence of runtime behavior."
   ],
   "routines": [
     {
@@ -27,16 +28,34 @@
       "status": "pending_individual_homologation",
       "dimensions": {
         "positive": {
-          "status": "pending_applicability_and_evidence",
-          "evidence": []
+          "status": "verified_prior_assertion",
+          "evidence": [
+            {
+              "source": "supabase/tests/fase2_invitation_email_identity_test.sql:132-148",
+              "job": 152070903970,
+              "commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0"
+            }
+          ]
         },
         "negative": {
-          "status": "pending_applicability_and_evidence",
-          "evidence": []
+          "status": "verified_prior_assertion",
+          "evidence": [
+            {
+              "source": "supabase/tests/fase2_invitation_email_identity_test.sql:94-103",
+              "job": 152070903970,
+              "commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0"
+            }
+          ]
         },
         "isolation": {
-          "status": "pending_applicability_and_evidence",
-          "evidence": []
+          "status": "verified_prior_assertion",
+          "evidence": [
+            {
+              "source": "supabase/tests/fase2_invitation_email_identity_test.sql:94-103",
+              "job": 152070903970,
+              "commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0"
+            }
+          ]
         },
         "revocation": {
           "status": "pending_applicability_and_evidence",
@@ -214,16 +233,39 @@
       "status": "pending_individual_homologation",
       "dimensions": {
         "positive": {
-          "status": "pending_applicability_and_evidence",
-          "evidence": []
+          "status": "verified_prior_assertion",
+          "evidence": [
+            {
+              "source": "supabase/tests/event_archive_and_delete_guard_test.sql:398-428",
+              "job": 152070903970,
+              "commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0"
+            },
+            {
+              "source": "supabase/tests/event_archive_and_delete_guard_test.sql:435-466",
+              "job": 152070903970,
+              "commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0"
+            }
+          ]
         },
         "negative": {
-          "status": "pending_applicability_and_evidence",
-          "evidence": []
+          "status": "verified_prior_assertion",
+          "evidence": [
+            {
+              "source": "supabase/tests/event_archive_and_delete_guard_test.sql:354-391",
+              "job": 152070903970,
+              "commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0"
+            }
+          ]
         },
         "isolation": {
-          "status": "pending_applicability_and_evidence",
-          "evidence": []
+          "status": "verified_prior_assertion",
+          "evidence": [
+            {
+              "source": "supabase/tests/event_archive_and_delete_guard_test.sql:370-384",
+              "job": 152070903970,
+              "commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0"
+            }
+          ]
         },
         "revocation": {
           "status": "pending_applicability_and_evidence",
@@ -1185,7 +1227,8 @@
         }
       },
       "passed_suite_references": [],
-      "priority_gate_pending": false
+      "priority_gate_pending": false,
+      "review_note": "create_sct_environment_test.sql: catalog/ACL and pass() placeholders only; no runtime behavioral proof in this suite. Do not count as behavioral coverage."
     },
     {
       "identity": "public.create_transport_event(p_theme text, p_type event_type, p_start_date date, p_end_date date, p_daily_fare_cents integer, p_minimum_paying_age integer, p_passage_deadline timestamp with time zone, p_preliminary_list_deadline timestamp with time zone, p_final_list_deadline timestamp with time zone, p_congregation_id uuid)",
@@ -1245,8 +1288,14 @@
       "status": "pending_individual_homologation",
       "dimensions": {
         "positive": {
-          "status": "pending_applicability_and_evidence",
-          "evidence": []
+          "status": "verified_prior_assertion",
+          "evidence": [
+            {
+              "source": "supabase/tests/fase2_invitation_email_identity_test.sql:115-119",
+              "job": 152070903970,
+              "commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0"
+            }
+          ]
         },
         "negative": {
           "status": "pending_applicability_and_evidence",
@@ -2669,8 +2718,19 @@
           "evidence": []
         },
         "negative": {
-          "status": "pending_applicability_and_evidence",
-          "evidence": []
+          "status": "verified_prior_assertion",
+          "evidence": [
+            {
+              "source": "supabase/tests/fase_e1b31_financial_allocations_rpcs_test.sql:659-667",
+              "job": 152070903970,
+              "commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0"
+            },
+            {
+              "source": "supabase/tests/fase_e1b31_financial_allocations_rpcs_test.sql:714-722",
+              "job": 152070903970,
+              "commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0"
+            }
+          ]
         },
         "isolation": {
           "status": "pending_applicability_and_evidence",
@@ -2723,12 +2783,29 @@
       "status": "pending_individual_homologation",
       "dimensions": {
         "positive": {
-          "status": "pending_applicability_and_evidence",
-          "evidence": []
+          "status": "verified_prior_assertion",
+          "evidence": [
+            {
+              "source": "supabase/tests/fase_e1b31_financial_allocations_rpcs_test.sql:397-441",
+              "job": 152070903970,
+              "commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0"
+            }
+          ]
         },
         "negative": {
-          "status": "pending_applicability_and_evidence",
-          "evidence": []
+          "status": "verified_prior_assertion",
+          "evidence": [
+            {
+              "source": "supabase/tests/fase_e1b31_financial_allocations_rpcs_test.sql:648-656",
+              "job": 152070903970,
+              "commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0"
+            },
+            {
+              "source": "supabase/tests/fase_e1b31_financial_allocations_rpcs_test.sql:704-712",
+              "job": 152070903970,
+              "commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0"
+            }
+          ]
         },
         "isolation": {
           "status": "pending_applicability_and_evidence",
@@ -4280,8 +4357,19 @@
           "evidence": []
         },
         "negative": {
-          "status": "pending_applicability_and_evidence",
-          "evidence": []
+          "status": "verified_prior_assertion",
+          "evidence": [
+            {
+              "source": "supabase/tests/fase_e1b31_financial_allocations_rpcs_test.sql:670-678",
+              "job": 152070903970,
+              "commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0"
+            },
+            {
+              "source": "supabase/tests/fase_e1b31_financial_allocations_rpcs_test.sql:724-732",
+              "job": 152070903970,
+              "commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0"
+            }
+          ]
         },
         "isolation": {
           "status": "pending_applicability_and_evidence",
