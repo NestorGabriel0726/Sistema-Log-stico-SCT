@@ -21,13 +21,19 @@ SELECT
       FROM pg_depend d
       JOIN pg_proc pp ON pp.oid = d.refobjid
       JOIN pg_namespace pn ON pn.oid = pp.pronamespace
-      WHERE d.objid = p.oid
+      WHERE d.classid = 'pg_catalog.pg_proc'::regclass
+        AND d.refclassid = 'pg_catalog.pg_proc'::regclass
+        AND d.objid = p.oid
         AND d.deptype = 'n'
         AND pp.oid <> p.oid
     ),
     ''
   ) AS dependency_note,
-  pg_get_functiondef(p.oid) LIKE '%search_path%' AS mentions_search_path
+  EXISTS (
+    SELECT 1 FROM unnest(p.proconfig) AS cfg
+    WHERE cfg ~ '^search_path=(""|''''|)$'
+  ) AND NOT coalesce(array_to_string(p.proconfig, ',') ILIKE '%pg_temp%', false)
+    AS strict_empty_search_path
 FROM pg_proc p
 JOIN pg_namespace n ON n.oid = p.pronamespace
 JOIN pg_roles r ON r.oid = p.proowner

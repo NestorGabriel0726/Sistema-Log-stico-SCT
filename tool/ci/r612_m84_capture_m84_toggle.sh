@@ -14,8 +14,19 @@ r612_m84_assert_history_83
 if test "$mode" = apply; then
   test "$(r612_m84_db_at "SELECT to_regnamespace('sct_session_private') IS NULL")" = t
   docker exec "$SCT_M84_DB_CONTAINER" sh -c 'printf disposable > /tmp/sct-m84-disposable'
+  # A failed post-apply assertion must not strand an active candidate.
+  cleanup_failed_apply() {
+    local status=$?
+    if test "$status" != 0; then
+      r612_m84_rollback_if_active
+      docker exec "$SCT_M84_DB_CONTAINER" rm -f /tmp/sct-m84-disposable
+    fi
+    exit "$status"
+  }
+  trap cleanup_failed_apply EXIT
   r612_m84_db_file supabase/ci/r612_m84_session_gate.sql
   r612_m84_db_file supabase/ci/r612_m84_assert_gate_active.sql
+  trap - EXIT
 else
   r612_m84_db_file supabase/ci/r612_m84_session_gate_rollback.sql
   test "$(r612_m84_db_at "SELECT to_regnamespace('sct_session_private') IS NULL")" = t

@@ -5366,12 +5366,6 @@ Future<void> _verifyPassengerPagination(String key,
           expect(await closePaged(warmSid),isTrue);
         }
         expect(await _sql("SELECT count(*) FROM sct_financial_snapshot_private.rows WHERE snapshot_id='$warmSid'"),'0');
-        await _runM612CaptureArms(
-          financialEvent: financialEvent,
-          openPaged: openPaged,
-          closePaged: closePaged,
-          setIdentityCandidate: setIdentityCandidate,
-        );
       }
       step?.call('r42c2b_root_volume_baseline');
       await _prepareR44Stats('root_volume_pre_capture');
@@ -6681,5 +6675,13 @@ void main() {
       final key=await _localKey();
       await _verifyR54LegacySummaryIndependent(key);
     }, timeout: const Timeout(Duration(minutes: 3)));
+    // M83 is deliberately parked during the historical M82 proof.
+    // M84 requires the complete 83-migration history, not an exception.
+    if (Platform.environment['SCT_M84_CAPTURE_ARMS'] == '1') {
+      test('R6.12 M84 CAPTURE after complete M83 history', () async {
+        final key = await _localKey();
+        await _verifyM612CaptureAfterM83(key);
+      }, timeout: const Timeout(Duration(minutes: 3)));
+    }
   }
 }

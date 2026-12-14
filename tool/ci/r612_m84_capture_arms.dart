@@ -91,3 +91,98 @@ Future<void> _runM612CaptureArms({
   expect(failures, 0, reason: 'M612 CAPTURE budget or RPC failure');
   stdout.writeln('PASS: M612 CAPTURE arms A/B/C/D measured via signed HTTP open_snapshot');
 }
+
+// Independent acceptance after M83 installation. Reuse the exact historical
+// large event and obtain one real signed session for all twelve arms.
+Future<void> _verifyM612CaptureAfterM83(String key) async {
+  const financialEvent = 'e4460000-0000-4000-8000-000000000001';
+  Future<void> assertM83() async {
+    final result = await Process.run(
+      'bash', ['tool/ci/r54_m83_release_identity.sh', 'installed'],
+      workingDirectory: Directory.current.path,
+    );
+    expect(result.exitCode, 0, reason: 'M612 requires exact installed M83');
+  }
+  await assertM83();
+  expect(await _sql("SELECT count(*) FROM public.passages "
+      "WHERE event_id='$financialEvent' AND status<>'CANCELLED'"), '5001');
+  final storage = _MemoryPkceStorage();
+  final client = SupabaseClient(_url, key, authOptions: AuthClientOptions(
+    authFlowType: AuthFlowType.pkce, pkceAsyncStorage: storage,
+  ));
+  var identityInstalled = true;
+  Future<void> setIdentity(bool enabled) async {
+    if (identityInstalled == enabled) return;
+    await _setR54IdentityCandidate(enabled);
+    identityInstalled = enabled;
+  }
+  try {
+    final random = Random.secure();
+    final password = List.generate(40, (_) => random.nextInt(16).toRadixString(16)).join();
+    final email = 'r612-capture-${DateTime.now().microsecondsSinceEpoch}@example.test';
+    await client.auth.signUp(email: email, password: password);
+    if (client.auth.currentSession == null) {
+      await client.auth.signInWithPassword(email: email, password: password);
+    }
+    final user = client.auth.currentUser!.id;
+    expect(RegExp(r'^[0-9a-f-]{36}$').hasMatch(user), isTrue);
+    await _sql("""
+      BEGIN;
+      INSERT INTO public.profiles(id,email,full_name)
+      SELECT id,email,'R612 synthetic capture reader' FROM auth.users WHERE id='$user'
+      ON CONFLICT (id) DO NOTHING;
+      INSERT INTO public.congregation_members(congregation_id,user_id,role,status)
+      VALUES ('$_congregation','$user','ADMIN','ACTIVE');
+      COMMIT;
+    """);
+    final token = client.auth.currentSession!.accessToken;
+    Future<dynamic> openPaged(String eventId) async {
+      expect(client.auth.currentSession!.accessToken == token, isTrue,
+          reason: 'M612 original signed session unchanged');
+      return client.rpc('sct_financial_snapshot_open', params: {
+        'p_environment_id': _congregation,
+        'p_event_id': eventId,
+        'p_passage_id': null,
+      }).timeout(const Duration(seconds: 20));
+    }
+    Future<dynamic> closePaged(String sid) =>
+      client.rpc('sct_financial_snapshot_close', params: {
+        'p_snapshot_id': sid,
+        'p_environment_id': _congregation,
+        'p_event_id': financialEvent,
+      }).timeout(const Duration(seconds: 10));
+
+    await setIdentity(false);
+    await _prepareR44Stats('m612_post_m83_original_warm');
+    final warm = Map<String, dynamic>.from(await openPaged(financialEvent) as Map);
+    final warmSid = warm['id'] as String;
+    expect(RegExp(r'^[0-9a-f-]{36}$').hasMatch(warmSid), isTrue);
+    try {
+      expect(warm['count'], 25013);
+      expect(warm['page_hashes'], hasLength(251));
+    } finally {
+      expect(await closePaged(warmSid), isTrue);
+    }
+    expect(await _sql("SELECT count(*) FROM sct_financial_snapshot_private.rows "
+        "WHERE snapshot_id='$warmSid'"), '0');
+    stdout.writeln('PASS: M612 CAPTURE exact M83 history, signed warm control');
+    await _runM612CaptureArms(
+      financialEvent: financialEvent,
+      openPaged: openPaged,
+      closePaged: closePaged,
+      setIdentityCandidate: setIdentity,
+    );
+  } finally {
+    try {
+      await setIdentity(true);
+      await assertM83();
+    } finally {
+      try {
+        if (client.auth.currentSession != null) await client.auth.signOut();
+      } finally {
+        await client.dispose();
+        storage.clear();
+      }
+    }
+  }
+}

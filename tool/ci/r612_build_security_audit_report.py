@@ -68,6 +68,8 @@ def _classify(schema: str, name: str) -> str:
 def main() -> None:
     rows = _inventory(_docker_db())
     public_rows = [r for r in rows if r.startswith("public|")]
+    if len(public_rows) != 77:
+        sys.exit(f"R612 historical public function inventory drift: {len(public_rows)} != 77")
     m84_names = {
         "sct_reject_revoked_session",
         "sct_session_is_live",
@@ -77,6 +79,7 @@ def main() -> None:
         "# R6.12 — Auditoria SECURITY DEFINER (descartável 83/83)\n",
         f"\nFunções executáveis por `authenticated` em `public`: **{len(public_rows)}**.\n",
         "Insumo bruto: `docs/r612-security-definer-audit.csv`.\n",
+        "\nTriagem automatizada, não homologação individual. Dependências de catálogo não abrangem todas as referências PL/pgSQL ou SQL dinâmico.\n",
         "\n## Funções históricas (`public`)\n",
         "\n| Função | Finalidade | Owner | ACL / escopo | search_path | Dependências | Riscos |\n",
         "|--------|------------|-------|--------------|-------------|--------------|--------|\n",
@@ -88,7 +91,7 @@ def main() -> None:
         schema, name = cols[0], cols[1]
         args = cols[2]
         owner = cols[3]
-        acl = cols[5] or "REVOKE ALL em PUBLIC; EXECUTE só authenticated"
+        acl = cols[5] or "ACL padrão (revisar privilégios efetivos)"
         deps = cols[6] or "—"
         sp_note = "vazio explícito" if cols[7] == "t" else "revisar definição"
         purpose = _classify(schema, name)
@@ -100,7 +103,7 @@ def main() -> None:
         if name in m84_names:
             continue
         parts.append(
-            f"| `{name}({args})` | {purpose} | {owner} | {acl[:80]} | {sp_note} | {deps[:60]} | {risk} |\n"
+            f"| `{name}({args})` | {purpose} | {owner} | {acl} | {sp_note} | {deps} | {risk} |\n"
         )
     parts.append("\n## Candidata M84 (separado)\n\n")
     parts.append(
