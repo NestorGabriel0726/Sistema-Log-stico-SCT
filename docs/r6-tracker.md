@@ -57,7 +57,8 @@ Investigated: [r6-capture-57014-investigation.md](r6-capture-57014-investigation
 
 | Tip | Result |
 |-----|--------|
-| `876edbb` | 10/11 success; realtime-transport failed (step 17). Counts 1518/1075/191 not read (logs 403). |
+| `533df41` | 11/11 success. Realtime step 17 success; 57014 did not recur. Counts 1518/1075/191 not read (logs 403). |
+| `876edbb` | 10/11 success; realtime-transport failed (step 17). |
 | `1918e38` | empty retrigger after recorded CAPTURE warm 57014 (~8004 ms). Timeout not raised. |
 | `844c208` | 11/11 success (older green tip) |
 | `ed571e4` | 11/11 success (empty after 57014 flake) |
@@ -67,7 +68,7 @@ Investigated: [r6-capture-57014-investigation.md](r6-capture-57014-investigation
 
 ## Status line
 
-**R6.3 local proof and portable AES-256 custody are recorded. Official CA DER matches. Hosted database unchanged (11155123 bytes, no SCT history). Realtime on `876edbb` is not green. Hosted apply still blocked. R6 not fully homologated. No R7/F5. Hold.**
+**OpenSSL AES-256-CBC custody accepted at `533df41`. 7-Zip attempts closed. Second physical copy still pending. Official Dashboard CA matches. `533df41` is 11/11; the 57014 warm-OPEN did not recur and no timeout, volume, or assert was changed. Hosted apply still blocked until explicit release. R6 not fully homologated. No R7/F5. Hold.**
 
 ## Remote preflight update — 2026-12-13
 

@@ -67,4 +67,4 @@ Depends on: [r61-infra-inventory.md](r61-infra-inventory.md), [r62-sizing.md](r6
 
 ## 8. Decision
 
-**R6.5 dry-run is prepared and not executed.** R6.6–R6.12 stay documentary until the same explicit release. No hosted write in this preparation.
+**R6.5 dry-run is prepared and not executed.** Checkpoint `533df41` completed 11/11 jobs, including the CAPTURE step. That result does not release the hosted apply. R6.6–R6.12 stay documentary until integral R6.3 sign-off and an explicit hosted-apply authorization. No hosted write in this preparation.

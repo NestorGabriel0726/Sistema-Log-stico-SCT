@@ -81,4 +81,14 @@ Supporting evidence:
 
 ## 7. Local re-proof this environment
 
-Docker **unavailable** in agent VM → cannot re-run local CAPTURE here. Authority remains CI (`ed571e4` recovered flake; current tip `844c208` 11/11).
+Docker **unavailable** in the earlier agent VM. Authority remains the GitHub job, not a local re-run of the 5001 CAPTURE.
+
+## 8. Recurrence on the R6.3 docs tips
+
+| Tip | Realtime | Recorded signal |
+|-----|----------|-----------------|
+| `7720cd5` | failure | docs tip; empty retrigger `b827a4e` was cancelled by the next merge |
+| `876edbb` | failure, job `151374265645`, step 17 | commit `1918e38` records warm OPEN after M82→original RLS, ~8004 ms, SQLSTATE 57014 |
+| `533df41` | **success**, job `151381884553`, step 17 success 03:54:30Z–04:06:29Z | diagnostics step skipped; 57014 did not recur |
+
+No timeout was raised, no volume was reduced, and no assert was weakened. The 8s `statement_timeout` stays the gate. Step 17 is the step that greps the CAPTURE markers, including the fixed 8s root-volume path. It passed on this tip, so there is no failing assertion to change. The log body remains 403 without a token, so the millisecond line was not re-read; the job conclusion is the evidence. The residual class on docs-only tips remains. An empty retrigger is not a fix and was not used for `533df41`.
