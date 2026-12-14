@@ -23,6 +23,8 @@ BEGIN
 END;
 $guard$;
 
+BEGIN;
+
 CREATE SCHEMA IF NOT EXISTS sct_session_private;
 REVOKE ALL ON SCHEMA sct_session_private FROM PUBLIC, anon, authenticated;
 
@@ -190,3 +192,13 @@ BEGIN
   END IF;
 END;
 $realtime$;
+
+DO $abort$
+BEGIN
+  IF coalesce(trim(current_setting('sct.m84.induced_abort', true)), '') = '1' THEN
+    RAISE EXCEPTION 'M84_INDUCED_ABORT';
+  END IF;
+END;
+$abort$;
+
+COMMIT;

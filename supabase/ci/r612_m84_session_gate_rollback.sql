@@ -16,6 +16,8 @@ BEGIN
 END;
 $guard$;
 
+BEGIN;
+
 CREATE OR REPLACE FUNCTION public.can_access_receipt_storage_path(p_object_name text, p_action text)
 RETURNS boolean LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path='' AS $$
 DECLARE v_parts text[]; v_event uuid; v_payment uuid; v_action text; v_status public.payment_status;
@@ -45,8 +47,26 @@ $$;
 REVOKE ALL ON FUNCTION public.can_access_receipt_storage_path(text, text) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.can_access_receipt_storage_path(text, text) TO authenticated, service_role;
 
-ALTER ROLE authenticator RESET pgrst.db_pre_request;
+DO $restore$
+DECLARE
+  prev text := '';
+BEGIN
+  BEGIN
+    prev := btrim(pg_catalog.pg_read_file('/tmp/m84-pre-request.txt'));
+  EXCEPTION
+    WHEN OTHERS THEN
+      prev := coalesce(trim(current_setting('sct.m84.prev_pre_request', true)), '');
+  END;
+  IF coalesce(prev, '') <> '' THEN
+    EXECUTE format('ALTER ROLE authenticator SET pgrst.db_pre_request TO %L', prev);
+  ELSE
+    ALTER ROLE authenticator RESET pgrst.db_pre_request;
+  END IF;
+END;
+$restore$;
 DROP POLICY IF EXISTS r612_realtime_live_session ON realtime.messages;
 DROP FUNCTION IF EXISTS public.sct_reject_revoked_session();
 DROP FUNCTION IF EXISTS public.sct_session_is_live();
 DROP FUNCTION IF EXISTS sct_session_private.session_is_live();
+
+COMMIT;

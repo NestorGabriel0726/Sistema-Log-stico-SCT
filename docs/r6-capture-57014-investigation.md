@@ -92,3 +92,19 @@ Docker **unavailable** in the earlier agent VM. Authority remains the GitHub job
 | `533df41` | **success**, job `151381884553`, step 17 success 03:54:30Z–04:06:29Z | diagnostics step skipped; 57014 did not recur |
 
 No timeout was raised, no volume was reduced, and no assert was weakened. The 8s `statement_timeout` stays the gate. Step 17 is the step that greps the CAPTURE markers, including the fixed 8s root-volume path. It passed on this tip, so there is no failing assertion to change. The log body remains 403 without a token, so the millisecond line was not re-read; the job conclusion is the evidence. The residual class on docs-only tips remains. An empty retrigger is not a fix and was not used for `533df41`.
+
+## 9. Recurrence — R6.12 checkpoint `9b15c87` (job `151686630996`)
+
+| Field | Value |
+|-------|-------|
+| Workflow | realtime-transport (hosted smoke) |
+| Job | `151686630996` |
+| Stage | `r42c2b_root_volume_baseline_warm` |
+| Signal | `R42C2B_OPEN mode=event outcome=error postgrest code=57014 elapsed_ms=8006` |
+| M84 on São Paulo | **not applied** (83/83 historical only) |
+
+**Interpretation (unchanged class):** warm OPEN after identity-candidate restore still executes `open_snapshot` under the fixed **8 s** SQL `statement_timeout` with **5001** roots / **25013** rows. ~8006 ms is consistent with statement cancel, not PostgREST misconfiguration. Allow-public Realtime was already disabled by the operator; this failure is independent of Realtime public join policy.
+
+**Required follow-up (R6.12):** collect failure-only diagnostics when the stage reds (`R42C2B db/rest diagnostic_counts`, plan/hash markers already in harness); run the same warm stage on a **local disposable 83-migration** database with and without **M84 candidate** applied to see whether session-gate / receipt-path changes shift capture latency (expected: negligible for OPEN path). No timeout↑, no volume↓, no assert weaken.
+
+**M84 local latency note (2026-12-14):** M84 candidate SQL proof on disposable `83|20261213005021` does not install identity-set RLS; CAPTURE comparison remains **M82-installed vs original RLS**, not “São Paulo + M84”.

@@ -37,11 +37,17 @@ run_file() {
 }
 history="$(run_at "SELECT count(*)::text || '|' || max(version) FROM supabase_migrations.schema_migrations")"
 test "$history" = "83|20261213005021"
+prev="$(run_at "SELECT coalesce((SELECT split_part(cfg, '=', 2) FROM pg_roles r, unnest(coalesce(r.rolconfig, ARRAY[]::text[])) cfg WHERE r.rolname='authenticator' AND cfg LIKE 'pgrst.db_pre_request=%' LIMIT 1), '')")"
+docker exec "$name" sh -c "printf '%s' '$prev' > /tmp/m84-pre-request.txt"
 run_file supabase/ci/r612_m84_session_gate.sql
 run_file supabase/ci/r612_m84_session_gate_test.sql
 run_file supabase/ci/r612_m84_session_gate_rollback.sql
 left="$(run_at "SELECT count(*) FROM pg_roles r, unnest(coalesce(r.rolconfig, ARRAY[]::text[])) cfg WHERE r.rolname='authenticator' AND cfg LIKE 'pgrst.db_pre_request=%'")"
-test "$left" = "0"
+if test -n "$prev"; then
+  test "$left" = "1"
+else
+  test "$left" = "0"
+fi
 history="$(run_at "SELECT count(*)::text || '|' || max(version) FROM supabase_migrations.schema_migrations")"
 test "$history" = "83|20261213005021"
 echo "PASS: M84 local proof applied, asserted and rolled back"

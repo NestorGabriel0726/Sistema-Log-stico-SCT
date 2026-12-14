@@ -1522,7 +1522,12 @@ jobs:
         if: github.ref == 'refs/heads/sct/r5-integrated'
         run: |
           bash -n tool/ci/r612_m84_local_proof.sh
+          bash -n tool/ci/r612_m84_atomic_proof.sh
+          bash -n tool/ci/r612_m84_integrated_proof.sh
           PGPORT=54322 bash tool/ci/r612_m84_local_proof.sh
+          PGPORT=54322 bash tool/ci/r612_m84_atomic_proof.sh
+          pip install --quiet websockets
+          bash tool/ci/r612_m84_integrated_proof.sh
 
       - name: Stop local Supabase stack and clean up resources
         if: always()

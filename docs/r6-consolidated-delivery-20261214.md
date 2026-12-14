@@ -1,6 +1,6 @@
 # R6 — Entrega consolidada (auditoria)
 
-HEAD de referência após sincronização: `0497051` e trabalho local subsequente nesta sessão. **R6 integral não está homologada por este agente.**
+HEAD de referência: checkpoint auditado `9b15c8772cfdf2586b32ce75d663f8570e0000a6` + trabalho R6.12 nesta sessão (ainda não publicado até commit). **R6 integral não está homologada.**
 
 ## Estado aceito
 
@@ -19,7 +19,7 @@ HEAD de referência após sincronização: `0497051` e trabalho local subsequent
 
 ## M84 — diff funcional (candidato)
 
-Arquivos: `supabase/ci/r612_m84_session_gate.sql`, `r612_m84_session_gate_test.sql`, `r612_m84_session_gate_rollback.sql`, `tool/ci/r612_m84_local_proof.sh`, `tool/ci/r612_m84_http_proof.py`.
+Arquivos: `supabase/ci/r612_m84_session_gate.sql`, `*_test.sql`, `*_rollback.sql`, `r612_m84_catalog_fingerprint.sql`, `tool/ci/r612_m84_local_proof.sh`, `r612_m84_atomic_proof.sh`, `r612_m84_integrated_proof.sh`, `r612_m84_http_proof.py`, `r612_m84_realtime_local_proof.py`, `r612_m84_storage_api_proof.py` (matriz parcial; fixture por env).
 
 - `CREATE OR REPLACE` em `can_access_receipt_storage_path` **sem mudar OID**; três políticas dependentes verificadas no teste.
 - Grant de `sct_session_private.session_is_live()` ao **owner** da função de comprovante (commit `8b5da81`).
@@ -27,25 +27,32 @@ Arquivos: `supabase/ci/r612_m84_session_gate.sql`, `r612_m84_session_gate_test.s
 - Sessão: `auth.sessions` + `banned_until` + claims; `anon` e `service_role` isentos no gate.
 - Policy restritiva opcional em `realtime.messages` para ambiente descartável com M84.
 - Marcador `/tmp/sct-m84-disposable` + histórico 83/83 obrigatórios para apply.
+- Apply/rollback envolvidos em `BEGIN`/`COMMIT`; abort induzido via `sct.m84.induced_abort` não altera fingerprint.
+- Rollback restaura `pgrst.db_pre_request` a partir de `/tmp/m84-pre-request.txt` (não sobrescreve hook anterior em silêncio).
 
-Provas descartáveis executadas nesta missão:
+Provas descartáveis executadas (2026-12-14):
 
-- `PGPORT=54342 bash tool/ci/r612_m84_local_proof.sh` → **PASS** (apply, assertivas, rollback).
-- PostgREST HTTP (sessão anterior): vivo 200; revogado 403 `SESSION_REVOKED`; rollback restaura 200.
+| Prova | Resultado |
+|-------|-----------|
+| `PGPORT=54342 bash tool/ci/r612_m84_local_proof.sh` | **PASS** |
+| `PGPORT=54342 bash tool/ci/r612_m84_atomic_proof.sh` | **PASS** (fingerprint, induced abort, marker guard) |
+| PostgREST HTTP efêmero (sessão anterior) | 200 vivo → 403 `SESSION_REVOKED` → rollback 200 |
+| `r612_m84_http_proof.py` | Assertivas `ASSERT_FAIL` em cenários synthetic/gotrue (apenas localhost) |
+| `r612_hosted_realtime_public_reject.py` | Exige REST saudável + `phx_reply` ref=1 status=error; rede/TLS → exit 2 |
+
+CI (`supabase-database-validation.yml`, branch `sct/r5-integrated`): `local_proof` + `atomic_proof` + `integrated_proof` (Kong/Auth HTTP + Realtime local; Storage skipped sem fixture).
 
 Pendentes antes de autorizar hospedagem:
 
-- Storage API real com upload de objeto novo (coordenador) e negativas (caphelp, externo) no stack completo + M84.
-- Realtime com M84: WebSocket após revogação e cache (só descartável com Realtime + gate).
-- Medição de regressão CAPTURE com candidato aplicado localmente (sem alterar limite 8 s).
+- Storage API completo (P3): fixture SQL + usuários Auth reais, GC M81, concorrência, JWT revogado, revogação de atribuição — `SCT_M84_SKIP_STORAGE=1` no CI até fixture existir.
+- Realtime hospedado: reexecutar job com script corrigido (57014 em `r42c2b_root_volume_baseline_warm` job `151686630996` permanece classe CAPTURE, ver §9 do doc 57014).
+- Medição CAPTURE local com M84 aplicada (sem alterar limite 8 s).
 
 ## R6.6 — Autenticação
 
 Separado e comprovado em rodadas anteriores: confirmação administrativa ≠ link; `generate_link` + verify + login com a mesma senha.
 
-**Callback e sessão pelo app:** `lib/core/config/auth_redirect.dart` usa `Uri.base.origin` na web e deep link `com.projeto_nestor.transport_logistics://login-callback/` no mobile. Exige URL de redirect cadastrada no painel Auth de São Paulo. Bloqueio atual: redirect efetivo do hosted aponta para `localhost:3000` se não houver override; callback local HTTP não recebeu o fragmento na prova anterior.
-
-**Intervenção humana:** cadastrar redirect do operador (ex. origem do `flutter run -d chrome` ou deep link) no Dashboard Auth; depois exercitar `supabase_auth_repository` com link real.
+**URLs exatas:** ver `docs/r612-auth-callback-urls.md` (web: `http://localhost:8080` / `http://127.0.0.1:8080` alinhados ao servidor de `build/web`; mobile: `com.projeto_nestor.transport_logistics://login-callback/` e `://invite`).
 
 ## R6.7 — Segurança (amostra hosted)
 
@@ -53,7 +60,7 @@ Separado e comprovado em rodadas anteriores: confirmação administrativa ≠ li
 - `peek_environment_invitation` executável por `anon`: **1**.
 - Teste M84: `anon` chama `peek_environment_invitation` com token inválido e recebe erro de negócio, não `SESSION_REVOKED`.
 
-Auditoria linha a linha dos 77: pendente de relatório dedicado (search_path vazio, identity, scope) sem migration.
+Consulta reprodutível: `supabase/ci/r612_security_definer_inventory.sql` (colunas schema, nome, owner, ACL, dependências). No disposable 83|20261213005021: **77** em `public` + peek `anon` em `peek_environment_invitation`; relatório narrativo linha a linha ainda não anexado ao doc.
 
 ## R6.8 — Storage
 
