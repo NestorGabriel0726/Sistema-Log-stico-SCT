@@ -1,5 +1,6 @@
 -- Domain fixture for M84 integrated Storage/Auth proofs (disposable stacks only).
 \set ON_ERROR_STOP on
+BEGIN;
 DO $$
 BEGIN
   IF to_regprocedure('public.sct_reject_revoked_session()') IS NULL THEN
@@ -27,7 +28,8 @@ INSERT INTO public.congregation_members (congregation_id, user_id, role, status)
   ('e6128400-0000-4000-8000-000000000008', 'e6128400-0000-4000-8000-000000000003', 'MEMBER', 'ACTIVE'),
   ('e6128400-0000-4000-8000-000000000008', 'e6128400-0000-4000-8000-000000000004', 'MEMBER', 'ACTIVE'),
   ('e6128400-0000-4000-8000-000000000008', 'e6128400-0000-4000-8000-000000000005', 'MEMBER', 'ACTIVE'),
-  ('e6128400-0000-4000-8000-000000000009', 'e6128400-0000-4000-8000-000000000006', 'MEMBER', 'ACTIVE')
+  ('e6128400-0000-4000-8000-000000000009', 'e6128400-0000-4000-8000-000000000006', 'MEMBER', 'ACTIVE'),
+  ('e6128400-0000-4000-8000-000000000008', '11111111-1111-4111-8111-111111111111', 'MEMBER', 'ACTIVE')
 ON CONFLICT DO NOTHING;
 
 INSERT INTO public.events (id, congregation_id, theme, type, start_date, end_date, daily_fare_cents, minimum_paying_age, status, created_by)
@@ -70,19 +72,44 @@ INSERT INTO public.access_assignment_vehicles (assignment_id, vehicle_id) VALUES
   ('e6128400-0000-4000-8000-000000000033', 'e6128400-0000-4000-8000-000000000012')
 ON CONFLICT DO NOTHING;
 
-INSERT INTO public.event_passengers (id, event_id, document_number, full_name_snapshot, congregation_snapshot, birth_date_snapshot, phone_snapshot)
-VALUES ('e6128400-0000-4000-8000-000000000040', 'e6128400-0000-4000-8000-000000000010', 'M84DOC', 'Passenger M84', 'M84INT', '2000-01-01', '000')
+-- Use the actual M83 domain graph, including the mandatory person FK.
+INSERT INTO public.people (id, congregation_id, full_name, normalized_name, document_type, document_number, birth_date)
+VALUES ('e6128400-0000-4000-8000-000000000041', 'e6128400-0000-4000-8000-000000000008',
+        'Passenger M84', public.normalize_text('Passenger M84'), 'OTHER', 'M84DOC', '2000-01-01')
 ON CONFLICT (id) DO NOTHING;
 
-INSERT INTO public.passages (id, event_id, status, created_by) VALUES
-  ('e6128400-0000-4000-8000-000000000050', 'e6128400-0000-4000-8000-000000000010', 'ACTIVE', 'e6128400-0000-4000-8000-000000000002')
+INSERT INTO public.event_passengers (id, event_id, person_id, full_name_snapshot, document_type_snapshot, document_number_snapshot, birth_date_snapshot, category)
+VALUES ('e6128400-0000-4000-8000-000000000040', 'e6128400-0000-4000-8000-000000000010',
+        'e6128400-0000-4000-8000-000000000041', 'Passenger M84', 'OTHER', 'M84DOC', '2000-01-01', 'ADULT')
 ON CONFLICT (id) DO NOTHING;
 
-INSERT INTO public.passage_passengers (passage_id, passenger_id) VALUES
+INSERT INTO public.passenger_days (event_passenger_id, event_day_id)
+VALUES ('e6128400-0000-4000-8000-000000000040', 'e6128400-0000-4000-8000-000000000011')
+ON CONFLICT DO NOTHING;
+
+INSERT INTO public.passages (id, event_id, buyer_person_id, buyer_name_snapshot, status, created_by) VALUES
+  ('e6128400-0000-4000-8000-000000000050', 'e6128400-0000-4000-8000-000000000010',
+   'e6128400-0000-4000-8000-000000000041', 'Passenger M84', 'ACTIVE', 'e6128400-0000-4000-8000-000000000002')
+ON CONFLICT (id) DO NOTHING;
+
+INSERT INTO public.passage_passengers (passage_id, event_passenger_id) VALUES
   ('e6128400-0000-4000-8000-000000000050', 'e6128400-0000-4000-8000-000000000040')
 ON CONFLICT DO NOTHING;
 
-INSERT INTO public.payments (id, passage_id, amount_cents, payment_method, status, payer_name_snapshot, created_by) VALUES
+INSERT INTO public.payments (id, passage_id, amount_cents, payment_method, status, payer_name_snapshot, registered_by) VALUES
   ('e6128400-0000-4000-8000-000000000020', 'e6128400-0000-4000-8000-000000000050', 10000, 'PIX', 'ACTIVE', 'Payer A', 'e6128400-0000-4000-8000-000000000002'),
   ('e6128400-0000-4000-8000-000000000021', 'e6128400-0000-4000-8000-000000000050', 10000, 'PIX', 'ACTIVE', 'Payer B', 'e6128400-0000-4000-8000-000000000002')
 ON CONFLICT (id) DO NOTHING;
+
+DO $fixture$
+BEGIN
+  IF (SELECT count(*) FROM public.payments p JOIN public.passages g ON g.id=p.passage_id
+      JOIN public.passage_passengers pp ON pp.passage_id=g.id
+      JOIN public.event_passengers ep ON ep.id=pp.event_passenger_id
+      JOIN public.passenger_days pd ON pd.event_passenger_id=ep.id
+      WHERE g.id='e6128400-0000-4000-8000-000000000050' AND p.status='ACTIVE') <> 2 THEN
+    RAISE EXCEPTION 'M84_FIXTURE_DOMAIN_GRAPH';
+  END IF;
+END;
+$fixture$;
+COMMIT;

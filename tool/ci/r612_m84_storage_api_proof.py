@@ -1,6 +1,7 @@
 """Full Storage API matrix with M84 active on localhost Kong."""
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import os
@@ -118,12 +119,19 @@ def _expect_denied(token: str, method: str, path: str) -> None:
         pass
 
 
+def _subject(token: str) -> str:
+    payload = token.split(".")[1]
+    claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+    return str(uuid.UUID(claims["sub"]))
+
+
 def _insert_metadata(token: str, payment_id: str, path: str, file_name: str) -> None:
     row = {
         "payment_id": payment_id,
         "storage_path": path,
         "file_name": file_name,
         "mime_type": "image/png",
+        "uploaded_by": _subject(token),
     }
     status, body = _call("POST", "/rest/v1/payment_receipts", token, json.dumps(row).encode())
     if status not in (200, 201):
@@ -136,6 +144,7 @@ def _metadata_denied(token: str, payment_id: str, path: str) -> None:
         "storage_path": path,
         "file_name": "denied.png",
         "mime_type": "image/png",
+        "uploaded_by": _subject(token),
     }
     status, body = _call("POST", "/rest/v1/payment_receipts", token, json.dumps(row).encode())
     if status in (200, 201) or status >= 500:
@@ -236,13 +245,13 @@ def _storage_delete(token: str, path: str) -> None:
         sys.exit(f"ASSERT_FAIL:storage_delete_{status}:{body[:80]!r}")
 
 
-def _gc_m81_roundtrip(suffix: str, coord_token: str) -> None:
-    orphan = f"{EVENT}/{PAY_B}/m84-gc-orphan-{suffix}.png"
+def _gc_m81_roundtrip(coord_token: str, worker_token: str) -> None:
+    orphan = f"{EVENT}/{PAY_B}/{uuid.uuid4()}.png"
     _upload(coord_token, orphan)
     if _executor(f"{SCHEMA}.executor_claim('{orphan}')") != "too_young":
         sys.exit("ASSERT_FAIL:gc_grace_too_young")
     _sql(
-        f"UPDATE storage.objects SET created_at = now() - interval '48 hours' "
+        f"UPDATE storage.objects SET created_at = now() - interval '48 hours', updated_at = now() - interval '48 hours' "
         f"WHERE bucket_id='payment-receipts' AND name='{orphan}'"
     )
     claimed = _executor(f"{SCHEMA}.executor_claim('{orphan}')")
@@ -254,8 +263,8 @@ def _gc_m81_roundtrip(suffix: str, coord_token: str) -> None:
     dispatched = _executor(f"{SCHEMA}.executor_dispatch('{orphan}')::int")
     if dispatched != "1":
         sys.exit(f"ASSERT_FAIL:gc_dispatch_{dispatched}")
-    service = os.environ["SCT_M84_SERVICE_ROLE_KEY"]
-    _storage_delete(service, orphan)
+    # Real restricted Auth worker, never a service_role bypass.
+    _storage_delete(worker_token, orphan)
     complete = _sql_scalar(f"SELECT {SCHEMA}.complete('{orphan}')::int")
     if complete != "1":
         sys.exit(f"ASSERT_FAIL:gc_complete_{complete}")
@@ -287,7 +296,9 @@ def main() -> None:
     _upload(coord, path_coord)
     _insert_metadata(coord, PAY_B, path_coord, f"m84-coord-{suffix}.png")
     _metadata_get_ok(helper, path_coord)
-    _metadata_denied(helper, PAY_B, f"{EVENT}/{PAY_B}/m84-meta-denied-{suffix}.png")
+    denied_metadata_path = f"{EVENT}/{PAY_B}/{uuid.uuid4()}.png"
+    _upload(coord, denied_metadata_path)
+    _metadata_denied(helper, PAY_B, denied_metadata_path)
     _download_ok(helper, path_admin)
     _expect_denied(helper, "POST", path_denied_write)
     _expect_denied(captain, "GET", path_admin)
@@ -316,17 +327,22 @@ def main() -> None:
     _logout(revoked)
     _expect_denied(revoked, "GET", path_admin)
     _expect_denied(revoked, "POST", f"{EVENT}/{PAY_A}/m84-revoked-upload-{suffix}.png")
-    _metadata_denied(revoked, PAY_A, f"{EVENT}/{PAY_A}/m84-meta-revoked-{suffix}.png")
+    _metadata_denied(revoked, PAY_A, path_admin)
 
     _sql(
         f"UPDATE {SCHEMA}.worker_identity SET user_id = '{GC_WORKER}', "
         "native_expiry_verified = true, enabled = true WHERE singleton"
     )
-    worker = _login("m84-gc_worker@example.com", pw)
-    _gc_m81_roundtrip(suffix, coord)
-    _download_ok(helper_live, path_coord)
-    _metadata_get_ok(helper_live, path_coord)
-    _expect_denied(worker, "POST", f"{EVENT}/{PAY_B}/m84-worker-upload-{suffix}.png")
+    try:
+        worker = _login("m84-gc_worker@example.com", pw)
+        # Global logout revoked the original coordinator's sessions as well.
+        fresh_coord = _login("m84-coordinator@example.com", pw)
+        _gc_m81_roundtrip(fresh_coord, worker)
+        _download_ok(helper_live, path_coord)
+        _metadata_get_ok(helper_live, path_coord)
+        _expect_denied(worker, "POST", f"{EVENT}/{PAY_B}/m84-worker-upload-{suffix}.png")
+    finally:
+        _sql(f"UPDATE {SCHEMA}.worker_identity SET enabled = false WHERE singleton")
     print(json.dumps({"storage": "matrix_ok", "suffix": suffix, "gc": "m81_orphan_roundtrip"}))
 
 

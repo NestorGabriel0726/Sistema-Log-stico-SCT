@@ -116,14 +116,21 @@ def main() -> None:
             },
         )
         anon = _jwt(secret, {"role": "anon", "exp": now + 600})
+        token_file = os.environ["SCT_M84_GOTRUE_TOKEN_FILE"] + ".synthetic"
         if os.environ.get("SCT_M84_SUBPHASE") == "before":
+            with open(token_file, "w", encoding="utf-8") as handle:
+                handle.write(live)
             s, anon_body = _rest_token_call(rest, "GET", "/congregations?select=id", anon)
             _assert(s in (401, 403) or (s == 200 and anon_body.strip() in ("[]", "")), "anon_unexpected_access")
-            s, _ = _rest_token_call(rest, "GET", "/congregations?select=id", live)
+            s, body = _rest_token_call(rest, "GET", "/congregations?select=id", live)
             _assert_ok(s)
+            _assert(any(r.get("id") == "e6128400-0000-4000-8000-000000000008" for r in json.loads(body)), "synthetic_live_member_visible")
             s, _ = _rest_token_call(rest, "POST", "/rpc/get_my_congregations", live, {})
             _assert_ok(s)
         else:
+            with open(token_file, encoding="utf-8") as handle:
+                live = handle.read().strip()
+            _assert(live, "empty_synthetic_token_file")
             s, b = _rest_token_call(rest, "GET", "/congregations?select=id", live)
             _assert_revoked(s, b)
             s, b = _rest_token_call(rest, "POST", "/rpc/get_my_congregations", live, {})

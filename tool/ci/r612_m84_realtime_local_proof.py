@@ -129,13 +129,13 @@ def _join(topic: str, jwt: str | None, *, private: bool, pg_changes: bool = Fals
     payload = {
         "config": {
             "broadcast": {"ack": False, "self": False},
-            "presence": {"enabled": False},
+            "presence": {"key": "", "enabled": False},
             "postgres_changes": changes,
             "private": private,
         },
         "access_token": jwt or os.environ["SCT_M84_ANON_KEY"],
     }
-    ws.send(json.dumps({"topic": topic, "event": "phx_join", "payload": payload, "ref": "1"}))
+    ws.send(json.dumps({"topic": topic, "event": "phx_join", "payload": payload, "ref": "1", "join_ref": "1"}))
     raw = ws.recv(timeout=15)
     return json.loads(raw), ws
 
@@ -152,6 +152,7 @@ def main() -> None:
     )
     live = _jwt(SYNTH_SESSION)
     before = _join(TOPIC_PUBLIC, None, private=False)
+    before[1].close()
     if (before[0].get("payload") or {}).get("status") != "error":
         sys.exit("ASSERT_FAIL:public_join_not_denied")
 
@@ -162,35 +163,53 @@ def main() -> None:
     if reply.get("status") != "ok":
         sys.exit(f"ASSERT_FAIL:private_join_status:{reply.get('status')}")
 
+    # Join acknowledgment alone is not CDC readiness. Require actual positive
+    # delivery of a valid ACCESS notification before the revocation diagnostic.
+    import uuid
+    positive_id = str(uuid.uuid4())
+    congregation = "e6128400-0000-4000-8000-000000000008"
+    def insert_probe(probe_id: str) -> None:
+        _sql(f"""INSERT INTO public.notifications
+          (id, recipient_user_id, congregation_id, type, title, body, occurrence_key, audience)
+          VALUES ('{probe_id}', '{SYNTH_USER}', '{congregation}', 'ACCESS_REVOKED',
+                  'm84 rt probe', 'disposable', 'm84:' || '{probe_id}', 'ACCESS')""")
+
+    def receive_until(predicate, seconds: int) -> bool:
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline:
+            try:
+                frame = json.loads(ws.recv(timeout=max(0.001, deadline - time.monotonic())))
+            except TimeoutError:
+                return False
+            if predicate(frame):
+                return True
+        return False
+
+    def is_probe(frame: dict, probe_id: str) -> bool:
+        payload = frame.get("payload") or {}
+        data = payload.get("data") or {}
+        return frame.get("event") == "postgres_changes" and (data.get("record") or {}).get("id") == probe_id
+
+    if not receive_until(lambda f: f.get("event") == "system" and (f.get("payload") or {}).get("extension") == "postgres_changes" and (f.get("payload") or {}).get("status") == "ok", 15):
+        sys.exit("ASSERT_FAIL:private_cdc_not_ready")
+    insert_probe(positive_id)
+    if not receive_until(lambda f: is_probe(f, positive_id), 15):
+        sys.exit("ASSERT_FAIL:private_cdc_positive_control")
+
     _sql(f"DELETE FROM auth.sessions WHERE id = '{SYNTH_SESSION}';")
     held = live
     post_revoke_cdc = "not_observed"
-    _sql(
-        f"""
-        INSERT INTO public.notifications (id, recipient_user_id, type, title, body, data)
-        VALUES (
-          'd6128400-0000-4000-8000-000000000099',
-          '{SYNTH_USER}',
-          'ACCESS_REVOKED',
-          'm84 rt probe',
-          'post revoke',
-          '{{}}'::jsonb
-        ) ON CONFLICT (id) DO NOTHING;
-        """
-    )
-    try:
-        msg = json.loads(ws.recv(timeout=3))
-        if msg.get("event") == "postgres_changes":
-            post_revoke_cdc = "observed"
-    except Exception:
-        post_revoke_cdc = "not_observed"
+    negative_id = str(uuid.uuid4())
+    insert_probe(negative_id)
+    if receive_until(lambda f: is_probe(f, negative_id), 3):
+        post_revoke_cdc = "observed"
     # Existing socket may remain admitted; record heartbeat still works.
     ws.send(json.dumps({"topic": "phoenix", "event": "heartbeat", "payload": {}, "ref": "2"}))
-    hb = json.loads(ws.recv(timeout=10))
-    hb_ok = (hb.get("payload") or {}).get("status") == "ok"
+    hb_ok = receive_until(lambda f: f.get("event") == "phx_reply" and str(f.get("ref")) == "2" and (f.get("payload") or {}).get("status") == "ok", 10)
     ws.close()
 
-    after_reply, _ = _join(TOPIC_PRIVATE, held, private=True)
+    after_reply, after_ws = _join(TOPIC_PRIVATE, held, private=True)
+    after_ws.close()
     after_status = (after_reply.get("payload") or {}).get("status")
     if after_status == "ok":
         sys.exit("ASSERT_FAIL:rejoin_after_revoke_accepted")
@@ -204,7 +223,8 @@ def main() -> None:
         """
     )
     fresh = _jwt(new_session)
-    fresh_reply, _ = _join(TOPIC_PRIVATE, fresh, private=True)
+    fresh_reply, fresh_ws = _join(TOPIC_PRIVATE, fresh, private=True)
+    fresh_ws.close()
     if (fresh_reply.get("payload") or {}).get("status") != "ok":
         sys.exit("ASSERT_FAIL:fresh_session_private_join")
 
@@ -213,6 +233,7 @@ def main() -> None:
             {
                 "public": "rejected",
                 "private_live": "ok",
+                "positive_cdc": "observed",
                 "open_ws_heartbeat_after_revoke": hb_ok,
                 "open_ws_post_revoke_cdc": post_revoke_cdc,
                 "rejoin_revoked_jwt": after_status,

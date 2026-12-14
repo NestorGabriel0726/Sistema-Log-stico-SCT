@@ -34,7 +34,7 @@ docker exec "$SCT_M84_DB_CONTAINER" sh -c "printf '%s' '$prev' > /tmp/m84-pre-re
 cleanup() {
   r612_m84_rollback_if_active
   docker exec "$SCT_M84_DB_CONTAINER" rm -f /tmp/sct-m84-disposable /tmp/m84-pre-request.txt 2>/dev/null || true
-  rm -f "$SCT_M84_GOTRUE_TOKEN_FILE" 2>/dev/null || true
+  rm -f "$SCT_M84_GOTRUE_TOKEN_FILE" "$SCT_M84_GOTRUE_TOKEN_FILE.synthetic" 2>/dev/null || true
 }
 trap cleanup EXIT
 run_file supabase/ci/r612_m84_session_gate.sql
