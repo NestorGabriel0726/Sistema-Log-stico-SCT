@@ -279,6 +279,65 @@ Future<void> _verifyM612CaptureAfterM83(String key) async {
           stdout.writeln('R612_CAPTURE_ACTUAL_PLAN mode=$mode outcome=error ${_safeError(error)} elapsed_ms=${executionClock.elapsedMilliseconds}');
         }
       }
+
+      // A canceled EXPLAIN ANALYZE returns no actual node metrics. Localize
+      // its cost using the exact installed CTE definitions, not a reduced
+      // financial fixture or a replacement acceptance. The three targets
+      // cover root selection, passenger/day authorization, and payments/
+      // allocations. All relevant rows remain in scope for each target.
+      // The original full projection and all twelve arms above remain
+      // mandatory; these additional read-only observations are never gates.
+      const finalSelect = r'SELECT $4,pg_catalog.row_number() OVER (ORDER BY k,id),kind,id,body';
+      expect(projection.split(finalSelect),hasLength(2),reason:'R612 exact projection tail');
+      final ctes = projection.substring(0,projection.indexOf(finalSelect));
+      final componentRows = <String,num>{};
+      for (final optimized in [false,true]) {
+        await setIdentity(optimized);
+        final profile = optimized ? 'm82_identity' : 'original_rls';
+        for (final stage in ['roots','days','allocations']) {
+          final clock=Stopwatch()..start();
+          try {
+            final raw = await _sql("BEGIN READ ONLY; SET LOCAL ROLE sct_financial_snapshot_executor; "
+              "SET LOCAL statement_timeout='8s'; SET LOCAL plan_cache_mode='force_generic_plan'; "
+              "SET LOCAL request.jwt.claim.sub=''; SET LOCAL request.jwt.claims='$claims'; "
+              "PREPARE r612_component(uuid,uuid,uuid,uuid) AS $ctes SELECT * FROM $stage; "
+              "EXPLAIN (ANALYZE, BUFFERS, TIMING OFF, FORMAT JSON, SETTINGS) EXECUTE r612_component("
+              "'$_congregation','$financialEvent',NULL,'00000000-0000-4000-8000-000000000001'); ROLLBACK;");
+            final doc = (jsonDecode(raw) as List).single as Map;
+            final root = doc['Plan'] as Map;
+            final rows=root['Actual Rows'] as num;
+            if(stage=='roots') expect(rows,5001);
+            if(!optimized) {
+              componentRows[stage]=rows;
+            } else if(componentRows.containsKey(stage)) {
+              expect(rows,componentRows[stage],reason:'R612 diagnostic component parity');
+            }
+            final nodes=<List<Object?>>[];
+            void visit(Map node) {
+              final relation=node['Relation Name'];
+              final cte=node['CTE Name'];
+              if ((relation is String && ['events','passages','passage_passengers',
+                    'event_passengers','passenger_days','payments','payment_allocations'].contains(relation)) ||
+                  (cte is String && ['ctx','roots','links','payments','allocations',
+                    'passengers','days'].contains(cte))) {
+                nodes.add([relation??cte,node['Node Type'],node['Actual Rows'],
+                  node['Actual Loops'],node['Rows Removed by Filter']??0,
+                  node['Shared Hit Blocks']??0,node['Shared Read Blocks']??0]);
+              }
+              for(final child in (node['Plans'] as List? ?? const [])) {
+                visit(child as Map);
+              }
+            }
+            visit(root);
+            stdout.writeln('R612_CAPTURE_COMPONENT profile=$profile stage=$stage outcome=ok rows=$rows '
+              'execution_ms=${doc['Execution Time']} shared_hit=${root['Shared Hit Blocks']} '
+              'shared_read=${root['Shared Read Blocks']} nodes=$nodes');
+          } catch(error) {
+            stdout.writeln('R612_CAPTURE_COMPONENT profile=$profile stage=$stage outcome=error '
+              '${_safeError(error)} elapsed_ms=${clock.elapsedMilliseconds}');
+          }
+        }
+      }
     }
     Future<dynamic> openPaged(String eventId) async {
       expect(client.auth.currentSession!.accessToken == token, isTrue,
