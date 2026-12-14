@@ -199,3 +199,39 @@ Fingerprints observados no Database 152020794364 (não são homologação):
 ## CAPTURE — diagnóstico antecipado no caminho reprovado
 
 No HEAD 6b517494, Database 152056889672 e Realtime 152056889707 ainda em execução nas consultas desta revisão. Não presumir resultados. O caminho histórico warm pode falhar antes das medições de componentes dos braços M84. Novo diagnóstico exclusivamente após 57014, usando as definições CTE exatas de captureSql, sob executor sem bypass, transações READ ONLY e 8 s por observação. Compara days e allocations sob o mesmo JSON completo de JWT, com e sem GUC legado sub (contraste diagnóstico, nunca substituição do contexto HTTP). Registra somente contagens, tempos e buffers, verifica paridade de contagem quando ambos respondem e ausência de snapshots residuais. Não executa junto do gate, não repete o OPEN obrigatório, não modifica baseline, não reduz volume nem amplia timeout. O erro original continua propagado. Causa não demonstrada; não declarar correção definitiva. Novo código ainda requer CI.
+
+
+## Lote 9 — passagens, grupos familiares e substituições (13 revisões preliminares adicionais; 59/77)
+
+| Função | Fonte e controles examinados | Prova individual pendente |
+|---|---|---|
+| add_colo_passenger | 20261203150000: identidade, permissões edit_passages/manage_passages ou coordenação; lock passagem/evento, documento/nascimento, dias válidos, responsável pagante não Colo na mesma passagem, locks consultivos de deduplicação e auditoria. | Provar identidade duplicada concorrente, responsável/dias cruzados, cobertura financeira e regra contextual M79. |
+| remove_passenger_from_passage | 20261203160000: delete_passages ou coordenação; locks passagem/evento/passageiros/dias; impede último passageiro, responsável Colo, equipe, histórico operacional e pagamentos compartilhados/não destinados; recalcula valor e audita. | Provar rollback exato e corrida com pagamento/alocação, sem perda de histórico. |
+| replace_passenger_days | 20261203130000: identidade, permissão de edição, evento/passageiro ativos, dias pertencentes ao evento, histórico operacional e vínculos do responsável antes de substituir dias; auditoria. | Validar exclusão de dia pago, cobertura ativa, concorrência e vínculos Colo. |
+| update_passage_group | 20261203140000: passagem travada por id+evento, edit_passages/manage_passages ou coordenação; bloqueia remoção implícita, identidade duplicada, histórico e esperado inferior ao recebido; preserva responsável e dias. | Provar escopo, atomicidade do payload, cobertura e concorrência de pagamento; verificar contrato de auditoria. |
+| create_passage_group_detailed | 20261204040000: identidade; register_passages/manage_passages, permissão financeira separada para pagamento, evento travado, prazo/bypass restrito, dados de passageiro e responsável, metadados de pagamento e auditoria. | Ligar J03–J05, testar negativa de pagamento sem permissão, prazo, duplicação concorrente e rollback de grupo. |
+| create_passage_group | 20261204040000: wrapper SQL delega exclusivamente a create_passage_group_detailed, passa sete argumentos originais e quatro NULL de metadados. | Provar paridade de autorização e resultado do wrapper, inclusive revogação. |
+| allocate_passenger_for_day | 20261204060000: identidade, permissão operacional canônica, passagem/veículo/dia/passageiro travados e mesmo evento; responsável alocado, grupo no mesmo veículo, ponto obrigatório; delega allocate_passenger (contextual M79). | Provar J07 por assinatura, última vaga, cobertura, Colo contextual, rollback exato. |
+| relocate_travel_group | 20261204060000 + helper atualizado 20261204090000: valida grupo completo, locks ordenados, releitura ativa após lock, mesmo dia/passagem/veículo, permissão operacional, ponto obrigatório; chama relocate_passenger para cada membro. | Provar grupo parcial/stale, duas ordens concorrentes, capacidade e atomicidade de todos os membros. |
+| mark_passenger_desisted | 20261204060000: wrapper chama _mark_passenger_desisted_row (corpo 20261204050000), verifica dependentes Colo ativos após mutação; exceção reverte linha e auditoria. Helper autoriza coordenação, ajudante com allocate_passengers ou capitão/ajudante restrito ao veículo. | Provar rejeição de grupo incompleto e rollback, revogação, preservação de check-in/finanças; distinguir flags de check-in da regra de desistência. |
+| mark_travel_group_desisted | 20261204060000 + helper 20261204090000: grupo completo após locks/releitura; cada membro autorizado pelo helper de desistência, falha de um reverte todos. | Provar autorização granular de cada membro, ausência de mutação parcial e efeito de corrida stale. |
+| substitute_allocated_passenger | 20261204130000: permissão operacional, locks de ambas passagens, evento/veículo, mesmo contexto, responsável Colo, veículo ativo e cobertura financeira; desistência e alocação ou uso de existente, vínculos de substituição e auditoria. | Provar substituto existente, dias/veículos cruzados, preservação financeira e histórico J07. |
+| substitute_with_relocation | 20261204120000 + helper 20261204090000: permissão operacional, locks de passagens/veículos, grupo completo e responsável, desistência seguida de realocação atômica, vínculos de histórico. | Provar grupo parcial, concorrência, ausência de perda de vaga e rollback de toda transferência. |
+| substitute_new_passenger | 20261204120000: permissão operacional e edição de passagem, locks passagem/evento/veículo, cobertura, deduplicação por lock consultivo, cria Colo por RPC ou novo passageiro e delega substituição, preserva posição. | Provar falta de cobertura, documentos, duplicação concorrente e rollback de pessoa/passageiro/dia/passagem/alocação. |
+
+Fingerprints observados no Database 152020794364 (não equivalem à homologação):
+- add_colo_passenger: ecb5ec4e97a6f2f4b27f7b51bc83132b95697f0a799e9976e32ce8477d818357; service_role=true
+- remove_passenger_from_passage: 81a4317cdf595dc4af69846808c98561c4ed74e0f98841110ee87e8532619c6d; service_role=true
+- replace_passenger_days: 52044103e4fa6508225853d39065472bbf361eddc1d0802e4174aa070050e332; service_role=true
+- update_passage_group: a2378a8fd7bbf0ca5af2c2299c4e4ac7db7eb0f507af2285ff2f7987181f67e4; service_role=true
+- create_passage_group_detailed: 2d6ba9fccc60050df06f3ce5026e3f084af24ccb753b8319cad67d97f0f87358; service_role=true
+- create_passage_group: 661b8ee9331ae4f70b78d621219ca653623ce7ba54be5c1fa4f9783b49eff771; service_role=true
+- allocate_passenger_for_day: e7f85d217daf1bbe833d40530c5101e3e5842e888d8189b050d8addcbd83a0c2; service_role=true
+- relocate_travel_group: 6d2f3c42eedfc0bf42104b6ecf033f3354312a33a30c062d9095a726be38612b; service_role=true
+- mark_passenger_desisted: 3b5bc4268d7313cedf611f37a05c7823e024f8d2ba1fb5575ac6bc32c0bf846a; service_role=true
+- mark_travel_group_desisted: a65124c186ede5a6b3a562be56e09a5630e54beb748b2f51343763233c7f8ae1; service_role=true
+- substitute_allocated_passenger: e10a61f234f32cd8c718eaa4a3ef12732c29cbf8137cf6ee7b50b995341fd45d; service_role=true
+- substitute_with_relocation: 1ad835c74ec0a2b8bd7599f19941d44dd53c328dce4bcc4e5df2f5b8a005342c; service_role=true
+- substitute_new_passenger: b97b016ff12f25f76f1cfb2b11c07b357806c51b2e33b47b0debcc427f5ded46; service_role=true
+
+59/77 revisões preliminares, 18 restantes. Contagem condicionada à integração deste lote. Nenhuma mudança de código, migration, ACL, RLS ou ambiente hospedado. Database 49402797831 e Realtime 49402797966 cancelados antes de completar. No HEAD 7b99cf5, sete jobs verdes e quatro ainda ativos na última consulta; preservar HEAD até finalizar. O novo diagnóstico R612_EARLY_COMPONENT ainda não possui resultado confirmado. Este lote é preparado como commit candidato sem atualização de ref, para não cancelar CI em execução. Não declarar homologação individual nem CAPTURE corrigido.
