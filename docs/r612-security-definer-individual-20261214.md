@@ -235,3 +235,53 @@ Fingerprints observados no Database 152020794364 (não equivalem à homologaçã
 - substitute_new_passenger: b97b016ff12f25f76f1cfb2b11c07b357806c51b2e33b47b0debcc427f5ded46; service_role=true
 
 59/77 revisões preliminares, 18 restantes. Contagem condicionada à integração deste lote. Nenhuma mudança de código, migration, ACL, RLS ou ambiente hospedado. Database 49402797831 e Realtime 49402797966 cancelados antes de completar. No HEAD 7b99cf5, sete jobs verdes e quatro ainda ativos na última consulta; preservar HEAD até finalizar. O novo diagnóstico R612_EARLY_COMPONENT ainda não possui resultado confirmado. Este lote é preparado como commit candidato sem atualização de ref, para não cancelar CI em execução. Não declarar homologação individual nem CAPTURE corrigido.
+
+
+## Checkpoint 7b99cf5 — CI integral aprovado
+
+Database 152061764304: 77 registros de catálogo, R612_FINGERPRINT_BASELINE exact=77 differences=0 service_acl_exact=true; candidatas HTTP, identidade, oito corridas de convites, revogação idempotente, designação granular e rollbacks exatos. Firebase 152061790269 e Keystore 152061562193: cache exato, APK isolado debug/release, gates offline e instrumentação/F3 aprovados. Realtime 152061788560: 12/12 CAPTURE, 25013/251, 14 paridades M83, J01–J11, M81/M84 integradas e rollback exato; 6/6 workflows, 11/11 jobs. A original: 5553/5585/5569 ms; B: 3561/3568/3515; C: 3234/3285/3218; D: 3571/3548/3625. Warm original 4072 ms; M82 instalado 816 ms. Contexto completo JSON 877.590 ms, com sub 468.079 ms, mínimo 568.213 ms, completo reutilizado 801.847 ms. Componentes original/M82 roots 257.562/90.404 ms; days 2225.778/362.508 ms e buffers 260209/75272; allocations 1190.179/814.272 ms. R612_EARLY_COMPONENT não acionado no caminho verde, não homologar seu caminho de falha. Instabilidade histórica 57014 não definitivamente resolvida. Nenhum timeout, volume, hash ou contexto alterado.
+
+## Lote 10 — eventos, equipe, pessoas e dispositivos (18 revisões preliminares adicionais; 77/77)
+
+| Função | Fonte e controles examinados | Prova individual pendente |
+|---|---|---|
+| can_manage_congregation_people | 20261201120100: identidade, admin ou permissão de registro/edição em evento do ambiente; predicado sem DML. | Provar escopo entre congregações, revogação e efeito de permissão por evento sobre cadastro compartilhado. |
+| can_view_person | 20261201120200: nega nulos; autoridade de cadastro retorna true antes de verificar vínculo da pessoa; alternativa financeira verifica comprador/passageiro/responsável no ambiente. | Testar IDs misturados no predicado e RLS real; distinguir resposta booleana de exposição de registro, verificar consumidores. |
+| create_transport_event | 20261201120100: auth.uid, datas/tarifa, admin ativo explícito ou única congregação administrativa inferida; cria evento OPEN, dias e auditoria. | Negativas cruzadas, concorrência com revogação, limites de datas, rollback de dias e evento. |
+| update_transport_event | 20261110000000 + path endurecido 20261130180000: lock exclusivo, coordenação, datas/tarifa, impede remover dias com passageiros; atualiza flags/status e sequência de dias, audita. | Verificar transições de estado inclusive reabertura de arquivado, triggers de cobertura M79, revogação e preservação de histórico. |
+| get_event_team_details | 20261110000000 + path 20261130180000: membro do evento, leitura de event_staff legado com perfil/email/veículo e flags; nenhum DML. | Verificar escopo de dados pessoais e distinção entre flags legadas exibidas e autoridade efetiva do modelo novo. |
+| remove_event_staff | 20261201120200: coordenação, impede remover último coordenador legado, DELETE e auditoria; contagem sem lock explícito. | Provar concorrência das remoções, não reativação de fallback e sem confundir remoção de equipe com revogação de atribuições. |
+| update_staff_permissions | 20261110000000 + path 20261130180000: coordenação, staff do evento, itera JSONB e upsert de permissões legadas; sem allowlist explícita no corpo. | Testar JSON inválido e chaves desconhecidas, sem elevação efetiva no modelo novo; regra do legado puro e rollback. |
+| open_notification_device_context | 20261211020000: gate beta fail-closed antes de delegar impl; 20261205030000: sessão/membership, lock, proprietário, impede downgrade de secure_mode e invalida geração ao trocar ambiente. | Negativa beta e bypass de impl, sessão revogada, troca A-B-A e ausência de destino real. |
+| register_notification_device | 20261211013000: wrapper beta fail-closed; impl 20261205030000 valida sessão/membership, geração/revisão, plataforma/token, lock, impede downgrade; hash e reserva lógica. | Provar negativa beta, exclusividade, expiração, revisão obsoleta, sem envio real. |
+| begin_notification_device_proof | 20261211013000: wrapper beta; impl 20261205030000 usa contexto/consentimento, limites de tentativas, desafio com expiração e segredos cifrados; retorna ID sem nonce/token. | Provar consentimento, replay, concorrência, limites, ausência de envio real e ACL do impl. |
+| complete_notification_device_proof | 20261211013000: wrapper beta; impl 20261205030000 trava desafio da sessão, valida contexto, entrega, prazo, hash nonce e consentimento; revisão e takeover simulado. | Provar repetição, desafio alheio, revogação, takeover e invalidação da prova. |
+| select_secure_notification_device_context | 20261211013000: wrapper beta; impl 20261205030000 exige sessão/membership, lock, geração/revisão e proprietário; ativa secure_mode sem reaproveitar token. | Provar downgrade negado, geração A-B-A, ACL do impl e revogação. |
+| set_notification_device_consent | 20261211013000: beta bloqueia concessão, não bloqueia retirada; impl 20261205030000 exige contexto, nega NULL, incrementa revisão e registra consentimento concedido. | Provar revogação de consentimento no beta fechado, revisão e invalidade da prova anterior. |
+| notification_device_context_status | 20261205030000: sessão exigida, leitura apenas do binding próprio, retorna metadados geração/revisão/secure/closed sem token. | Provar identidade, ausência de sessão e contrato de resposta sem segredos. |
+| clear_notification_device_context | 20261205030000: sessão e lock; limpa apenas contexto próprio do ambiente, não fechado e não secure_mode, incrementa geração e limpa dados lógicos. | Provar que limpeza antiga não afeta contexto seguro ou alheio, revogação e A-B-A. |
+| clear_secure_notification_device_context | 20261205030000: sessão/lock, proprietário e ambiente, geração exata, revisão não negativa e menor/igual à atual; limpa e incrementa geração. | Provar saída mesmo após rotação na mesma geração, rejeita A-B-A antigo, sem mutação cruzada. |
+| close_notification_device_session | 20261205020000: sessão, lock, upsert fechado, incrementa geração e limpa token/ambiente. | Provar vínculo da sessão a auth.uid, impossibilidade de reabertura, repetição e revogação. |
+| unregister_notification_device | 20261205020000: sessão, lock, proprietário, ambiente, geração/revisão exatas e não fechado; limpa dados lógicos e incrementa revisão. | Provar limpeza com beta fechado, revisão stale, isolamento e efeito sobre prova/entrega. |
+
+Fingerprints observados no Database 152061764304:
+- can_manage_congregation_people: 9d77239c61cec6cbfcd479b33e16cca52664bd074987787587e7787a65555d7b; service_role=true
+- can_view_person: b131dc54b5998eaa6d5d939aac189762f35c9ec673b4d771f4b5e092ec8f2d0d; service_role=true
+- create_transport_event: b47d80806e4bc40d9cdc910ccd8902ee359f262c5294e89d20042e15edf027fe; service_role=true
+- update_transport_event: 3575972cd2f49e9675332e5b73ca1234c95dde4a41f11f9faeb08e393d242d79; service_role=true
+- get_event_team_details: 7fbd5d81ce687ed24cb04f06413fdb0c26a9fae7fb91ec0df88ff02ac50d7d7f; service_role=true
+- remove_event_staff: 6308f428eecc8cd9d59a4c58c9b92c2b9b3d874c2184a90fd5af4170429f6098; service_role=true
+- update_staff_permissions: b45f4ee02869c37d03576ba676b647ab12e4c395fabfdf40119997f0a7344e58; service_role=true
+- open_notification_device_context: 1e32b24b78552cc02b5a0e5796a2f061955c30ec49f5c86c6b3804ad57f58c42; service_role=false
+- register_notification_device: 4ad07c63fb92627bf3d6b4f8a0e5b3b17525097dd914afc91164615d508d1adc; service_role=false
+- begin_notification_device_proof: 621e3638cced645f0afdb487c85b6c7ebfd931e18175d59d11e276713cee1424; service_role=false
+- complete_notification_device_proof: 4edf6bdba0b0581269d537d57e9648704ea063afb428a3276fcd57e92bb75de0; service_role=false
+- select_secure_notification_device_context: 7763a9d9391a3acc04eb6840b17bc2f287be7bc23e9a82e4deed856e652a2832; service_role=false
+- set_notification_device_consent: 7d5a655bc4971b9cd43e4971804dc858982cb7cda4c4aec52381fbe651aeb41a; service_role=false
+- notification_device_context_status: 207706c441758d22aab4e6d5915b30031674fba2ee6036d010412dc1d205b58d; service_role=false
+- clear_notification_device_context: e1d28f520c938b9223450365f2cc41a87487cfb85500c9388accc0a8ba3e3074; service_role=false
+- clear_secure_notification_device_context: 34a2e2fe0655799e3dc5479887a719c27c1073128304727f0b531dfd4ab36590; service_role=false
+- close_notification_device_session: bdb7f155a21d1a163272fa4431c108b78cd69e0e8e7e63ce82bcc5ea8be9bd30; service_role=false
+- unregister_notification_device: d6490f7d6f740a77b1d08702bdf196c836ec1eb9231a573f1f7950c5896b9e1f; service_role=false
+
+Inventário comparado com o documento anterior: exatamente 18 nomes restantes das 77 assinaturas distintas, sem duplicação. 77/77 revisões preliminares de código documentadas; nenhuma homologação individual definitiva inferida a partir do catálogo. Próxima etapa: vincular provas comportamentais existentes por assinatura, fingerprint e marcador, desenvolver casos ausentes em stack descartável, especialmente concorrência de equipe legada, escopo de pessoas e wrappers beta, e manter controles fail-closed. Nenhuma alteração em código, migrations, ACLs, RLS ou ambientes hospedados. M84 não instalada fora de CI. R7/F5 não iniciadas.
