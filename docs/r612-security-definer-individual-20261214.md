@@ -147,3 +147,31 @@ Novas provas descartáveis, ainda não executadas: reutilização do bloco de fi
 - get_event_deletion_impact (20261203180000): auth.uid, admin/coordenador antes de contagens e centavos, joins por evento; somente leitura. Revisar semântica do somatório incluindo estornos e contagem de staff legado (marcador da identidade do ator, não do staff), distinguir impacto histórico de autorização efetiva. Não declarar defeito sem prova.
 
 36 revisões preliminares, 41 restantes. Homologação individual definitiva pendente. CI do HEAD 6bf88e5 ainda em execução durante preparação; não presumir aprovação.
+
+
+## Checkpoint 1238a044 — delegação homologada em CI, CAPTURE histórico ainda bloqueante
+
+Database 152020794364 / run 49392670269: R612_FINGERPRINT_BASELINE exact=77 differences=0 service_acl_exact=true. Confirmados novamente HTTP, identidade de convites e oito corridas de convites. Revogação histórica repetida altera timestamp; candidata preserva primeiro timestamp e linha integral, nega terceiro. Designação histórica limpa função oposta nas duas direções; candidata nega ambas sem alterar linhas, permite movimentação de mesma função e ambas direções administrativas, preserva catálogo de acesso; rollback exato nas duas candidatas. Provas locais descartáveis, não instalação definitiva.
+
+Realtime 152020793895 / run 49392670215: falha no estágio r42c2b_root_volume_baseline_warm, 57014 em 8013 ms, após M82 instalado completar 25013 linhas/251 páginas em 1462 ms. Diagnóstico de sessão autenticadora: full_json_only 8001.004 ms e full_json_reused 8000.885 ms (57014 ambos); full_with_sub 2585.236 ms, minimal_json_only 3428.034 ms (00000). Identidade auth confirmada nos quatro perfis; rollback e restauração da candidata confirmados. Esses dados isolam uma associação com o contexto JWT/plano, mas não estabelecem causa raiz definitiva. Não substituir o contexto real por claims mínimos nem por sub legado para aprovar o controle. Nenhum aumento do limite de 8 s, redução de volume ou repetição automática para ocultar falha. CAPTURE A/B não alcançado neste job.
+
+Prova independente M84 após falha preservada: reset limpo M83, 82 arquivos históricos exatos; CDC restritivo em dez tabelas; Storage (papéis, bytes, metadados, JWT original revogado); M81 carência de 24h e exclusão/retiro permanente por executor restrito; peer recebeu INSERT/UPDATE idênticos, socket aberto revogado não recebeu nenhum; Kong/Auth/Storage/Realtime integrado e rollback de fingerprint, RLS e publicação exatos. O sucesso independente não transforma o job em aprovado. Cinco de seis workflows verdes; R6 não encerrada.
+
+## Lote 7 — operações e horários (cinco revisões de código registradas; total versionado 41/77)
+
+| Função | Corpo versionado conferido | Prova individual ainda necessária |
+|---|---|---|
+| perform_checkin | 20261201120100, wrapper SECURITY DEFINER com search_path vazio, delega exclusivamente a set_checkin_outcome com ATTENDED e argumentos originais | Provar equivalência de autorização e ausência de bypass pelo wrapper, inclusive JWT revogado e confirmação antecipada. |
+| set_checkin_outcome | 20261204210000, identidade auth.uid, lock de alocação ativa, contexto por passenger_day, presença antecipada exige confirmação e coordenação; autorização dupla por operação/veículo e atribuição habilitada; upsert por alocação/direção e auditoria | Matriz de presença/ausência, duas direções, revogação e concorrência; verificar contrato da repetição e distinção entre ausência antecipada e presença antecipada. |
+| revert_checkin | 20261204210000, lock/contexto, autorização dupla por perform_checkout independente da direção, DELETE restrito à alocação/direção, auditoria | Provar negação cruzada, revogação, ausência de efeitos colaterais e comportamento de repetição sem registro. |
+| set_vehicle_day_departure | 20261204140000, auth.uid, evento lock SHARE e veículo UPDATE; admin/coordenador, evento não terminal e veículo ativo; dia do mesmo evento, minuto 0–1439 ou NULL para remoção, auditoria apenas em mudança | Testar limites, dia/veículo cruzado, revogação concorrente, remoção repetida e preservação de outros dias. |
+| update_allocation_stop | 20261204080000, lock de contexto, alocação e passageiro ativos, evento não terminal, permissão operacional canônica, veículo ativo e stop estritamente pertencente ao veículo; NULL limpa ponto; auditoria | Validar autorização granular, ponto cruzado, revogação/alteração concorrente e repetição; não inferir idempotência da auditoria. |
+
+Fingerprints de referência confirmados no Database 152020794364 (todos com EXECUTE efetivo de service_role):
+- perform_checkin: f86d8c4fdecb7efef04df590175ab3956ae491b3cc5b6a149755ea3673ea0ea2
+- set_checkin_outcome: 5481edef6638eb07156fb22cc980479416e2f3c045b742f08da54bee7a6b7d88
+- revert_checkin: 4aa670ee0bfaa8059d394009dbfb20a07bb0b40d9ade5dd4d7369bdbcc90fe8a
+- set_vehicle_day_departure: a8ff9b30c12ea255622b2e365f1a6cfea95f393696bfb53c026e5e9b5e9a4601
+- update_allocation_stop: 75a29155085cb1d7e3fd867d34951a064392f3049ad82b0d38733281e06548e2
+
+Contagem conservadora baseada exclusivamente no documento versionado: 36 anteriores + 5 acima = 41/77 revisões de código preliminares, 36 restantes. Não contar revisões relatadas fora do repositório sem localizar a evidência. Homologação individual ainda exige vínculo da definição instalada e provas de comportamento; inventário de 77/77 não equivale a homologação. Nenhuma migration, timeout, política, ACL ou ambiente hospedado alterado. Sem R7/F5.
