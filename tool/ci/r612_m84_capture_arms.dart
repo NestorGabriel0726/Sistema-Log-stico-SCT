@@ -184,7 +184,7 @@ Future<void> _verifyM612CaptureAfterM83(String key) async {
     final token = client.auth.currentSession!.accessToken;
     // Exact installed projection, original RLS and signed claims. Read-only
     // plan diagnosis after mandatory measurements, never a fallback.
-    Future<void> diagnoseOriginalPlan() async {
+    Future<void> diagnoseOriginalPlan({required bool fullPlan}) async {
       final claims = utf8.decode(base64Url.decode(
         base64Url.normalize(token.split('.')[1]))).replaceAll("'", "''");
       final source = await _sql("SELECT pg_get_functiondef("
@@ -208,7 +208,7 @@ Future<void> _verifyM612CaptureAfterM83(String key) async {
         "'sct_financial_snapshot_private.open_snapshot(uuid,uuid,uuid)'::regprocedure),'UTF8')),'hex')");
       expect(RegExp(r'^[0-9a-f]{64}$').hasMatch(hash),isTrue);
       stdout.writeln('R612_CAPTURE_PLAN_SOURCE sha256=$hash original_rls=true');
-      for (final mode in ['force_custom_plan','force_generic_plan']) {
+      for (final mode in (fullPlan ? ['force_custom_plan','force_generic_plan'] : <String>[])) {
         final clock = Stopwatch()..start();
         try {
           final raw = await _sql("BEGIN READ ONLY; SET LOCAL ROLE sct_financial_snapshot_executor; "
@@ -395,13 +395,14 @@ Future<void> _verifyM612CaptureAfterM83(String key) async {
       );
       armsFailed = false;
     } finally {
-      if (warmFailed || armsFailed) {
-        await setIdentity(false);
-        try {
-          await diagnoseOriginalPlan();
-        } catch (error) {
-          stdout.writeln('R612_CAPTURE_ORIGINAL_PLAN outcome=error ${_safeError(error)}');
-        }
+      // Collect component evidence on green runs too, after acceptance.
+      // Full projection EXPLAIN remains a failure diagnostic; no arm is
+      // retried or replaced and the existing test timeout is unchanged.
+      await setIdentity(false);
+      try {
+        await diagnoseOriginalPlan(fullPlan: warmFailed || armsFailed);
+      } catch (error) {
+        stdout.writeln('R612_CAPTURE_ORIGINAL_PLAN outcome=error ${_safeError(error)}');
       }
     }
     expect(warmFailed, isFalse, reason: 'M612 original warm control failed; measurements do not replace it');
