@@ -1,5 +1,49 @@
 part of 'realtime_private_r21_live_test.dart';
 
+// Observation only: read fixed numeric kernel counters outside the timed
+// RPC. Host/runner counters are not PostgreSQL process-specific. No affinity,
+// CPU quota, cache, SQL settings or acceptance thresholds are changed.
+Map<String,int> _r612RunnerCounters() {
+  final counters = <String,int>{};
+  try {
+    final cpu = File('/proc/stat').readAsLinesSync().first.split(RegExp(r'\s+'));
+    if (cpu.first == 'cpu' && cpu.length >= 9) {
+      const names = ['user','nice','system','idle','iowait','irq','softirq','steal'];
+      for (var i=0;i<names.length;i++) {
+        final value=int.tryParse(cpu[i+1]);
+        if (value!=null) counters['host_${names[i]}_ticks']=value;
+      }
+    }
+  } catch (_) { /* optional Linux telemetry */ }
+  try {
+    for (final line in File('/sys/fs/cgroup/cpu.stat').readAsLinesSync()) {
+      final parts=line.trim().split(RegExp(r'\s+'));
+      if (parts.length==2 && ['usage_usec','user_usec','system_usec',
+        'nr_periods','nr_throttled','throttled_usec'].contains(parts.first)) {
+        final value=int.tryParse(parts.last);
+        if (value!=null) counters['runner_${parts.first}']=value;
+      }
+    }
+  } catch (_) { /* optional cgroup v2 telemetry */ }
+  try {
+    for (final line in File('/proc/pressure/cpu').readAsLinesSync()) {
+      final match=RegExp(r'^(some|full) .* total=(\d+)$').firstMatch(line);
+      if (match!=null) counters['host_cpu_pressure_${match[1]}_us']=int.parse(match[2]!);
+    }
+  } catch (_) { /* optional pressure telemetry */ }
+  return counters;
+}
+
+void _r612LogRunnerDelta(String label, Map<String,int> before) {
+  final after=_r612RunnerCounters();
+  final delta=<String,int>{
+    for (final entry in before.entries)
+      if (after.containsKey(entry.key) && after[entry.key]! >= entry.value)
+        entry.key:after[entry.key]!-entry.value,
+  };
+  stdout.writeln('R612_CAPTURE_RUNNER label=$label counters=$delta');
+}
+
 Future<void> _runM612CaptureArms({
   required String financialEvent,
   required Future<dynamic> Function(String eventId) openPaged,
@@ -31,6 +75,7 @@ Future<void> _runM612CaptureArms({
   var failures = 0;
   Future<void> measureArm(String label, int round, Future<void> Function() prep) async {
     await prep();
+    final runnerBefore = _r612RunnerCounters();
     final timer = Stopwatch()..start();
     String? sid;
     try {
@@ -56,6 +101,7 @@ Future<void> _runM612CaptureArms({
       failures++;
     } finally {
       timer.stop();
+      _r612LogRunnerDelta('${label}_r$round', runnerBefore);
       if (sid != null) {
         expect(await closePaged(sid), isTrue);
         expect(await _sql("SELECT count(*) FROM sct_financial_snapshot_private.rows WHERE snapshot_id='$sid'"), '0');
@@ -189,6 +235,49 @@ Future<void> _verifyM612CaptureAfterM83(String key) async {
         } catch (error) {
           stdout.writeln('R612_CAPTURE_ORIGINAL_PLAN mode=$mode outcome=error ${_safeError(error)} elapsed_ms=${clock.elapsedMilliseconds}');
         }
+        // The previous diagnostics established estimated node shape only.
+        // Execute the same projection in a read-only transaction at the
+        // unchanged 8s statement budget; do not retry or replace any arm.
+        final executionClock = Stopwatch()..start();
+        try {
+          final raw = await _sql("BEGIN READ ONLY; SET LOCAL ROLE sct_financial_snapshot_executor; "
+            "SET LOCAL statement_timeout='8s'; SET LOCAL plan_cache_mode='$mode'; "
+            "SET LOCAL request.jwt.claim.sub=''; SET LOCAL request.jwt.claims='$claims'; "
+            "PREPARE r612_projection(uuid,uuid,uuid,uuid) AS $projection "
+            "EXPLAIN (ANALYZE, BUFFERS, TIMING OFF, FORMAT JSON, SETTINGS) EXECUTE r612_projection("
+            "'$_congregation','$financialEvent',NULL,'00000000-0000-4000-8000-000000000001'); ROLLBACK;");
+          final doc = (jsonDecode(raw) as List).single as Map;
+          final root = doc['Plan'] as Map;
+          expect(root['Actual Rows'],25013,reason:'R612 full diagnostic projection volume');
+          final scans = <String,Map<String,num>>{};
+          void visit(Map node) {
+            final relation=node['Relation Name'];
+            if (relation is String && ['events','passages','passage_passengers',
+              'event_passengers','passenger_days','payments','payment_allocations'].contains(relation)) {
+              final key="$relation:${node['Node Type']}";
+              final m=scans.putIfAbsent(key,()=> <String,num>{});
+              final loops=(node['Actual Loops'] as num?)??0;
+              for(final entry in <String,num>{
+                'loops':loops,
+                'rows':((node['Actual Rows'] as num?)??0)*loops,
+                'filtered':((node['Rows Removed by Filter'] as num?)??0)*loops,
+                'join_filtered':((node['Rows Removed by Join Filter'] as num?)??0)*loops,
+              }.entries) {
+                m[entry.key]=(m[entry.key]??0)+entry.value;
+              }
+            }
+            for(final child in (node['Plans'] as List? ?? const [])) {
+              visit(child as Map);
+            }
+          }
+          visit(root);
+          stdout.writeln('R612_CAPTURE_ACTUAL_PLAN mode=$mode outcome=ok rows=${root['Actual Rows']} '
+            'planning_ms=${doc['Planning Time']} execution_ms=${doc['Execution Time']} '
+            'shared_hit=${root['Shared Hit Blocks']} shared_read=${root['Shared Read Blocks']} '
+            'temp_read=${root['Temp Read Blocks']} temp_written=${root['Temp Written Blocks']} scans=$scans');
+        } catch(error) {
+          stdout.writeln('R612_CAPTURE_ACTUAL_PLAN mode=$mode outcome=error ${_safeError(error)} elapsed_ms=${executionClock.elapsedMilliseconds}');
+        }
       }
     }
     Future<dynamic> openPaged(String eventId) async {
@@ -210,6 +299,7 @@ Future<void> _verifyM612CaptureAfterM83(String key) async {
     await setIdentity(false);
     await _prepareR44Stats('m612_post_m83_original_warm');
     var warmFailed = false;
+    final warmRunnerBefore = _r612RunnerCounters();
     final warmClock = Stopwatch()..start();
     try {
       final warm = Map<String, dynamic>.from(await openPaged(financialEvent) as Map);
@@ -234,6 +324,7 @@ Future<void> _verifyM612CaptureAfterM83(String key) async {
         "WHERE owner_id='$user'"), '0');
     } finally {
       warmClock.stop();
+      _r612LogRunnerDelta('original_warm', warmRunnerBefore);
     }
     var armsFailed = true;
     try {
