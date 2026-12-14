@@ -2,7 +2,7 @@
 
 **Branch:** `sct/r5-integrated` only. **No merge** to main/freeze. **No R7–R10.** Beta remains in-app-only (Push/FCM/worker real OFF).
 
-Updated: 2026-12-14 (R6.5.1: causa do push hospedado comprovada no descartável; São Paulo segue em 72; retomada ainda bloqueada).
+Updated: 2026-12-14 (R6.5.2: backup das 72 versões cifrado e restaurado em descartável; suíte pgTAP das 78 versões em 1075 PASS; retomada hospedada ainda bloqueada).
 
 ## Authority
 
@@ -27,7 +27,7 @@ Updated: 2026-12-14 (R6.5.1: causa do push hospedado comprovada no descartável;
 | R6.2 Sizing | **Doc DONE** — [r62-sizing.md](r62-sizing.md) |
 | R6.3 Backup/restore | **HOMOLOGADA** pelo operador em 2026-12-14; segunda cópia física pendente antes de dados reais |
 | R6.4 Migrations | **Ledger + local rehearsal PASS** (83/83, clean local reset) approved at `876edbb`; hosted prefix **72/83** |
-| R6.5 Homologation env | **PARTIAL / STOPPED** — push hospedado parou na M73; causa comprovada em [r651-apply-block-20261214.md](r651-apply-block-20261214.md); retomada não liberada |
+| R6.5 Homologation env | **PARTIAL / STOPPED** — causa da M73 em [r651-apply-block-20261214.md](r651-apply-block-20261214.md); backup e pgTAP em [r652-resume-prep-20261214.md](r652-resume-prep-20261214.md); retomada não liberada |
 | R6.6 Auth | Runbook DONE; exec **PENDING** |
 | R6.7 Security/RLS | Runbook DONE; exec **PENDING** |
 | R6.8 Storage | Runbook DONE; exec **PENDING** |
@@ -68,7 +68,7 @@ Investigated: [r6-capture-57014-investigation.md](r6-capture-57014-investigation
 
 ## Status line
 
-**São Paulo permanece com 72 versões, última `20261209212729`. A M73 falhou com `R44_CAPTURE_CONTEXT` porque o push sem `--password` deixa `session_user` em `cli_login_*`. Isso foi reproduzido num Postgres 17 descartável; as 11 migrations seguintes chegaram a 83 só como `postgres`. R6.5 não está homologada. Não houve novo push, repair nem backup do estado parcial. R6.6–R6.12 não foram executadas. Sem R7/F5.**
+**São Paulo permanece com 72 versões, última `20261209212729`. O backup lógico desse estado está cifrado e foi restaurado num Postgres 17 descartável, com o mesmo catálogo medido. A suíte pgTAP aplicável, na base de 78 migrations do workflow, passou 1075 testes. R6.5 não está homologada. Não houve novo push nem repair. R6.6–R6.12 não foram executadas. Sem R7/F5.**
 
 ## Remote preflight update — 2026-12-13
 
