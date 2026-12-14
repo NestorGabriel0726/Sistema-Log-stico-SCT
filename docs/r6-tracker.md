@@ -2,7 +2,7 @@
 
 **Branch:** `sct/r5-integrated` only. **No merge** to main/freeze. **No R7–R10.** Beta remains in-app-only (Push/FCM/worker real OFF).
 
-Updated: 2026-12-14 (R6.5.3: São Paulo recebeu as 11 pendentes e está em 83 versões; R6 não homologada).
+Updated: 2026-12-14 (R6.6–R6.9 sintéticos em São Paulo; fixtures removidas; R6 não homologada).
 
 ## Authority
 
@@ -28,13 +28,13 @@ Updated: 2026-12-14 (R6.5.3: São Paulo recebeu as 11 pendentes e está em 83 ve
 | R6.3 Backup/restore | **HOMOLOGADA** pelo operador em 2026-12-14; segunda cópia física pendente antes de dados reais |
 | R6.4 Migrations | **Ledger + local rehearsal PASS** (83/83, clean local reset) approved at `876edbb`; hosted prefix **72/83** |
 | R6.5 Homologation env | **APLICADA / NÃO HOMOLOGADA** — 83 versões em São Paulo; evidência em [r653-hosted-resume-20261214.md](r653-hosted-resume-20261214.md) |
-| R6.6 Auth | Runbook DONE; exec **PENDING** |
-| R6.7 Security/RLS | Runbook DONE; exec **PENDING** |
-| R6.8 Storage | Runbook DONE; exec **PENDING** |
-| R6.9 Realtime in-app-only | Runbook DONE; exec **PENDING** |
-| R6.10 Perf/monitoring | Plan DONE; samples **PENDING** |
-| R6.11 Beta prep | Plan DONE; no real-user publish |
-| R6.12 Final homologation | **OPEN** — not complete |
+| R6.6 Auth | **PARCIAL** — login sintético e convites em [r66-r612-synthetic-20261214.md](r66-r612-synthetic-20261214.md); JWT antigo e e-mail real em aberto |
+| R6.7 Security/RLS | **AUDITADA** — peek intencional; avisos sem migration nova |
+| R6.8 Storage | **PROVA SINTÉTICA** — PNG privado, depois removido |
+| R6.9 Realtime in-app-only | **PARCIAL** — push continua desligado; Allow public access do painel não conferido |
+| R6.10 Perf/monitoring | **AMOSTRA** — 16 MB no Free; sem carga e sem APM |
+| R6.11 Beta prep | **LOCAL** — backend padrão permanece local; sem publicação |
+| R6.12 Final homologation | **OPEN** — gates críticos ainda abertos |
 
 ## CAPTURE 57014
 
@@ -69,7 +69,7 @@ Investigated: [r6-capture-57014-investigation.md](r6-capture-57014-investigation
 
 ## Status line
 
-**São Paulo está com 83 versões, última `20261213005021`, na mesma ordem dos arquivos do repositório. O backup das 72 anteriores permanece cifrado. Push e registro de dispositivo seguem desligados. Usuários e objetos de storage seguem em zero. R6.5 não está homologada. R6.6–R6.12 não foram concluídas: painel, SMTP, upload e Beta real ficaram de fora. Sem R7/F5.**
+**São Paulo permanece com 83 versões. A execução `r612-20261214t0559` criou usuários, congregação, evento, passagem, convites e um PNG sintético, e removeu tudo: zero usuários e zero objetos. Push segue desligado. O access token antigo ainda passou depois do logout, o e-mail real de confirmação não foi exercido e o interruptor Allow public access do Realtime não foi lido no painel. R6 não está homologada. Sem R7/F5.**
 
 ## Remote preflight update — 2026-12-13
 
