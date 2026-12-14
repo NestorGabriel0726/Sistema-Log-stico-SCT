@@ -1542,6 +1542,7 @@ jobs:
           r612_m84_resolve_db
           r612_m84_assert_history_83
           r612_m84_db_file supabase/ci/r612_security_definer_individual.sql
+          r612_m84_db_file supabase/ci/r612_security_definer_fingerprint_gate.sql
           r612_m84_db_file supabase/ci/r612_http_acl_candidate_proof.sql
           r612_m84_db_file supabase/ci/r612_pending_invitation_identity_proof.sql
       - name: R6.12 real multi-session invitation concurrency

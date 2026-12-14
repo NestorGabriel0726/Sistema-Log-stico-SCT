@@ -107,3 +107,31 @@ Fingerprints observados no Database 151963434730 (âncoras para revisão; não e
 - `public.patch_event_checkin_settings(p_event_id uuid, p_captain_checkin_enabled boolean, p_helper_checkin_enabled boolean)`: `b3b6b67c0a40093591ded83c9be16ca7a6ba73844315b255c76397aab7de7f8b`
 
 Nova prova de identidade: em transação descartável, simular perfil legado inconsistente com técnica do teste fase2 (desativar e restaurar somente trigger de e-mail para fixture). Confirmar RLS direto 0, RPC histórico 1 (hipótese ainda não executada), candidata com current_auth_email, negativa e positivo titular, metadados exatos e rollback. Não afirmar que um cliente consegue criar o estado inconsistente; auth.users tem sincronização de perfil e proteção vigente. Nenhuma migration alterada. Restam 49 revisões de código; homologação individual definitiva permanece pendente.
+
+
+## Checkpoint 752321d — identidade de convites homologada localmente
+
+Database 151984979201: 1075 pgTAP, 77 registros de catálogo exatamente iguais aos 77 do job 151963434730. Candidata de listagem: fixture sintética com perfil divergente, RLS direto 0 e RPC histórico 1; após usar current_auth_email, outra conta negada e destinatário legítimo permitido; metadados e rollback exatos. Não demonstrada uma rota de cliente capaz de produzir a divergência, nem exposição de dados reais. Correção apenas descartável. Proteção HTTP e oito casos de concorrência também aprovados. Realtime ainda estava ativo durante preparação deste lote.
+
+## Lote 5 — delegação e designação (6 revisões adicionais; 34/77)
+
+| Função | Código e evidência revisados | Pendência individual |
+|---|---|---|
+| assign_event_access | 20261201120100 substitui a versão antiga: auth.uid, sem autoatribuição, admin para COORDINATOR/ALL_EVENTS, coordenador cobre cada evento, target membership ativa, allowlist e veículos no escopo, flags só CAPTAIN_HELPER. fase1_security_compatibility_test caso 45 realmente chama RPC e nega coordenador conceder COORDINATOR. | Positivos por papel, negativos por ambiente/veículo, arrays/JSON inválidos, revogação concorrente do ator/target. |
+| revoke_event_access | 20261201120100: FOR UPDATE do vínculo, nega self, admin ou helper interno que exige todos eventos e exclui ALL_EVENTS/COORDINATOR; revogação lógica. fase1_security_compatibility_test chama RPC antes de verificar ausência de fallback. | Repetição altera revoked_at novamente: confirmar contrato de histórico, concorrência com operações de concessão e revogação do ator. |
+| set_access_assignment_permission | 20261201120100: lock, vínculo ativo, nega self, allowlists fechadas por papel, proíbe configurar leitura financeira, exige cobertura integral. fase1_security_compatibility_test casos 41–44 reais (chave inválida, leitura financeira, ALL_EVENTS, cobertura parcial). | Positivos e persistência; revogação concorrente e garantia de não haver reabertura após revogação. |
+| assign_vehicle_staff | 20261203200000: lock evento e veículos ordenados, estado, escopo e pessoa/passag. ativos, permissão granular do alvo, sem concessão de acesso, auditoria. fase_d3_assign_vehicle_staff_test chamadas reais 1–22, incl. negativas pessoa/evento/veículo e alteração granular. | Verificar efeito colateral da limpeza de designação em outros veículos quando ator tem somente designate_captain ou designate_helper. Contrato de exclusividade versus permissão granular; não presumir falha nem mudar regra sem prova. |
+| set_access_assignment_vehicles | 20261201120100: lock ativo, sem self, apenas capitão/ajudante, cobertura integral, valida todos IDs antes de substituir links, ambiente/escopo. | Estado exato após rejeição, concorrência com revoke e permissão efetiva de veículo; evidência individual ainda a vincular. |
+| set_captain_helper_check_flags | 20261201120100: lock ativo, sem self, somente CAPTAIN_HELPER, admin ou cobertura integral, flags independentes; R1.4 helper aplica switches do evento separadamente. | Testes de cada flag, escopo parcial, revoke concorrente, interação com permissões equivalentes. |
+
+Helper _coordinator_covers_full_assignment também revisado em 20261201120100: rejeita escopo global, coordenador-alvo e escopo vazio; exige cobertura de todos eventos via is_event_coordinator (endurecida R1). Não conta como uma das 77 públicas.
+
+Fingerprints de referência observados:
+- `public.assign_event_access(p_congregation_id uuid, p_user_id uuid, p_role invitation_role, p_scope_kind text, p_event_ids uuid[], p_permissions jsonb, p_vehicle_ids uuid[], p_check_in_authorized boolean, p_check_out_authorized boolean)`: `e3d435088a689375264a2951c60a0fee0dc5d670639f9c3dc27750bb42c683a8`
+- `public.assign_vehicle_staff(p_event_id uuid, p_vehicle_id uuid, p_captain_user_id uuid, p_helper_user_id uuid, p_captain_person_id uuid, p_helper_person_id uuid)`: `fa861ac353df81684edd9e81df671578013d80d801b0bc36a1e300b850c49aeb`
+- `public.revoke_event_access(p_assignment_id uuid)`: `311cf2a8a8400f5282b300cf0bf852c77f48cc86367220f6422d54d028285095`
+- `public.set_access_assignment_permission(p_assignment_id uuid, p_permission text, p_is_granted boolean)`: `633769568374c80c015eca216b96351c2be78f1b3314ed5d930de924fdfe262f`
+- `public.set_access_assignment_vehicles(p_assignment_id uuid, p_vehicle_ids uuid[])`: `d96a377964dc3603b157200932e8ee79109f2961b6072489f9fd344ac66c365a`
+- `public.set_captain_helper_check_flags(p_assignment_id uuid, p_check_in_authorized boolean, p_check_out_authorized boolean)`: `7ddcd6b8f684837961595cd3245be259041a6a9275cbac8f6ae708c3008f746e`
+
+Novo gate read-only compara a lista inteira (77 assinaturas, SHA-256 da definição e EXECUTE efetivo de service_role) com o catálogo confirmado em dois checkpoints consecutivos, além da auditoria de owner/path/ACL existente. Nenhum corpo de função é impresso. O gate não é homologação individual nem substitui as provas de comportamento. 34 revisões preliminares, 43 restantes; nenhum ambiente hospedado alterado, nenhuma migration alterada.
