@@ -57,6 +57,7 @@ Investigated: [r6-capture-57014-investigation.md](r6-capture-57014-investigation
 
 | Tip | Result |
 |-----|--------|
+| `535df42` | Empty retrigger after `deb0b98`. `realtime-transport` failed: warm OPEN 57014 ~8008 ms after M82. Timeout not raised. |
 | `533df41` | 11/11 success. Realtime step 17 success; 57014 did not recur. Counts 1518/1075/191 not read (logs 403). |
 | `876edbb` | 10/11 success; realtime-transport failed (step 17). |
 | `1918e38` | empty retrigger after recorded CAPTURE warm 57014 (~8004 ms). Timeout not raised. |
