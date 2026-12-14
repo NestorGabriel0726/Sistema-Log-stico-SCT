@@ -2,7 +2,7 @@
 
 **Branch:** `sct/r5-integrated` only. **No merge** to main/freeze. **No R7–R10.** Beta remains in-app-only (Push/FCM/worker real OFF).
 
-Updated: 2026-12-13 (offline exhaustion pass).
+Updated: 2026-12-14 (R6.3 Windows attempt; dump/restore still OPEN).
 
 ## Authority
 
@@ -25,7 +25,7 @@ Updated: 2026-12-13 (offline exhaustion pass).
 |-------|--------|
 | R6.1 Inventory | **Local/doc DONE** — [r61-infra-inventory.md](r61-infra-inventory.md) |
 | R6.2 Sizing | **Doc DONE** — [r62-sizing.md](r62-sizing.md) |
-| R6.3 Backup/restore | **Procedure + scripts DONE**; hosted dump **PENDING** |
+| R6.3 Backup/restore | **OPEN** — ledger 83/83 PASS; dump/restore **não executados** ([r63-execution-20261214.md](r63-execution-20261214.md)) |
 | R6.4 Migrations | **Ledger verify PASS**; hosted apply **PENDING** |
 | R6.5 Homologation env | Plan DONE; exec **PENDING** handoff |
 | R6.6 Auth | Runbook DONE; exec **PENDING** |
@@ -49,7 +49,8 @@ Investigated: [r6-capture-57014-investigation.md](r6-capture-57014-investigation
 
 ## Blockers
 
-- **R6-HOST-AUTH** — administrative connector now available; terminal DB custody remains unavailable
+- **R6-HOST-AUTH** — administrative connector now available for catalog reads; terminal DB password still operator-custody only
+- **R6-BACKUP-PROOF** — three logical dumps + isolated restore not yet produced
 - **R6-COST-*** — auto-backup / PITR / anti-pause need Nestor if required
 
 ## Latest tests
