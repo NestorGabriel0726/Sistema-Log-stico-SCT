@@ -40,8 +40,8 @@ Nenhuma configuração de provedor, SMTP ou cadastro público foi alterada no pr
 6. **Redirect URLs (allowlist em `Authentication → URL Configuration`):**
    - **Web (desenvolvimento):** `http://localhost:3000`, `http://localhost:*`, `http://127.0.0.1:*`
    - **Web (staging/produção):** origem HTTPS oficial do SCT (ex.: `https://<dominio-oficial-sct>/**`) — cadastrar apenas quando o domínio definitivo existir
-   - **Android:** `com.projeto_nestor.transport_logistics://login-callback/` e `com.projeto_nestor.transport_logistics://invite`
-   - **iOS:** `com.projeto_nestor.transport_logistics://login-callback/` e `com.projeto_nestor.transport_logistics://invite`
+   - **Android:** `com.projetonestor.transportlogistics://login-callback/` e `com.projetonestor.transportlogistics://invite`
+   - **iOS:** `com.projetonestor.transportlogistics://login-callback/` e `com.projetonestor.transportlogistics://invite`
 7. **Rate limits:** revisar limites de envio de e-mail, tentativas de login/cadastro (`sign_in_sign_ups`), verificação de tokens e refresh de sessão no painel Auth.
 8. **CAPTCHA (quando apropriado):** habilitar Cloudflare Turnstile ou hCaptcha em fluxos públicos (cadastro, login repetido e recuperação de senha) antes de abrir o app a múltiplos eventos/usuários externos.
 
@@ -60,7 +60,7 @@ Aplicar somente com autorização explícita (`supabase db push` / link staging)
 2. No Supabase Dashboard → Authentication → Providers → Google: informar Client ID/Secret.
 3. Redirect URLs no Supabase Auth:
    - Web: origem do app (ex.: `http://localhost:xxxx` ou domínio de staging)
-   - Mobile: `com.projeto_nestor.transport_logistics://login-callback/`
+   - Mobile: `com.projetonestor.transportlogistics://login-callback/`
 4. Confirmar deep links já preparados no app:
    - Android: intent-filter em `AndroidManifest.xml`
    - iOS: `CFBundleURLTypes` em `Info.plist`
@@ -88,7 +88,7 @@ RPCs: `create_environment_invitation`, `accept_environment_invitation`,
 `revoke_environment_invitation`, `list_environment_invitations`,
 `peek_environment_invitation`, `rotate_environment_invitation_token`.
 
-Deep link nativo: `com.projeto_nestor.transport_logistics://invite?id=...&token=...`\
+Deep link nativo: `com.projetonestor.transportlogistics://invite?id=...&token=...`\
 Web: `{origin}/#/invite?id=...&token=...`
 
 ### Lacuna de escopo / visualização (documentada)

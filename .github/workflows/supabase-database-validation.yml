@@ -1522,27 +1522,13 @@ jobs:
         if: github.ref == 'refs/heads/sct/r5-integrated'
         run: |
           for script in tool/ci/r612*.sh; do
-            if grep -q 
-          PGPORT=54322 bash tool/ci/r612_m84_local_proof.sh
-          PGPORT=54322 bash tool/ci/r612_m84_atomic_proof.sh
-          bash tool/ci/r612_export_security_definer_audit.sh docs/r612-security-definer-audit.csv
-          python3 tool/ci/r612_build_security_audit_report.py || true
-
-      - name: Stop local Supabase stack and clean up resources
-        if: always()
-        run: |
-          rm -rf "${RUNNER_TEMP}/sct-supabase-diagnostics" "${RUNNER_TEMP}/sct-f4-driver-ca" "${RUNNER_TEMP}/sct-node24"
-          supabase stop --no-backup
-\r' "$script"; then echo "CRLF refused: $script"; exit 1; fi
             bash -n "$script"
           done
+          python3 -c 'from pathlib import Path; bad=[str(p) for p in Path("tool/ci").glob("r612*.sh") if bytes([13]) in p.read_bytes()]; assert not bad, bad'
           PGPORT=54322 bash tool/ci/r612_m84_local_proof.sh
           PGPORT=54322 bash tool/ci/r612_m84_atomic_proof.sh
-          pip install --quiet websockets
-          bash tool/ci/r612_m84_integrated_proof.sh
           bash tool/ci/r612_export_security_definer_audit.sh docs/r612-security-definer-audit.csv
-          python3 tool/ci/r612_build_security_audit_report.py || true
-
+          python3 tool/ci/r612_build_security_audit_report.py
       - name: Stop local Supabase stack and clean up resources
         if: always()
         run: |

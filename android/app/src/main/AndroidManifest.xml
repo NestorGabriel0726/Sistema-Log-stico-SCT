@@ -30,7 +30,7 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data
-                    android:scheme="com.projeto_nestor.transport_logistics"
+                    android:scheme="com.projetonestor.transportlogistics"
                     android:host="login-callback" />
             </intent-filter>
             <!-- Deep link de convite de ambiente (Etapa B). -->
@@ -39,7 +39,7 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data
-                    android:scheme="com.projeto_nestor.transport_logistics"
+                    android:scheme="com.projetonestor.transportlogistics"
                     android:host="invite" />
             </intent-filter>
         </activity>

@@ -57,7 +57,7 @@
 			<string>Editor</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
-				<string>com.projeto_nestor.transport_logistics</string>
+				<string>com.projetonestor.transportlogistics</string>
 			</array>
 		</dict>
 	</array>

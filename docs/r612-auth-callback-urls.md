@@ -21,8 +21,8 @@ O app em web usa `Uri.base.origin` em tempo de execução — o redirect permiti
 
 | Fluxo | URL exata |
 |-------|-----------|
-| Login OAuth / recovery | `com.projeto_nestor.transport_logistics://login-callback/` |
-| Convite | `com.projeto_nestor.transport_logistics://invite` |
+| Login OAuth / recovery | `com.projetonestor.transportlogistics://login-callback/` |
+| Convite | `com.projetonestor.transportlogistics://invite` |
 
 Registrar as mesmas strings em **Redirect URLs** e nos consoles nativos (Android App Links / iOS URL schemes) conforme `docs/auth-etapa-a-setup.md`.
 
