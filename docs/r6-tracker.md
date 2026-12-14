@@ -2,7 +2,7 @@
 
 **Branch:** `sct/r5-integrated` only. **No merge** to main/freeze. **No R7–R10.** Beta remains in-app-only (Push/FCM/worker real OFF).
 
-Updated: 2026-12-14 (R6.6–R6.9 sintéticos em São Paulo; fixtures removidas; R6 não homologada).
+Updated: 2026-12-14 (gates finais da execução `r612b`; R6 integral ainda aberta).
 
 ## Authority
 
@@ -26,11 +26,11 @@ Updated: 2026-12-14 (R6.6–R6.9 sintéticos em São Paulo; fixtures removidas; 
 | R6.1 Inventory | **Local/doc DONE** — [r61-infra-inventory.md](r61-infra-inventory.md) |
 | R6.2 Sizing | **Doc DONE** — [r62-sizing.md](r62-sizing.md) |
 | R6.3 Backup/restore | **HOMOLOGADA** pelo operador em 2026-12-14; segunda cópia física pendente antes de dados reais |
-| R6.4 Migrations | **Ledger + local rehearsal PASS** (83/83, clean local reset) approved at `876edbb`; hosted prefix **72/83** |
-| R6.5 Homologation env | **APLICADA / NÃO HOMOLOGADA** — 83 versões em São Paulo; evidência em [r653-hosted-resume-20261214.md](r653-hosted-resume-20261214.md) |
-| R6.6 Auth | **PARCIAL** — login sintético e convites em [r66-r612-synthetic-20261214.md](r66-r612-synthetic-20261214.md); JWT antigo e e-mail real em aberto |
-| R6.7 Security/RLS | **AUDITADA** — peek intencional; avisos sem migration nova |
-| R6.8 Storage | **PROVA SINTÉTICA** — PNG privado, depois removido |
+| R6.4 Migrations | **Ledger + local rehearsal PASS** (83/83) at `876edbb`; hosted prefix **83/83** |
+| R6.5 Homologation env | **HOMOLOGADA** pelo auditor; 83 versões em São Paulo; evidência em [r653-hosted-resume-20261214.md](r653-hosted-resume-20261214.md) |
+| R6.6 Auth | **CLASSIFICADA** — JWT antigo ainda lê dados protegidos; `session_is_live()` recusou o snapshot; evidência em [r612-final-gates-20261214.md](r612-final-gates-20261214.md) |
+| R6.7 Security/RLS | **AUDITADA** — seis perfis com sessão própria; peek intencional |
+| R6.8 Storage | **MATRIZ SINTÉTICA** — ajudante lê e não grava; capitães negados; metadado pelo fluxo normal |
 | R6.9 Realtime in-app-only | **PARCIAL** — push continua desligado; Allow public access do painel não conferido |
 | R6.10 Perf/monitoring | **AMOSTRA** — 16 MB no Free; sem carga e sem APM |
 | R6.11 Beta prep | **LOCAL** — backend padrão permanece local; sem publicação |
@@ -50,7 +50,7 @@ Investigated: [r6-capture-57014-investigation.md](r6-capture-57014-investigation
 ## Blockers
 
 - **R6-HOST-AUTH** — administrative connector now available for catalog reads; terminal DB password still operator-custody only
-- **R6-BACKUP-AUDIT** — disposable-target corrections and local R6.4 accepted at `876edbb`. Portable AES-256 custody verified. Realtime job on that tip failed (57014 recorded on `1918e38`). No hosted apply.
+- **R6-BACKUP-AUDIT** — disposable-target corrections and local R6.4 accepted at `876edbb`. Portable AES-256 custody verified. Hosted apply of the 83 migrations is complete. The second physical copy is still required before real data.
 - **R6-COST-*** — auto-backup / PITR / anti-pause need Nestor if required
 
 ## Latest tests
@@ -69,11 +69,11 @@ Investigated: [r6-capture-57014-investigation.md](r6-capture-57014-investigation
 
 ## Status line
 
-**São Paulo permanece com 83 versões. A execução `r612-20261214t0559` criou usuários, congregação, evento, passagem, convites e um PNG sintético, e removeu tudo: zero usuários e zero objetos. Push segue desligado. O access token antigo ainda passou depois do logout, o e-mail real de confirmação não foi exercido e o interruptor Allow public access do Realtime não foi lido no painel. R6 não está homologada. Sem R7/F5.**
+**São Paulo permanece com 83 versões. A execução `r612b-20261214t0316` classificou o JWT antigo: a sessão some de `auth.sessions`, o snapshot financeiro volta `null` e leituras protegidas comuns continuam até o `exp`. O ajudante do coordenador baixou o comprovante e não conseguiu gravar. A congregação sintética e quatro atribuições revogadas permanecem por causa do gatilho de histórico, com quatro usuários presos a essa chave. Push segue desligado. O link oficial confirmou o e-mail, mas o redirecionamento local recusou a sessão interativa. Allow public access não foi lido no painel. R6 integral não está homologada. Sem R7/F5.**
 
 ## Remote preflight update — 2026-12-13
 
-See [remote preflight evidence](r6-remote-preflight-20261213.md): SP active, zero SCT migrations, 83/83 offline blob/size matches, exact counts, no domain records, no hosted SQL writes. That paragraph described the gap before the local proof. The proof and the later catalog correction are in [r63-execution-20261214.md](r63-execution-20261214.md). Hosted apply remains blocked. R6.5–R6.12 pending. No spend.
+See [remote preflight evidence](r6-remote-preflight-20261213.md): that paragraph described the gap before the local proof. The hosted apply later completed at 83/83 and R6.5 was homologated. The open items are the final gates in [r612-final-gates-20261214.md](r612-final-gates-20261214.md). No spend.
 
 ## R6.3 execution-path decision — 2026-12-13
 
