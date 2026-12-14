@@ -62,4 +62,20 @@ Re-verify after every docs tip: `sha256sum` each file vs JSON ledger before clai
 
 ## 6. R6.4 decision
 
-**R6.4 local compatibility package APPROVED.** Hosted apply remains a gated R6.5+ action. Technical advance to R6.5 planning docs is allowed; **no remote mutate** until custody unlocks R6-HOST-AUTH.
+**R6.4 local compatibility package APPROVED.** Hosted apply remains a gated R6.5+ action. Technical advance to R6.5 planning docs is allowed; **no remote mutate** until the independent R6.3 audit releases it.
+
+## 7. Disposable rehearsal — 2026-12-14
+
+Separate workdir `%LOCALAPPDATA%\SCT\R6.4\rehearsal`, project id `sct-r64-rehearsal`, loopback port 54332. Not the R6.3 proof container and not the SCT working database. CLI 3.2.0. `start_exit=0` applied the 83 copied migrations. `db reset --yes --no-seed` without `--linked` finished as local target `127.0.0.1:54332`, `reset_exit=0`, and the history count was 83 again.
+
+| Check | Result |
+|-------|--------|
+| Integrity script on the repo tip | PASS, aggregate `8343dfad6827dd6666eab823463e9c6172b4393614eb379e294053fb6e9bf3ef` |
+| Postgres | 17.12, same major as São Paulo |
+| Extensions | pgcrypto 1.3, uuid-ossp 1.1, pg_stat_statements 1.11, plpgsql 1.0, supabase_vault 0.3.2 |
+| M82 file | `20261212212959_r54_financial_identity_sets.sql`, sha256 `16ed9b5adf72e2f7c13c5baf50533229b295490e19d5584118a5a1c771222922` |
+| M83 file | `20261213005021_r54_legacy_summary_lateral.sql`, sha256 `7a335834a3e34a7a74795d8b985c8093440d40f4cad393dc96d83c91588b5256` |
+| Push suspend versions present | `20261211013000`, `20261211020000`, `20261211023000` |
+| Bucket `payment-receipts` | present, `public=false`, recreated by the reset |
+
+Hosted apply plan remains section 3. If that apply fails mid-way: stop, do not edit historical files, and restore the São Paulo project only from the preserved R6.3 dump after an explicit decision. No hosted migration was applied in this rehearsal. Managed drift already recorded for the proof database: two auth columns absent from the CLI image, and extra `postgres` grants on two storage lifecycle tables. Those did not block the 83 domain migrations locally.

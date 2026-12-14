@@ -2,7 +2,7 @@
 
 **Branch:** `sct/r5-integrated` only. **No merge** to main/freeze. **No R7–R10.** Beta remains in-app-only (Push/FCM/worker real OFF).
 
-Updated: 2026-12-14 (R6.3 local backup/restore proof produced; independent audit pending; no hosted apply).
+Updated: 2026-12-14 (R6.3 column note corrected; catalogs match; hosted apply still blocked).
 
 ## Authority
 
@@ -26,7 +26,7 @@ Updated: 2026-12-14 (R6.3 local backup/restore proof produced; independent audit
 | R6.1 Inventory | **Local/doc DONE** — [r61-infra-inventory.md](r61-infra-inventory.md) |
 | R6.2 Sizing | **Doc DONE** — [r62-sizing.md](r62-sizing.md) |
 | R6.3 Backup/restore | **PROVA LOCAL PRODUZIDA / AUDITORIA PENDENTE** — dump+restore exit 0; correções só no alvo local ([r63-execution-20261214.md](r63-execution-20261214.md)) |
-| R6.4 Migrations | **Ledger verify PASS**; hosted apply **PENDING** |
+| R6.4 Migrations | **Ledger + local rehearsal PASS** (83/83, clean local reset); hosted apply **PENDING** |
 | R6.5 Homologation env | Plan DONE; exec **PENDING** handoff |
 | R6.6 Auth | Runbook DONE; exec **PENDING** |
 | R6.7 Security/RLS | Runbook DONE; exec **PENDING** |
@@ -65,11 +65,11 @@ Investigated: [r6-capture-57014-investigation.md](r6-capture-57014-investigation
 
 ## Status line
 
-**HEAD `cdc0560`. R6.3 local proof produced and waiting for independent audit. Hosted apply still blocked. R6 not fully homologated. No R7/F5. Hold.**
+**R6.3 catalogs match after the column-note correction. Volume encryption is not active on this Windows Home PC. Hosted apply still blocked. R6 not fully homologated. No R7/F5. Hold.**
 
 ## Remote preflight update — 2026-12-13
 
-See [remote preflight evidence](r6-remote-preflight-20261213.md): SP active, zero SCT migrations, 83/83 offline blob/size matches, exact counts, no domain records, no hosted SQL writes. R6.3 still blocked by missing dump/restore capability and credentials in execution environment; R6.4 remote empty-prefix check passes, compatibility/apply not proven. R6.5–R6.12 pending. No spend.
+See [remote preflight evidence](r6-remote-preflight-20261213.md): SP active, zero SCT migrations, 83/83 offline blob/size matches, exact counts, no domain records, no hosted SQL writes. That paragraph described the gap before the local proof. The proof and the later catalog correction are in [r63-execution-20261214.md](r63-execution-20261214.md). Hosted apply remains blocked. R6.5–R6.12 pending. No spend.
 
 ## R6.3 execution-path decision — 2026-12-13
 
@@ -77,4 +77,4 @@ See section 9 of [backup/restore procedure](r63-backup-restore.md). Public repo 
 
 ## R6.3 local proof — 2026-12-14
 
-Dump `20261214T030319Z` and isolated restore exit 0 are recorded in [r63-execution-20261214.md](r63-execution-20261214.md). Files stayed outside Git. Source counts after restore match the pre-dump audit, including database size 11155123. Two disposable-target corrections are disclosed there. Independent audit is the gate before any hosted apply.
+Dump `20261214T030319Z` and isolated restore exit 0 are recorded in [r63-execution-20261214.md](r63-execution-20261214.md). The follow-up audit found a documentation error only: `client_auth_method` carries the NOT NULL default, and `client_assertion_audience` is nullable. The disposable catalog already matched. Dumps were kept. Hosted apply remains the gate.
