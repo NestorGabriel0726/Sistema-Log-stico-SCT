@@ -12,7 +12,8 @@
     "Only explicitly reviewed assertions are verified; other dimensions pending. No automatic exemptions or homologation.",
     "Priority gate unexecuted, synthetic JWT claims, not a replacement for signed HTTP.",
     "Additional 14 approved suites indexed from checkpoint 48c0355; no assertion-level promotion from search matches.",
-    "Additional 14 approved financial/operational suites indexed; no assertion-level promotion from search matches."
+    "Additional 14 approved financial/operational suites indexed; no assertion-level promotion from search matches.",
+    "All 46 historical pgTAP suites now indexed for source references, including suites without a direct public routine match. Individual evidence remains distinct from references."
   ],
   "routines": [
     {
@@ -451,6 +452,13 @@
             37
           ],
           "status": "passed_suite_reference_only"
+        },
+        {
+          "path": "supabase/tests/r36_beta_push_backfill_gate_test.sql",
+          "lines": [
+            29
+          ],
+          "status": "passed_suite_reference_only"
         }
       ],
       "priority_gate_pending": false
@@ -868,6 +876,13 @@
           "path": "supabase/tests/r36_beta_push_negative_matrix_test.sql",
           "lines": [
             43
+          ],
+          "status": "passed_suite_reference_only"
+        },
+        {
+          "path": "supabase/tests/r36_beta_push_backfill_gate_test.sql",
+          "lines": [
+            37
           ],
           "status": "passed_suite_reference_only"
         }
@@ -2449,6 +2464,13 @@
             108
           ],
           "status": "passed_suite_reference_only"
+        },
+        {
+          "path": "supabase/tests/r36_beta_push_backfill_gate_test.sql",
+          "lines": [
+            89
+          ],
+          "status": "passed_suite_reference_only"
         }
       ],
       "priority_gate_pending": false
@@ -2488,7 +2510,20 @@
           "evidence": []
         }
       },
-      "passed_suite_references": [],
+      "passed_suite_references": [
+        {
+          "path": "supabase/tests/fase_h1_checkin_settings_test.sql",
+          "lines": [
+            6,
+            7,
+            9,
+            11,
+            13,
+            14
+          ],
+          "status": "passed_suite_reference_only"
+        }
+      ],
       "priority_gate_pending": false
     },
     {
@@ -2820,6 +2855,13 @@
           "path": "supabase/tests/r36_beta_push_suspended_test.sql",
           "lines": [
             110
+          ],
+          "status": "passed_suite_reference_only"
+        },
+        {
+          "path": "supabase/tests/r36_beta_push_backfill_gate_test.sql",
+          "lines": [
+            91
           ],
           "status": "passed_suite_reference_only"
         }
@@ -3353,6 +3395,13 @@
             112
           ],
           "status": "passed_suite_reference_only"
+        },
+        {
+          "path": "supabase/tests/r36_beta_push_backfill_gate_test.sql",
+          "lines": [
+            27
+          ],
+          "status": "passed_suite_reference_only"
         }
       ],
       "priority_gate_pending": false
@@ -3600,6 +3649,13 @@
             41
           ],
           "status": "passed_suite_reference_only"
+        },
+        {
+          "path": "supabase/tests/r36_beta_push_backfill_gate_test.sql",
+          "lines": [
+            28
+          ],
+          "status": "passed_suite_reference_only"
         }
       ],
       "priority_gate_pending": false
@@ -3639,7 +3695,23 @@
           "evidence": []
         }
       },
-      "passed_suite_references": [],
+      "passed_suite_references": [
+        {
+          "path": "supabase/tests/fase_e3_vehicle_day_schedule_test.sql",
+          "lines": [
+            10,
+            11,
+            12,
+            15,
+            16,
+            19,
+            21,
+            22,
+            24
+          ],
+          "status": "passed_suite_reference_only"
+        }
+      ],
       "priority_gate_pending": false
     },
     {
@@ -4307,6 +4379,20 @@
         "supabase/tests/fase_e1b51_detailed_passage_test.sql",
         "supabase/tests/fase_e201_operational_integrity_test.sql"
       ]
+    },
+    {
+      "source_commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0",
+      "job": 152070903970,
+      "paths": [
+        "supabase/tests/fase_e3_vehicle_day_schedule_test.sql",
+        "supabase/tests/fase_h1_checkin_settings_test.sql",
+        "supabase/tests/r21_private_channel_admission_test.sql",
+        "supabase/tests/r36_beta_push_backfill_gate_test.sql",
+        "supabase/tests/r36f3_fid_proof_test.sql",
+        "supabase/tests/r36f4_attestation_challenge_test.sql"
+      ]
     }
-  ]
+  ],
+  "source_suites_indexed": 46,
+  "source_suites_total": 46
 }
