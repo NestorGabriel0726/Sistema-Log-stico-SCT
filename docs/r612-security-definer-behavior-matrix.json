@@ -11,7 +11,8 @@
     "12 of 46 previously approved pgTAP suites indexed in first pass. References are discovery only, not individual assertion proof.",
     "Only explicitly reviewed assertions are verified; other dimensions pending. No automatic exemptions or homologation.",
     "Priority gate unexecuted, synthetic JWT claims, not a replacement for signed HTTP.",
-    "Additional 14 approved suites indexed from checkpoint 48c0355; no assertion-level promotion from search matches."
+    "Additional 14 approved suites indexed from checkpoint 48c0355; no assertion-level promotion from search matches.",
+    "Additional 14 approved financial/operational suites indexed; no assertion-level promotion from search matches."
   ],
   "routines": [
     {
@@ -110,6 +111,37 @@
           "path": "supabase/tests/fase_d43_passengers_and_people_security_test.sql",
           "lines": [
             764
+          ],
+          "status": "passed_suite_reference_only"
+        },
+        {
+          "path": "supabase/tests/fase_b272a_add_colo_passenger_test.sql",
+          "lines": [
+            287,
+            292,
+            306,
+            324,
+            342,
+            368,
+            476,
+            561,
+            578,
+            595,
+            612,
+            629,
+            646,
+            666,
+            683,
+            700,
+            717,
+            737,
+            754,
+            771,
+            788,
+            805,
+            825,
+            842,
+            891
           ],
           "status": "passed_suite_reference_only"
         }
@@ -340,6 +372,33 @@
             593
           ],
           "status": "passed_suite_reference_only"
+        },
+        {
+          "path": "supabase/tests/fase_d3_assign_vehicle_staff_test.sql",
+          "lines": [
+            207,
+            222,
+            255,
+            271,
+            287,
+            303,
+            319,
+            335,
+            351,
+            367,
+            383,
+            399,
+            415,
+            432,
+            447,
+            464,
+            480,
+            497,
+            514,
+            531,
+            550
+          ],
+          "status": "passed_suite_reference_only"
         }
       ],
       "priority_gate_pending": false
@@ -440,6 +499,15 @@
             690,
             913,
             914
+          ],
+          "status": "passed_suite_reference_only"
+        },
+        {
+          "path": "supabase/tests/fase_b283a_delete_passage_and_financial_hardening_test.sql",
+          "lines": [
+            809,
+            813,
+            824
           ],
           "status": "passed_suite_reference_only"
         }
@@ -970,6 +1038,51 @@
             632
           ],
           "status": "passed_suite_reference_only"
+        },
+        {
+          "path": "supabase/tests/fase_b263_update_passage_financial_guard_test.sql",
+          "lines": [
+            134,
+            187,
+            401,
+            470,
+            539,
+            675
+          ],
+          "status": "passed_suite_reference_only"
+        },
+        {
+          "path": "supabase/tests/fase_b272a_add_colo_passenger_test.sql",
+          "lines": [
+            113,
+            169,
+            195,
+            217
+          ],
+          "status": "passed_suite_reference_only"
+        },
+        {
+          "path": "supabase/tests/fase_e1b32_compound_operations_test.sql",
+          "lines": [
+            14
+          ],
+          "status": "passed_suite_reference_only"
+        },
+        {
+          "path": "supabase/tests/fase_e1b4_allocation_financial_gate_test.sql",
+          "lines": [
+            11,
+            71,
+            86
+          ],
+          "status": "passed_suite_reference_only"
+        },
+        {
+          "path": "supabase/tests/fase_e201_operational_integrity_test.sql",
+          "lines": [
+            15
+          ],
+          "status": "passed_suite_reference_only"
         }
       ],
       "priority_gate_pending": false
@@ -1009,7 +1122,16 @@
           "evidence": []
         }
       },
-      "passed_suite_references": [],
+      "passed_suite_references": [
+        {
+          "path": "supabase/tests/fase_e1b51_detailed_passage_test.sql",
+          "lines": [
+            8,
+            13
+          ],
+          "status": "passed_suite_reference_only"
+        }
+      ],
       "priority_gate_pending": false
     },
     {
@@ -1183,6 +1305,39 @@
           "path": "supabase/tests/fase_d43_passengers_and_people_security_test.sql",
           "lines": [
             851
+          ],
+          "status": "passed_suite_reference_only"
+        },
+        {
+          "path": "supabase/tests/fase_b283a_delete_passage_and_financial_hardening_test.sql",
+          "lines": [
+            474,
+            475,
+            476,
+            477,
+            504,
+            512,
+            519,
+            527,
+            535,
+            542,
+            554,
+            560,
+            566,
+            572,
+            578,
+            588,
+            594,
+            619,
+            625,
+            631,
+            637,
+            643,
+            649,
+            655,
+            687,
+            704,
+            718
           ],
           "status": "passed_suite_reference_only"
         }
@@ -1552,6 +1707,14 @@
           "lines": [
             674,
             931
+          ],
+          "status": "passed_suite_reference_only"
+        },
+        {
+          "path": "supabase/tests/fase_e1b2_payment_allocations_schema_test.sql",
+          "lines": [
+            1430,
+            1431
           ],
           "status": "passed_suite_reference_only"
         }
@@ -2112,6 +2275,37 @@
             51
           ],
           "status": "passed_suite_reference_only"
+        },
+        {
+          "path": "supabase/tests/fase_b25_passenger_days_and_desist_test.sql",
+          "lines": [
+            559,
+            572,
+            585,
+            598,
+            612,
+            625,
+            639,
+            652,
+            666,
+            680,
+            689
+          ],
+          "status": "passed_suite_reference_only"
+        },
+        {
+          "path": "supabase/tests/fase_b263_update_passage_financial_guard_test.sql",
+          "lines": [
+            698
+          ],
+          "status": "passed_suite_reference_only"
+        },
+        {
+          "path": "supabase/tests/fase_e201_operational_integrity_test.sql",
+          "lines": [
+            50
+          ],
+          "status": "passed_suite_reference_only"
         }
       ],
       "priority_gate_pending": false
@@ -2552,6 +2746,23 @@
             1272
           ],
           "status": "passed_suite_reference_only"
+        },
+        {
+          "path": "supabase/tests/fase_b283a_delete_passage_and_financial_hardening_test.sql",
+          "lines": [
+            818
+          ],
+          "status": "passed_suite_reference_only"
+        },
+        {
+          "path": "supabase/tests/fase_e1b4_allocation_financial_gate_test.sql",
+          "lines": [
+            25,
+            36,
+            89,
+            92
+          ],
+          "status": "passed_suite_reference_only"
         }
       ],
       "priority_gate_pending": false
@@ -2775,6 +2986,45 @@
             816
           ],
           "status": "passed_suite_reference_only"
+        },
+        {
+          "path": "supabase/tests/fase_b282a_remove_passenger_from_passage_test.sql",
+          "lines": [
+            401,
+            410,
+            437,
+            451,
+            465,
+            479,
+            513,
+            525,
+            537,
+            549,
+            561,
+            573,
+            585,
+            597,
+            609,
+            621,
+            633,
+            645,
+            657,
+            669,
+            711,
+            754,
+            769
+          ],
+          "status": "passed_suite_reference_only"
+        },
+        {
+          "path": "supabase/tests/fase_e1b32_compound_operations_test.sql",
+          "lines": [
+            46,
+            48,
+            70,
+            85
+          ],
+          "status": "passed_suite_reference_only"
         }
       ],
       "priority_gate_pending": false
@@ -2819,6 +3069,42 @@
           "path": "supabase/tests/fase_d43_passengers_and_people_security_test.sql",
           "lines": [
             787
+          ],
+          "status": "passed_suite_reference_only"
+        },
+        {
+          "path": "supabase/tests/fase_b25_passenger_days_and_desist_test.sql",
+          "lines": [
+            355,
+            372,
+            386,
+            400,
+            414,
+            428,
+            442,
+            456,
+            473,
+            483,
+            501,
+            515,
+            529,
+            541
+          ],
+          "status": "passed_suite_reference_only"
+        },
+        {
+          "path": "supabase/tests/fase_e1b2_payment_allocations_schema_test.sql",
+          "lines": [
+            1308
+          ],
+          "status": "passed_suite_reference_only"
+        },
+        {
+          "path": "supabase/tests/fase_e1b32_compound_operations_test.sql",
+          "lines": [
+            50,
+            52,
+            57
           ],
           "status": "passed_suite_reference_only"
         }
@@ -3603,6 +3889,18 @@
             325
           ],
           "status": "passed_suite_reference_only"
+        },
+        {
+          "path": "supabase/tests/fase_e201_operational_integrity_test.sql",
+          "lines": [
+            38,
+            39,
+            42,
+            44,
+            47,
+            51
+          ],
+          "status": "passed_suite_reference_only"
         }
       ],
       "priority_gate_pending": false
@@ -3661,6 +3959,41 @@
             571,
             606,
             661
+          ],
+          "status": "passed_suite_reference_only"
+        },
+        {
+          "path": "supabase/tests/fase_b263_update_passage_financial_guard_test.sql",
+          "lines": [
+            159,
+            236,
+            272,
+            307,
+            355,
+            427,
+            444,
+            506,
+            586,
+            625,
+            712,
+            735,
+            771,
+            805,
+            850
+          ],
+          "status": "passed_suite_reference_only"
+        },
+        {
+          "path": "supabase/tests/fase_e1b2_payment_allocations_schema_test.sql",
+          "lines": [
+            1374
+          ],
+          "status": "passed_suite_reference_only"
+        },
+        {
+          "path": "supabase/tests/fase_e1b32_compound_operations_test.sql",
+          "lines": [
+            76
           ],
           "status": "passed_suite_reference_only"
         }
@@ -3740,7 +4073,30 @@
           "evidence": []
         }
       },
-      "passed_suite_references": [],
+      "passed_suite_references": [
+        {
+          "path": "supabase/tests/fase_e1b2_payment_allocations_schema_test.sql",
+          "lines": [
+            1285
+          ],
+          "status": "passed_suite_reference_only"
+        },
+        {
+          "path": "supabase/tests/fase_e1b32_compound_operations_test.sql",
+          "lines": [
+            17
+          ],
+          "status": "passed_suite_reference_only"
+        },
+        {
+          "path": "supabase/tests/fase_e1b4_allocation_financial_gate_test.sql",
+          "lines": [
+            49,
+            54
+          ],
+          "status": "passed_suite_reference_only"
+        }
+      ],
       "priority_gate_pending": false
     },
     {
@@ -3787,6 +4143,50 @@
             128,
             372,
             392
+          ],
+          "status": "passed_suite_reference_only"
+        },
+        {
+          "path": "supabase/tests/fase_d2a1_vehicle_stops_rls_test.sql",
+          "lines": [
+            290
+          ],
+          "status": "passed_suite_reference_only"
+        },
+        {
+          "path": "supabase/tests/fase_d2a_vehicle_security_and_delete_guard_test.sql",
+          "lines": [
+            297,
+            310,
+            321,
+            332,
+            344,
+            355,
+            372,
+            390,
+            402,
+            416,
+            428,
+            449,
+            463,
+            476,
+            489,
+            504,
+            517,
+            532,
+            543,
+            559,
+            574,
+            590
+          ],
+          "status": "passed_suite_reference_only"
+        },
+        {
+          "path": "supabase/tests/fase_e1a_allocations_security_hardening_test.sql",
+          "lines": [
+            328,
+            503,
+            522
           ],
           "status": "passed_suite_reference_only"
         }
@@ -3846,6 +4246,22 @@
             1388
           ],
           "status": "passed_suite_reference_only"
+        },
+        {
+          "path": "supabase/tests/fase_e1b32_compound_operations_test.sql",
+          "lines": [
+            56
+          ],
+          "status": "passed_suite_reference_only"
+        },
+        {
+          "path": "supabase/tests/fase_e1b4_allocation_financial_gate_test.sql",
+          "lines": [
+            48,
+            91,
+            94
+          ],
+          "status": "passed_suite_reference_only"
         }
       ],
       "priority_gate_pending": false
@@ -3870,6 +4286,26 @@
         "supabase/tests/event_archive_and_delete_guard_test.sql",
         "supabase/tests/fase2_invitation_email_identity_test.sql",
         "supabase/tests/fase_b24_colo_and_passenger_delete_guards_test.sql"
+      ]
+    },
+    {
+      "source_commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0",
+      "job": 152070903970,
+      "paths": [
+        "supabase/tests/fase_b25_passenger_days_and_desist_test.sql",
+        "supabase/tests/fase_b263_update_passage_financial_guard_test.sql",
+        "supabase/tests/fase_b272a_add_colo_passenger_test.sql",
+        "supabase/tests/fase_b282a_remove_passenger_from_passage_test.sql",
+        "supabase/tests/fase_b283a_delete_passage_and_financial_hardening_test.sql",
+        "supabase/tests/fase_d2a1_vehicle_stops_rls_test.sql",
+        "supabase/tests/fase_d2a_vehicle_security_and_delete_guard_test.sql",
+        "supabase/tests/fase_d3_assign_vehicle_staff_test.sql",
+        "supabase/tests/fase_e1a_allocations_security_hardening_test.sql",
+        "supabase/tests/fase_e1b2_payment_allocations_schema_test.sql",
+        "supabase/tests/fase_e1b32_compound_operations_test.sql",
+        "supabase/tests/fase_e1b4_allocation_financial_gate_test.sql",
+        "supabase/tests/fase_e1b51_detailed_passage_test.sql",
+        "supabase/tests/fase_e201_operational_integrity_test.sql"
       ]
     }
   ]
