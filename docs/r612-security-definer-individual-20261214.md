@@ -77,3 +77,33 @@ Realtime 151918059553: 12/12 braços CAPTURE, 25013/251, hashes e oito segundos;
 Database 151934982271: 1075 pgTAP, 77 fingerprints e candidata HTTP (42501 ambos papéis, rollback exato) passaram. Os cinco primeiros cenários concorrentes passaram integralmente. No sexto, lock e COMMIT confirmados; o estado persistido foi EXPIRED, não REVOKED. O SELECT histórico não bloqueava a linha; o UPDATE por id sobrescreveu a revogação concorrente. Causa confirmada no banco real, não um problema do harness.
 
 Candidata descartável: alteração apenas do trecho de expiração na definição instalada de peek_environment_invitation (SHA histórico 6ab0c6da3ee5e1f8c179a8254c90efbb3beef5ed7d5c7393328215519cbdffc3). Releitura com FOR UPDATE apenas depois da validação do token e da condição de expiração, filtrando tipo e hash; transição somente se ainda PENDING; resposta baseada na versão bloqueada. Não bloquear consultas normais nem IDs com token inválido. Preservar OID, ACL, owner, config e assinatura. Baseline histórica mantém os cinco casos positivos e exige reprodução específica EXPIRED no sexto, sem escalada; não conta como aprovação do caso de segurança. Candidata deve passar os seis critérios originais, mais ordem inversa e anon. Verifica status retornado e persistido; rollback em finally com fingerprint completo da rotina. Nenhum timeout ampliado, nenhuma migration alterada, sem aplicação hospedada. Gate ainda não executado. Revisões de código seguem 20/77 até aprovação da candidata.
+
+
+## Checkpoint 3c9534e — candidata de concorrência homologada localmente
+
+Database 151963434730: reprodução histórica EXPIRED versus REVOKED confirmada; oito cenários concorrentes da candidata, duas ordens, anon, resultado retornado/persistido, ausência de escalada, metadados e rollback exato aprovados. Proteção HTTP 42501 e 77 fingerprints preservados. Realtime 151963434970: 12/12 CAPTURE (25013/251), J01–J11, 14 paridades, J05 5463 ms, M84 integrado e rollback. Componentes original/M82: roots 262.060/87.972 ms, days 2196.642/366.557 ms, allocations 1147.145/824.037 ms. A candidata peek é prova descartável, não alteração definitiva.
+
+## Lote 4 — identidade, notificações e Storage (8 revisões adicionais, 28/77)
+
+| Função | Revisão de código | Prova pendente |
+|---|---|---|
+| get_my_congregations | 20261013160000, path 20261130180000: auth.uid, somente memberships ACTIVE, sem identidade fornecida | Exclusão de outras contas e memberships inativas |
+| get_my_pending_invitations | 20261013160000, path 20261130180000: leitura de profiles.email antes de auth.users; M de identidade 20261202140000 endurece aceite/RLS mas não redefine esta listagem | Hipótese de exposição com perfil legado inconsistente; prova e candidata descartável nova, não presumir acesso indevido em produção |
+| ensure_profile_exists | 20261013160000, path 20261130180000: upsert somente auth.uid, e-mail de auth.users; metadata de usuário apenas nome/avatar | Revogação, ausência de auth.users, preservação de perfil e sem autorização por metadata |
+| create_sct_environment | 20261129000000, path 20261130180000: lock por uid, valida entradas, membership ativa preexistente rejeitada, admin somente do novo ambiente, auditoria | Concorrência criação/criação e interação com aceite de convite; não inferir que lock protege operações que não o adquirem |
+| mark_notification_read | 20261205000000: recipiente e ambiente explícitos, occurrence_key, can_read, idempotência do timestamp | Rejeitar outro recipiente e escopo revogado, preservar timestamp |
+| mark_all_notifications_read | 20261205000000: cutoff não futuro, somente próprio recipiente/ambiente, não lidas e autorizadas | Limite temporal, revogação e outros destinatários |
+| can_access_receipt_storage_path | 20261204160000: segmentos e UUIDs, pagamento pertence ao evento, SELECT autorizado, INSERT coordenador e ativo, DELETE negado | Composição com M81 e M84; matriz negativa path/evento/pagamento e roles, sem inferir sessão viva no corpo histórico |
+| patch_event_checkin_settings | 20261204170000: lock de evento, coordenação, estado aberto, flags independentes, audit log quando muda | Revogação concorrente e evento alheio, ausência de mutações colaterais |
+
+Fingerprints observados no Database 151963434730 (âncoras para revisão; não equivalem a homologação):
+- `public.can_access_receipt_storage_path(p_object_name text, p_action text)`: `59f472890ae557a02e760ec0b5f41122e4181ae37a4ff95542adaa129ce1c2da`
+- `public.create_sct_environment(p_name text, p_city text, p_state text, p_code text, p_country_code text)`: `74c42110c1fe5b5ed543c8038b72052740e3569e965704dc410d2befca81f0d4`
+- `public.ensure_profile_exists()`: `a2c69bbe9c7733670a05705bc39c7779c981a86d4ee68428cac964cb40cca6fc`
+- `public.get_my_congregations()`: `277c3a38eaf41b5d169a86fa414b9992909b3d0f592851ac260fa1f0ec3a668d`
+- `public.get_my_pending_invitations()`: `7ead6a8d8c47b39e25dd113dc8e4c8b2edc4d38a3487827bddf51f563bde3583`
+- `public.mark_all_notifications_read(p_congregation_id uuid, p_through timestamp with time zone)`: `15a3f04aea66f5a1f88a900849ff2f3b558f54df121f7167f9d9e5eade9f4b39`
+- `public.mark_notification_read(p_congregation_id uuid, p_notification_id uuid)`: `67f6594b3bd3e806610a01f76cd621b00e6a4037b6f7c1da07b8328f5b3e2b09`
+- `public.patch_event_checkin_settings(p_event_id uuid, p_captain_checkin_enabled boolean, p_helper_checkin_enabled boolean)`: `b3b6b67c0a40093591ded83c9be16ca7a6ba73844315b255c76397aab7de7f8b`
+
+Nova prova de identidade: em transação descartável, simular perfil legado inconsistente com técnica do teste fase2 (desativar e restaurar somente trigger de e-mail para fixture). Confirmar RLS direto 0, RPC histórico 1 (hipótese ainda não executada), candidata com current_auth_email, negativa e positivo titular, metadados exatos e rollback. Não afirmar que um cliente consegue criar o estado inconsistente; auth.users tem sincronização de perfil e proteção vigente. Nenhuma migration alterada. Restam 49 revisões de código; homologação individual definitiva permanece pendente.
