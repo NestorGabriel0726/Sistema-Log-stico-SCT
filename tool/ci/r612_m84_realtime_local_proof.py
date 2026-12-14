@@ -120,11 +120,12 @@ def _join(topic: str, jwt: str | None, *, private: bool, pg_changes: bool = Fals
     if pg_changes and jwt:
         changes = [
             {
-                "event": "INSERT",
+                "event": kind,
                 "schema": "public",
                 "table": "notifications",
                 "filter": f"recipient_user_id=eq.{SYNTH_USER}",
             }
+            for kind in ("INSERT", "UPDATE")
         ]
     payload = {
         "config": {
@@ -174,46 +175,35 @@ def main() -> None:
           VALUES ('{probe_id}', '{SYNTH_USER}', '{congregation}', 'ACCESS_REVOKED',
                   'm84 rt probe', 'disposable', 'm84:' || '{probe_id}', 'ACCESS')""")
 
-    def receive_until(predicate, seconds: int) -> bool:
+    def receive_until(socket, predicate, seconds: int) -> bool:
         deadline = time.monotonic() + seconds
         while time.monotonic() < deadline:
             try:
-                frame = json.loads(ws.recv(timeout=max(0.001, deadline - time.monotonic())))
+                frame = json.loads(socket.recv(timeout=max(0.001, deadline - time.monotonic())))
             except TimeoutError:
                 return False
             if predicate(frame):
                 return True
         return False
 
-    def is_probe(frame: dict, probe_id: str) -> bool:
+    def is_probe(frame: dict, probe_id: str, kind: str | None = None) -> bool:
         payload = frame.get("payload") or {}
         data = payload.get("data") or {}
-        return frame.get("event") == "postgres_changes" and (data.get("record") or {}).get("id") == probe_id
+        return (frame.get("event") == "postgres_changes"
+                and (data.get("record") or {}).get("id") == probe_id
+                and (kind is None or data.get("type") == kind))
 
-    if not receive_until(lambda f: f.get("event") == "system" and (f.get("payload") or {}).get("extension") == "postgres_changes" and (f.get("payload") or {}).get("status") == "ok", 15):
+    def ready(socket) -> bool:
+        return receive_until(socket, lambda f: f.get("event") == "system"
+                             and (f.get("payload") or {}).get("extension") == "postgres_changes"
+                             and (f.get("payload") or {}).get("status") == "ok", 15)
+
+    if not ready(ws):
         sys.exit("ASSERT_FAIL:private_cdc_not_ready")
-    insert_probe(positive_id)
-    if not receive_until(lambda f: is_probe(f, positive_id), 15):
-        sys.exit("ASSERT_FAIL:private_cdc_positive_control")
 
-    _sql(f"DELETE FROM auth.sessions WHERE id = '{SYNTH_SESSION}';")
-    held = live
-    post_revoke_cdc = "not_observed"
-    negative_id = str(uuid.uuid4())
-    insert_probe(negative_id)
-    if receive_until(lambda f: is_probe(f, negative_id), 3):
-        post_revoke_cdc = "observed"
-    # Existing socket may remain admitted; record heartbeat still works.
-    ws.send(json.dumps({"topic": "phoenix", "event": "heartbeat", "payload": {}, "ref": "2"}))
-    hb_ok = receive_until(lambda f: f.get("event") == "phx_reply" and str(f.get("ref")) == "2" and (f.get("payload") or {}).get("status") == "ok", 10)
-    ws.close()
-
-    after_reply, after_ws = _join(TOPIC_PRIVATE, held, private=True)
-    after_ws.close()
-    after_status = (after_reply.get("payload") or {}).get("status")
-    if after_status == "ok":
-        sys.exit("ASSERT_FAIL:rejoin_after_revoke_accepted")
-
+    # Independent session of the SAME account. A positive delivery of the
+    # exact same record after revocation proves that silence is not a dead
+    # replication pipeline, and that revocation is per session, not per user.
     new_session = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
     _sql(
         f"""
@@ -223,6 +213,68 @@ def main() -> None:
         """
     )
     fresh = _jwt(new_session)
+    peer_reply, peer = _join(TOPIC_PRIVATE + "-peer", fresh, private=True, pg_changes=True)
+    try:
+        if (peer_reply.get("payload") or {}).get("status") != "ok" or not ready(peer):
+            sys.exit("ASSERT_FAIL:peer_cdc_not_ready")
+        insert_probe(positive_id)
+        if not receive_until(ws, lambda f: is_probe(f, positive_id, "INSERT"), 15):
+            sys.exit("ASSERT_FAIL:private_cdc_positive_control")
+        if not receive_until(peer, lambda f: is_probe(f, positive_id, "INSERT"), 15):
+            sys.exit("ASSERT_FAIL:peer_cdc_positive_control")
+
+        _sql(f"UPDATE public.notifications SET title='m84 rt pre-revoke update' WHERE id='{positive_id}'")
+        if not receive_until(ws, lambda f: is_probe(f, positive_id, "UPDATE"), 15):
+            sys.exit("ASSERT_FAIL:private_cdc_positive_update")
+        if not receive_until(peer, lambda f: is_probe(f, positive_id, "UPDATE"), 15):
+            sys.exit("ASSERT_FAIL:peer_cdc_positive_update")
+
+        _sql(f"DELETE FROM auth.sessions WHERE id = '{SYNTH_SESSION}';")
+        if _sql_scalar(f"SELECT count(*) FROM auth.sessions WHERE id='{SYNTH_SESSION}'") != "0":
+            sys.exit("ASSERT_FAIL:revocation_not_committed")
+        if _sql_scalar(f"SELECT count(*) FROM auth.sessions WHERE id='{new_session}' AND user_id='{SYNTH_USER}'") != "1":
+            sys.exit("ASSERT_FAIL:peer_session_not_live")
+
+        held = live
+        negative_id = str(uuid.uuid4())
+
+        def reject_leak(frame: dict) -> bool:
+            if is_probe(frame, negative_id):
+                print(json.dumps({"open_ws_post_revoke_cdc": "observed"}), flush=True)
+                sys.exit("ASSERT_FAIL:revoked_open_socket_received_cdc")
+            return False
+
+        insert_probe(negative_id)
+        if not receive_until(peer, lambda f: is_probe(f, negative_id, "INSERT"), 15):
+            sys.exit("ASSERT_FAIL:post_revoke_live_peer_insert_missing")
+        receive_until(ws, reject_leak, 3)
+        _sql(f"UPDATE public.notifications SET title='m84 rt post-revoke update' WHERE id='{negative_id}'")
+        if not receive_until(peer, lambda f: is_probe(f, negative_id, "UPDATE"), 15):
+            sys.exit("ASSERT_FAIL:post_revoke_live_peer_update_missing")
+        receive_until(ws, reject_leak, 3)
+
+        # Heartbeat proves the original socket is still open; inspect every
+        # frame while awaiting the reply so delayed CDC cannot be discarded.
+        ws.send(json.dumps({"topic": "phoenix", "event": "heartbeat", "payload": {}, "ref": "2"}))
+        def heartbeat(frame: dict) -> bool:
+            reject_leak(frame)
+            return (frame.get("event") == "phx_reply" and str(frame.get("ref")) == "2"
+                    and (frame.get("payload") or {}).get("status") == "ok")
+        hb_ok = receive_until(ws, heartbeat, 10)
+        if not hb_ok:
+            sys.exit("ASSERT_FAIL:revoked_socket_heartbeat_missing")
+        post_revoke_cdc = "not_observed"
+        print("PASS: M84 live peer received identical INSERT/UPDATE; revoked open socket received neither", flush=True)
+    finally:
+        peer.close()
+        ws.close()
+
+    after_reply, after_ws = _join(TOPIC_PRIVATE, held, private=True)
+    after_ws.close()
+    after_status = (after_reply.get("payload") or {}).get("status")
+    if after_reply.get("event") != "phx_reply" or str(after_reply.get("ref")) != "1" or after_status != "error":
+        sys.exit("ASSERT_FAIL:rejoin_after_revoke_not_explicitly_denied")
+
     fresh_reply, fresh_ws = _join(TOPIC_PRIVATE, fresh, private=True)
     fresh_ws.close()
     if (fresh_reply.get("payload") or {}).get("status") != "ok":
@@ -234,6 +286,8 @@ def main() -> None:
                 "public": "rejected",
                 "private_live": "ok",
                 "positive_cdc": "observed",
+                "positive_update_cdc": "observed",
+                "same_user_live_peer_post_revoke_insert_update": "observed",
                 "open_ws_heartbeat_after_revoke": hb_ok,
                 "open_ws_post_revoke_cdc": post_revoke_cdc,
                 "rejoin_revoked_jwt": after_status,

@@ -20,6 +20,7 @@ BEGIN;
 
 DO $restore$
 DECLARE original_definition text;
+DECLARE rel text;
 BEGIN
   SELECT receipt_definition INTO STRICT original_definition
     FROM sct_session_private.rollback_state WHERE singleton;
@@ -28,6 +29,10 @@ BEGIN
   IF to_regclass('realtime.messages') IS NOT NULL THEN
     DROP POLICY IF EXISTS r612_realtime_live_session ON realtime.messages;
   END IF;
+  FOREACH rel IN ARRAY ARRAY['check_ins','event_days','event_passengers','events','notifications',
+    'passages','passenger_allocations','payments','vehicle_stops','vehicles'] LOOP
+    EXECUTE format('DROP POLICY r612_cdc_live_session ON public.%I',rel);
+  END LOOP;
 END;
 $restore$;
 DROP FUNCTION public.sct_reject_revoked_session();

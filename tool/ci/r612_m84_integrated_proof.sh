@@ -32,9 +32,19 @@ before_fp="$(docker exec -i "$SCT_M84_DB_CONTAINER" psql -U supabase_admin -d po
 prev="$(run_at "SELECT coalesce((SELECT split_part(cfg, '=', 2) FROM pg_roles r, unnest(coalesce(r.rolconfig, ARRAY[]::text[])) cfg WHERE r.rolname='authenticator' AND cfg LIKE 'pgrst.db_pre_request=%' LIMIT 1), '')")"
 docker exec "$SCT_M84_DB_CONTAINER" sh -c "printf '%s' '$prev' > /tmp/m84-pre-request.txt"
 cleanup() {
+  local original=$? final_fp
+  trap - EXIT
   r612_m84_rollback_if_active
-  docker exec "$SCT_M84_DB_CONTAINER" rm -f /tmp/sct-m84-disposable /tmp/m84-pre-request.txt 2>/dev/null || true
-  rm -f "$SCT_M84_GOTRUE_TOKEN_FILE" "$SCT_M84_GOTRUE_TOKEN_FILE.synthetic" 2>/dev/null || true
+  final_fp="$(docker exec -i "$SCT_M84_DB_CONTAINER" psql -U supabase_admin -d postgres -v ON_ERROR_STOP=1 -Atf - \
+    < supabase/ci/r612_m84_catalog_fingerprint.sql | tr -d '\r\n')"
+  docker exec "$SCT_M84_DB_CONTAINER" rm -f /tmp/sct-m84-disposable /tmp/m84-pre-request.txt
+  rm -f "$SCT_M84_GOTRUE_TOKEN_FILE" "$SCT_M84_GOTRUE_TOKEN_FILE.synthetic"
+  if test "$before_fp" != "$final_fp"; then
+    echo "FAIL: M84 integrated rollback fingerprint mismatch" >&2
+    exit 1
+  fi
+  echo "PASS: M84 integrated rollback fingerprint exact (including source RLS and publication)"
+  exit "$original"
 }
 trap cleanup EXIT
 run_file supabase/ci/r612_m84_session_gate.sql

@@ -24,6 +24,7 @@ before="$(fingerprint)"
 prev="$(run_at "SELECT coalesce((SELECT split_part(cfg, '=', 2) FROM pg_roles r, unnest(coalesce(r.rolconfig, ARRAY[]::text[])) cfg WHERE r.rolname='authenticator' AND cfg LIKE 'pgrst.db_pre_request=%' LIMIT 1), '')")"
 docker exec "$name" sh -c "printf '%s' '$prev' > /tmp/m84-pre-request.txt"
 run_file supabase/ci/r612_m84_session_gate.sql
+run_file supabase/ci/r612_m84_assert_gate_active.sql
 mid="$(fingerprint)"
 test "$before" != "$mid"
 run_file supabase/ci/r612_m84_session_gate_test.sql

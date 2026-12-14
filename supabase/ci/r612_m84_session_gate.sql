@@ -32,7 +32,7 @@ BEGIN
   IF to_regnamespace('sct_session_private') IS NOT NULL
     OR to_regprocedure('public.sct_reject_revoked_session()') IS NOT NULL
     OR to_regprocedure('public.sct_session_is_live()') IS NOT NULL
-    OR EXISTS (SELECT 1 FROM pg_policy WHERE polname='r612_realtime_live_session')
+    OR EXISTS (SELECT 1 FROM pg_policy WHERE polname IN ('r612_realtime_live_session','r612_cdc_live_session'))
   THEN RAISE EXCEPTION 'M84_PREEXISTING_OBJECTS'; END IF;
   IF EXISTS (
     SELECT 1 FROM pg_db_role_setting s
@@ -217,6 +217,39 @@ BEGIN
   END IF;
 END;
 $realtime$;
+
+-- The admission policy above only gates channel authorization. Postgres
+-- Changes authorizes each INSERT/UPDATE against the source table SELECT
+-- policy. Fence the exact existing R21 publication without replacing any
+-- historical policy, changing its publication or granting additional access.
+DO $cdc$
+DECLARE
+  expected constant text[] := ARRAY['check_ins','event_days','event_passengers','events','notifications',
+    'passages','passenger_allocations','payments','vehicle_stops','vehicles'];
+  actual text[];
+  rel text;
+BEGIN
+  SELECT array_agg(tablename::text ORDER BY tablename::text) INTO actual
+    FROM pg_catalog.pg_publication_tables
+    WHERE pubname='supabase_realtime' AND schemaname='public';
+  IF actual IS DISTINCT FROM expected
+    OR (SELECT count(*) FROM pg_catalog.pg_publication_tables
+        WHERE pubname='supabase_realtime') <> 10
+    OR NOT EXISTS (SELECT 1 FROM pg_catalog.pg_publication
+      WHERE pubname='supabase_realtime' AND pubinsert AND pubupdate
+        AND NOT pubdelete AND NOT pubtruncate AND NOT puballtables)
+  THEN RAISE EXCEPTION 'M84_CDC_PUBLICATION_DRIFT'; END IF;
+  FOREACH rel IN ARRAY expected LOOP
+    IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_class c
+      WHERE c.oid=pg_catalog.to_regclass('public.' || rel) AND c.relrowsecurity)
+    THEN RAISE EXCEPTION 'M84_CDC_SOURCE_RLS_REQUIRED'; END IF;
+    EXECUTE format(
+      'CREATE POLICY r612_cdc_live_session ON public.%I AS RESTRICTIVE FOR SELECT TO authenticated USING ((SELECT public.sct_session_is_live()))',
+      rel);
+  END LOOP;
+  RAISE NOTICE 'M84 CDC restricted SELECT gates installed for all ten original publication tables';
+END;
+$cdc$;
 
 DO $abort$
 BEGIN
