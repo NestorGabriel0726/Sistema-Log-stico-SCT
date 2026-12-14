@@ -69,7 +69,7 @@ Investigated: [r6-capture-57014-investigation.md](r6-capture-57014-investigation
 
 ## Status line
 
-**São Paulo permanece com 83 versões. A execução `r612b-20261214t0316` classificou o JWT antigo: a sessão some de `auth.sessions`, o snapshot financeiro volta `null` e leituras protegidas comuns continuam até o `exp`. O ajudante do coordenador baixou o comprovante e não conseguiu gravar. A congregação sintética e quatro atribuições revogadas permanecem por causa do gatilho de histórico, com quatro usuários presos a essa chave. Push segue desligado. O link oficial confirmou o e-mail, mas o redirecionamento local recusou a sessão interativa. Allow public access não foi lido no painel. R6 integral não está homologada. Sem R7/F5.**
+**São Paulo permanece com 83 versões. As quatro contas `r612b` estão banidas, sem sessão e sem refresh token ativo; a congregação e as quatro atribuições revogadas permanecem. A proposta M84 está em `supabase/ci` e foi provada só no banco descartável `sct-r651-repro`; não foi aplicada em São Paulo. O login depois do verify oficial passou com a mesma senha; o callback não recebeu o redirect, que aponta para `localhost:3000`. R6 integral não está homologada. Sem R7/F5.**
 
 ## Remote preflight update — 2026-12-13
 
