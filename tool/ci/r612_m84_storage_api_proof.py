@@ -192,21 +192,28 @@ def _logout(access_token: str) -> None:
 
 def _sql_scalar(sql: str) -> str:
     name = os.environ["SCT_M84_DB_CONTAINER"]
+    # Separate SQL commands over stdin; quiet mode suppresses command tags,
+    # not rows or errors. In particular BEGIN/SET/COMMIT are not data.
     proc = subprocess.run(
         [
             "docker",
             "exec",
+            "-i",
             name,
             "psql",
+            "-X",
+            "-w",
+            "-qAt",
             "-U",
             "supabase_admin",
             "-d",
             "postgres",
             "-v",
             "ON_ERROR_STOP=1",
-            "-Atc",
-            sql,
+            "-f",
+            "-",
         ],
+        input=sql,
         capture_output=True,
         text=True,
         timeout=30,
@@ -217,10 +224,68 @@ def _sql_scalar(sql: str) -> str:
 
 
 def _executor(expr: str) -> str:
-    return _sql_scalar(
+    rows = _sql_scalar(
         "BEGIN; SET LOCAL ROLE sct_receipt_gc_executor; "
+        "SELECT current_user; "
         f"SELECT {expr}; COMMIT;"
-    )
+    ).splitlines()
+    if len(rows) != 2 or rows[0] != "sct_receipt_gc_executor":
+        sys.exit("ASSERT_FAIL:gc_executor_scalar_contract")
+    # Closed vocabulary of M81 results; never print unexpected raw output.
+    if rows[1] not in ("disabled", "invalid", "already_retired", "referenced",
+                       "legacy_protected", "missing", "too_young", "claimed", "0", "1"):
+        sys.exit("ASSERT_FAIL:gc_executor_unexpected_result")
+    return rows[1]
+
+
+def _age_disposable_orphan(path: str) -> None:
+    # Only the synthetic orphan; no real object data or security trigger
+    # changes. Storage v1.96.0's timestamp trigger replaces updated_at with
+    # now() on every UPDATE. Fence and restore that exact bookkeeping trigger
+    # within one transaction; any exception rolls everything back.
+    prefix = f"{EVENT}/{PAY_B}/"
+    if not path.startswith(prefix) or not path.endswith(".png"):
+        sys.exit("ASSERT_FAIL:gc_age_fixture_path")
+    if str(uuid.UUID(path[len(prefix):-4])) + ".png" != path[len(prefix):]:
+        sys.exit("ASSERT_FAIL:gc_age_fixture_uuid")
+    _sql(f"""
+      BEGIN;
+      DO $fixture$
+      DECLARE changed integer;
+      BEGIN
+        IF current_user <> 'supabase_admin' OR inet_server_addr() IS NOT NULL
+          OR to_regprocedure('public.sct_reject_revoked_session()') IS NULL
+          OR (SELECT count(*) FROM supabase_migrations.schema_migrations) <> 83
+          OR NOT EXISTS (SELECT 1 FROM pg_catalog.pg_trigger t
+            JOIN pg_catalog.pg_proc p ON p.oid=t.tgfoid
+            WHERE t.tgrelid='storage.objects'::regclass
+              AND t.tgname='update_objects_updated_at' AND t.tgenabled='O'
+              AND t.tgtype=19 AND NOT t.tgisinternal
+              AND p.proname='update_updated_at_column'
+              AND regexp_replace(lower(p.prosrc), '\\s+', '', 'g')
+                  = 'beginnew.updated_at=now();returnnew;end;')
+          OR NOT EXISTS (SELECT 1 FROM {SCHEMA}.paths
+            WHERE path='{path}' AND state='open' AND NOT ever_referenced AND NOT legacy_protected)
+          OR EXISTS (SELECT 1 FROM public.payment_receipts WHERE storage_path='{path}')
+        THEN RAISE EXCEPTION 'R612_GC_AGE_FIXTURE_CONTEXT'; END IF;
+        ALTER TABLE storage.objects DISABLE TRIGGER update_objects_updated_at;
+        UPDATE storage.objects
+          SET created_at=now()-interval '48 hours', updated_at=now()-interval '48 hours'
+          WHERE bucket_id='payment-receipts' AND name='{path}';
+        GET DIAGNOSTICS changed = ROW_COUNT;
+        ALTER TABLE storage.objects ENABLE TRIGGER update_objects_updated_at;
+        IF changed <> 1 OR NOT EXISTS (
+          SELECT 1 FROM storage.objects WHERE bucket_id='payment-receipts'
+            AND name='{path}' AND greatest(created_at,updated_at) <= now()-interval '24 hours'
+        ) OR NOT EXISTS (
+          SELECT 1 FROM pg_catalog.pg_trigger WHERE tgrelid='storage.objects'::regclass
+            AND tgname='update_objects_updated_at' AND tgenabled='O'
+        ) THEN RAISE EXCEPTION 'R612_GC_AGE_FIXTURE_NOT_PROVEN'; END IF;
+      END;
+      $fixture$;
+      COMMIT;
+    """)
+    print("PASS: M84 M81 synthetic orphan age verified and native timestamp trigger restored", flush=True)
 
 
 def _metadata_get_ok(token: str, path: str) -> None:
@@ -248,12 +313,11 @@ def _storage_delete(token: str, path: str) -> None:
 def _gc_m81_roundtrip(coord_token: str, worker_token: str) -> None:
     orphan = f"{EVENT}/{PAY_B}/{uuid.uuid4()}.png"
     _upload(coord_token, orphan)
-    if _executor(f"{SCHEMA}.executor_claim('{orphan}')") != "too_young":
-        sys.exit("ASSERT_FAIL:gc_grace_too_young")
-    _sql(
-        f"UPDATE storage.objects SET created_at = now() - interval '48 hours', updated_at = now() - interval '48 hours' "
-        f"WHERE bucket_id='payment-receipts' AND name='{orphan}'"
-    )
+    fresh = _executor(f"{SCHEMA}.executor_claim('{orphan}')")
+    if fresh != "too_young":
+        sys.exit(f"ASSERT_FAIL:gc_grace_expected_too_young_got_{fresh}")
+    print("PASS: M84 M81 restricted executor rejects fresh orphan within 24h grace", flush=True)
+    _age_disposable_orphan(orphan)
     claimed = _executor(f"{SCHEMA}.executor_claim('{orphan}')")
     if claimed != "claimed":
         sys.exit(f"ASSERT_FAIL:gc_claim_{claimed}")
@@ -273,8 +337,11 @@ def _gc_m81_roundtrip(coord_token: str, worker_token: str) -> None:
     ) != "0":
         sys.exit("ASSERT_FAIL:gc_object_still_present")
     retired = _executor(f"{SCHEMA}.executor_claim('{orphan}')")
-    if retired not in ("already_retired", "referenced"):
+    if retired != "already_retired":
         sys.exit(f"ASSERT_FAIL:gc_retired_{retired}")
+    if _sql_scalar(f"SELECT count(*) FROM {SCHEMA}.paths WHERE path='{orphan}' AND state='deleted' AND NOT ever_referenced") != "1":
+        sys.exit("ASSERT_FAIL:gc_retirement_ledger")
+    print("PASS: M84 M81 restricted Auth worker Storage deletion and permanent retirement", flush=True)
 
 
 def main() -> None:
@@ -328,6 +395,7 @@ def main() -> None:
     _expect_denied(revoked, "GET", path_admin)
     _expect_denied(revoked, "POST", f"{EVENT}/{PAY_A}/m84-revoked-upload-{suffix}.png")
     _metadata_denied(revoked, PAY_A, path_admin)
+    print("PASS: M84 Storage role matrix, bytes, metadata and original JWT revocation", flush=True)
 
     _sql(
         f"UPDATE {SCHEMA}.worker_identity SET user_id = '{GC_WORKER}', "
