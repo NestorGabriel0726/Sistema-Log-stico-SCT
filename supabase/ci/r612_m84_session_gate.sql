@@ -60,17 +60,21 @@ REVOKE ALL ON FUNCTION sct_session_private.session_is_live() FROM PUBLIC, anon, 
 -- Historical can_access_receipt_storage_path stays owned by its original role
 -- (typically postgres) under CREATE OR REPLACE. That SECURITY DEFINER body must
 -- EXECUTE the private helper; anon/authenticated stay without EXECUTE.
+-- Resolve via to_regprocedure — do not filter on pg_get_function_identity_arguments
+-- string equality (named historical args do not match 'text, text').
 DO $acl$
 DECLARE
+  receipt_oid oid;
   owner_name text;
 BEGIN
+  receipt_oid := to_regprocedure('public.can_access_receipt_storage_path(text,text)');
+  IF receipt_oid IS NULL THEN
+    RAISE EXCEPTION 'M84_RECEIPT_FUNCTION_MISSING';
+  END IF;
   SELECT r.rolname INTO owner_name
   FROM pg_catalog.pg_proc p
-  JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
   JOIN pg_catalog.pg_roles r ON r.oid = p.proowner
-  WHERE n.nspname = 'public'
-    AND p.proname = 'can_access_receipt_storage_path'
-    AND pg_catalog.pg_get_function_identity_arguments(p.oid) = 'text, text';
+  WHERE p.oid = receipt_oid;
   IF owner_name IS NULL THEN
     RAISE EXCEPTION 'M84_RECEIPT_FUNCTION_MISSING';
   END IF;

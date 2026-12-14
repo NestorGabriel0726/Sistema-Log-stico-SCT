@@ -64,11 +64,8 @@ BEGIN
   IF NOT EXISTS (
     SELECT 1
     FROM pg_catalog.pg_proc p
-    JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
     JOIN pg_catalog.pg_roles r ON r.oid = p.proowner
-    WHERE n.nspname = 'public'
-      AND p.proname = 'can_access_receipt_storage_path'
-      AND pg_catalog.pg_get_function_identity_arguments(p.oid) = 'text, text'
+    WHERE p.oid = to_regprocedure('public.can_access_receipt_storage_path(text,text)')
       AND has_schema_privilege(r.rolname, 'sct_session_private', 'USAGE')
       AND has_function_privilege(
         r.rolname, 'sct_session_private.session_is_live()', 'EXECUTE'
