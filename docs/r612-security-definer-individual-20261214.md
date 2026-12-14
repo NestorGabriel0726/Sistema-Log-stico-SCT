@@ -50,3 +50,23 @@ Os cinco corpos foram lidos, sem modificar RLS nem autorizações. As 14 revisõ
 Candidata estritamente transacional: retirar somente EXECUTE de PUBLIC/anon/authenticated nessa rotina, provar a negativa de associação, preservar owner/service_role/demais ACLs e metadados, rollback com fingerprint completo. Exige definição exata e ausência de bindings; falha fechada se houver deriva. Nenhuma mudança hospedada, nenhuma requisição HTTP e nenhuma migration nova. Não é correção definitiva de ambiente nem homologação até CI.
 
 O Realtime do checkpoint ainda estava em execução durante a preparação desta revisão; seus resultados não são presumidos. Provas de concorrência dos convites permanecem pendentes.
+
+
+## Checkpoint ef2dfc2 — prova HTTP homologada localmente
+
+Database 151918059858: 77 fingerprints, owner postgres, 64 service_role e somente peek para anon. Antes da candidata, ambos os papéis associaram trigger sem dispará-lo. Após REVOKE, ambos negados 42501; owner, service_role, demais ACLs/metadados preservados; rollback integral confirmado. Não houve disparo HTTP. Candidata continua apenas descartável, não instalada.
+
+Realtime 151918059553: 12/12 braços CAPTURE, 25013/251, hashes e oito segundos; J01–J11, 14 paridades M83, J05 7221 ms, CDC/Auth/Storage/M81 e fingerprint M84 aprovados. Componentes original/M82: roots 322.970/112.158 ms, days 2772.701/452.308 ms, allocations 1460.874/1023.083 ms; buffers days 260205/75273, zero shared read. Mesmo trabalho em buffers de days comparado ao runner reprovado, tempos variam; não alterar controle histórico, nem afirmar causa definitiva da variação entre runners.
+
+## Lote 3 — hidratação e escopo de veículo (6 revisões adicionais; total 20/77)
+
+| Função | Código revisado e limite | Prova individual pendente |
+|---|---|---|
+| list_environment_members | 20261130010000 + path 20261130180000: membership ativa; admin/coordenador lista ambiente; membro comum apenas si; retorna dados de perfil | Confirmar escopo e interpretação do comentário "membros ativos": consulta ampliada não filtra status. Não alterar regra sem prova. |
+| list_environment_event_summaries | 20261130010000: membership ativa, filtro por congregação; somente id/título | Negativa de ambiente e contrato de hidratação view-only. |
+| list_environment_vehicle_summaries | 20261130010000: membership ativa, JOIN evento e filtro de ambiente/evento | Mistura de IDs e resposta mínima, sem alargar escopo. |
+| list_environment_access_assignments | 20261204190000: exige membership ativa; admin, próprio vínculo e coordenador com escopo sobreposto | Testar ausência de atribuições alheias sem sobreposição e comportamento do histórico revogado; revisar permissões expostas. |
+| can_operate_vehicle_check | 20261129230000 + path 20261130180000: evento/veículo correspondente, operações enumeradas, admin/coordenador, vínculos ativos e flags; _active_access_roles_for_event endurecida em R1 | Não confundir predicado de escopo com switches de evento: R1.4 exige também helper interno nos RPCs de check-in/out. Testar negativa cruzada e revogação. |
+| is_assigned_captain | 20261129230000 + path 20261130180000: delega ao predicado de check-in; não prova papel exclusivamente capitão | Validar todos os consumidores e semântica de escopo, não renomear nem mudar regras. |
+
+20 revisões de código preliminares, 57 restantes; nenhuma homologação individual definitiva inferida. Novas provas concorrentes: 6 cenários independentes, duas sessões reais, espera por lock e commit explícito, estado final e ausência de escalada/atribuições. Caso de expiração versus revogação é gate obrigatório e pode revelar defeito histórico; não maquiar eventual reprovação. Dados sintéticos exclusivamente no stack CI descartável, destruído pelo cleanup existente, sem e-mail, HTTP ou impressão de tokens. Migrations e timeouts históricos intactos.
