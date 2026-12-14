@@ -1519,7 +1519,7 @@ jobs:
           fi
 
       - name: M84 candidate local proof and rollback
-        if: github.ref == refs/heads/sct/r5-integrated
+        if: github.ref == 'refs/heads/sct/r5-integrated'
         run: |
           bash -n tool/ci/r612_m84_local_proof.sh
           PGPORT=54322 bash tool/ci/r612_m84_local_proof.sh
