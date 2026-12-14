@@ -29,3 +29,24 @@ Inventário prévio: owner supabase_functions_admin, EXECUTE efetivo anon/authen
 ## Continuidade
 
 9/77 revisões de código iniciais registradas, 68 restantes. Todas as 77 ainda exigem confirmação de definição instalada e evidência individual suficiente. Rotina gerenciada em investigação. Próximos lotes: autorização/delegação, financeiro/Storage, operacional, notificações/dispositivos e exportações. R6.12 não encerrada. R7/F5 não iniciadas.
+
+
+## Lote 2 — predicados de autorização (mais 5 revisões de código; total 14/77)
+
+| Função | Evidência de código | Prova individual pendente |
+|---|---|---|
+| has_active_access_assignments | 20261130170000: auth.uid(), congregação e revoked_at IS NULL; não verifica membership ativa diretamente | Confirmar que seu uso não concede autorização isolada após remoção da membership; separar existência de atribuição da permissão efetiva. |
+| has_entered_access_assignment_model | 20261130170000: histórico de atribuições inclusive revogadas, por auth.uid() e ambiente | Confirmar que a revogação não reabre o fallback legado; preservar histórico. |
+| is_event_coordinator | 20261204190000: evento existente, membership ativa, admin ou atribuição COORDINATOR ativa; fallback apenas sem histórico | Negativas por ambiente, membership e atribuição revogada, inclusive JWT original. |
+| is_event_member | 20261204190000: evento e membership ativa, admin ou atribuição ativa; fallback somente sem histórico | Validar isolamento e ausência de fallback após revogação. |
+| has_event_permission | 20261204200000: membership ativa, admin/coordenador, união de atribuições; limites financeiros e fallback legado | Verificar matriz de múltiplas atribuições, permissões desconhecidas e separação de operação de veículo. A autorização de sessão viva continua dependente do gate M84 para HTTP. |
+
+Os cinco corpos foram lidos, sem modificar RLS nem autorizações. As 14 revisões de código são preliminares, não homologações individuais. Restam 63 revisões de código.
+
+## Evidência do checkpoint a63e35f (Database 151897160537)
+
+77 assinaturas distintas, 77 fingerprints SHA-256, owner postgres em todas, authenticated 77, service_role 64, anon apenas peek. Na rotina gerenciada, owner supabase_functions_admin, trigger, schema USAGE e TEMP efetivos nos dois papéis de cliente, zero bindings existentes, zero TRIGGER grants em tabelas públicas para authenticated. Ambos os papéis conseguiram associar trigger temporário (allowed_no_fire). Não foi disparado HTTP. A prova de associação confirma a superfície de privilégios SQL, não exposição pública pela API.
+
+Candidata estritamente transacional: retirar somente EXECUTE de PUBLIC/anon/authenticated nessa rotina, provar a negativa de associação, preservar owner/service_role/demais ACLs e metadados, rollback com fingerprint completo. Exige definição exata e ausência de bindings; falha fechada se houver deriva. Nenhuma mudança hospedada, nenhuma requisição HTTP e nenhuma migration nova. Não é correção definitiva de ambiente nem homologação até CI.
+
+O Realtime do checkpoint ainda estava em execução durante a preparação desta revisão; seus resultados não são presumidos. Provas de concorrência dos convites permanecem pendentes.
