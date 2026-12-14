@@ -1,0 +1,3592 @@
+{
+  "schema_version": 1,
+  "source_catalog": {
+    "job": 152061764304,
+    "commit": "7b99cf5ff62a891f55e9e1eaf13d15893bcccb26",
+    "count": 77,
+    "exact": true,
+    "service_acl_exact": true
+  },
+  "notes": [
+    "12 of 46 previously approved pgTAP suites indexed in first pass. References are discovery only, not individual assertion proof.",
+    "Only explicitly reviewed assertions are verified; other dimensions pending. No automatic exemptions or homologation.",
+    "Priority gate unexecuted, synthetic JWT claims, not a replacement for signed HTTP."
+  ],
+  "routines": [
+    {
+      "identity": "public.accept_environment_invitation(p_invitation_id uuid, p_token text)",
+      "definition_sha256": "1af387337d0895e870730d13a356cc3be1ce46bf25f3c2bc1b2885652e364bea",
+      "acl": {
+        "anon": false,
+        "authenticated": true,
+        "service_role": true
+      },
+      "status": "pending_individual_homologation",
+      "dimensions": {
+        "positive": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "negative": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "isolation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "revocation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "concurrency": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "rollback": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        }
+      },
+      "passed_suite_references": [],
+      "priority_gate_pending": false
+    },
+    {
+      "identity": "public.add_colo_passenger(p_passage_id uuid, p_name text, p_document_type text, p_document_number text, p_birth_date date, p_responsible_passenger_id uuid, p_day_ids uuid[])",
+      "definition_sha256": "ecb5ec4e97a6f2f4b27f7b51bc83132b95697f0a799e9976e32ce8477d818357",
+      "acl": {
+        "anon": false,
+        "authenticated": true,
+        "service_role": true
+      },
+      "status": "pending_individual_homologation",
+      "dimensions": {
+        "positive": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "negative": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "isolation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "revocation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "concurrency": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "rollback": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        }
+      },
+      "passed_suite_references": [
+        {
+          "path": "supabase/tests/fase_d43_passengers_and_people_security_test.sql",
+          "lines": [
+            764
+          ],
+          "status": "passed_suite_reference_only"
+        }
+      ],
+      "priority_gate_pending": false
+    },
+    {
+      "identity": "public.allocate_passenger_for_day(p_passenger_id uuid, p_event_day_id uuid, p_vehicle_id uuid, p_stop_id uuid)",
+      "definition_sha256": "e7f85d217daf1bbe833d40530c5101e3e5842e888d8189b050d8addcbd83a0c2",
+      "acl": {
+        "anon": false,
+        "authenticated": true,
+        "service_role": true
+      },
+      "status": "pending_individual_homologation",
+      "dimensions": {
+        "positive": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "negative": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "isolation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "revocation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "concurrency": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "rollback": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        }
+      },
+      "passed_suite_references": [
+        {
+          "path": "supabase/tests/fase_e203_travel_group_operations_test.sql",
+          "lines": [
+            29
+          ],
+          "status": "passed_suite_reference_only"
+        },
+        {
+          "path": "supabase/tests/fase_e207_local_substitution_parity_test.sql",
+          "lines": [
+            22,
+            68
+          ],
+          "status": "passed_suite_reference_only"
+        }
+      ],
+      "priority_gate_pending": false
+    },
+    {
+      "identity": "public.archive_transport_event(p_event_id uuid)",
+      "definition_sha256": "18cef43c2ed39b28e7d26248196d4fc00c3963a6f9dfbcc224ca7c3a028f8af5",
+      "acl": {
+        "anon": false,
+        "authenticated": true,
+        "service_role": true
+      },
+      "status": "pending_individual_homologation",
+      "dimensions": {
+        "positive": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "negative": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "isolation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "revocation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "concurrency": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "rollback": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        }
+      },
+      "passed_suite_references": [],
+      "priority_gate_pending": false
+    },
+    {
+      "identity": "public.assign_event_access(p_congregation_id uuid, p_user_id uuid, p_role invitation_role, p_scope_kind text, p_event_ids uuid[], p_permissions jsonb, p_vehicle_ids uuid[], p_check_in_authorized boolean, p_check_out_authorized boolean)",
+      "definition_sha256": "e3d435088a689375264a2951c60a0fee0dc5d670639f9c3dc27750bb42c683a8",
+      "acl": {
+        "anon": false,
+        "authenticated": true,
+        "service_role": true
+      },
+      "status": "pending_individual_homologation",
+      "dimensions": {
+        "positive": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "negative": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "isolation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "revocation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "concurrency": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "rollback": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        }
+      },
+      "passed_suite_references": [
+        {
+          "path": "supabase/tests/fase1_security_compatibility_test.sql",
+          "lines": [
+            900
+          ],
+          "status": "passed_suite_reference_only"
+        }
+      ],
+      "priority_gate_pending": false
+    },
+    {
+      "identity": "public.assign_vehicle_staff(p_event_id uuid, p_vehicle_id uuid, p_captain_user_id uuid, p_helper_user_id uuid, p_captain_person_id uuid, p_helper_person_id uuid)",
+      "definition_sha256": "fa861ac353df81684edd9e81df671578013d80d801b0bc36a1e300b850c49aeb",
+      "acl": {
+        "anon": false,
+        "authenticated": true,
+        "service_role": true
+      },
+      "status": "pending_individual_homologation",
+      "dimensions": {
+        "positive": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "negative": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "isolation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "revocation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "concurrency": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "rollback": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        }
+      },
+      "passed_suite_references": [
+        {
+          "path": "supabase/tests/fase_d43_passengers_and_people_security_test.sql",
+          "lines": [
+            801
+          ],
+          "status": "passed_suite_reference_only"
+        },
+        {
+          "path": "supabase/tests/authorization_etapa_c_test.sql",
+          "lines": [
+            84
+          ],
+          "status": "passed_suite_reference_only"
+        }
+      ],
+      "priority_gate_pending": false
+    },
+    {
+      "identity": "public.begin_notification_device_proof(p_congregation_id uuid, p_generation bigint, p_revision bigint, p_platform text, p_token text)",
+      "definition_sha256": "621e3638cced645f0afdb487c85b6c7ebfd931e18175d59d11e276713cee1424",
+      "acl": {
+        "anon": false,
+        "authenticated": true,
+        "service_role": false
+      },
+      "status": "pending_individual_homologation",
+      "dimensions": {
+        "positive": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "negative": {
+          "status": "verified_prior_assertion",
+          "evidence": [
+            {
+              "source": "supabase/tests/r36_beta_push_negative_matrix_test.sql:37-38",
+              "job": 152061764304,
+              "commit": "7b99cf5ff62a891f55e9e1eaf13d15893bcccb26"
+            }
+          ]
+        },
+        "isolation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "revocation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "concurrency": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "rollback": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        }
+      },
+      "passed_suite_references": [
+        {
+          "path": "supabase/tests/r36_beta_push_negative_matrix_test.sql",
+          "lines": [
+            37
+          ],
+          "status": "passed_suite_reference_only"
+        }
+      ],
+      "priority_gate_pending": false
+    },
+    {
+      "identity": "public.can_access_receipt_storage_path(p_object_name text, p_action text)",
+      "definition_sha256": "59f472890ae557a02e760ec0b5f41122e4181ae37a4ff95542adaa129ce1c2da",
+      "acl": {
+        "anon": false,
+        "authenticated": true,
+        "service_role": true
+      },
+      "status": "pending_individual_homologation",
+      "dimensions": {
+        "positive": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "negative": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "isolation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "revocation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "concurrency": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "rollback": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        }
+      },
+      "passed_suite_references": [
+        {
+          "path": "supabase/tests/fase1_security_compatibility_test.sql",
+          "lines": [
+            628,
+            675,
+            690,
+            913,
+            914
+          ],
+          "status": "passed_suite_reference_only"
+        }
+      ],
+      "priority_gate_pending": false
+    },
+    {
+      "identity": "public.can_manage_congregation_people(p_congregation_id uuid)",
+      "definition_sha256": "9d77239c61cec6cbfcd479b33e16cca52664bd074987787587e7787a65555d7b",
+      "acl": {
+        "anon": false,
+        "authenticated": true,
+        "service_role": true
+      },
+      "status": "pending_individual_homologation",
+      "dimensions": {
+        "positive": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "negative": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "isolation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "revocation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "concurrency": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "rollback": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        }
+      },
+      "passed_suite_references": [],
+      "priority_gate_pending": true
+    },
+    {
+      "identity": "public.can_operate_vehicle_check(p_event_id uuid, p_vehicle_id uuid, p_operation text)",
+      "definition_sha256": "ebc40f9491b5146a7f19c9ceef57964eb57b590628821735f005807c99f640de",
+      "acl": {
+        "anon": false,
+        "authenticated": true,
+        "service_role": true
+      },
+      "status": "pending_individual_homologation",
+      "dimensions": {
+        "positive": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "negative": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "isolation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "revocation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "concurrency": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "rollback": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        }
+      },
+      "passed_suite_references": [
+        {
+          "path": "supabase/tests/fase1_2_pre_homologation_runtime_test.sql",
+          "lines": [
+            64,
+            299,
+            319,
+            331,
+            336,
+            347,
+            352,
+            363,
+            368,
+            379,
+            391
+          ],
+          "status": "passed_suite_reference_only"
+        }
+      ],
+      "priority_gate_pending": false
+    },
+    {
+      "identity": "public.can_view_person(p_person_id uuid, p_congregation_id uuid)",
+      "definition_sha256": "b131dc54b5998eaa6d5d939aac189762f35c9ec673b4d771f4b5e092ec8f2d0d",
+      "acl": {
+        "anon": false,
+        "authenticated": true,
+        "service_role": true
+      },
+      "status": "pending_individual_homologation",
+      "dimensions": {
+        "positive": {
+          "status": "verified_prior_assertion",
+          "evidence": [
+            {
+              "source": "supabase/tests/fase1_2_pre_homologation_runtime_test.sql:584-587",
+              "job": 152061764304,
+              "commit": "7b99cf5ff62a891f55e9e1eaf13d15893bcccb26"
+            }
+          ]
+        },
+        "negative": {
+          "status": "verified_prior_assertion",
+          "evidence": [
+            {
+              "source": "supabase/tests/fase1_2_pre_homologation_runtime_test.sql:592-595",
+              "job": 152061764304,
+              "commit": "7b99cf5ff62a891f55e9e1eaf13d15893bcccb26"
+            }
+          ]
+        },
+        "isolation": {
+          "status": "verified_prior_assertion",
+          "evidence": [
+            {
+              "source": "supabase/tests/fase1_2_pre_homologation_runtime_test.sql:592-595",
+              "job": 152061764304,
+              "commit": "7b99cf5ff62a891f55e9e1eaf13d15893bcccb26"
+            }
+          ]
+        },
+        "revocation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "concurrency": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "rollback": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        }
+      },
+      "passed_suite_references": [
+        {
+          "path": "supabase/tests/fase1_2_pre_homologation_runtime_test.sql",
+          "lines": [
+            304,
+            584,
+            585,
+            586,
+            592,
+            593,
+            594
+          ],
+          "status": "passed_suite_reference_only"
+        }
+      ],
+      "priority_gate_pending": true
+    },
+    {
+      "identity": "public.clear_notification_device_context(p_congregation_id uuid)",
+      "definition_sha256": "e1d28f520c938b9223450365f2cc41a87487cfb85500c9388accc0a8ba3e3074",
+      "acl": {
+        "anon": false,
+        "authenticated": true,
+        "service_role": false
+      },
+      "status": "pending_individual_homologation",
+      "dimensions": {
+        "positive": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "negative": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "isolation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "revocation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "concurrency": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "rollback": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        }
+      },
+      "passed_suite_references": [],
+      "priority_gate_pending": false
+    },
+    {
+      "identity": "public.clear_secure_notification_device_context(p_congregation_id uuid, p_generation bigint, p_revision bigint)",
+      "definition_sha256": "34a2e2fe0655799e3dc5479887a719c27c1073128304727f0b531dfd4ab36590",
+      "acl": {
+        "anon": false,
+        "authenticated": true,
+        "service_role": false
+      },
+      "status": "pending_individual_homologation",
+      "dimensions": {
+        "positive": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "negative": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "isolation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "revocation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "concurrency": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "rollback": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        }
+      },
+      "passed_suite_references": [],
+      "priority_gate_pending": false
+    },
+    {
+      "identity": "public.close_notification_device_session()",
+      "definition_sha256": "bdb7f155a21d1a163272fa4431c108b78cd69e0e8e7e63ce82bcc5ea8be9bd30",
+      "acl": {
+        "anon": false,
+        "authenticated": true,
+        "service_role": false
+      },
+      "status": "pending_individual_homologation",
+      "dimensions": {
+        "positive": {
+          "status": "verified_prior_assertion",
+          "evidence": [
+            {
+              "source": "supabase/tests/r36_beta_push_negative_matrix_test.sql:46",
+              "job": 152061764304,
+              "commit": "7b99cf5ff62a891f55e9e1eaf13d15893bcccb26"
+            }
+          ]
+        },
+        "negative": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "isolation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "revocation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "concurrency": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "rollback": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        }
+      },
+      "passed_suite_references": [
+        {
+          "path": "supabase/tests/r36_beta_push_negative_matrix_test.sql",
+          "lines": [
+            46
+          ],
+          "status": "passed_suite_reference_only"
+        },
+        {
+          "path": "supabase/tests/r36_beta_push_suspended_test.sql",
+          "lines": [
+            114
+          ],
+          "status": "passed_suite_reference_only"
+        }
+      ],
+      "priority_gate_pending": false
+    },
+    {
+      "identity": "public.complete_notification_device_proof(p_congregation_id uuid, p_generation bigint, p_revision bigint, p_challenge_id uuid, p_nonce text)",
+      "definition_sha256": "4edf6bdba0b0581269d537d57e9648704ea063afb428a3276fcd57e92bb75de0",
+      "acl": {
+        "anon": false,
+        "authenticated": true,
+        "service_role": false
+      },
+      "status": "pending_individual_homologation",
+      "dimensions": {
+        "positive": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "negative": {
+          "status": "verified_prior_assertion",
+          "evidence": [
+            {
+              "source": "supabase/tests/r36_beta_push_negative_matrix_test.sql:43-45",
+              "job": 152061764304,
+              "commit": "7b99cf5ff62a891f55e9e1eaf13d15893bcccb26"
+            }
+          ]
+        },
+        "isolation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "revocation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "concurrency": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "rollback": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        }
+      },
+      "passed_suite_references": [
+        {
+          "path": "supabase/tests/r36_beta_push_negative_matrix_test.sql",
+          "lines": [
+            43
+          ],
+          "status": "passed_suite_reference_only"
+        }
+      ],
+      "priority_gate_pending": false
+    },
+    {
+      "identity": "public.create_environment_invitation(p_email text, p_congregation_id uuid, p_expires_in_days integer, p_event_id uuid)",
+      "definition_sha256": "cdb4f81bf4e6674b8559b1ce603f1ded7cbada84e056de5f97eedf41401decf4",
+      "acl": {
+        "anon": false,
+        "authenticated": true,
+        "service_role": true
+      },
+      "status": "pending_individual_homologation",
+      "dimensions": {
+        "positive": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "negative": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "isolation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "revocation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "concurrency": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "rollback": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        }
+      },
+      "passed_suite_references": [
+        {
+          "path": "supabase/tests/environment_invitations_etapa_b_test.sql",
+          "lines": [
+            82,
+            88,
+            91,
+            94,
+            122
+          ],
+          "status": "passed_suite_reference_only"
+        },
+        {
+          "path": "supabase/tests/fase1_security_compatibility_test.sql",
+          "lines": [
+            458
+          ],
+          "status": "passed_suite_reference_only"
+        }
+      ],
+      "priority_gate_pending": false
+    },
+    {
+      "identity": "public.create_passage_group(p_event_id uuid, p_buyer_name text, p_paid_cents integer, p_payment_method payment_method, p_passengers jsonb, p_notes text, p_confirm_bypass boolean)",
+      "definition_sha256": "661b8ee9331ae4f70b78d621219ca653623ce7ba54be5c1fa4f9783b49eff771",
+      "acl": {
+        "anon": false,
+        "authenticated": true,
+        "service_role": true
+      },
+      "status": "pending_individual_homologation",
+      "dimensions": {
+        "positive": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "negative": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "isolation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "revocation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "concurrency": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "rollback": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        }
+      },
+      "passed_suite_references": [
+        {
+          "path": "supabase/tests/fase_d43_passengers_and_people_security_test.sql",
+          "lines": [
+            664,
+            832
+          ],
+          "status": "passed_suite_reference_only"
+        },
+        {
+          "path": "supabase/tests/fase_e203_travel_group_operations_test.sql",
+          "lines": [
+            12,
+            18,
+            68
+          ],
+          "status": "passed_suite_reference_only"
+        },
+        {
+          "path": "supabase/tests/fase_e207_local_substitution_parity_test.sql",
+          "lines": [
+            13,
+            66
+          ],
+          "status": "passed_suite_reference_only"
+        },
+        {
+          "path": "supabase/tests/fase1_security_compatibility_test.sql",
+          "lines": [
+            824
+          ],
+          "status": "passed_suite_reference_only"
+        }
+      ],
+      "priority_gate_pending": false
+    },
+    {
+      "identity": "public.create_passage_group_detailed(p_event_id uuid, p_buyer_name text, p_paid_cents integer, p_payment_method payment_method, p_passengers jsonb, p_notes text, p_confirm_bypass boolean, p_registration_date date, p_payment_date date, p_payer_person_id uuid, p_payer_name_snapshot text)",
+      "definition_sha256": "2d6ba9fccc60050df06f3ce5026e3f084af24ccb753b8319cad67d97f0f87358",
+      "acl": {
+        "anon": false,
+        "authenticated": true,
+        "service_role": true
+      },
+      "status": "pending_individual_homologation",
+      "dimensions": {
+        "positive": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "negative": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "isolation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "revocation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "concurrency": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "rollback": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        }
+      },
+      "passed_suite_references": [],
+      "priority_gate_pending": false
+    },
+    {
+      "identity": "public.create_sct_environment(p_name text, p_city text, p_state text, p_code text, p_country_code text)",
+      "definition_sha256": "74c42110c1fe5b5ed543c8038b72052740e3569e965704dc410d2befca81f0d4",
+      "acl": {
+        "anon": false,
+        "authenticated": true,
+        "service_role": true
+      },
+      "status": "pending_individual_homologation",
+      "dimensions": {
+        "positive": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "negative": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "isolation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "revocation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "concurrency": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "rollback": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        }
+      },
+      "passed_suite_references": [],
+      "priority_gate_pending": false
+    },
+    {
+      "identity": "public.create_transport_event(p_theme text, p_type event_type, p_start_date date, p_end_date date, p_daily_fare_cents integer, p_minimum_paying_age integer, p_passage_deadline timestamp with time zone, p_preliminary_list_deadline timestamp with time zone, p_final_list_deadline timestamp with time zone, p_congregation_id uuid)",
+      "definition_sha256": "b47d80806e4bc40d9cdc910ccd8902ee359f262c5294e89d20042e15edf027fe",
+      "acl": {
+        "anon": false,
+        "authenticated": true,
+        "service_role": true
+      },
+      "status": "pending_individual_homologation",
+      "dimensions": {
+        "positive": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "negative": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "isolation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "revocation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "concurrency": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "rollback": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        }
+      },
+      "passed_suite_references": [],
+      "priority_gate_pending": false
+    },
+    {
+      "identity": "public.current_auth_email()",
+      "definition_sha256": "f657624e79c9a86e5f3ac1b8893bcd10a61fd4e5320716da69b2e4aab2a48fa5",
+      "acl": {
+        "anon": false,
+        "authenticated": true,
+        "service_role": true
+      },
+      "status": "pending_individual_homologation",
+      "dimensions": {
+        "positive": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "negative": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "isolation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "revocation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "concurrency": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "rollback": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        }
+      },
+      "passed_suite_references": [],
+      "priority_gate_pending": false
+    },
+    {
+      "identity": "public.delete_passage(p_passage_id uuid)",
+      "definition_sha256": "90861fce06718b397be3d0345989fac2b8c92f3ad0318b17bac99e0967f80ac3",
+      "acl": {
+        "anon": false,
+        "authenticated": true,
+        "service_role": true
+      },
+      "status": "pending_individual_homologation",
+      "dimensions": {
+        "positive": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "negative": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "isolation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "revocation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "concurrency": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "rollback": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        }
+      },
+      "passed_suite_references": [
+        {
+          "path": "supabase/tests/fase_d43_passengers_and_people_security_test.sql",
+          "lines": [
+            851
+          ],
+          "status": "passed_suite_reference_only"
+        }
+      ],
+      "priority_gate_pending": false
+    },
+    {
+      "identity": "public.ensure_profile_exists()",
+      "definition_sha256": "a2c69bbe9c7733670a05705bc39c7779c981a86d4ee68428cac964cb40cca6fc",
+      "acl": {
+        "anon": false,
+        "authenticated": true,
+        "service_role": true
+      },
+      "status": "pending_individual_homologation",
+      "dimensions": {
+        "positive": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "negative": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "isolation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "revocation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "concurrency": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "rollback": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        }
+      },
+      "passed_suite_references": [],
+      "priority_gate_pending": false
+    },
+    {
+      "identity": "public.get_event_deletion_impact(p_event_id uuid)",
+      "definition_sha256": "6617ce79aea724a2b1154683c7fea44026d346fee8b7a5b82b65a1fc82c63ecf",
+      "acl": {
+        "anon": false,
+        "authenticated": true,
+        "service_role": true
+      },
+      "status": "pending_individual_homologation",
+      "dimensions": {
+        "positive": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "negative": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "isolation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "revocation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "concurrency": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "rollback": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        }
+      },
+      "passed_suite_references": [],
+      "priority_gate_pending": false
+    },
+    {
+      "identity": "public.get_event_team_details(p_event_id uuid)",
+      "definition_sha256": "7fbd5d81ce687ed24cb04f06413fdb0c26a9fae7fb91ec0df88ff02ac50d7d7f",
+      "acl": {
+        "anon": false,
+        "authenticated": true,
+        "service_role": true
+      },
+      "status": "pending_individual_homologation",
+      "dimensions": {
+        "positive": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "negative": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "isolation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "revocation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "concurrency": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "rollback": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        }
+      },
+      "passed_suite_references": [],
+      "priority_gate_pending": true
+    },
+    {
+      "identity": "public.get_my_congregations()",
+      "definition_sha256": "277c3a38eaf41b5d169a86fa414b9992909b3d0f592851ac260fa1f0ec3a668d",
+      "acl": {
+        "anon": false,
+        "authenticated": true,
+        "service_role": true
+      },
+      "status": "pending_individual_homologation",
+      "dimensions": {
+        "positive": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "negative": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "isolation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "revocation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "concurrency": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "rollback": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        }
+      },
+      "passed_suite_references": [],
+      "priority_gate_pending": false
+    },
+    {
+      "identity": "public.get_my_pending_invitations()",
+      "definition_sha256": "7ead6a8d8c47b39e25dd113dc8e4c8b2edc4d38a3487827bddf51f563bde3583",
+      "acl": {
+        "anon": false,
+        "authenticated": true,
+        "service_role": true
+      },
+      "status": "pending_individual_homologation",
+      "dimensions": {
+        "positive": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "negative": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "isolation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "revocation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "concurrency": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "rollback": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        }
+      },
+      "passed_suite_references": [],
+      "priority_gate_pending": false
+    },
+    {
+      "identity": "public.has_active_access_assignments(p_congregation_id uuid)",
+      "definition_sha256": "63adbc5c2aacf4b26957ca3f374d7ac020ce62dc4adfc5d9aba70db5e9e9b7a0",
+      "acl": {
+        "anon": false,
+        "authenticated": true,
+        "service_role": true
+      },
+      "status": "pending_individual_homologation",
+      "dimensions": {
+        "positive": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "negative": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "isolation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "revocation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "concurrency": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "rollback": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        }
+      },
+      "passed_suite_references": [],
+      "priority_gate_pending": false
+    },
+    {
+      "identity": "public.has_entered_access_assignment_model(p_congregation_id uuid)",
+      "definition_sha256": "4fb4d61ba9ead57564075b2bcaa04fca20535028a8e93eb11a87bfcc63efde90",
+      "acl": {
+        "anon": false,
+        "authenticated": true,
+        "service_role": true
+      },
+      "status": "pending_individual_homologation",
+      "dimensions": {
+        "positive": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "negative": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "isolation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "revocation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "concurrency": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "rollback": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        }
+      },
+      "passed_suite_references": [
+        {
+          "path": "supabase/tests/fase1_security_compatibility_test.sql",
+          "lines": [
+            929
+          ],
+          "status": "passed_suite_reference_only"
+        }
+      ],
+      "priority_gate_pending": false
+    },
+    {
+      "identity": "public.has_event_permission(p_event_id uuid, p_permission text)",
+      "definition_sha256": "c7604f8c8291017d62100bc885b5a28968972f96015047ea5357f7964f90f910",
+      "acl": {
+        "anon": false,
+        "authenticated": true,
+        "service_role": true
+      },
+      "status": "pending_individual_homologation",
+      "dimensions": {
+        "positive": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "negative": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "isolation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "revocation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "concurrency": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "rollback": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        }
+      },
+      "passed_suite_references": [
+        {
+          "path": "supabase/tests/authorization_etapa_c_test.sql",
+          "lines": [
+            66
+          ],
+          "status": "passed_suite_reference_only"
+        },
+        {
+          "path": "supabase/tests/fase1_security_compatibility_test.sql",
+          "lines": [
+            674,
+            931
+          ],
+          "status": "passed_suite_reference_only"
+        }
+      ],
+      "priority_gate_pending": true
+    },
+    {
+      "identity": "public.is_assigned_captain(p_event_id uuid, p_vehicle_id uuid)",
+      "definition_sha256": "685d4fd01d4c57a145fdfa419efbe3a79aa8bf5a0186b440e579f646a94b5e1d",
+      "acl": {
+        "anon": false,
+        "authenticated": true,
+        "service_role": true
+      },
+      "status": "pending_individual_homologation",
+      "dimensions": {
+        "positive": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "negative": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "isolation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "revocation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "concurrency": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "rollback": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        }
+      },
+      "passed_suite_references": [],
+      "priority_gate_pending": false
+    },
+    {
+      "identity": "public.is_congregation_member(p_congregation_id uuid)",
+      "definition_sha256": "4e947cba76aad77930535676127813ac97797a587b06366c25d68d6d379339af",
+      "acl": {
+        "anon": false,
+        "authenticated": true,
+        "service_role": true
+      },
+      "status": "pending_individual_homologation",
+      "dimensions": {
+        "positive": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "negative": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "isolation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "revocation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "concurrency": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "rollback": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        }
+      },
+      "passed_suite_references": [],
+      "priority_gate_pending": false
+    },
+    {
+      "identity": "public.is_environment_admin(p_congregation_id uuid)",
+      "definition_sha256": "5fa4720bef0e457034d88906fe59dce3b95b8e37926fe7806009b56e77d0c2e0",
+      "acl": {
+        "anon": false,
+        "authenticated": true,
+        "service_role": true
+      },
+      "status": "pending_individual_homologation",
+      "dimensions": {
+        "positive": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "negative": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "isolation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "revocation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "concurrency": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "rollback": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        }
+      },
+      "passed_suite_references": [],
+      "priority_gate_pending": false
+    },
+    {
+      "identity": "public.is_event_coordinator(p_event_id uuid)",
+      "definition_sha256": "c8ea0c29d8190ef88dbbb219f2c1aebae83328f80c936d94a3ba87674dacf4ab",
+      "acl": {
+        "anon": false,
+        "authenticated": true,
+        "service_role": true
+      },
+      "status": "pending_individual_homologation",
+      "dimensions": {
+        "positive": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "negative": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "isolation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "revocation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "concurrency": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "rollback": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        }
+      },
+      "passed_suite_references": [
+        {
+          "path": "supabase/tests/fase1_security_compatibility_test.sql",
+          "lines": [
+            930
+          ],
+          "status": "passed_suite_reference_only"
+        }
+      ],
+      "priority_gate_pending": false
+    },
+    {
+      "identity": "public.is_event_member(p_event_id uuid)",
+      "definition_sha256": "46afd5b386d72f87c75593a0c6c081c8c16565f7d4e8dbf0c682e249d3984735",
+      "acl": {
+        "anon": false,
+        "authenticated": true,
+        "service_role": true
+      },
+      "status": "pending_individual_homologation",
+      "dimensions": {
+        "positive": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "negative": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "isolation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "revocation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "concurrency": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "rollback": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        }
+      },
+      "passed_suite_references": [],
+      "priority_gate_pending": false
+    },
+    {
+      "identity": "public.list_environment_access_assignments(p_congregation_id uuid)",
+      "definition_sha256": "40889cfcf2ea4bfc1b92a9c81d240bcb9375a999d57cca20619fd17b15d7b577",
+      "acl": {
+        "anon": false,
+        "authenticated": true,
+        "service_role": true
+      },
+      "status": "pending_individual_homologation",
+      "dimensions": {
+        "positive": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "negative": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "isolation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "revocation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "concurrency": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "rollback": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        }
+      },
+      "passed_suite_references": [],
+      "priority_gate_pending": false
+    },
+    {
+      "identity": "public.list_environment_event_summaries(p_congregation_id uuid, p_include_archived boolean)",
+      "definition_sha256": "74c2eda03d3dd11b3c92d7987265c4afc4fb81a6c864aadbee9ef0f4ceff9088",
+      "acl": {
+        "anon": false,
+        "authenticated": true,
+        "service_role": true
+      },
+      "status": "pending_individual_homologation",
+      "dimensions": {
+        "positive": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "negative": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "isolation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "revocation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "concurrency": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "rollback": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        }
+      },
+      "passed_suite_references": [],
+      "priority_gate_pending": false
+    },
+    {
+      "identity": "public.list_environment_invitations(p_congregation_id uuid)",
+      "definition_sha256": "fbdff4891ba46aea67838e687f687f7bd3e7daf254b17b0642d4473d265010b2",
+      "acl": {
+        "anon": false,
+        "authenticated": true,
+        "service_role": true
+      },
+      "status": "pending_individual_homologation",
+      "dimensions": {
+        "positive": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "negative": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "isolation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "revocation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "concurrency": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "rollback": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        }
+      },
+      "passed_suite_references": [],
+      "priority_gate_pending": false
+    },
+    {
+      "identity": "public.list_environment_members(p_congregation_id uuid)",
+      "definition_sha256": "be288af5f30f9204c3294c61e9920be2e81d8bdc4ebedabd28b5ee4ac4c7d744",
+      "acl": {
+        "anon": false,
+        "authenticated": true,
+        "service_role": true
+      },
+      "status": "pending_individual_homologation",
+      "dimensions": {
+        "positive": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "negative": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "isolation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "revocation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "concurrency": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "rollback": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        }
+      },
+      "passed_suite_references": [
+        {
+          "path": "supabase/tests/fase1_security_compatibility_test.sql",
+          "lines": [
+            422,
+            432
+          ],
+          "status": "passed_suite_reference_only"
+        }
+      ],
+      "priority_gate_pending": false
+    },
+    {
+      "identity": "public.list_environment_vehicle_summaries(p_congregation_id uuid, p_event_id uuid)",
+      "definition_sha256": "a0acfa551b4d2c4c46c204fbb72609bf56a8c3bf7351979b755453c82642ae19",
+      "acl": {
+        "anon": false,
+        "authenticated": true,
+        "service_role": true
+      },
+      "status": "pending_individual_homologation",
+      "dimensions": {
+        "positive": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "negative": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "isolation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "revocation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "concurrency": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "rollback": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        }
+      },
+      "passed_suite_references": [],
+      "priority_gate_pending": false
+    },
+    {
+      "identity": "public.mark_all_notifications_read(p_congregation_id uuid, p_through timestamp with time zone)",
+      "definition_sha256": "15a3f04aea66f5a1f88a900849ff2f3b558f54df121f7167f9d9e5eade9f4b39",
+      "acl": {
+        "anon": false,
+        "authenticated": true,
+        "service_role": false
+      },
+      "status": "pending_individual_homologation",
+      "dimensions": {
+        "positive": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "negative": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "isolation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "revocation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "concurrency": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "rollback": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        }
+      },
+      "passed_suite_references": [
+        {
+          "path": "supabase/tests/r32_notification_persistence_test.sql",
+          "lines": [
+            86,
+            87
+          ],
+          "status": "passed_suite_reference_only"
+        }
+      ],
+      "priority_gate_pending": false
+    },
+    {
+      "identity": "public.mark_notification_read(p_congregation_id uuid, p_notification_id uuid)",
+      "definition_sha256": "67f6594b3bd3e806610a01f76cd621b00e6a4037b6f7c1da07b8328f5b3e2b09",
+      "acl": {
+        "anon": false,
+        "authenticated": true,
+        "service_role": false
+      },
+      "status": "pending_individual_homologation",
+      "dimensions": {
+        "positive": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "negative": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "isolation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "revocation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "concurrency": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "rollback": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        }
+      },
+      "passed_suite_references": [
+        {
+          "path": "supabase/tests/r32_notification_persistence_test.sql",
+          "lines": [
+            84,
+            85
+          ],
+          "status": "passed_suite_reference_only"
+        }
+      ],
+      "priority_gate_pending": false
+    },
+    {
+      "identity": "public.mark_passenger_desisted(p_allocation_id uuid, p_reason text)",
+      "definition_sha256": "3b5bc4268d7313cedf611f37a05c7823e024f8d2ba1fb5575ac6bc32c0bf846a",
+      "acl": {
+        "anon": false,
+        "authenticated": true,
+        "service_role": true
+      },
+      "status": "pending_individual_homologation",
+      "dimensions": {
+        "positive": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "negative": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "isolation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "revocation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "concurrency": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "rollback": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        }
+      },
+      "passed_suite_references": [
+        {
+          "path": "supabase/tests/fase_e203_travel_group_operations_test.sql",
+          "lines": [
+            45,
+            51
+          ],
+          "status": "passed_suite_reference_only"
+        }
+      ],
+      "priority_gate_pending": false
+    },
+    {
+      "identity": "public.mark_travel_group_desisted(p_allocation_ids uuid[], p_reason text)",
+      "definition_sha256": "a65124c186ede5a6b3a562be56e09a5630e54beb748b2f51343763233c7f8ae1",
+      "acl": {
+        "anon": false,
+        "authenticated": true,
+        "service_role": true
+      },
+      "status": "pending_individual_homologation",
+      "dimensions": {
+        "positive": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "negative": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "isolation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "revocation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "concurrency": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "rollback": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        }
+      },
+      "passed_suite_references": [
+        {
+          "path": "supabase/tests/fase_e203_travel_group_operations_test.sql",
+          "lines": [
+            52
+          ],
+          "status": "passed_suite_reference_only"
+        }
+      ],
+      "priority_gate_pending": false
+    },
+    {
+      "identity": "public.notification_device_context_status()",
+      "definition_sha256": "207706c441758d22aab4e6d5915b30031674fba2ee6036d010412dc1d205b58d",
+      "acl": {
+        "anon": false,
+        "authenticated": true,
+        "service_role": false
+      },
+      "status": "pending_individual_homologation",
+      "dimensions": {
+        "positive": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "negative": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "isolation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "revocation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "concurrency": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "rollback": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        }
+      },
+      "passed_suite_references": [],
+      "priority_gate_pending": true
+    },
+    {
+      "identity": "public.open_notification_device_context(p_congregation_id uuid)",
+      "definition_sha256": "1e32b24b78552cc02b5a0e5796a2f061955c30ec49f5c86c6b3804ad57f58c42",
+      "acl": {
+        "anon": false,
+        "authenticated": true,
+        "service_role": false
+      },
+      "status": "pending_individual_homologation",
+      "dimensions": {
+        "positive": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "negative": {
+          "status": "verified_prior_assertion",
+          "evidence": [
+            {
+              "source": "supabase/tests/r36_beta_push_negative_matrix_test.sql:33-34",
+              "job": 152061764304,
+              "commit": "7b99cf5ff62a891f55e9e1eaf13d15893bcccb26"
+            }
+          ]
+        },
+        "isolation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "revocation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "concurrency": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "rollback": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        }
+      },
+      "passed_suite_references": [
+        {
+          "path": "supabase/tests/r36_beta_push_negative_matrix_test.sql",
+          "lines": [
+            33
+          ],
+          "status": "passed_suite_reference_only"
+        },
+        {
+          "path": "supabase/tests/r36_beta_push_suspended_test.sql",
+          "lines": [
+            108
+          ],
+          "status": "passed_suite_reference_only"
+        }
+      ],
+      "priority_gate_pending": false
+    },
+    {
+      "identity": "public.patch_event_checkin_settings(p_event_id uuid, p_captain_checkin_enabled boolean, p_helper_checkin_enabled boolean)",
+      "definition_sha256": "b3b6b67c0a40093591ded83c9be16ca7a6ba73844315b255c76397aab7de7f8b",
+      "acl": {
+        "anon": false,
+        "authenticated": true,
+        "service_role": true
+      },
+      "status": "pending_individual_homologation",
+      "dimensions": {
+        "positive": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "negative": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "isolation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "revocation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "concurrency": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "rollback": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        }
+      },
+      "passed_suite_references": [],
+      "priority_gate_pending": false
+    },
+    {
+      "identity": "public.peek_environment_invitation(p_invitation_id uuid, p_token text)",
+      "definition_sha256": "6ab0c6da3ee5e1f8c179a8254c90efbb3beef5ed7d5c7393328215519cbdffc3",
+      "acl": {
+        "anon": true,
+        "authenticated": true,
+        "service_role": true
+      },
+      "status": "pending_individual_homologation",
+      "dimensions": {
+        "positive": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "negative": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "isolation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "revocation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "concurrency": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "rollback": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        }
+      },
+      "passed_suite_references": [],
+      "priority_gate_pending": false
+    },
+    {
+      "identity": "public.perform_checkin(p_allocation_id uuid, p_trip_direction trip_direction, p_confirm_early boolean)",
+      "definition_sha256": "f86d8c4fdecb7efef04df590175ab3956ae491b3cc5b6a149755ea3673ea0ea2",
+      "acl": {
+        "anon": false,
+        "authenticated": true,
+        "service_role": true
+      },
+      "status": "pending_individual_homologation",
+      "dimensions": {
+        "positive": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "negative": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "isolation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "revocation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "concurrency": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "rollback": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        }
+      },
+      "passed_suite_references": [
+        {
+          "path": "supabase/tests/fase1_2_pre_homologation_runtime_test.sql",
+          "lines": [
+            300,
+            414,
+            429,
+            443
+          ],
+          "status": "passed_suite_reference_only"
+        },
+        {
+          "path": "supabase/tests/fase1_security_compatibility_test.sql",
+          "lines": [
+            704,
+            722,
+            769
+          ],
+          "status": "passed_suite_reference_only"
+        }
+      ],
+      "priority_gate_pending": false
+    },
+    {
+      "identity": "public.reconcile_payment_allocations(p_payment_id uuid, p_allocations jsonb)",
+      "definition_sha256": "e3fd5db33dea5e55320bb16c79b6e7f7c74edd089150c8d5f0e5fa093cdb6d7a",
+      "acl": {
+        "anon": false,
+        "authenticated": true,
+        "service_role": true
+      },
+      "status": "pending_individual_homologation",
+      "dimensions": {
+        "positive": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "negative": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "isolation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "revocation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "concurrency": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "rollback": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        }
+      },
+      "passed_suite_references": [
+        {
+          "path": "supabase/tests/fase_e1b31_financial_allocations_rpcs_test.sql",
+          "lines": [
+            359,
+            362,
+            661,
+            716,
+            1035,
+            1051,
+            1067,
+            1098,
+            1125,
+            1236,
+            1307,
+            1337,
+            1348
+          ],
+          "status": "passed_suite_reference_only"
+        }
+      ],
+      "priority_gate_pending": false
+    },
+    {
+      "identity": "public.record_payment(p_passage_id uuid, p_amount_cents integer, p_payment_method payment_method, p_notes text, p_payment_date date, p_payer_person_id uuid, p_payer_name_snapshot text, p_allocations_known boolean, p_allocations jsonb)",
+      "definition_sha256": "b02dfdc72b478f16583fc90f9c3d5e3850e45de0d24792ed2b6712107a7ee78d",
+      "acl": {
+        "anon": false,
+        "authenticated": true,
+        "service_role": true
+      },
+      "status": "pending_individual_homologation",
+      "dimensions": {
+        "positive": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "negative": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "isolation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "revocation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "concurrency": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "rollback": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        }
+      },
+      "passed_suite_references": [
+        {
+          "path": "supabase/tests/fase_e1b31_financial_allocations_rpcs_test.sql",
+          "lines": [
+            358,
+            361,
+            403,
+            453,
+            490,
+            543,
+            577,
+            606,
+            650,
+            706,
+            764,
+            777,
+            799,
+            823,
+            848,
+            871,
+            888,
+            905,
+            921,
+            932,
+            944,
+            954,
+            966,
+            998,
+            1210,
+            1256,
+            1266,
+            1272
+          ],
+          "status": "passed_suite_reference_only"
+        }
+      ],
+      "priority_gate_pending": false
+    },
+    {
+      "identity": "public.register_notification_device(p_congregation_id uuid, p_generation bigint, p_revision bigint, p_platform text, p_token text)",
+      "definition_sha256": "4ad07c63fb92627bf3d6b4f8a0e5b3b17525097dd914afc91164615d508d1adc",
+      "acl": {
+        "anon": false,
+        "authenticated": true,
+        "service_role": false
+      },
+      "status": "pending_individual_homologation",
+      "dimensions": {
+        "positive": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "negative": {
+          "status": "verified_prior_assertion",
+          "evidence": [
+            {
+              "source": "supabase/tests/r36_beta_push_negative_matrix_test.sql:35-36",
+              "job": 152061764304,
+              "commit": "7b99cf5ff62a891f55e9e1eaf13d15893bcccb26"
+            }
+          ]
+        },
+        "isolation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "revocation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "concurrency": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "rollback": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        }
+      },
+      "passed_suite_references": [
+        {
+          "path": "supabase/tests/r36_beta_push_negative_matrix_test.sql",
+          "lines": [
+            35
+          ],
+          "status": "passed_suite_reference_only"
+        },
+        {
+          "path": "supabase/tests/r36_beta_push_suspended_test.sql",
+          "lines": [
+            110
+          ],
+          "status": "passed_suite_reference_only"
+        }
+      ],
+      "priority_gate_pending": false
+    },
+    {
+      "identity": "public.relocate_travel_group(p_allocation_ids uuid[], p_target_vehicle_id uuid, p_stop_id uuid)",
+      "definition_sha256": "6d2f3c42eedfc0bf42104b6ecf033f3354312a33a30c062d9095a726be38612b",
+      "acl": {
+        "anon": false,
+        "authenticated": true,
+        "service_role": true
+      },
+      "status": "pending_individual_homologation",
+      "dimensions": {
+        "positive": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "negative": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "isolation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "revocation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "concurrency": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "rollback": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        }
+      },
+      "passed_suite_references": [
+        {
+          "path": "supabase/tests/fase_e203_travel_group_operations_test.sql",
+          "lines": [
+            32,
+            44,
+            46,
+            47,
+            79,
+            93
+          ],
+          "status": "passed_suite_reference_only"
+        }
+      ],
+      "priority_gate_pending": false
+    },
+    {
+      "identity": "public.remove_event_staff(p_event_id uuid, p_user_id uuid)",
+      "definition_sha256": "6308f428eecc8cd9d59a4c58c9b92c2b9b3d874c2184a90fd5af4170429f6098",
+      "acl": {
+        "anon": false,
+        "authenticated": true,
+        "service_role": true
+      },
+      "status": "pending_individual_homologation",
+      "dimensions": {
+        "positive": {
+          "status": "verified_prior_assertion",
+          "evidence": [
+            {
+              "source": "supabase/tests/fase1_2_pre_homologation_runtime_test.sql:554-560",
+              "job": 152061764304,
+              "commit": "7b99cf5ff62a891f55e9e1eaf13d15893bcccb26"
+            }
+          ]
+        },
+        "negative": {
+          "status": "verified_prior_assertion",
+          "evidence": [
+            {
+              "source": "supabase/tests/fase1_2_pre_homologation_runtime_test.sql:521-548",
+              "job": 152061764304,
+              "commit": "7b99cf5ff62a891f55e9e1eaf13d15893bcccb26"
+            },
+            {
+              "source": "supabase/tests/fase1_2_pre_homologation_runtime_test.sql:567-574",
+              "job": 152061764304,
+              "commit": "7b99cf5ff62a891f55e9e1eaf13d15893bcccb26"
+            }
+          ]
+        },
+        "isolation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "revocation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "concurrency": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "rollback": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        }
+      },
+      "passed_suite_references": [
+        {
+          "path": "supabase/tests/fase1_2_pre_homologation_runtime_test.sql",
+          "lines": [
+            303,
+            526,
+            541,
+            554,
+            567
+          ],
+          "status": "passed_suite_reference_only"
+        }
+      ],
+      "priority_gate_pending": false
+    },
+    {
+      "identity": "public.remove_passenger_from_passage(p_passage_id uuid, p_passenger_id uuid)",
+      "definition_sha256": "81a4317cdf595dc4af69846808c98561c4ed74e0f98841110ee87e8532619c6d",
+      "acl": {
+        "anon": false,
+        "authenticated": true,
+        "service_role": true
+      },
+      "status": "pending_individual_homologation",
+      "dimensions": {
+        "positive": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "negative": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "isolation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "revocation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "concurrency": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "rollback": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        }
+      },
+      "passed_suite_references": [
+        {
+          "path": "supabase/tests/fase_d43_passengers_and_people_security_test.sql",
+          "lines": [
+            816
+          ],
+          "status": "passed_suite_reference_only"
+        }
+      ],
+      "priority_gate_pending": false
+    },
+    {
+      "identity": "public.replace_passenger_days(p_event_passenger_id uuid, p_day_ids uuid[])",
+      "definition_sha256": "52044103e4fa6508225853d39065472bbf361eddc1d0802e4174aa070050e332",
+      "acl": {
+        "anon": false,
+        "authenticated": true,
+        "service_role": true
+      },
+      "status": "pending_individual_homologation",
+      "dimensions": {
+        "positive": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "negative": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "isolation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "revocation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "concurrency": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "rollback": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        }
+      },
+      "passed_suite_references": [
+        {
+          "path": "supabase/tests/fase_d43_passengers_and_people_security_test.sql",
+          "lines": [
+            787
+          ],
+          "status": "passed_suite_reference_only"
+        }
+      ],
+      "priority_gate_pending": false
+    },
+    {
+      "identity": "public.revert_checkin(p_allocation_id uuid, p_trip_direction trip_direction)",
+      "definition_sha256": "4aa670ee0bfaa8059d394009dbfb20a07bb0b40d9ade5dd4d7369bdbcc90fe8a",
+      "acl": {
+        "anon": false,
+        "authenticated": true,
+        "service_role": true
+      },
+      "status": "pending_individual_homologation",
+      "dimensions": {
+        "positive": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "negative": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "isolation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "revocation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "concurrency": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "rollback": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        }
+      },
+      "passed_suite_references": [
+        {
+          "path": "supabase/tests/fase1_2_pre_homologation_runtime_test.sql",
+          "lines": [
+            302,
+            480,
+            496
+          ],
+          "status": "passed_suite_reference_only"
+        },
+        {
+          "path": "supabase/tests/fase1_security_compatibility_test.sql",
+          "lines": [
+            728,
+            730
+          ],
+          "status": "passed_suite_reference_only"
+        }
+      ],
+      "priority_gate_pending": false
+    },
+    {
+      "identity": "public.revoke_environment_invitation(p_invitation_id uuid)",
+      "definition_sha256": "8761dd45a6ec79eecb42234aa237cc9c65523e32d0ce392e0f2662d0d0adbd39",
+      "acl": {
+        "anon": false,
+        "authenticated": true,
+        "service_role": true
+      },
+      "status": "pending_individual_homologation",
+      "dimensions": {
+        "positive": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "negative": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "isolation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "revocation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "concurrency": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "rollback": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        }
+      },
+      "passed_suite_references": [],
+      "priority_gate_pending": false
+    },
+    {
+      "identity": "public.revoke_event_access(p_assignment_id uuid)",
+      "definition_sha256": "311cf2a8a8400f5282b300cf0bf852c77f48cc86367220f6422d54d028285095",
+      "acl": {
+        "anon": false,
+        "authenticated": true,
+        "service_role": true
+      },
+      "status": "pending_individual_homologation",
+      "dimensions": {
+        "positive": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "negative": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "isolation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "revocation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "concurrency": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "rollback": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        }
+      },
+      "passed_suite_references": [
+        {
+          "path": "supabase/tests/fase1_security_compatibility_test.sql",
+          "lines": [
+            922
+          ],
+          "status": "passed_suite_reference_only"
+        }
+      ],
+      "priority_gate_pending": false
+    },
+    {
+      "identity": "public.rotate_environment_invitation_token(p_invitation_id uuid)",
+      "definition_sha256": "28d36d3f1954516b31711cc4cdda7d5799a4dc7ed506fafc49e04b0751d7d584",
+      "acl": {
+        "anon": false,
+        "authenticated": true,
+        "service_role": true
+      },
+      "status": "pending_individual_homologation",
+      "dimensions": {
+        "positive": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "negative": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "isolation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "revocation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "concurrency": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "rollback": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        }
+      },
+      "passed_suite_references": [
+        {
+          "path": "supabase/tests/environment_invitations_etapa_b_test.sql",
+          "lines": [
+            97,
+            158
+          ],
+          "status": "passed_suite_reference_only"
+        }
+      ],
+      "priority_gate_pending": false
+    },
+    {
+      "identity": "public.select_secure_notification_device_context(p_congregation_id uuid, p_generation bigint, p_revision bigint)",
+      "definition_sha256": "7763a9d9391a3acc04eb6840b17bc2f287be7bc23e9a82e4deed856e652a2832",
+      "acl": {
+        "anon": false,
+        "authenticated": true,
+        "service_role": false
+      },
+      "status": "pending_individual_homologation",
+      "dimensions": {
+        "positive": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "negative": {
+          "status": "verified_prior_assertion",
+          "evidence": [
+            {
+              "source": "supabase/tests/r36_beta_push_negative_matrix_test.sql:39-40",
+              "job": 152061764304,
+              "commit": "7b99cf5ff62a891f55e9e1eaf13d15893bcccb26"
+            }
+          ]
+        },
+        "isolation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "revocation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "concurrency": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "rollback": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        }
+      },
+      "passed_suite_references": [
+        {
+          "path": "supabase/tests/r36_beta_push_negative_matrix_test.sql",
+          "lines": [
+            39
+          ],
+          "status": "passed_suite_reference_only"
+        },
+        {
+          "path": "supabase/tests/r36_beta_push_suspended_test.sql",
+          "lines": [
+            112
+          ],
+          "status": "passed_suite_reference_only"
+        }
+      ],
+      "priority_gate_pending": false
+    },
+    {
+      "identity": "public.set_access_assignment_permission(p_assignment_id uuid, p_permission text, p_is_granted boolean)",
+      "definition_sha256": "633769568374c80c015eca216b96351c2be78f1b3314ed5d930de924fdfe262f",
+      "acl": {
+        "anon": false,
+        "authenticated": true,
+        "service_role": true
+      },
+      "status": "pending_individual_homologation",
+      "dimensions": {
+        "positive": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "negative": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "isolation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "revocation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "concurrency": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "rollback": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        }
+      },
+      "passed_suite_references": [
+        {
+          "path": "supabase/tests/fase1_security_compatibility_test.sql",
+          "lines": [
+            850,
+            862,
+            876,
+            888
+          ],
+          "status": "passed_suite_reference_only"
+        }
+      ],
+      "priority_gate_pending": false
+    },
+    {
+      "identity": "public.set_access_assignment_vehicles(p_assignment_id uuid, p_vehicle_ids uuid[])",
+      "definition_sha256": "d96a377964dc3603b157200932e8ee79109f2961b6072489f9fd344ac66c365a",
+      "acl": {
+        "anon": false,
+        "authenticated": true,
+        "service_role": true
+      },
+      "status": "pending_individual_homologation",
+      "dimensions": {
+        "positive": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "negative": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "isolation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "revocation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "concurrency": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "rollback": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        }
+      },
+      "passed_suite_references": [],
+      "priority_gate_pending": false
+    },
+    {
+      "identity": "public.set_captain_helper_check_flags(p_assignment_id uuid, p_check_in_authorized boolean, p_check_out_authorized boolean)",
+      "definition_sha256": "7ddcd6b8f684837961595cd3245be259041a6a9275cbac8f6ae708c3008f746e",
+      "acl": {
+        "anon": false,
+        "authenticated": true,
+        "service_role": true
+      },
+      "status": "pending_individual_homologation",
+      "dimensions": {
+        "positive": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "negative": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "isolation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "revocation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "concurrency": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "rollback": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        }
+      },
+      "passed_suite_references": [],
+      "priority_gate_pending": false
+    },
+    {
+      "identity": "public.set_checkin_outcome(p_allocation_id uuid, p_trip_direction trip_direction, p_outcome check_in_outcome, p_confirm_early boolean)",
+      "definition_sha256": "5481edef6638eb07156fb22cc980479416e2f3c045b742f08da54bee7a6b7d88",
+      "acl": {
+        "anon": false,
+        "authenticated": true,
+        "service_role": true
+      },
+      "status": "pending_individual_homologation",
+      "dimensions": {
+        "positive": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "negative": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "isolation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "revocation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "concurrency": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "rollback": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        }
+      },
+      "passed_suite_references": [
+        {
+          "path": "supabase/tests/fase1_2_pre_homologation_runtime_test.sql",
+          "lines": [
+            301,
+            457,
+            465
+          ],
+          "status": "passed_suite_reference_only"
+        },
+        {
+          "path": "supabase/tests/fase1_security_compatibility_test.sql",
+          "lines": [
+            738,
+            747
+          ],
+          "status": "passed_suite_reference_only"
+        }
+      ],
+      "priority_gate_pending": false
+    },
+    {
+      "identity": "public.set_notification_device_consent(p_congregation_id uuid, p_generation bigint, p_revision bigint, p_granted boolean)",
+      "definition_sha256": "7d5a655bc4971b9cd43e4971804dc858982cb7cda4c4aec52381fbe651aeb41a",
+      "acl": {
+        "anon": false,
+        "authenticated": true,
+        "service_role": false
+      },
+      "status": "pending_individual_homologation",
+      "dimensions": {
+        "positive": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "negative": {
+          "status": "verified_prior_assertion",
+          "evidence": [
+            {
+              "source": "supabase/tests/r36_beta_push_negative_matrix_test.sql:41-42",
+              "job": 152061764304,
+              "commit": "7b99cf5ff62a891f55e9e1eaf13d15893bcccb26"
+            }
+          ]
+        },
+        "isolation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "revocation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "concurrency": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "rollback": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        }
+      },
+      "passed_suite_references": [
+        {
+          "path": "supabase/tests/r36_beta_push_negative_matrix_test.sql",
+          "lines": [
+            41
+          ],
+          "status": "passed_suite_reference_only"
+        }
+      ],
+      "priority_gate_pending": false
+    },
+    {
+      "identity": "public.set_vehicle_day_departure(p_vehicle_id uuid, p_event_day_id uuid, p_departure_minutes integer)",
+      "definition_sha256": "a8ff9b30c12ea255622b2e365f1a6cfea95f393696bfb53c026e5e9b5e9a4601",
+      "acl": {
+        "anon": false,
+        "authenticated": true,
+        "service_role": true
+      },
+      "status": "pending_individual_homologation",
+      "dimensions": {
+        "positive": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "negative": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "isolation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "revocation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "concurrency": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "rollback": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        }
+      },
+      "passed_suite_references": [],
+      "priority_gate_pending": false
+    },
+    {
+      "identity": "public.substitute_allocated_passenger(p_allocation_id uuid, p_substitute_passenger_id uuid, p_stop_id uuid)",
+      "definition_sha256": "e10a61f234f32cd8c718eaa4a3ef12732c29cbf8137cf6ee7b50b995341fd45d",
+      "acl": {
+        "anon": false,
+        "authenticated": true,
+        "service_role": true
+      },
+      "status": "pending_individual_homologation",
+      "dimensions": {
+        "positive": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "negative": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "isolation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "revocation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "concurrency": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "rollback": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        }
+      },
+      "passed_suite_references": [
+        {
+          "path": "supabase/tests/fase_e203_travel_group_operations_test.sql",
+          "lines": [
+            50,
+            55,
+            57
+          ],
+          "status": "passed_suite_reference_only"
+        },
+        {
+          "path": "supabase/tests/fase_e207_local_substitution_parity_test.sql",
+          "lines": [
+            28,
+            31
+          ],
+          "status": "passed_suite_reference_only"
+        }
+      ],
+      "priority_gate_pending": false
+    },
+    {
+      "identity": "public.substitute_new_passenger(p_allocation_id uuid, p_name text, p_category passenger_category, p_document_type text, p_document_number text, p_birth_date date, p_responsible_passenger_id uuid, p_stop_id uuid)",
+      "definition_sha256": "b97b016ff12f25f76f1cfb2b11c07b357806c51b2e33b47b0debcc427f5ded46",
+      "acl": {
+        "anon": false,
+        "authenticated": true,
+        "service_role": true
+      },
+      "status": "pending_individual_homologation",
+      "dimensions": {
+        "positive": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "negative": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "isolation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "revocation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "concurrency": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "rollback": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        }
+      },
+      "passed_suite_references": [
+        {
+          "path": "supabase/tests/fase_e207_local_substitution_parity_test.sql",
+          "lines": [
+            37,
+            41,
+            43,
+            55,
+            71
+          ],
+          "status": "passed_suite_reference_only"
+        }
+      ],
+      "priority_gate_pending": false
+    },
+    {
+      "identity": "public.substitute_with_relocation(p_allocation_id uuid, p_substitute_passenger_id uuid, p_substitute_allocation_ids uuid[], p_stop_id uuid)",
+      "definition_sha256": "1ad835c74ec0a2b8bd7599f19941d44dd53c328dce4bcc4e5df2f5b8a005342c",
+      "acl": {
+        "anon": false,
+        "authenticated": true,
+        "service_role": true
+      },
+      "status": "pending_individual_homologation",
+      "dimensions": {
+        "positive": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "negative": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "isolation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "revocation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "concurrency": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "rollback": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        }
+      },
+      "passed_suite_references": [
+        {
+          "path": "supabase/tests/fase_e203_travel_group_operations_test.sql",
+          "lines": [
+            99,
+            101
+          ],
+          "status": "passed_suite_reference_only"
+        },
+        {
+          "path": "supabase/tests/fase_e207_local_substitution_parity_test.sql",
+          "lines": [
+            51
+          ],
+          "status": "passed_suite_reference_only"
+        }
+      ],
+      "priority_gate_pending": false
+    },
+    {
+      "identity": "public.unregister_notification_device(p_congregation_id uuid, p_generation bigint, p_revision bigint)",
+      "definition_sha256": "d6490f7d6f740a77b1d08702bdf196c836ec1eb9231a573f1f7950c5896b9e1f",
+      "acl": {
+        "anon": false,
+        "authenticated": true,
+        "service_role": false
+      },
+      "status": "pending_individual_homologation",
+      "dimensions": {
+        "positive": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "negative": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "isolation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "revocation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "concurrency": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "rollback": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        }
+      },
+      "passed_suite_references": [],
+      "priority_gate_pending": false
+    },
+    {
+      "identity": "public.update_allocation_stop(p_allocation_id uuid, p_stop_id uuid)",
+      "definition_sha256": "75a29155085cb1d7e3fd867d34951a064392f3049ad82b0d38733281e06548e2",
+      "acl": {
+        "anon": false,
+        "authenticated": true,
+        "service_role": true
+      },
+      "status": "pending_individual_homologation",
+      "dimensions": {
+        "positive": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "negative": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "isolation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "revocation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "concurrency": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "rollback": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        }
+      },
+      "passed_suite_references": [
+        {
+          "path": "supabase/tests/fase1_security_compatibility_test.sql",
+          "lines": [
+            778
+          ],
+          "status": "passed_suite_reference_only"
+        }
+      ],
+      "priority_gate_pending": false
+    },
+    {
+      "identity": "public.update_passage_group(p_passage_id uuid, p_event_id uuid, p_buyer_name text, p_payment_method payment_method, p_passengers jsonb)",
+      "definition_sha256": "a2378a8fd7bbf0ca5af2c2299c4e4ac7db7eb0f507af2285ff2f7987181f67e4",
+      "acl": {
+        "anon": false,
+        "authenticated": true,
+        "service_role": true
+      },
+      "status": "pending_individual_homologation",
+      "dimensions": {
+        "positive": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "negative": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "isolation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "revocation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "concurrency": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "rollback": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        }
+      },
+      "passed_suite_references": [
+        {
+          "path": "supabase/tests/fase_d43_passengers_and_people_security_test.sql",
+          "lines": [
+            723
+          ],
+          "status": "passed_suite_reference_only"
+        }
+      ],
+      "priority_gate_pending": false
+    },
+    {
+      "identity": "public.update_staff_permissions(p_event_id uuid, p_user_id uuid, p_permissions jsonb)",
+      "definition_sha256": "b45f4ee02869c37d03576ba676b647ab12e4c395fabfdf40119997f0a7344e58",
+      "acl": {
+        "anon": false,
+        "authenticated": true,
+        "service_role": true
+      },
+      "status": "pending_individual_homologation",
+      "dimensions": {
+        "positive": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "negative": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "isolation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "revocation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "concurrency": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "rollback": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        }
+      },
+      "passed_suite_references": [],
+      "priority_gate_pending": true
+    },
+    {
+      "identity": "public.update_transport_event(p_event_id uuid, p_theme text, p_type event_type, p_start_date date, p_end_date date, p_daily_fare_cents integer, p_minimum_paying_age integer, p_passage_deadline timestamp with time zone, p_preliminary_list_deadline timestamp with time zone, p_final_list_deadline timestamp with time zone, p_captain_checkin_enabled boolean, p_helper_checkin_enabled boolean, p_status event_status)",
+      "definition_sha256": "3575972cd2f49e9675332e5b73ca1234c95dde4a41f11f9faeb08e393d242d79",
+      "acl": {
+        "anon": false,
+        "authenticated": true,
+        "service_role": true
+      },
+      "status": "pending_individual_homologation",
+      "dimensions": {
+        "positive": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "negative": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "isolation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "revocation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "concurrency": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "rollback": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        }
+      },
+      "passed_suite_references": [],
+      "priority_gate_pending": false
+    },
+    {
+      "identity": "public.upsert_vehicle_with_stops(p_vehicle_id uuid, p_event_id uuid, p_name text, p_type vehicle_type, p_physical_capacity integer, p_local_capacity integer, p_stops jsonb, p_reassign_stops jsonb)",
+      "definition_sha256": "91bc7978e411e3cfc1af96068d258547084ab2fa257ec702bdbca33c4eb8702b",
+      "acl": {
+        "anon": false,
+        "authenticated": true,
+        "service_role": true
+      },
+      "status": "pending_individual_homologation",
+      "dimensions": {
+        "positive": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "negative": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "isolation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "revocation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "concurrency": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "rollback": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        }
+      },
+      "passed_suite_references": [],
+      "priority_gate_pending": false
+    },
+    {
+      "identity": "public.void_payment(p_payment_id uuid, p_reason text)",
+      "definition_sha256": "c119a3dbb498e4cc2cba5b80010a8855e192dfef7ba471445ff5e8bee4208853",
+      "acl": {
+        "anon": false,
+        "authenticated": true,
+        "service_role": true
+      },
+      "status": "pending_individual_homologation",
+      "dimensions": {
+        "positive": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "negative": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "isolation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "revocation": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "concurrency": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        },
+        "rollback": {
+          "status": "pending_applicability_and_evidence",
+          "evidence": []
+        }
+      },
+      "passed_suite_references": [
+        {
+          "path": "supabase/tests/fase_e1b31_financial_allocations_rpcs_test.sql",
+          "lines": [
+            360,
+            363,
+            672,
+            726,
+            748,
+            1171,
+            1182,
+            1226,
+            1295,
+            1327,
+            1364,
+            1388
+          ],
+          "status": "passed_suite_reference_only"
+        }
+      ],
+      "priority_gate_pending": false
+    }
+  ]
+}

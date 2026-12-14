@@ -285,3 +285,8 @@ Fingerprints observados no Database 152061764304:
 - unregister_notification_device: d6490f7d6f740a77b1d08702bdf196c836ec1eb9231a573f1f7950c5896b9e1f; service_role=false
 
 Inventário comparado com o documento anterior: exatamente 18 nomes restantes das 77 assinaturas distintas, sem duplicação. 77/77 revisões preliminares de código documentadas; nenhuma homologação individual definitiva inferida a partir do catálogo. Próxima etapa: vincular provas comportamentais existentes por assinatura, fingerprint e marcador, desenvolver casos ausentes em stack descartável, especialmente concorrência de equipe legada, escopo de pessoas e wrappers beta, e manter controles fail-closed. Nenhuma alteração em código, migrations, ACLs, RLS ou ambientes hospedados. M84 não instalada fora de CI. R7/F5 não iniciadas.
+
+
+## Matriz comportamental — primeira vinculação
+
+docs/r612-security-definer-behavior-matrix.json contém 77 assinaturas, fingerprints e seis dimensões por função. Indexadas 12 das 46 suites pgTAP aprovadas; referências são pistas, não homologação automática. Nove funções com asserções explicitamente vinculadas. Novo gate descartável supabase/ci/r612_priority_behavior_proof.sql: escopo RLS de pessoas, equipe legada, escrita de permissões, não reativação após revogação, status de dispositivo/sessão expirada, rollback de fixtures. Claims sintéticos sob authenticated; não substitui HTTP assinado. Gate adicional preserva 1075 pgTAP e 83 migrations, verifica fingerprint novamente. Ainda não executado. R612_EARLY_COMPONENT inalterado.
