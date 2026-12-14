@@ -61,3 +61,7 @@ Uma migration nova não consegue rodar antes desse arquivo. Corrigir o guard exi
 ## Efeito nas etapas seguintes
 
 R6.5 não está homologada. R6.6, R6.7, R6.8, R6.9, R6.10, R6.11 e R6.12 não foram executadas. A segunda cópia física do backup continua obrigatória antes de dados reais. R7 e F5 não foram iniciadas.
+
+## Correção posterior
+
+A hipótese de contagem deste arquivo foi testada na R6.5.1 e não é a causa do push. O predicado que falha é `session_user <> 'postgres'`, porque a CLI 3.2.0 sem `--password` conecta como `cli_login_*` e só então faz `SET SESSION ROLE postgres`. A prova, a paridade 72→83 e o procedimento de retomada estão em [r651-apply-block-20261214.md](r651-apply-block-20261214.md). São Paulo não foi alterado de novo.
