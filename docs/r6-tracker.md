@@ -2,7 +2,7 @@
 
 **Branch:** `sct/r5-integrated` only. **No merge** to main/freeze. **No R7–R10.** Beta remains in-app-only (Push/FCM/worker real OFF).
 
-Updated: 2026-12-14 (R6.3 Windows attempt; dump/restore still OPEN).
+Updated: 2026-12-14 (R6.3 local backup/restore proof produced; independent audit pending; no hosted apply).
 
 ## Authority
 
@@ -25,7 +25,7 @@ Updated: 2026-12-14 (R6.3 Windows attempt; dump/restore still OPEN).
 |-------|--------|
 | R6.1 Inventory | **Local/doc DONE** — [r61-infra-inventory.md](r61-infra-inventory.md) |
 | R6.2 Sizing | **Doc DONE** — [r62-sizing.md](r62-sizing.md) |
-| R6.3 Backup/restore | **OPEN** — ledger 83/83 PASS; dump/restore **não executados** ([r63-execution-20261214.md](r63-execution-20261214.md)) |
+| R6.3 Backup/restore | **PROVA LOCAL PRODUZIDA / AUDITORIA PENDENTE** — dump+restore exit 0; correções só no alvo local ([r63-execution-20261214.md](r63-execution-20261214.md)) |
 | R6.4 Migrations | **Ledger verify PASS**; hosted apply **PENDING** |
 | R6.5 Homologation env | Plan DONE; exec **PENDING** handoff |
 | R6.6 Auth | Runbook DONE; exec **PENDING** |
@@ -50,7 +50,7 @@ Investigated: [r6-capture-57014-investigation.md](r6-capture-57014-investigation
 ## Blockers
 
 - **R6-HOST-AUTH** — administrative connector now available for catalog reads; terminal DB password still operator-custody only
-- **R6-BACKUP-PROOF** — three logical dumps + isolated restore not yet produced
+- **R6-BACKUP-AUDIT** — local dump/restore proof exists; independent acceptance of the two disposable-target corrections still pending. No hosted apply.
 - **R6-COST-*** — auto-backup / PITR / anti-pause need Nestor if required
 
 ## Latest tests
@@ -65,7 +65,7 @@ Investigated: [r6-capture-57014-investigation.md](r6-capture-57014-investigation
 
 ## Status line
 
-**Tip `844c208` 11/11. Local/documentary R6 exhausted. SP ACTIVE_HEALTHY; remote read-only preflight completed. Backup/restore proof blocks apply. R6 not fully homologated. No R7/F5. Hold.**
+**HEAD `cdc0560`. R6.3 local proof produced and waiting for independent audit. Hosted apply still blocked. R6 not fully homologated. No R7/F5. Hold.**
 
 ## Remote preflight update — 2026-12-13
 
@@ -73,4 +73,8 @@ See [remote preflight evidence](r6-remote-preflight-20261213.md): SP active, zer
 
 ## R6.3 execution-path decision — 2026-12-13
 
-See section 9 of [backup/restore procedure](r63-backup-restore.md). Public repo + main with no workflows + unverified secrets/protection: no secret-bearing Actions workflow. Trusted operator machine selected, three logical exports and isolated verified restore required. R6-BACKUP-TOOLING / R6-BACKUP-PROOF remain OPEN. No spend or hosted write; no migration apply, no R7/F5.
+See section 9 of [backup/restore procedure](r63-backup-restore.md). Public repo + main with no workflows + unverified secrets/protection: no secret-bearing Actions workflow. Trusted operator machine selected, three logical exports and isolated verified restore required. No spend or hosted write; no migration apply, no R7/F5.
+
+## R6.3 local proof — 2026-12-14
+
+Dump `20261214T030319Z` and isolated restore exit 0 are recorded in [r63-execution-20261214.md](r63-execution-20261214.md). Files stayed outside Git. Source counts after restore match the pre-dump audit, including database size 11155123. Two disposable-target corrections are disclosed there. Independent audit is the gate before any hosted apply.
