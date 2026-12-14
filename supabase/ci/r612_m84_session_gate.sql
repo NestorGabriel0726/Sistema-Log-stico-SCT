@@ -57,6 +57,31 @@ END;
 $live$;
 REVOKE ALL ON FUNCTION sct_session_private.session_is_live() FROM PUBLIC, anon, authenticated, service_role;
 
+-- Historical can_access_receipt_storage_path stays owned by its original role
+-- (typically postgres) under CREATE OR REPLACE. That SECURITY DEFINER body must
+-- EXECUTE the private helper; anon/authenticated stay without EXECUTE.
+DO $acl$
+DECLARE
+  owner_name text;
+BEGIN
+  SELECT r.rolname INTO owner_name
+  FROM pg_catalog.pg_proc p
+  JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
+  JOIN pg_catalog.pg_roles r ON r.oid = p.proowner
+  WHERE n.nspname = 'public'
+    AND p.proname = 'can_access_receipt_storage_path'
+    AND pg_catalog.pg_get_function_identity_arguments(p.oid) = 'text, text';
+  IF owner_name IS NULL THEN
+    RAISE EXCEPTION 'M84_RECEIPT_FUNCTION_MISSING';
+  END IF;
+  EXECUTE format('GRANT USAGE ON SCHEMA sct_session_private TO %I', owner_name);
+  EXECUTE format(
+    'GRANT EXECUTE ON FUNCTION sct_session_private.session_is_live() TO %I',
+    owner_name
+  );
+END;
+$acl$;
+
 CREATE OR REPLACE FUNCTION public.sct_session_is_live() RETURNS boolean
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $$
   SELECT sct_session_private.session_is_live()
