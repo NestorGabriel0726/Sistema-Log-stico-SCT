@@ -291,6 +291,8 @@ jobs:
         env:
           SCT_R21_LIVE_TEST: "1"
           SCT_R5_INTEGRATED: ${{ github.ref == 'refs/heads/sct/r5-integrated' && '1' || '0' }}
+          SCT_M84_CAPTURE_ARMS: ${{ github.ref == 'refs/heads/sct/r5-integrated' && '1' || '0' }}
+          SCT_M84_CAPTURE_ROUNDS: ${{ github.ref == 'refs/heads/sct/r5-integrated' && '3' || '0' }}
           SCT_BETA_INAPP_ONLY: ${{ (github.ref == 'refs/heads/sct/beta-inapp-only' || github.ref == 'refs/heads/sct/r5-integrated') && '1' || '0' }}
         run: |
           set -o pipefail
@@ -319,6 +321,9 @@ jobs:
           fi
           flutter test --no-pub --reporter expanded tool/ci/realtime_private_r21_live_test.dart | tee "$RUNNER_TEMP/r33-sdk-validation.log"
           if [ "$GITHUB_REF" = "refs/heads/sct/r5-integrated" ]; then
+            bash -n tool/ci/r612_m84_capture_m84_toggle.sh
+            bash -n tool/ci/r612_m84_capture_compare.sh
+            bash tool/ci/r612_m84_capture_compare.sh "$RUNNER_TEMP/r33-sdk-validation.log"
             grep -Fq 'PASS: R54 M82 installed full signed HTTP exact digest parity' "$RUNNER_TEMP/r33-sdk-validation.log"
             grep -Fq 'PASS: R54 identity counterbalanced B-A-B exact digests paired gain at least 50 percent' "$RUNNER_TEMP/r33-sdk-validation.log"
             grep -Fq 'PASS: R54 M82 candidate retained after R42 R43 R44 R45 acceptance' "$RUNNER_TEMP/r33-sdk-validation.log"

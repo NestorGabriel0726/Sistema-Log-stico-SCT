@@ -114,13 +114,23 @@ def _sql_scalar(sql: str) -> str:
     return proc.stdout.strip()
 
 
-def _join(topic: str, jwt: str | None, *, private: bool) -> tuple[dict, object]:
+def _join(topic: str, jwt: str | None, *, private: bool, pg_changes: bool = False) -> tuple[dict, object]:
     ws = connect(_ws_url(), open_timeout=20, close_timeout=2)
+    changes = []
+    if pg_changes and jwt:
+        changes = [
+            {
+                "event": "INSERT",
+                "schema": "public",
+                "table": "notifications",
+                "filter": f"recipient_user_id=eq.{SYNTH_USER}",
+            }
+        ]
     payload = {
         "config": {
             "broadcast": {"ack": False, "self": False},
             "presence": {"enabled": False},
-            "postgres_changes": [],
+            "postgres_changes": changes,
             "private": private,
         },
         "access_token": jwt or os.environ["SCT_M84_ANON_KEY"],
@@ -145,12 +155,35 @@ def main() -> None:
     if (before[0].get("payload") or {}).get("status") != "error":
         sys.exit("ASSERT_FAIL:public_join_not_denied")
 
-    ok_reply, ws = _join(TOPIC_PRIVATE, live, private=True)
-    if (ok_reply.get("payload") or {}).get("status") != "ok":
-        sys.exit(f"ASSERT_FAIL:private_join:{ok_reply}")
+    ok_reply, ws = _join(TOPIC_PRIVATE, live, private=True, pg_changes=True)
+    reply = ok_reply.get("payload") or {}
+    if ok_reply.get("event") != "phx_reply" or str(ok_reply.get("ref")) != "1":
+        sys.exit(f"ASSERT_FAIL:private_join_envelope:{ok_reply}")
+    if reply.get("status") != "ok":
+        sys.exit(f"ASSERT_FAIL:private_join_status:{reply.get('status')}")
 
     _sql(f"DELETE FROM auth.sessions WHERE id = '{SYNTH_SESSION}';")
     held = live
+    post_revoke_cdc = "not_observed"
+    _sql(
+        f"""
+        INSERT INTO public.notifications (id, recipient_user_id, type, title, body, data)
+        VALUES (
+          'd6128400-0000-4000-8000-000000000099',
+          '{SYNTH_USER}',
+          'ACCESS_REVOKED',
+          'm84 rt probe',
+          'post revoke',
+          '{{}}'::jsonb
+        ) ON CONFLICT (id) DO NOTHING;
+        """
+    )
+    try:
+        msg = json.loads(ws.recv(timeout=3))
+        if msg.get("event") == "postgres_changes":
+            post_revoke_cdc = "observed"
+    except Exception:
+        post_revoke_cdc = "not_observed"
     # Existing socket may remain admitted; record heartbeat still works.
     ws.send(json.dumps({"topic": "phoenix", "event": "heartbeat", "payload": {}, "ref": "2"}))
     hb = json.loads(ws.recv(timeout=10))
@@ -181,6 +214,7 @@ def main() -> None:
                 "public": "rejected",
                 "private_live": "ok",
                 "open_ws_heartbeat_after_revoke": hb_ok,
+                "open_ws_post_revoke_cdc": post_revoke_cdc,
                 "rejoin_revoked_jwt": after_status,
                 "fresh_session": "ok",
             }

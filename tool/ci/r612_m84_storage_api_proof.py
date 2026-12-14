@@ -21,6 +21,8 @@ EVENT = "e6128400-0000-4000-8000-000000000010"
 PAY_A = "e6128400-0000-4000-8000-000000000020"
 PAY_B = "e6128400-0000-4000-8000-000000000021"
 HELPER_ASSIGN = "e6128400-0000-4000-8000-000000000031"
+GC_WORKER = "e6128400-0000-4000-8000-00000000000a"
+SCHEMA = "sct_receipt_gc_private"
 
 
 def _sha(data: bytes) -> str:
@@ -103,11 +105,49 @@ def _download_ok(token: str, path: str) -> None:
 
 def _expect_denied(token: str, method: str, path: str) -> None:
     if method == "GET":
-        status, _ = _call("GET", f"/storage/v1/object/payment-receipts/{path}", token, content_type=None)
+        status, body = _call("GET", f"/storage/v1/object/payment-receipts/{path}", token, content_type=None)
     else:
-        status, _ = _call("POST", f"/storage/v1/object/payment-receipts/{path}", token, PNG, "image/png")
+        status, body = _call("POST", f"/storage/v1/object/payment-receipts/{path}", token, PNG, "image/png")
     if not _auth_denied(status) or status >= 500:
         sys.exit(f"ASSERT_FAIL:expected_auth_denial_{method}_{path}_got_{status}")
+    try:
+        payload = json.loads(body.decode())
+        if payload.get("error") in ("Internal Server Error",) or status >= 500:
+            sys.exit("ASSERT_FAIL:generic_storage_error_not_auth_proof")
+    except json.JSONDecodeError:
+        pass
+
+
+def _insert_metadata(token: str, payment_id: str, path: str, file_name: str) -> None:
+    row = {
+        "payment_id": payment_id,
+        "storage_path": path,
+        "file_name": file_name,
+        "mime_type": "image/png",
+    }
+    status, body = _call("POST", "/rest/v1/payment_receipts", token, json.dumps(row).encode())
+    if status not in (200, 201):
+        sys.exit(f"ASSERT_FAIL:metadata_insert_{status}:{body[:120]!r}")
+
+
+def _metadata_denied(token: str, payment_id: str, path: str) -> None:
+    row = {
+        "payment_id": payment_id,
+        "storage_path": path,
+        "file_name": "denied.png",
+        "mime_type": "image/png",
+    }
+    status, body = _call("POST", "/rest/v1/payment_receipts", token, json.dumps(row).encode())
+    if status in (200, 201) or status >= 500:
+        sys.exit(f"ASSERT_FAIL:metadata_should_fail_{status}")
+    try:
+        msg = json.loads(body.decode()).get("message", "")
+        if "SESSION_REVOKED" in msg:
+            return
+    except json.JSONDecodeError:
+        pass
+    if not _auth_denied(status):
+        sys.exit("ASSERT_FAIL:metadata_denial_not_auth")
 
 
 def _sql(sql: str) -> None:
@@ -141,10 +181,91 @@ def _logout(access_token: str) -> None:
         sys.exit(f"ASSERT_FAIL:logout_{status}")
 
 
-def _gc_roundtrip(path: str) -> None:
-    _sql(f"SELECT sct_receipt_gc_private.claim('{path}')")
-    _sql(f"SELECT sct_receipt_gc_private.ready('{path}')::int")
-    _sql(f"SELECT sct_receipt_gc_private.complete('{path}')::int")
+def _sql_scalar(sql: str) -> str:
+    name = os.environ["SCT_M84_DB_CONTAINER"]
+    proc = subprocess.run(
+        [
+            "docker",
+            "exec",
+            name,
+            "psql",
+            "-U",
+            "supabase_admin",
+            "-d",
+            "postgres",
+            "-v",
+            "ON_ERROR_STOP=1",
+            "-Atc",
+            sql,
+        ],
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    if proc.returncode != 0:
+        sys.exit(f"ASSERT_FAIL:sql:{proc.stderr[:120]}")
+    return proc.stdout.strip()
+
+
+def _executor(expr: str) -> str:
+    return _sql_scalar(
+        "BEGIN; SET LOCAL ROLE sct_receipt_gc_executor; "
+        f"SELECT {expr}; COMMIT;"
+    )
+
+
+def _metadata_get_ok(token: str, path: str) -> None:
+    enc = urllib.parse.quote(f"storage_path=eq.{path}", safe="=.")
+    status, body = _call("GET", f"/rest/v1/payment_receipts?{enc}&select=id,storage_path", token, content_type=None)
+    if status != 200:
+        sys.exit(f"ASSERT_FAIL:metadata_read_{status}")
+    rows = json.loads(body.decode())
+    if not rows or rows[0].get("storage_path") != path:
+        sys.exit("ASSERT_FAIL:metadata_read_missing_row")
+
+
+def _storage_delete(token: str, path: str) -> None:
+    payload = json.dumps({"prefixes": [path]}).encode()
+    status, body = _call(
+        "DELETE",
+        "/storage/v1/object/payment-receipts",
+        token,
+        payload,
+    )
+    if status < 200 or status >= 300:
+        sys.exit(f"ASSERT_FAIL:storage_delete_{status}:{body[:80]!r}")
+
+
+def _gc_m81_roundtrip(suffix: str, coord_token: str) -> None:
+    orphan = f"{EVENT}/{PAY_B}/m84-gc-orphan-{suffix}.png"
+    _upload(coord_token, orphan)
+    if _executor(f"{SCHEMA}.executor_claim('{orphan}')") != "too_young":
+        sys.exit("ASSERT_FAIL:gc_grace_too_young")
+    _sql(
+        f"UPDATE storage.objects SET created_at = now() - interval '48 hours' "
+        f"WHERE bucket_id='payment-receipts' AND name='{orphan}'"
+    )
+    claimed = _executor(f"{SCHEMA}.executor_claim('{orphan}')")
+    if claimed != "claimed":
+        sys.exit(f"ASSERT_FAIL:gc_claim_{claimed}")
+    ready = _sql_scalar(f"SELECT {SCHEMA}.ready('{orphan}')::int")
+    if ready != "1":
+        sys.exit(f"ASSERT_FAIL:gc_ready_{ready}")
+    dispatched = _executor(f"{SCHEMA}.executor_dispatch('{orphan}')::int")
+    if dispatched != "1":
+        sys.exit(f"ASSERT_FAIL:gc_dispatch_{dispatched}")
+    service = os.environ["SCT_M84_SERVICE_ROLE_KEY"]
+    _storage_delete(service, orphan)
+    complete = _sql_scalar(f"SELECT {SCHEMA}.complete('{orphan}')::int")
+    if complete != "1":
+        sys.exit(f"ASSERT_FAIL:gc_complete_{complete}")
+    if _sql_scalar(
+        f"SELECT count(*) FROM storage.objects WHERE bucket_id='payment-receipts' AND name='{orphan}'"
+    ) != "0":
+        sys.exit("ASSERT_FAIL:gc_object_still_present")
+    retired = _executor(f"{SCHEMA}.executor_claim('{orphan}')")
+    if retired not in ("already_retired", "referenced"):
+        sys.exit(f"ASSERT_FAIL:gc_retired_{retired}")
 
 
 def main() -> None:
@@ -164,6 +285,9 @@ def main() -> None:
 
     _upload(admin, path_admin)
     _upload(coord, path_coord)
+    _insert_metadata(coord, PAY_B, path_coord, f"m84-coord-{suffix}.png")
+    _metadata_get_ok(helper, path_coord)
+    _metadata_denied(helper, PAY_B, f"{EVENT}/{PAY_B}/m84-meta-denied-{suffix}.png")
     _download_ok(helper, path_admin)
     _expect_denied(helper, "POST", path_denied_write)
     _expect_denied(captain, "GET", path_admin)
@@ -192,9 +316,18 @@ def main() -> None:
     _logout(revoked)
     _expect_denied(revoked, "GET", path_admin)
     _expect_denied(revoked, "POST", f"{EVENT}/{PAY_A}/m84-revoked-upload-{suffix}.png")
+    _metadata_denied(revoked, PAY_A, f"{EVENT}/{PAY_A}/m84-meta-revoked-{suffix}.png")
 
-    _gc_roundtrip(path_admin)
-    print(json.dumps({"storage": "matrix_ok", "suffix": suffix}))
+    _sql(
+        f"UPDATE {SCHEMA}.worker_identity SET user_id = '{GC_WORKER}', "
+        "native_expiry_verified = true, enabled = true WHERE singleton"
+    )
+    worker = _login("m84-gc_worker@example.com", pw)
+    _gc_m81_roundtrip(suffix, coord)
+    _download_ok(helper_live, path_coord)
+    _metadata_get_ok(helper_live, path_coord)
+    _expect_denied(worker, "POST", f"{EVENT}/{PAY_B}/m84-worker-upload-{suffix}.png")
+    print(json.dumps({"storage": "matrix_ok", "suffix": suffix, "gc": "m81_orphan_roundtrip"}))
 
 
 if __name__ == "__main__":

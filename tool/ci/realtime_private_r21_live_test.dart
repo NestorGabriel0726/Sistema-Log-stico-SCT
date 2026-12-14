@@ -78,6 +78,7 @@ part 'r5_registration_journey.dart';
 part 'r5_financial_journey.dart';
 part 'r54_receipt_gc_candidate.dart';
 part 'r55_initial_allocation.dart';
+part 'r612_m84_capture_arms.dart';
 part 'r56_dashboard_export.dart';
 part 'r57_resilience_closing.dart';
 part 'r54_legacy_view_candidate.dart';
@@ -5365,6 +5366,12 @@ Future<void> _verifyPassengerPagination(String key,
           expect(await closePaged(warmSid),isTrue);
         }
         expect(await _sql("SELECT count(*) FROM sct_financial_snapshot_private.rows WHERE snapshot_id='$warmSid'"),'0');
+        await _runM612CaptureArms(
+          financialEvent: financialEvent,
+          openPaged: openPaged,
+          closePaged: closePaged,
+          setIdentityCandidate: setIdentityCandidate,
+        );
       }
       step?.call('r42c2b_root_volume_baseline');
       await _prepareR44Stats('root_volume_pre_capture');

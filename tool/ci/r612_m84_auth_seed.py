@@ -21,6 +21,7 @@ IDS = {
     "captain_assistant": P + "000000000005",
     "external": P + "000000000006",
     "gotrue": P + "000000000007",
+    "gc_worker": P + "00000000000a",
 }
 
 

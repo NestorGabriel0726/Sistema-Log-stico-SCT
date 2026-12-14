@@ -1529,6 +1529,7 @@ jobs:
           pip install --quiet websockets
           bash tool/ci/r612_m84_integrated_proof.sh
           bash tool/ci/r612_export_security_definer_audit.sh docs/r612-security-definer-audit.csv
+          python3 tool/ci/r612_build_security_audit_report.py || true
 
       - name: Stop local Supabase stack and clean up resources
         if: always()
