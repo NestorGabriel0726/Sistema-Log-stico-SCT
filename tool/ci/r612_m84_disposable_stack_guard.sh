@@ -10,24 +10,25 @@ r612_m84_resolve_db() {
   count="$(printf '%s\n' "$names" | sed '/^$/d' | wc -l | tr -d ' ')"
   test "$count" = "1"
   SCT_M84_DB_CONTAINER="$(printf '%s\n' "$names" | head -n 1)"
-  case "$SCT_M84_DB_CONTAINER" in
-    supabase_db_sct-r651-repro|supabase_db_sct-r652-pgtap|supabase_db_restore-target)
-      ;;
-    *)
-      echo "REFUSING_UNRECOGNIZED_DISPOSABLE_DB:${SCT_M84_DB_CONTAINER}" >&2
-      return 2
-      ;;
-  esac
-  if test "${SCT_M84_ALLOW_RESTORE_TARGET:-}" != "1" \
-    && test "$SCT_M84_DB_CONTAINER" = "supabase_db_restore-target"; then
-    case "${GITHUB_REF:-}" in
-      refs/heads/sct/r5-integrated) ;;
-      *)
-        echo "REFUSING_PROTECTED_RESTORE_TARGET" >&2
-        return 2
-        ;;
+  # Fresh GitHub-hosted project stack, or explicit local reproduction only.
+  if test "${GITHUB_ACTIONS:-}" = true; then
+    test "${RUNNER_ENVIRONMENT:-}" = github-hosted
+    test "${GITHUB_REF:-}" = refs/heads/sct/r5-integrated
+    test "$port" = 54322
+    local project
+    project="$(sed -nE 's/^project_id = "([A-Za-z0-9_-]+)"$/\1/p' supabase/config.toml)"
+    test -n "$project"
+    case "$SCT_M84_DB_CONTAINER" in
+      "supabase_db_$project"|"supabase_db_${project,,}") ;;
+      *) echo REFUSING_UNEXPECTED_CI_PROJECT >&2; return 2 ;;
     esac
+  else
+    test "${SCT_M84_LOCAL_DISPOSABLE:-}" = 1
+    test "$port" = 54342
+    test "$SCT_M84_DB_CONTAINER" = supabase_db_sct-r651-repro
   fi
+  test -z "${DOCKER_HOST:-}"
+  test "$(docker inspect --format '{{.State.Running}}' "$SCT_M84_DB_CONTAINER")" = true
   export SCT_M84_DB_CONTAINER
 }
 
@@ -49,10 +50,10 @@ r612_m84_assert_full_stack() {
   local host
   host="$(printf '%s' "$API_URL" | sed -E 's#^https?://([^/:]+).*#\1#')"
   test "$host" = "127.0.0.1" -o "$host" = "localhost"
-  docker ps --format '{{.Names}}' | grep -q 'supabase_kong_'
-  docker ps --format '{{.Names}}' | grep -q 'supabase_auth_'
-  docker ps --format '{{.Names}}' | grep -q 'supabase_storage_'
-  docker ps --format '{{.Names}}' | grep -q 'realtime'
+  local suffix="${SCT_M84_DB_CONTAINER#supabase_db_}" service
+  for service in kong auth storage realtime rest; do
+    test "$(docker inspect --format '{{.State.Running}}' "supabase_${service}_${suffix}")" = true
+  done
 }
 
 r612_m84_assert_m84_active() {

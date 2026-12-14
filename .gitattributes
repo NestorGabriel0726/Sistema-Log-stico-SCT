@@ -1,2 +1,6 @@
 # Keep migration ledger bytes as LF on Windows checkouts (R6.3).
 supabase/migrations/*.sql text eol=lf
+
+# R6.12 scripts must run on Linux, including Windows-origin commits.
+tool/ci/r612* text eol=lf
+supabase/ci/r612* text eol=lf

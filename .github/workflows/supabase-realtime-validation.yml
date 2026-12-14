@@ -679,6 +679,15 @@ jobs:
           if test -f "$RUNNER_TEMP/r54_m83_parked.sql"; then
             bash tool/ci/r54_m83_release_identity.sh restore
           fi
+      - name: M84 mandatory integrated Auth Storage Realtime proof
+        if: success() && github.ref == 'refs/heads/sct/r5-integrated'
+        run: |
+          for script in tool/ci/r612*.sh; do bash -n "$script"; done
+          # Reuse the private-only tenant already established by R21.
+          python3 -m venv "$RUNNER_TEMP/r612-venv"
+          "$RUNNER_TEMP/r612-venv/bin/pip" install --quiet websockets==15.0.1
+          export PATH="$RUNNER_TEMP/r612-venv/bin:$PATH"
+          bash tool/ci/r612_m84_integrated_proof.sh
       - name: Stop isolated stack
         if: always()
         run: |

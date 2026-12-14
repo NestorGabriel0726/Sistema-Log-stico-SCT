@@ -18,12 +18,12 @@ export SCT_M84_INTEGRATED_PASSWORD="${SCT_M84_INTEGRATED_PASSWORD:-r612-m84-disp
 export SCT_M84_SYNTHETIC_SUB="11111111-1111-4111-8111-111111111111"
 export SCT_M84_SYNTHETIC_SESSION="22222222-2222-4222-8222-222222222222"
 export SCT_M84_GOTRUE_TOKEN_FILE="${RUNNER_TEMP:-/tmp}/sct-m84-gotrue.jwt"
-export SCT_M84_ALLOW_RESTORE_TARGET="${GITHUB_ACTIONS:-}"
 PGPORT=54322
 export PGPORT
 r612_m84_resolve_db
 r612_m84_assert_history_83
 r612_m84_assert_full_stack
+test "$(r612_m84_db_at "SELECT to_regnamespace('sct_session_private') IS NULL")" = t
 run_file() { r612_m84_db_file "$1"; }
 run_at() { r612_m84_db_at "$1"; }
 docker exec "$SCT_M84_DB_CONTAINER" sh -c 'printf disposable > /tmp/sct-m84-disposable'
@@ -32,7 +32,7 @@ before_fp="$(docker exec -i "$SCT_M84_DB_CONTAINER" psql -U supabase_admin -d po
 prev="$(run_at "SELECT coalesce((SELECT split_part(cfg, '=', 2) FROM pg_roles r, unnest(coalesce(r.rolconfig, ARRAY[]::text[])) cfg WHERE r.rolname='authenticator' AND cfg LIKE 'pgrst.db_pre_request=%' LIMIT 1), '')")"
 docker exec "$SCT_M84_DB_CONTAINER" sh -c "printf '%s' '$prev' > /tmp/m84-pre-request.txt"
 cleanup() {
-  r612_m84_rollback_if_active || true
+  r612_m84_rollback_if_active
   docker exec "$SCT_M84_DB_CONTAINER" rm -f /tmp/sct-m84-disposable /tmp/m84-pre-request.txt 2>/dev/null || true
   rm -f "$SCT_M84_GOTRUE_TOKEN_FILE" 2>/dev/null || true
 }

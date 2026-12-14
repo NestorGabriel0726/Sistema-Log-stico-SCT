@@ -25,8 +25,33 @@ $guard$;
 
 BEGIN;
 
-CREATE SCHEMA IF NOT EXISTS sct_session_private;
-REVOKE ALL ON SCHEMA sct_session_private FROM PUBLIC, anon, authenticated;
+-- Refuse an unrelated hook or preexisting candidate objects. Preserve the
+-- original receipt function definition instead of reconstructing its body.
+DO $baseline$
+BEGIN
+  IF to_regnamespace('sct_session_private') IS NOT NULL
+    OR to_regprocedure('public.sct_reject_revoked_session()') IS NOT NULL
+    OR to_regprocedure('public.sct_session_is_live()') IS NOT NULL
+    OR EXISTS (SELECT 1 FROM pg_policy WHERE polname='r612_realtime_live_session')
+  THEN RAISE EXCEPTION 'M84_PREEXISTING_OBJECTS'; END IF;
+  IF EXISTS (
+    SELECT 1 FROM pg_db_role_setting s
+    CROSS JOIN LATERAL unnest(s.setconfig) cfg
+    WHERE s.setrole IN (0, (SELECT oid FROM pg_roles WHERE rolname='authenticator'))
+      AND s.setdatabase IN (0, (SELECT oid FROM pg_database WHERE datname=current_database()))
+      AND cfg LIKE 'pgrst.db_pre_request=%'
+  ) THEN RAISE EXCEPTION 'M84_PREEXISTING_PRE_REQUEST_REFUSED'; END IF;
+END;
+$baseline$;
+CREATE SCHEMA sct_session_private;
+REVOKE ALL ON SCHEMA sct_session_private FROM PUBLIC, anon, authenticated, service_role;
+CREATE TABLE sct_session_private.rollback_state (
+  singleton boolean PRIMARY KEY CHECK (singleton),
+  receipt_definition text NOT NULL
+);
+REVOKE ALL ON TABLE sct_session_private.rollback_state FROM PUBLIC, anon, authenticated, service_role;
+INSERT INTO sct_session_private.rollback_state VALUES
+  (true, pg_get_functiondef('public.can_access_receipt_storage_path(text,text)'::regprocedure));
 
 CREATE OR REPLACE FUNCTION sct_session_private.session_is_live() RETURNS boolean
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path='' AS $live$
@@ -174,31 +199,10 @@ BEGIN
 END;
 $oid$;
 
-REVOKE ALL ON FUNCTION public.can_access_receipt_storage_path(text, text) FROM PUBLIC, anon;
-GRANT EXECUTE ON FUNCTION public.can_access_receipt_storage_path(text, text) TO authenticated, service_role;
-
-DO $pre$
-DECLARE
-  cur text := '';
-  snap text := '';
-BEGIN
-  SELECT coalesce(split_part(cfg, '=', 2), '') INTO cur
-  FROM pg_roles r
-  CROSS JOIN LATERAL unnest(coalesce(r.rolconfig, ARRAY[]::text[])) cfg
-  WHERE r.rolname = 'authenticator' AND cfg LIKE 'pgrst.db_pre_request=%'
-  LIMIT 1;
-  BEGIN
-    snap := coalesce(btrim(pg_catalog.pg_read_file('/tmp/m84-pre-request.txt')), '');
-  EXCEPTION WHEN OTHERS THEN
-    snap := '';
-  END;
-  IF cur <> '' AND cur IS DISTINCT FROM snap AND cur <> 'public.sct_reject_revoked_session' THEN
-    RAISE EXCEPTION 'PRE_REQUEST_HOOK_NOT_CAPTURED (existing=%)', cur;
-  END IF;
-END;
-$pre$;
+-- CREATE OR REPLACE retains the historical owner and ACL.
 
 ALTER ROLE authenticator SET pgrst.db_pre_request = 'public.sct_reject_revoked_session';
+NOTIFY pgrst, 'reload config';
 
 DO $realtime$
 BEGIN

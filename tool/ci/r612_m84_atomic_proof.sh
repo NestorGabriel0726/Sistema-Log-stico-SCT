@@ -2,28 +2,19 @@
 # Atomic apply/rollback fingerprint for M84 on a marked disposable database.
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
-port="${PGPORT:-54322}"
-test "${PGHOST:-127.0.0.1}" = "127.0.0.1"
-names="$(docker ps --filter "publish=${port}" --format '{{.Names}}')"
-test "$(printf '%s\n' "$names" | sed '/^$/d' | wc -l | tr -d ' ')" = "1"
-name="$(printf '%s\n' "$names" | head -n 1)"
-case "$name" in
-  supabase_db_restore-target|supabase_db_sct-r64-rehearsal|supabase_db_sct-r652-restore|supabase_db_sct-r652-pgtap)
-    echo "REFUSING_PROTECTED_STACK" >&2
-    exit 2 ;;
-esac
+source tool/ci/r612_m84_disposable_stack_guard.sh
+r612_m84_resolve_db
+r612_m84_assert_history_83
+name="$SCT_M84_DB_CONTAINER"
+test "$(r612_m84_db_at "SELECT to_regnamespace('sct_session_private') IS NULL")" = t
 run_at() { docker exec "$name" psql -U supabase_admin -d postgres -v ON_ERROR_STOP=1 -Atc "$1"; }
 run_file() { docker exec -i "$name" psql -U supabase_admin -d postgres -v ON_ERROR_STOP=1 -f - < "$1"; }
 docker exec "$name" sh -c 'printf disposable > /tmp/sct-m84-disposable'
-trap 'docker exec "$name" rm -f /tmp/sct-m84-disposable /tmp/m84-pre-request.txt 2>/dev/null || true' EXIT
-if test "$(run_at "SELECT EXISTS (SELECT 1 FROM pg_proc WHERE proname = 'sct_reject_revoked_session')")" = t; then
-  prev_cleanup="$(run_at "SELECT coalesce((SELECT split_part(cfg, '=', 2) FROM pg_roles r, unnest(coalesce(r.rolconfig, ARRAY[]::text[])) cfg WHERE r.rolname='authenticator' AND cfg LIKE 'pgrst.db_pre_request=%' AND split_part(cfg, '=', 2) <> 'public.sct_reject_revoked_session' LIMIT 1), '')")"
-  if test -z "$prev_cleanup"; then
-    prev_cleanup="$(run_at "SELECT coalesce((SELECT split_part(cfg, '=', 2) FROM pg_roles r, unnest(coalesce(r.rolconfig, ARRAY[]::text[])) cfg WHERE r.rolname='authenticator' AND cfg LIKE 'pgrst.db_pre_request=%' LIMIT 1), '')")"
-  fi
-  docker exec "$name" sh -c "printf '%s' '$prev_cleanup' > /tmp/m84-pre-request.txt"
-  run_file supabase/ci/r612_m84_session_gate_rollback.sql
-fi
+cleanup() {
+  r612_m84_rollback_if_active
+  docker exec "$name" rm -f /tmp/sct-m84-disposable /tmp/m84-pre-request.txt
+}
+trap cleanup EXIT
 test "$(run_at "SELECT count(*)::text || '|' || max(version) FROM supabase_migrations.schema_migrations")" = "83|20261213005021"
 fingerprint() {
   docker exec -i "$name" psql -U supabase_admin -d postgres -v ON_ERROR_STOP=1 -Atf - \

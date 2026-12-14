@@ -3,30 +3,15 @@
 # Refuses São Paulo and the protected local databases.
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
-port="${PGPORT:-54322}"
-case "$port" in
-  54322|54342) ;;
-  *) echo "REFUSING_UNEXPECTED_PORT" >&2; exit 2 ;;
-esac
-if test "${PGHOST:-127.0.0.1}" != "127.0.0.1"; then
-  echo "REFUSING_NONLOCAL_HOST" >&2
-  exit 2
-fi
-names="$(docker ps --filter "publish=${port}" --format '{{.Names}}')"
-count="$(printf '%s\n' "$names" | sed '/^$/d' | wc -l | tr -d ' ')"
-test "$count" = "1"
-name="$(printf '%s\n' "$names" | head -n 1)"
-case "$name" in
-  supabase_db_restore-target|supabase_db_sct-r64-rehearsal|supabase_db_sct-r652-restore|supabase_db_sct-r652-pgtap)
-    echo "REFUSING_PROTECTED_STACK" >&2
-    exit 2
-    ;;
-  supabase_db_*) ;;
-  *) echo "REFUSING_UNEXPECTED_CONTAINER" >&2; exit 2 ;;
-esac
+source tool/ci/r612_m84_disposable_stack_guard.sh
+r612_m84_resolve_db
+r612_m84_assert_history_83
+name="$SCT_M84_DB_CONTAINER"
+test "$(r612_m84_db_at "SELECT to_regnamespace('sct_session_private') IS NULL")" = t
 docker exec "$name" sh -c 'printf disposable > /tmp/sct-m84-disposable'
 cleanup() {
-  docker exec "$name" rm -f /tmp/sct-m84-disposable || true
+  r612_m84_rollback_if_active
+  docker exec "$name" rm -f /tmp/sct-m84-disposable /tmp/m84-pre-request.txt
 }
 trap cleanup EXIT
 run_at() {
