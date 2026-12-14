@@ -714,6 +714,18 @@ jobs:
             # Re-establish private-only through the same release API as R21.
             name="supabase_realtime_${SCT_M84_DB_CONTAINER#supabase_db_}"
             docker exec -i "$SCT_M84_DB_CONTAINER" psql -X -w -h /var/run/postgresql -U supabase_admin -d postgres -v ON_ERROR_STOP=1 -f - < supabase/ci/realtime_private_r21_setup.sql
+            # Reuse the original R21 health readiness contract after reset.
+            ready=false
+            for i in $(seq 1 60); do
+              status="$(docker inspect --format '{{.State.Health.Status}}' "$name")"
+              if test "$status" = healthy; then ready=true; break; fi
+              sleep 1
+            done
+            if test "$ready" != true; then
+              echo "::error::Independent M84 Realtime not healthy after reset"
+              exit 1
+            fi
+            echo 'R612 independent realtime_health_before=healthy'
             source tool/ci/r21_rpc_readiness.sh
             r21_probe_ready "$name"
             rpc_code="$(cat <<'ELIXIR'
@@ -732,7 +744,9 @@ jobs:
               exit 1
             fi
             grep -Fxq 'R612 private-only runtime verified' "$RUNNER_TEMP/r612-runtime.log"
+            test "$(r612_m84_db_at 'SELECT count(*) FROM _realtime.tenants')" = 1
             test "$(r612_m84_db_at 'SELECT count(*) FROM _realtime.tenants WHERE private_only')" = 1
+            test "$(docker inspect --format '{{.State.Health.Status}}' "$name")" = healthy
             echo 'PASS: R612 independent clean M83 stack after failed SDK gate (SDK failure retained)'
           fi
           # Use the verified private-only tenant and exact installed M83.

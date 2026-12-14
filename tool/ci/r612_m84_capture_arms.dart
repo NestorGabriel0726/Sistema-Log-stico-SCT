@@ -136,6 +136,61 @@ Future<void> _verifyM612CaptureAfterM83(String key) async {
       COMMIT;
     """);
     final token = client.auth.currentSession!.accessToken;
+    // Exact installed projection, original RLS and signed claims. Read-only
+    // plan diagnosis after mandatory measurements, never a fallback.
+    Future<void> diagnoseOriginalPlan() async {
+      final claims = utf8.decode(base64Url.decode(
+        base64Url.normalize(token.split('.')[1]))).replaceAll("'", "''");
+      final source = await _sql("SELECT pg_get_functiondef("
+        "'sct_financial_snapshot_private.open_snapshot(uuid,uuid,uuid)'::regprocedure)");
+      const start = '  WITH ctx AS MATERIALIZED (';
+      const end = 'FROM records ORDER BY k,id LIMIT 100001;';
+      const insert = 'INSERT INTO sct_financial_snapshot_private.rows(snapshot_id,ordinal,kind,row_id,body)';
+      expect(source.split(start), hasLength(2));
+      expect(source.split(end), hasLength(2));
+      final from = source.indexOf(start);
+      final to = source.indexOf(end, from);
+      expect(to, greaterThan(from));
+      final capture = source.substring(from,to+end.length);
+      expect(capture.split(insert),hasLength(2));
+      final projection = capture.replaceFirst(insert,'')
+        .replaceAll(RegExp(r'\bp_environment_id\b'),r'$1')
+        .replaceAll(RegExp(r'\bp_event_id\b'),r'$2')
+        .replaceAll(RegExp(r'\bp_passage_id\b'),r'$3')
+        .replaceAll(RegExp(r'\bv_id\b'),r'$4');
+      final hash = await _sql("SELECT encode(sha256(convert_to(pg_get_functiondef("
+        "'sct_financial_snapshot_private.open_snapshot(uuid,uuid,uuid)'::regprocedure),'UTF8')),'hex')");
+      expect(RegExp(r'^[0-9a-f]{64}$').hasMatch(hash),isTrue);
+      stdout.writeln('R612_CAPTURE_PLAN_SOURCE sha256=$hash original_rls=true');
+      for (final mode in ['force_custom_plan','force_generic_plan']) {
+        final clock = Stopwatch()..start();
+        try {
+          final raw = await _sql("BEGIN READ ONLY; SET LOCAL ROLE sct_financial_snapshot_executor; "
+            "SET LOCAL statement_timeout='8s'; SET LOCAL plan_cache_mode='$mode'; "
+            "SET LOCAL request.jwt.claim.sub=''; SET LOCAL request.jwt.claims='$claims'; "
+            "PREPARE r612_projection(uuid,uuid,uuid,uuid) AS $projection "
+            "EXPLAIN (FORMAT JSON, SETTINGS) EXECUTE r612_projection("
+            "'$_congregation','$financialEvent',NULL,'00000000-0000-4000-8000-000000000001'); ROLLBACK;");
+          final doc = (jsonDecode(raw) as List).single as Map;
+          final scans = <String,int>{};
+          void visit(Map node) {
+            final relation = node['Relation Name'];
+            if (relation is String && ['events','passages','passage_passengers',
+              'event_passengers','passenger_days','payments','payment_allocations'].contains(relation)) {
+              final name = "$relation:${node['Node Type']}";
+              scans[name] = (scans[name] ?? 0) + 1;
+            }
+            for (final child in (node['Plans'] as List? ?? const [])) {
+              visit(child as Map);
+            }
+          }
+          visit(doc['Plan'] as Map);
+          stdout.writeln('R612_CAPTURE_ORIGINAL_PLAN mode=$mode outcome=ok scans=$scans elapsed_ms=${clock.elapsedMilliseconds}');
+        } catch (error) {
+          stdout.writeln('R612_CAPTURE_ORIGINAL_PLAN mode=$mode outcome=error ${_safeError(error)} elapsed_ms=${clock.elapsedMilliseconds}');
+        }
+      }
+    }
     Future<dynamic> openPaged(String eventId) async {
       expect(client.auth.currentSession!.accessToken == token, isTrue,
           reason: 'M612 original signed session unchanged');
@@ -154,24 +209,52 @@ Future<void> _verifyM612CaptureAfterM83(String key) async {
 
     await setIdentity(false);
     await _prepareR44Stats('m612_post_m83_original_warm');
-    final warm = Map<String, dynamic>.from(await openPaged(financialEvent) as Map);
-    final warmSid = warm['id'] as String;
-    expect(RegExp(r'^[0-9a-f-]{36}$').hasMatch(warmSid), isTrue);
+    var warmFailed = false;
+    final warmClock = Stopwatch()..start();
     try {
-      expect(warm['count'], 25013);
-      expect(warm['page_hashes'], hasLength(251));
+      final warm = Map<String, dynamic>.from(await openPaged(financialEvent) as Map);
+      final warmSid = warm['id'] as String;
+      expect(RegExp(r'^[0-9a-f-]{36}$').hasMatch(warmSid), isTrue);
+      try {
+        expect(warm['count'], 25013);
+        expect(warm['page_hashes'], hasLength(251));
+      } finally {
+        expect(await closePaged(warmSid), isTrue);
+      }
+      expect(await _sql("SELECT count(*) FROM sct_financial_snapshot_private.rows "
+          "WHERE snapshot_id='$warmSid'"), '0');
+      stdout.writeln('PASS: M612 CAPTURE exact M83 history, signed warm control');
+    } on PostgrestException catch (error) {
+      if (error.code != '57014') rethrow;
+      warmFailed = true;
+      stdout.writeln('R612_CAPTURE_WARM outcome=error code=57014 elapsed_ms=${warmClock.elapsedMilliseconds} acceptance_failed=true');
+      // Keep the failed control mandatory while collecting independent arms.
+      // No retry of the warm request or substitution of optimized results.
+      expect(await _sql("SELECT count(*) FROM sct_financial_snapshot_private.snapshots "
+        "WHERE owner_id='$user'"), '0');
     } finally {
-      expect(await closePaged(warmSid), isTrue);
+      warmClock.stop();
     }
-    expect(await _sql("SELECT count(*) FROM sct_financial_snapshot_private.rows "
-        "WHERE snapshot_id='$warmSid'"), '0');
-    stdout.writeln('PASS: M612 CAPTURE exact M83 history, signed warm control');
-    await _runM612CaptureArms(
-      financialEvent: financialEvent,
-      openPaged: openPaged,
-      closePaged: closePaged,
-      setIdentityCandidate: setIdentity,
-    );
+    var armsFailed = true;
+    try {
+      await _runM612CaptureArms(
+        financialEvent: financialEvent,
+        openPaged: openPaged,
+        closePaged: closePaged,
+        setIdentityCandidate: setIdentity,
+      );
+      armsFailed = false;
+    } finally {
+      if (warmFailed || armsFailed) {
+        await setIdentity(false);
+        try {
+          await diagnoseOriginalPlan();
+        } catch (error) {
+          stdout.writeln('R612_CAPTURE_ORIGINAL_PLAN outcome=error ${_safeError(error)}');
+        }
+      }
+    }
+    expect(warmFailed, isFalse, reason: 'M612 original warm control failed; measurements do not replace it');
   } finally {
     try {
       await setIdentity(true);
