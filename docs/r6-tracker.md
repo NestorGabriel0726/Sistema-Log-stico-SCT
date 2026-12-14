@@ -2,7 +2,7 @@
 
 **Branch:** `sct/r5-integrated` only. **No merge** to main/freeze. **No R7–R10.** Beta remains in-app-only (Push/FCM/worker real OFF).
 
-Updated: 2026-12-14 (gates finais da execução `r612b`; R6 integral ainda aberta).
+Updated: 2026-12-14 (entrega consolidada R6; M84 só descartável; R6 integral aberta).
 
 ## Authority
 
@@ -34,7 +34,7 @@ Updated: 2026-12-14 (gates finais da execução `r612b`; R6 integral ainda abert
 | R6.9 Realtime in-app-only | **PARCIAL** — push continua desligado; Allow public access do painel não conferido |
 | R6.10 Perf/monitoring | **AMOSTRA** — 16 MB no Free; sem carga e sem APM |
 | R6.11 Beta prep | **LOCAL** — backend padrão permanece local; sem publicação |
-| R6.12 Final homologation | **OPEN** — gates críticos ainda abertos |
+| R6.12 Final homologation | **OPEN** — ver [r6-consolidated-delivery-20261214.md](r6-consolidated-delivery-20261214.md) |
 
 ## CAPTURE 57014
 

@@ -156,6 +156,15 @@ BEGIN
   IF public.sct_session_is_live() IS NOT FALSE THEN
     RAISE EXCEPTION 'ANON_LOOKED_LIVE';
   END IF;
+  BEGIN
+    PERFORM public.peek_environment_invitation('00000000-0000-4000-8000-000000000001'::uuid, 'not-a-valid-token');
+    RAISE EXCEPTION 'PEEK_SHOULD_HAVE_RAISED';
+  EXCEPTION
+    WHEN OTHERS THEN
+      IF SQLERRM NOT IN ('INVALID_INVITATION_TOKEN', 'INVITATION_NOT_FOUND') THEN
+        RAISE;
+      END IF;
+  END;
 END $$;
 
 SELECT set_config('request.jwt.claims', '{"role":"service_role"}', true);
