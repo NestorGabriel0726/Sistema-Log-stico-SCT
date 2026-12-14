@@ -175,3 +175,27 @@ Fingerprints de referência confirmados no Database 152020794364 (todos com EXEC
 - update_allocation_stop: 75a29155085cb1d7e3fd867d34951a064392f3049ad82b0d38733281e06548e2
 
 Contagem conservadora baseada exclusivamente no documento versionado: 36 anteriores + 5 acima = 41/77 revisões de código preliminares, 36 restantes. Não contar revisões relatadas fora do repositório sem localizar a evidência. Homologação individual ainda exige vínculo da definição instalada e provas de comportamento; inventário de 77/77 não equivale a homologação. Nenhuma migration, timeout, política, ACL ou ambiente hospedado alterado. Sem R7/F5.
+
+
+## Lote 8 — financeiro, exclusão e veículos (cinco revisões preliminares adicionais; 46/77)
+
+| Função | Fonte e controles conferidos | Pendências de prova individual |
+|---|---|---|
+| delete_passage | 20261203170000: auth.uid, coordenação ou delete_passages, locks passagem/evento/passageiros/dias, bloqueia pagamentos, passageiro compartilhado, responsável Colo, equipe e registros operacionais; exclusão e auditoria | Matriz cruzada, concorrência pagamento/exclusão, conservação de linhas históricas e rollback |
+| upsert_vehicle_with_stops | 20261203190000 e ajuste contextual M79: distingue create_vehicles/manage_vehicles, bloqueia evento terminal, trava veículo, capacidade contextual, valida IDs de pontos e remapeamento; GUC de exclusão de ponto limitado à transação e restaurado | Verificar limite de lotação contextual M79, escopo cruzado, GUC/trigger, concorrência e nenhuma exclusão indevida |
+| record_payment | 20261204000000: locks canônicos, admin/coordenador/manage_payments, evento/passagem ativos, pagador do ambiente, valida identidade e snapshots de dias, centavos positivos, destinos não duplicados, cobertura de tarifa e teto do pagamento; auditoria | Ligar J05 e concorrência à assinatura instalada; revogação, replay de resposta perdida, matriz de valores e destinos |
+| reconcile_payment_allocations | 20261204000000: mesmas permissões e locks, nega estornado, valida destino/passagem/dia, proíbe remover destino existente, preserva cobertura de alocação ativa, auditoria | Ligar provas de perda de resposta e reconciliação, centavos e histórico; verificar revogação concorrente e rollback integral |
+| void_payment | 20261204000000: locks ordenados, permissões financeiras, motivo obrigatório, nega estorno repetido, preserva cobertura ativa, UPDATE lógico e auditoria | Ligar J06, provas de cobertura e estorno concorrente, preservação de destinos e comprovantes, revogação |
+
+Fingerprints observados no Database 152020794364 (não são homologação):
+- delete_passage: 90861fce06718b397be3d0345989fac2b8c92f3ad0318b17bac99e0967f80ac3
+- upsert_vehicle_with_stops: 91bc7978e411e3cfc1af96068d258547084ab2fa257ec702bdbca33c4eb8702b
+- record_payment: b02dfdc72b478f16583fc90f9c3d5e3850e45de0d24792ed2b6712107a7ee78d
+- reconcile_payment_allocations: e3fd5db33dea5e55320bb16c79b6e7f7c74edd089150c8d5f0e5fa093cdb6d7a
+- void_payment: c119a3dbb498e4cc2cba5b80010a8855e192dfef7ba471445ff5e8bee4208853
+
+46 revisões preliminares documentadas, 31 restantes. A vinculação da definição instalada às provas individuais permanece pendente.
+
+## CAPTURE — diagnóstico antecipado no caminho reprovado
+
+No HEAD 6b517494, Database 152056889672 e Realtime 152056889707 ainda em execução nas consultas desta revisão. Não presumir resultados. O caminho histórico warm pode falhar antes das medições de componentes dos braços M84. Novo diagnóstico exclusivamente após 57014, usando as definições CTE exatas de captureSql, sob executor sem bypass, transações READ ONLY e 8 s por observação. Compara days e allocations sob o mesmo JSON completo de JWT, com e sem GUC legado sub (contraste diagnóstico, nunca substituição do contexto HTTP). Registra somente contagens, tempos e buffers, verifica paridade de contagem quando ambos respondem e ausência de snapshots residuais. Não executa junto do gate, não repete o OPEN obrigatório, não modifica baseline, não reduz volume nem amplia timeout. O erro original continua propagado. Causa não demonstrada; não declarar correção definitiva. Novo código ainda requer CI.

@@ -5214,6 +5214,65 @@ Future<void> _verifyPassengerPagination(String key,
         }
         stdout.writeln('PASS: R54 persistent context diagnostics exact authority and rollback no fallback');
       }
+      // The early historical warm OPEN can fail before the later M84 arms.
+      // Compare exact installed CTE components with the same full JWT JSON,
+      // changing only the legacy sub GUC in the diagnostic transaction.
+      // Never run alongside the timed HTTP gate, retry it, or replace it.
+      Future<void> diagnoseEarlyRootComponents() async {
+        expect(releaseClaims['sub'], user);
+        expect(releaseClaims['role'], 'authenticated');
+        final claims = jsonEncode(releaseClaims).replaceAll("'", "''");
+        const insert = 'INSERT INTO sct_financial_snapshot_private.rows(snapshot_id,ordinal,kind,row_id,body)';
+        const tail = r'SELECT $4,pg_catalog.row_number() OVER (ORDER BY k,id),kind,id,body';
+        expect(captureSql.split(insert), hasLength(2));
+        final projection = captureSql.replaceFirst(insert, '');
+        expect(projection.split(tail), hasLength(2));
+        final ctes = projection.substring(0, projection.indexOf(tail));
+        final before = await _sql("SELECT count(*) FROM sct_financial_snapshot_private.snapshots "
+            "WHERE owner_id='$user' AND session_id='$releaseSession'");
+        expect(before, '0');
+        final rowCounts = <String, num>{};
+        try {
+          // The days and allocations components were the costly historical
+          // components on earlier runners. Four observations at most.
+          for (final stage in ['days', 'allocations']) {
+            for (final profile in ['full_json_only', 'full_with_sub']) {
+              final sub = profile == 'full_with_sub' ? user : '';
+              final clock = Stopwatch()..start();
+              try {
+                final raw = await _sql("BEGIN READ ONLY; SET LOCAL ROLE sct_financial_snapshot_executor; "
+                    "SET LOCAL statement_timeout='8s'; SET LOCAL plan_cache_mode='force_generic_plan'; "
+                    "SET LOCAL request.jwt.claim.sub='$sub'; SET LOCAL request.jwt.claims='$claims'; "
+                    "PREPARE r612_early_component(uuid,uuid,uuid,uuid) AS $ctes SELECT * FROM $stage; "
+                    "EXPLAIN (ANALYZE, BUFFERS, TIMING OFF, FORMAT JSON) EXECUTE r612_early_component("
+                    "'$_congregation','$financialEvent',NULL,'00000000-0000-4000-8000-000000000001'); ROLLBACK;");
+                final document = (jsonDecode(raw) as List).single as Map;
+                final plan = document['Plan'] as Map;
+                final rows = plan['Actual Rows'] as num;
+                if (profile == 'full_json_only') {
+                  rowCounts[stage] = rows;
+                } else if (rowCounts.containsKey(stage)) {
+                  expect(rows, rowCounts[stage], reason: 'R612 early diagnostic component row parity');
+                }
+                stdout.writeln('R612_EARLY_COMPONENT stage=$stage profile=$profile outcome=ok rows=$rows '
+                    'execution_ms=${document['Execution Time']} shared_hits=${plan['Shared Hit Blocks'] ?? 0} '
+                    'shared_reads=${plan['Shared Read Blocks'] ?? 0} temp_reads=${plan['Temp Read Blocks'] ?? 0} '
+                    'temp_writes=${plan['Temp Written Blocks'] ?? 0}');
+              } catch (error) {
+                final category = error is _FixtureSqlFailure ? error.state : _safeError(error);
+                stdout.writeln('R612_EARLY_COMPONENT stage=$stage profile=$profile outcome=error '
+                    'category=$category elapsed_ms=${clock.elapsedMilliseconds}');
+              } finally {
+                clock.stop();
+              }
+            }
+          }
+        } finally {
+          expect(await _sql("SELECT count(*) FROM sct_financial_snapshot_private.snapshots "
+              "WHERE owner_id='$user' AND session_id='$releaseSession'"), before);
+        }
+        stdout.writeln('R612_EARLY_COMPONENT read_only_no_snapshot_leak=true');
+      }
       Future<dynamic> openRootWithFailureDiagnostics() async {
         // Do not sample pg_stat_activity during the mandatory OPEN: concurrent
         // diagnostic queries contend with the fixed 8s CAPTURE budget (same
@@ -5315,6 +5374,13 @@ Future<void> _verifyPassengerPagination(String key,
               final category=diagnosticError is _FixtureSqlFailure
                 ?diagnosticError.state:_safeError(diagnosticError);
               stdout.writeln('R42C2N_FULL_RPC_DIAGNOSTIC outcome=error category=$category');
+            }
+            try {
+              await diagnoseEarlyRootComponents();
+            } catch (diagnosticError) {
+              final category = diagnosticError is _FixtureSqlFailure
+                  ? diagnosticError.state : _safeError(diagnosticError);
+              stdout.writeln('R612_EARLY_COMPONENT outcome=error category=$category');
             }
           }
           rethrow;
