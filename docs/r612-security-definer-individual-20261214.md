@@ -135,3 +135,15 @@ Fingerprints de referência observados:
 - `public.set_captain_helper_check_flags(p_assignment_id uuid, p_check_in_authorized boolean, p_check_out_authorized boolean)`: `7ddcd6b8f684837961595cd3245be259041a6a9275cbac8f6ae708c3008f746e`
 
 Novo gate read-only compara a lista inteira (77 assinaturas, SHA-256 da definição e EXECUTE efetivo de service_role) com o catálogo confirmado em dois checkpoints consecutivos, além da auditoria de owner/path/ACL existente. Nenhum corpo de função é impresso. O gate não é homologação individual nem substitui as provas de comportamento. 34 revisões preliminares, 43 restantes; nenhum ambiente hospedado alterado, nenhuma migration alterada.
+
+
+## Lote de provas — revogação e designação granular
+
+Novas provas descartáveis, ainda não executadas: reutilização do bloco de fixture D3 sem modificar teste histórico. Revogação repetida em transações reais independentes: hipótese de regravação de revoked_at/updated_at; candidata preserva linha inteira após primeira revogação e mantém autorização antes da condição idempotente. Teste adicional de outra congregação após revogação. Designação: duas direções de limpeza de função oposta com permissão granular única; candidata exige também permissão da função removida, preserva movimentações da mesma função e ambas direções administrativas. Compara linhas completas de veículos na negativa e todas as atribuições, permissões e equipe antes/depois. Não confundir efeito colateral histórico com escalada de acesso de conta. Fingerprints instalados exatos, metadata preservada e rollback integral em finally. Nenhuma migration, controle histórico ou timeout alterado; stack descartável e limpeza existente.
+
+## Lote 6 — arquivamento (2 revisões adicionais; 36/77)
+
+- archive_transport_event (20261203180000): auth.uid, lock de evento, admin/coordenador, idempotência de estado ARCHIVED, não DELETE, audit before/after. Pendente verificar versão instalada e concorrência com mutações operacionais, além da matriz de roles e paridade do histórico.
+- get_event_deletion_impact (20261203180000): auth.uid, admin/coordenador antes de contagens e centavos, joins por evento; somente leitura. Revisar semântica do somatório incluindo estornos e contagem de staff legado (marcador da identidade do ator, não do staff), distinguir impacto histórico de autorização efetiva. Não declarar defeito sem prova.
+
+36 revisões preliminares, 41 restantes. Homologação individual definitiva pendente. CI do HEAD 6bf88e5 ainda em execução durante preparação; não presumir aprovação.

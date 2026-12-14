@@ -1557,6 +1557,8 @@ jobs:
           export SCT_R612_DISPOSABLE_CI=1
           python3 -m py_compile supabase/tests/concurrency/r612_invitation_concurrency_test.py
           python3 supabase/tests/concurrency/r612_invitation_concurrency_test.py
+          python3 -m py_compile supabase/tests/concurrency/r612_delegation_candidate_test.py
+          python3 supabase/tests/concurrency/r612_delegation_candidate_test.py
       - name: Stop local Supabase stack and clean up resources
         if: always()
         run: |
