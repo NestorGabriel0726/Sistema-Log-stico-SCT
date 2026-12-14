@@ -177,6 +177,27 @@ $oid$;
 REVOKE ALL ON FUNCTION public.can_access_receipt_storage_path(text, text) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.can_access_receipt_storage_path(text, text) TO authenticated, service_role;
 
+DO $pre$
+DECLARE
+  cur text := '';
+  snap text := '';
+BEGIN
+  SELECT coalesce(split_part(cfg, '=', 2), '') INTO cur
+  FROM pg_roles r
+  CROSS JOIN LATERAL unnest(coalesce(r.rolconfig, ARRAY[]::text[])) cfg
+  WHERE r.rolname = 'authenticator' AND cfg LIKE 'pgrst.db_pre_request=%'
+  LIMIT 1;
+  BEGIN
+    snap := coalesce(btrim(pg_catalog.pg_read_file('/tmp/m84-pre-request.txt')), '');
+  EXCEPTION WHEN OTHERS THEN
+    snap := '';
+  END;
+  IF cur <> '' AND cur IS DISTINCT FROM snap AND cur <> 'public.sct_reject_revoked_session' THEN
+    RAISE EXCEPTION 'PRE_REQUEST_HOOK_NOT_CAPTURED (existing=%)', cur;
+  END IF;
+END;
+$pre$;
+
 ALTER ROLE authenticator SET pgrst.db_pre_request = 'public.sct_reject_revoked_session';
 
 DO $realtime$

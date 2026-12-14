@@ -1528,6 +1528,7 @@ jobs:
           PGPORT=54322 bash tool/ci/r612_m84_atomic_proof.sh
           pip install --quiet websockets
           bash tool/ci/r612_m84_integrated_proof.sh
+          bash tool/ci/r612_export_security_definer_audit.sh docs/r612-security-definer-audit.csv
 
       - name: Stop local Supabase stack and clean up resources
         if: always()

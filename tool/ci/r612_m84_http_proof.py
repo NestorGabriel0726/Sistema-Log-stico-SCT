@@ -99,6 +99,8 @@ def main() -> None:
     secret = os.environ.get("SCT_M84_JWT_SECRET", "").encode()
     phase = os.environ.get("SCT_M84_PHASE", "synthetic")
     auth_base = os.environ.get("SCT_M84_AUTH_URL", rest.replace(":3000", ":54321"))
+    synth_sub = os.environ.get("SCT_M84_SYNTHETIC_SUB", "11111111-1111-4111-8111-111111111111")
+    synth_session = os.environ.get("SCT_M84_SYNTHETIC_SESSION", "22222222-2222-4222-8222-222222222222")
 
     if phase == "synthetic":
         _assert(secret, "missing_SCT_M84_JWT_SECRET")
@@ -108,8 +110,8 @@ def main() -> None:
             {
                 "aud": "authenticated",
                 "role": "authenticated",
-                "sub": "11111111-1111-4111-8111-111111111111",
-                "session_id": "22222222-2222-4222-8222-222222222222",
+                "sub": synth_sub,
+                "session_id": synth_session,
                 "exp": now + 600,
             },
         )
@@ -129,7 +131,7 @@ def main() -> None:
             s, b = _rest_token_call(
                 rest,
                 "PATCH",
-                "/congregations?id=eq.11111111-1111-4111-8111-111111111111",
+                f"/congregations?id=eq.{synth_sub}",
                 live,
                 {"name": "no"},
             )
@@ -141,15 +143,22 @@ def main() -> None:
         email = os.environ["SCT_M84_TEST_EMAIL"]
         password = os.environ["SCT_M84_TEST_PASSWORD"]
         subphase = os.environ.get("SCT_M84_SUBPHASE", "before")
-        token, _uid = _login_password(auth_base, email, password)
+        token_file = os.environ.get("SCT_M84_GOTRUE_TOKEN_FILE", "")
         if subphase == "before":
+            token, _uid = _login_password(auth_base, email, password)
+            if token_file:
+                with open(token_file, "w", encoding="utf-8") as handle:
+                    handle.write(token)
             s, _ = _rest_token_call(rest, "GET", "/congregations?select=id", token)
             _assert_ok(s)
             s, _ = _rest_token_call(rest, "POST", "/rpc/get_my_congregations", token, {})
             _assert_ok(s)
             print(json.dumps({"phase": "gotrue", "subphase": "before", "ok": True}))
             return
-        held = token
+        _assert(token_file, "missing_GOTRUE_TOKEN_FILE")
+        with open(token_file, encoding="utf-8") as handle:
+            held = handle.read().strip()
+        _assert(held, "empty_GOTRUE_TOKEN_FILE")
         _logout_global(auth_base, held)
         s, b = _rest_token_call(rest, "GET", "/congregations?select=id", held)
         _assert_revoked(s, b)
