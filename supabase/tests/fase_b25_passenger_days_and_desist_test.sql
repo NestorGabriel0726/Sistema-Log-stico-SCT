@@ -6,7 +6,7 @@
 
 BEGIN;
 
-SELECT plan(27);
+SELECT plan(28);
 
 CREATE TEMP TABLE _b25_ids (k TEXT PRIMARY KEY, v UUID NOT NULL);
 GRANT ALL ON TABLE _b25_ids TO authenticated;
@@ -435,6 +435,27 @@ SELECT throws_ok(
     'replace_passenger_days: bloqueia remoção de dia com alocação existente'
 );
 
+-- R6.12: leitura local da fixture antes da rejeição; a RPC continua autenticada.
+RESET ROLE;
+CREATE TEMP VIEW _r612_b25_state AS
+SELECT jsonb_build_object(
+    'days', (SELECT coalesce(jsonb_agg(to_jsonb(pd) ORDER BY pd.id), '[]'::jsonb)
+             FROM public.passenger_days pd
+             WHERE pd.event_passenger_id = (SELECT v FROM _b25_ids WHERE k = 'pax_adult2')),
+    'allocations', (SELECT coalesce(jsonb_agg(to_jsonb(a) ORDER BY a.id), '[]'::jsonb)
+                     FROM public.passenger_allocations a
+                     JOIN public.passenger_days pd ON pd.id = a.passenger_day_id
+                     WHERE pd.event_passenger_id = (SELECT v FROM _b25_ids WHERE k = 'pax_adult2')),
+    'checkins', (SELECT coalesce(jsonb_agg(to_jsonb(c) ORDER BY c.id), '[]'::jsonb)
+                 FROM public.check_ins c
+                 JOIN public.passenger_allocations a ON a.id = c.passenger_allocation_id
+                 JOIN public.passenger_days pd ON pd.id = a.passenger_day_id
+                 WHERE pd.event_passenger_id = (SELECT v FROM _b25_ids WHERE k = 'pax_adult2')),
+    'finance', (SELECT to_jsonb(f) FROM public.passage_financial_summary f
+                WHERE f.passage_id = (SELECT v FROM _b25_ids WHERE k = 'pass_family'))
+) AS snapshot;
+CREATE TEMP TABLE _r612_b25_before AS SELECT snapshot FROM _r612_b25_state;
+SET LOCAL ROLE authenticated;
 -- Teste 7: Remoção de dia com check-in existente é bloqueada
 SELECT pg_temp._as_user('helper_edit');
 SELECT throws_ok(
@@ -448,6 +469,17 @@ SELECT throws_ok(
     'PASSENGER_HAS_OPERATIONAL_HISTORY_ON_REMOVED_DAY',
     'replace_passenger_days: bloqueia remoção de dia com check-in existente'
 );
+RESET ROLE;
+SELECT ok(
+    (SELECT jsonb_array_length(b.snapshot->'days') = 2
+        AND jsonb_array_length(b.snapshot->'allocations') = 1
+        AND jsonb_array_length(b.snapshot->'checkins') = 1
+        AND jsonb_typeof(b.snapshot->'finance') = 'object'
+        AND b.snapshot = s.snapshot
+     FROM _r612_b25_before b CROSS JOIN _r612_b25_state s),
+    'R612_B25_ROLLBACK: rejected day removal preserves exact days, allocations, check-ins and finance'
+);
+SET LOCAL ROLE authenticated;
 
 -- Teste 8: COLO com responsável cobrindo todos os dias (day_a1 e day_a2) é aceito
 SELECT pg_temp._as_user('helper_edit');
