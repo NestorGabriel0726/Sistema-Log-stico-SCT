@@ -55,3 +55,8 @@ Novo cenário sintético: um adulto pagante nos dois dias, tarifa 12345 centavos
 ## Aprovação automatizada H13/H14 — 3e20532 (15/12/2026)
 
 Flutter job 152936315828 confirmou individualmente os dois novos testes R612 de persistência de presença/ausência e reversão em dois dias e de histórico de desistência/consulta ativa após hydrate. Total 1527 Flutter, dez testes Python e três inventários no CI. Checkpoint integrado 11/11 aprovado. Os 42 casos físicos H01–H14 × Android/Web/Windows continuam pendentes; nenhuma instalação, callback ou persistência física foi comprovada por estes testes simulados.
+
+
+## Ensaios H15/H16 — candidatos, não executados
+
+Cenário independente: adulto em dois dias, tarifa 12345 centavos, primeiro recebimento Pix de 12345 em 01/07/2027 (6000/6345 por dia), pagador A diferente do comprador. H15: segundo recebimento em espécie de 12345 em 02/07/2027 (6345/6000), pagador B; reabrir, conferir resumo de 24690 centavos, duas transações, um beneficiário, uma passagem, datas de pagamento distintas das datas de viagem, filtro de 02/07 com 12345 em espécie e zero Pix, registros e duas destinações de cada transação intactos. H16 em fixture separada: tentar segundo recebimento de 12345 com destinações somando 12346; rejeição, reabertura e conferência de saldo 12345, primeiro registro exato e inexistência de nova transação na consulta. Testes candidatos em test/unit/r612_receipts_query_persistence_test.dart, SharedPreferences simulado. Nenhum dispositivo executado; H01–H14 preservados, total proposto 48 verificações físicas, zero comprovadas. Não confundir metadados financeiros com validação de bytes de comprovantes.
