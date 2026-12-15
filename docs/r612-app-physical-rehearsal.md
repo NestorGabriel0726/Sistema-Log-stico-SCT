@@ -60,3 +60,8 @@ Flutter job 152936315828 confirmou individualmente os dois novos testes R612 de 
 ## Ensaios H15/H16 — candidatos, não executados
 
 Cenário independente: adulto em dois dias, tarifa 12345 centavos, primeiro recebimento Pix de 12345 em 01/07/2027 (6000/6345 por dia), pagador A diferente do comprador. H15: segundo recebimento em espécie de 12345 em 02/07/2027 (6345/6000), pagador B; reabrir, conferir resumo de 24690 centavos, duas transações, um beneficiário, uma passagem, datas de pagamento distintas das datas de viagem, filtro de 02/07 com 12345 em espécie e zero Pix, registros e duas destinações de cada transação intactos. H16 em fixture separada: tentar segundo recebimento de 12345 com destinações somando 12346; rejeição, reabertura e conferência de saldo 12345, primeiro registro exato e inexistência de nova transação na consulta. Testes candidatos em test/unit/r612_receipts_query_persistence_test.dart, SharedPreferences simulado. Nenhum dispositivo executado; H01–H14 preservados, total proposto 48 verificações físicas, zero comprovadas. Não confundir metadados financeiros com validação de bytes de comprovantes.
+
+
+## Resultado automatizado H15/H16 — ab87c24 (15/12/2026)
+
+Flutter 152957850379 confirmou os dois marcadores individuais e 1529 testes totais. Os cenários de recebimentos por data e rejeição de destinação excessiva passaram em armazenamento simulado. O checkpoint integrado não foi homologado (Realtime reprovado antes da série CAPTURE); não há execução física ou validação dos bytes de comprovantes. H01–H16 em três plataformas: 48 verificações físicas pendentes. Baseline verde 3e20532 e R6.12-G preservadas.
