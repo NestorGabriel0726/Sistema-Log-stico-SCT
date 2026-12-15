@@ -30,7 +30,8 @@
     "2026-12-15 / 08b7788: Database job 152867761129 ran 1077 assertions in 46 suites; B25 assertion 8 failed in both full and targeted runs. H1 suite passed. B25 static fixture inspection identifies incorrect expected allocation count: two existing rows, not one. Corrected only expected count, retaining complete before/after comparison, all fixture rows and original assertions. Marker now supabase/tests/fase_b25_passenger_days_and_desist_test.sql:481. Both rollback dimensions remain pending until integrated approval; no new execution result claimed.",
     "2026-12-15 / c9f33cb: integrated checkpoint approved 11/11 jobs. Database 152872607811 passed 1077 pgTAP in 46 suites, including B25 full and targeted and H1 full; the suite-level logs establish both assertions passed (not individual success marker lines). Two business rollback dimensions linked: exact passenger snapshot and event row. Total 137/462, 201 references, 325 pending, 77 functions. Scope limited to tested cases, no automatic exemptions or final individual homologation. Realtime 152872831391 CAPTURE checker 12/12, twelve operations successful, 25013 rows/251 pages, max 6604 ms; no causal resolution of historical 57014 inferred.",
     "2026-12-15 / 04dbb55: linked historical business concurrency evidence for repeated acceptance of a single invitation, from unchanged source at c9f33cb, Database 152872607811, actual historical accept_accept completion marker. Exactly one persisted membership and one acceptance audit in the observed scenario. No general transactional rollback or individual final homologation inferred. Ordinary successful query projections require explicit result assertions; indirect hydration alone is insufficient. Prepare business-only positive fixture expectations for get_my_congregations (created environment identity/name), list_environment_invitations (created invitation identity/status/expiration), get_my_pending_invitations (ordinary invited account pending item), ensure_profile_exists (persisted profile identity and repeat idempotence); these remain unexecuted proof requirements, not evidence or waivers.",
-    "2026-12-15 / dfcbf27: four ordinary positive business assertions prepared in existing environment_invitations_etapa_b_test.sql, plan 18→22, expected total 1081 pgTAP/46 suites. 253 'R612_GET_MY_CONGREGATIONS: created environment identity and metadata match persisted membership'; 269 'R612_LIST_ENVIRONMENT_INVITATIONS: created invitation matches persisted business metadata'; 308 'R612_ENSURE_PROFILE_EXISTS: repeated calls return one persisted profile with stable identity'; 323 'R612_GET_MY_PENDING_INVITATIONS: expected pending invitation matches persisted metadata'. Synthetic recipient uses an existing pending invitation; repeated profile calls prove stable core identity, not immutability of timestamps or independent creation if signup trigger already populated it. No runtime approval; four dimensions remain pending. Historical source locations remain pinned."
+    "2026-12-15 / dfcbf27: four ordinary positive business assertions prepared in existing environment_invitations_etapa_b_test.sql, plan 18→22, expected total 1081 pgTAP/46 suites. 253 'R612_GET_MY_CONGREGATIONS: created environment identity and metadata match persisted membership'; 269 'R612_LIST_ENVIRONMENT_INVITATIONS: created invitation matches persisted business metadata'; 308 'R612_ENSURE_PROFILE_EXISTS: repeated calls return one persisted profile with stable identity'; 323 'R612_GET_MY_PENDING_INVITATIONS: expected pending invitation matches persisted metadata'. Synthetic recipient uses an existing pending invitation; repeated profile calls prove stable core identity, not immutability of timestamps or independent creation if signup trigger already populated it. No runtime approval; four dimensions remain pending. Historical source locations remain pinned.",
+    "2026-12-15 / 1485b09: integrated checkpoint 11/11 jobs approved. Database 152897913903 passed 1081 pgTAP in 46 suites, including environment_invitations_etapa_b_test.sql plan 22; four ordinary positive business assertions approved by suite-level result, not individual marker lines. Linked get_my_congregations, list_environment_invitations, get_my_pending_invitations, ensure_profile_exists (identity and uniqueness only, not timestamp immutability or independent initial creation). Total 142/462, 211 references, 320 pending, 77 routines. Realtime 152897911439: CAPTURE checker 12/12, twelve actual operations, 25013 rows/251 pages, max 5737 ms, zero failures. Historical 57014 causal reproduction remains open. No individual final homologation or waiver."
   ],
   "routines": [
     {
@@ -2260,8 +2261,33 @@
       "status": "pending_individual_homologation",
       "dimensions": {
         "positive": {
-          "status": "pending_applicability_and_evidence",
-          "evidence": []
+          "status": "verified_prior_assertion",
+          "evidence": [
+            {
+              "source": "supabase/tests/environment_invitations_etapa_b_test.sql:286-289",
+              "job": 152897913903,
+              "commit": "1485b09f5700e981d83c572fd8ca2b9493899468",
+              "source_location": {
+                "path": "supabase/tests/environment_invitations_etapa_b_test.sql",
+                "kind": "line_range",
+                "start_line": 286,
+                "end_line": 289,
+                "source_commit": "1485b09f5700e981d83c572fd8ca2b9493899468"
+              }
+            },
+            {
+              "source": "supabase/tests/environment_invitations_etapa_b_test.sql:294-309",
+              "job": 152897913903,
+              "commit": "1485b09f5700e981d83c572fd8ca2b9493899468",
+              "source_location": {
+                "path": "supabase/tests/environment_invitations_etapa_b_test.sql",
+                "kind": "line_range",
+                "start_line": 294,
+                "end_line": 309,
+                "source_commit": "1485b09f5700e981d83c572fd8ca2b9493899468"
+              }
+            }
+          ]
         },
         "negative": {
           "status": "pending_applicability_and_evidence",
@@ -2444,8 +2470,33 @@
       "status": "pending_individual_homologation",
       "dimensions": {
         "positive": {
-          "status": "pending_applicability_and_evidence",
-          "evidence": []
+          "status": "verified_prior_assertion",
+          "evidence": [
+            {
+              "source": "supabase/tests/environment_invitations_etapa_b_test.sql:235-236",
+              "job": 152897913903,
+              "commit": "1485b09f5700e981d83c572fd8ca2b9493899468",
+              "source_location": {
+                "path": "supabase/tests/environment_invitations_etapa_b_test.sql",
+                "kind": "line_range",
+                "start_line": 235,
+                "end_line": 236,
+                "source_commit": "1485b09f5700e981d83c572fd8ca2b9493899468"
+              }
+            },
+            {
+              "source": "supabase/tests/environment_invitations_etapa_b_test.sql:242-254",
+              "job": 152897913903,
+              "commit": "1485b09f5700e981d83c572fd8ca2b9493899468",
+              "source_location": {
+                "path": "supabase/tests/environment_invitations_etapa_b_test.sql",
+                "kind": "line_range",
+                "start_line": 242,
+                "end_line": 254,
+                "source_commit": "1485b09f5700e981d83c572fd8ca2b9493899468"
+              }
+            }
+          ]
         },
         "negative": {
           "status": "pending_applicability_and_evidence",
@@ -2482,8 +2533,33 @@
       "status": "pending_individual_homologation",
       "dimensions": {
         "positive": {
-          "status": "pending_applicability_and_evidence",
-          "evidence": []
+          "status": "verified_prior_assertion",
+          "evidence": [
+            {
+              "source": "supabase/tests/environment_invitations_etapa_b_test.sql:290-291",
+              "job": 152897913903,
+              "commit": "1485b09f5700e981d83c572fd8ca2b9493899468",
+              "source_location": {
+                "path": "supabase/tests/environment_invitations_etapa_b_test.sql",
+                "kind": "line_range",
+                "start_line": 290,
+                "end_line": 291,
+                "source_commit": "1485b09f5700e981d83c572fd8ca2b9493899468"
+              }
+            },
+            {
+              "source": "supabase/tests/environment_invitations_etapa_b_test.sql:311-324",
+              "job": 152897913903,
+              "commit": "1485b09f5700e981d83c572fd8ca2b9493899468",
+              "source_location": {
+                "path": "supabase/tests/environment_invitations_etapa_b_test.sql",
+                "kind": "line_range",
+                "start_line": 311,
+                "end_line": 324,
+                "source_commit": "1485b09f5700e981d83c572fd8ca2b9493899468"
+              }
+            }
+          ]
         },
         "negative": {
           "status": "pending_applicability_and_evidence",
@@ -3032,8 +3108,33 @@
       "status": "pending_individual_homologation",
       "dimensions": {
         "positive": {
-          "status": "pending_applicability_and_evidence",
-          "evidence": []
+          "status": "verified_prior_assertion",
+          "evidence": [
+            {
+              "source": "supabase/tests/environment_invitations_etapa_b_test.sql:237-239",
+              "job": 152897913903,
+              "commit": "1485b09f5700e981d83c572fd8ca2b9493899468",
+              "source_location": {
+                "path": "supabase/tests/environment_invitations_etapa_b_test.sql",
+                "kind": "line_range",
+                "start_line": 237,
+                "end_line": 239,
+                "source_commit": "1485b09f5700e981d83c572fd8ca2b9493899468"
+              }
+            },
+            {
+              "source": "supabase/tests/environment_invitations_etapa_b_test.sql:256-270",
+              "job": 152897913903,
+              "commit": "1485b09f5700e981d83c572fd8ca2b9493899468",
+              "source_location": {
+                "path": "supabase/tests/environment_invitations_etapa_b_test.sql",
+                "kind": "line_range",
+                "start_line": 256,
+                "end_line": 270,
+                "source_commit": "1485b09f5700e981d83c572fd8ca2b9493899468"
+              }
+            }
+          ]
         },
         "negative": {
           "status": "pending_applicability_and_evidence",
