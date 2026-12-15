@@ -50,3 +50,8 @@ Ficha de coleta por plataforma (preencher somente no dispositivo autorizado): ve
 ## Ensaios H13/H14 — candidatos, não executados
 
 Novo cenário sintético: um adulto pagante nos dois dias, tarifa 12345 centavos, veículo com um assento, pagamento 24690 e duas destinações. H13: registrar ida presente/volta ausente no dia 1 e ida ausente/volta presente no dia 2 (confirmar antecipação pelo fluxo normal, quando aplicável), reabrir e conferir os quatro estados; reverter somente a volta do dia 1, reabrir e verificar as métricas e a preservação dos demais registros. H14 em fixture separada: desistir da alocação do dia 2, reabrir, verificar lista ativa dia 1, histórico dia 2, zero assentos ocupados dia 2 e valores financeiros preservados. Android/Web/Windows: todos pendentes. Testes candidatos em test/unit/r612_checkin_query_persistence_test.dart usam SharedPreferences simulado, não dispositivos físicos. H01–H12 preservados; total proposto 42 verificações físicas, zero comprovadas. Não confundir preparação com homologação.
+
+
+## Aprovação automatizada H13/H14 — 3e20532 (15/12/2026)
+
+Flutter job 152936315828 confirmou individualmente os dois novos testes R612 de persistência de presença/ausência e reversão em dois dias e de histórico de desistência/consulta ativa após hydrate. Total 1527 Flutter, dez testes Python e três inventários no CI. Checkpoint integrado 11/11 aprovado. Os 42 casos físicos H01–H14 × Android/Web/Windows continuam pendentes; nenhuma instalação, callback ou persistência física foi comprovada por estes testes simulados.

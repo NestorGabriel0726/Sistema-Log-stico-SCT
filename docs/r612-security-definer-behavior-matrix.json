@@ -32,7 +32,8 @@
     "2026-12-15 / 04dbb55: linked historical business concurrency evidence for repeated acceptance of a single invitation, from unchanged source at c9f33cb, Database 152872607811, actual historical accept_accept completion marker. Exactly one persisted membership and one acceptance audit in the observed scenario. No general transactional rollback or individual final homologation inferred. Ordinary successful query projections require explicit result assertions; indirect hydration alone is insufficient. Prepare business-only positive fixture expectations for get_my_congregations (created environment identity/name), list_environment_invitations (created invitation identity/status/expiration), get_my_pending_invitations (ordinary invited account pending item), ensure_profile_exists (persisted profile identity and repeat idempotence); these remain unexecuted proof requirements, not evidence or waivers.",
     "2026-12-15 / dfcbf27: four ordinary positive business assertions prepared in existing environment_invitations_etapa_b_test.sql, plan 18→22, expected total 1081 pgTAP/46 suites. 253 'R612_GET_MY_CONGREGATIONS: created environment identity and metadata match persisted membership'; 269 'R612_LIST_ENVIRONMENT_INVITATIONS: created invitation matches persisted business metadata'; 308 'R612_ENSURE_PROFILE_EXISTS: repeated calls return one persisted profile with stable identity'; 323 'R612_GET_MY_PENDING_INVITATIONS: expected pending invitation matches persisted metadata'. Synthetic recipient uses an existing pending invitation; repeated profile calls prove stable core identity, not immutability of timestamps or independent creation if signup trigger already populated it. No runtime approval; four dimensions remain pending. Historical source locations remain pinned.",
     "2026-12-15 / 1485b09: integrated checkpoint 11/11 jobs approved. Database 152897913903 passed 1081 pgTAP in 46 suites, including environment_invitations_etapa_b_test.sql plan 22; four ordinary positive business assertions approved by suite-level result, not individual marker lines. Linked get_my_congregations, list_environment_invitations, get_my_pending_invitations, ensure_profile_exists (identity and uniqueness only, not timestamp immutability or independent initial creation). Total 142/462, 211 references, 320 pending, 77 routines. Realtime 152897911439: CAPTURE checker 12/12, twelve actual operations, 25013 rows/251 pages, max 5737 ms, zero failures. Historical 57014 causal reproduction remains open. No individual final homologation or waiver.",
-    "2026-12-15 / a264928: linked one positive ordinary invitation cancellation dimension from historical actual completion at 1485b09 Database 152897913903, unchanged Python source, success and persisted REVOKED state. Four new references; 143/462, 215 references, 319 pending. Prepared two positive assertions in existing environment_invitations_etapa_b_test.sql, plan 22→24, expected 1083 pgTAP/46 suites: 350 'R612_LIST_ENVIRONMENT_MEMBERS: exact two synthetic roster identities and persisted metadata'; 379 'R612_PEEK_ENVIRONMENT_INVITATION: valid invitation preview matches persisted business metadata'. Both prepared dimensions remain pending, no new execution or exemptions. No claim about universal rollback or final routine homologation."
+    "2026-12-15 / a264928: linked one positive ordinary invitation cancellation dimension from historical actual completion at 1485b09 Database 152897913903, unchanged Python source, success and persisted REVOKED state. Four new references; 143/462, 215 references, 319 pending. Prepared two positive assertions in existing environment_invitations_etapa_b_test.sql, plan 22→24, expected 1083 pgTAP/46 suites: 350 'R612_LIST_ENVIRONMENT_MEMBERS: exact two synthetic roster identities and persisted metadata'; 379 'R612_PEEK_ENVIRONMENT_INVITATION: valid invitation preview matches persisted business metadata'. Both prepared dimensions remain pending, no new execution or exemptions. No claim about universal rollback or final routine homologation.",
+    "2026-12-15 / 3e20532: all six workflows and eleven jobs passed. Database 152936397774: 1083 pgTAP/46 suites, environment_invitations_etapa_b_test.sql plan 24 passed; positive roster and valid invitation preview assertions confirmed at suite level (individual marker lines not printed). Linked two positive dimensions with four references: 145/462, 219 references, 317 pending, 77 routines. No blanket final routine homologation. Flutter 152936315828: both H13/H14 automated proofs passed individually, 1527 total, 10 Python inventory tests, 191 historical static findings. Realtime 152936526911 CAPTURE checker 12/12, all 12 actual operations, max 7681 ms, margin 319 ms; historical 57014 cause not resolved. Nine prior historical series preserved; no new local execution."
   ],
   "routines": [
     {
@@ -3172,8 +3173,33 @@
       "status": "pending_individual_homologation",
       "dimensions": {
         "positive": {
-          "status": "pending_applicability_and_evidence",
-          "evidence": []
+          "status": "verified_prior_assertion",
+          "evidence": [
+            {
+              "source": "supabase/tests/environment_invitations_etapa_b_test.sql:333-335",
+              "job": 152936397774,
+              "commit": "3e20532a4f5e7fb7b6384bf83498412545d06984",
+              "source_location": {
+                "path": "supabase/tests/environment_invitations_etapa_b_test.sql",
+                "kind": "line_range",
+                "start_line": 333,
+                "end_line": 335,
+                "source_commit": "3e20532a4f5e7fb7b6384bf83498412545d06984"
+              }
+            },
+            {
+              "source": "supabase/tests/environment_invitations_etapa_b_test.sql:338-351",
+              "job": 152936397774,
+              "commit": "3e20532a4f5e7fb7b6384bf83498412545d06984",
+              "source_location": {
+                "path": "supabase/tests/environment_invitations_etapa_b_test.sql",
+                "kind": "line_range",
+                "start_line": 338,
+                "end_line": 351,
+                "source_commit": "3e20532a4f5e7fb7b6384bf83498412545d06984"
+              }
+            }
+          ]
         },
         "negative": {
           "status": "pending_applicability_and_evidence",
@@ -3963,8 +3989,33 @@
       "status": "pending_individual_homologation",
       "dimensions": {
         "positive": {
-          "status": "pending_applicability_and_evidence",
-          "evidence": []
+          "status": "verified_prior_assertion",
+          "evidence": [
+            {
+              "source": "supabase/tests/environment_invitations_etapa_b_test.sql:359-362",
+              "job": 152936397774,
+              "commit": "3e20532a4f5e7fb7b6384bf83498412545d06984",
+              "source_location": {
+                "path": "supabase/tests/environment_invitations_etapa_b_test.sql",
+                "kind": "line_range",
+                "start_line": 359,
+                "end_line": 362,
+                "source_commit": "3e20532a4f5e7fb7b6384bf83498412545d06984"
+              }
+            },
+            {
+              "source": "supabase/tests/environment_invitations_etapa_b_test.sql:365-380",
+              "job": 152936397774,
+              "commit": "3e20532a4f5e7fb7b6384bf83498412545d06984",
+              "source_location": {
+                "path": "supabase/tests/environment_invitations_etapa_b_test.sql",
+                "kind": "line_range",
+                "start_line": 365,
+                "end_line": 380,
+                "source_commit": "3e20532a4f5e7fb7b6384bf83498412545d06984"
+              }
+            }
+          ]
         },
         "negative": {
           "status": "pending_applicability_and_evidence",
