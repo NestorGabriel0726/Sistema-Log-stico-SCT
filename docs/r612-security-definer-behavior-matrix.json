@@ -17,7 +17,8 @@
     "Six additional functions have manually reviewed pgTAP assertions. create_sct_environment suite uses pass() placeholders for behavior; not evidence of runtime behavior.",
     "New DB gate 152084472064 confirms R612_PRIORITY_BEHAVIOR and R612_CREATE_ENV, with exact pre/post catalog. SQL claims are synthetic. Multisession creation proof is new and remains unexecuted.",
     "2026-12-15: all 47 prior evidence locations checked at their recorded source commits (28 valid line ranges; 19 unique source markers). Structured source_location added without altering existing proof classifications. Marker line_hint is a navigation aid, not a substitute for the marker or CI execution. Latest Database 152707074473 confirms both environment-creation concurrency cases and exact fingerprint/migration inventory; one additional dimension linked, no definitive homologation.",
-    "2026-12-15 / a6028be: eight routines reviewed against explicit historical assertions in six pgTAP suites; all six suite blobs identical at the approved source SHA 48c0355 and a6028be, all six paths individually reported ok by job 152070903970. Added 18 historical behavioral dimension links and 26 exact line-range references; no new runtime execution, no individual final homologation. Positive assertions are scoped to tested business behaviors; negative and isolation assertions to the particular tested input/scope; rollback here means unchanged measured counts/sums after rejected operations, not proof of every possible transactional rollback. Synthetic SQL claims are not signed HTTP session evidence. No exemptions, no changes to definition hashes or ACL, no promotion of M84."
+    "2026-12-15 / a6028be: eight routines reviewed against explicit historical assertions in six pgTAP suites; all six suite blobs identical at the approved source SHA 48c0355 and a6028be, all six paths individually reported ok by job 152070903970. Added 18 historical behavioral dimension links and 26 exact line-range references; no new runtime execution, no individual final homologation. Positive assertions are scoped to tested business behaviors; negative and isolation assertions to the particular tested input/scope; rollback here means unchanged measured counts/sums after rejected operations, not proof of every possible transactional rollback. Synthetic SQL claims are not signed HTTP session evidence. No exemptions, no changes to definition hashes or ACL, no promotion of M84.",
+    "2026-12-15 / 4bf7483: six routines reviewed against four approved historical pgTAP suites, identical blobs at 48c0355 and 4bf7483, each suite reported ok in job 152070903970. Added 13 historical business dimensions and 18 exact source ranges. Rollback evidence is limited to measured unchanged records/values after rejection; pass() markers for the two finance atomicity cases are supported by actual preceding DO assertions that raise on unexpected success or inconsistent state. No new runtime proof, no definitive homologation, no exemptions, no change to production code, ACLs, definitions or migration history."
   ],
   "routines": [
     {
@@ -1385,12 +1386,62 @@
       "status": "pending_individual_homologation",
       "dimensions": {
         "positive": {
-          "status": "pending_applicability_and_evidence",
-          "evidence": []
+          "status": "verified_prior_assertion",
+          "evidence": [
+            {
+              "source": "supabase/tests/fase_e1b51_detailed_passage_test.sql:7-12",
+              "job": 152070903970,
+              "commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0",
+              "source_location": {
+                "path": "supabase/tests/fase_e1b51_detailed_passage_test.sql",
+                "kind": "line_range",
+                "start_line": 7,
+                "end_line": 12,
+                "source_commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0"
+              }
+            },
+            {
+              "source": "supabase/tests/fase_e1b51_detailed_passage_test.sql:16-16",
+              "job": 152070903970,
+              "commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0",
+              "source_location": {
+                "path": "supabase/tests/fase_e1b51_detailed_passage_test.sql",
+                "kind": "line_range",
+                "start_line": 16,
+                "end_line": 16,
+                "source_commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0"
+              }
+            },
+            {
+              "source": "supabase/tests/fase_e1b51_detailed_passage_test.sql:25-29",
+              "job": 152070903970,
+              "commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0",
+              "source_location": {
+                "path": "supabase/tests/fase_e1b51_detailed_passage_test.sql",
+                "kind": "line_range",
+                "start_line": 25,
+                "end_line": 29,
+                "source_commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0"
+              }
+            }
+          ]
         },
         "negative": {
-          "status": "pending_applicability_and_evidence",
-          "evidence": []
+          "status": "verified_prior_assertion",
+          "evidence": [
+            {
+              "source": "supabase/tests/fase_e1b51_detailed_passage_test.sql:17-20",
+              "job": 152070903970,
+              "commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0",
+              "source_location": {
+                "path": "supabase/tests/fase_e1b51_detailed_passage_test.sql",
+                "kind": "line_range",
+                "start_line": 17,
+                "end_line": 20,
+                "source_commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0"
+              }
+            }
+          ]
         },
         "isolation": {
           "status": "pending_applicability_and_evidence",
@@ -1405,8 +1456,33 @@
           "evidence": []
         },
         "rollback": {
-          "status": "pending_applicability_and_evidence",
-          "evidence": []
+          "status": "verified_prior_assertion",
+          "evidence": [
+            {
+              "source": "supabase/tests/fase_e1b51_detailed_passage_test.sql:17-23",
+              "job": 152070903970,
+              "commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0",
+              "source_location": {
+                "path": "supabase/tests/fase_e1b51_detailed_passage_test.sql",
+                "kind": "line_range",
+                "start_line": 17,
+                "end_line": 23,
+                "source_commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0"
+              }
+            },
+            {
+              "source": "supabase/tests/fase_e1b51_detailed_passage_test.sql:30-30",
+              "job": 152070903970,
+              "commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0",
+              "source_location": {
+                "path": "supabase/tests/fase_e1b51_detailed_passage_test.sql",
+                "kind": "line_range",
+                "start_line": 30,
+                "end_line": 30,
+                "source_commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0"
+              }
+            }
+          ]
         }
       },
       "passed_suite_references": [
@@ -1669,12 +1745,62 @@
       "status": "pending_individual_homologation",
       "dimensions": {
         "positive": {
-          "status": "pending_applicability_and_evidence",
-          "evidence": []
+          "status": "verified_prior_assertion",
+          "evidence": [
+            {
+              "source": "supabase/tests/fase_b283a_delete_passage_and_financial_hardening_test.sql:680-725",
+              "job": 152070903970,
+              "commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0",
+              "source_location": {
+                "path": "supabase/tests/fase_b283a_delete_passage_and_financial_hardening_test.sql",
+                "kind": "line_range",
+                "start_line": 680,
+                "end_line": 725,
+                "source_commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0"
+              }
+            },
+            {
+              "source": "supabase/tests/fase_b283a_delete_passage_and_financial_hardening_test.sql:730-750",
+              "job": 152070903970,
+              "commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0",
+              "source_location": {
+                "path": "supabase/tests/fase_b283a_delete_passage_and_financial_hardening_test.sql",
+                "kind": "line_range",
+                "start_line": 730,
+                "end_line": 750,
+                "source_commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0"
+              }
+            },
+            {
+              "source": "supabase/tests/fase_b283a_delete_passage_and_financial_hardening_test.sql:752-763",
+              "job": 152070903970,
+              "commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0",
+              "source_location": {
+                "path": "supabase/tests/fase_b283a_delete_passage_and_financial_hardening_test.sql",
+                "kind": "line_range",
+                "start_line": 752,
+                "end_line": 763,
+                "source_commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0"
+              }
+            }
+          ]
         },
         "negative": {
-          "status": "pending_applicability_and_evidence",
-          "evidence": []
+          "status": "verified_prior_assertion",
+          "evidence": [
+            {
+              "source": "supabase/tests/fase_b283a_delete_passage_and_financial_hardening_test.sql:587-597",
+              "job": 152070903970,
+              "commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0",
+              "source_location": {
+                "path": "supabase/tests/fase_b283a_delete_passage_and_financial_hardening_test.sql",
+                "kind": "line_range",
+                "start_line": 587,
+                "end_line": 597,
+                "source_commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0"
+              }
+            }
+          ]
         },
         "isolation": {
           "status": "pending_applicability_and_evidence",
@@ -1689,8 +1815,21 @@
           "evidence": []
         },
         "rollback": {
-          "status": "pending_applicability_and_evidence",
-          "evidence": []
+          "status": "verified_prior_assertion",
+          "evidence": [
+            {
+              "source": "supabase/tests/fase_b283a_delete_passage_and_financial_hardening_test.sql:587-609",
+              "job": 152070903970,
+              "commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0",
+              "source_location": {
+                "path": "supabase/tests/fase_b283a_delete_passage_and_financial_hardening_test.sql",
+                "kind": "line_range",
+                "start_line": 587,
+                "end_line": 609,
+                "source_commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0"
+              }
+            }
+          ]
         }
       },
       "passed_suite_references": [
@@ -3298,8 +3437,21 @@
       "status": "pending_individual_homologation",
       "dimensions": {
         "positive": {
-          "status": "pending_applicability_and_evidence",
-          "evidence": []
+          "status": "verified_prior_assertion",
+          "evidence": [
+            {
+              "source": "supabase/tests/fase_e1b31_financial_allocations_rpcs_test.sql:1033-1092",
+              "job": 152070903970,
+              "commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0",
+              "source_location": {
+                "path": "supabase/tests/fase_e1b31_financial_allocations_rpcs_test.sql",
+                "kind": "line_range",
+                "start_line": 1033,
+                "end_line": 1092,
+                "source_commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0"
+              }
+            }
+          ]
         },
         "negative": {
           "status": "verified_prior_assertion",
@@ -3343,8 +3495,21 @@
           "evidence": []
         },
         "rollback": {
-          "status": "pending_applicability_and_evidence",
-          "evidence": []
+          "status": "verified_prior_assertion",
+          "evidence": [
+            {
+              "source": "supabase/tests/fase_e1b31_financial_allocations_rpcs_test.sql:1113-1150",
+              "job": 152070903970,
+              "commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0",
+              "source_location": {
+                "path": "supabase/tests/fase_e1b31_financial_allocations_rpcs_test.sql",
+                "kind": "line_range",
+                "start_line": 1113,
+                "end_line": 1150,
+                "source_commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0"
+              }
+            }
+          ]
         }
       },
       "passed_suite_references": [
@@ -3439,8 +3604,21 @@
           "evidence": []
         },
         "rollback": {
-          "status": "pending_applicability_and_evidence",
-          "evidence": []
+          "status": "verified_prior_assertion",
+          "evidence": [
+            {
+              "source": "supabase/tests/fase_e1b31_financial_allocations_rpcs_test.sql:982-1026",
+              "job": 152070903970,
+              "commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0",
+              "source_location": {
+                "path": "supabase/tests/fase_e1b31_financial_allocations_rpcs_test.sql",
+                "kind": "line_range",
+                "start_line": 982,
+                "end_line": 1026,
+                "source_commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0"
+              }
+            }
+          ]
         }
       },
       "passed_suite_references": [
@@ -4865,12 +5043,38 @@
       "status": "pending_individual_homologation",
       "dimensions": {
         "positive": {
-          "status": "pending_applicability_and_evidence",
-          "evidence": []
+          "status": "verified_prior_assertion",
+          "evidence": [
+            {
+              "source": "supabase/tests/fase_b263_update_passage_financial_guard_test.sql:270-300",
+              "job": 152070903970,
+              "commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0",
+              "source_location": {
+                "path": "supabase/tests/fase_b263_update_passage_financial_guard_test.sql",
+                "kind": "line_range",
+                "start_line": 270,
+                "end_line": 300,
+                "source_commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0"
+              }
+            }
+          ]
         },
         "negative": {
-          "status": "pending_applicability_and_evidence",
-          "evidence": []
+          "status": "verified_prior_assertion",
+          "evidence": [
+            {
+              "source": "supabase/tests/fase_b263_update_passage_financial_guard_test.sql:305-333",
+              "job": 152070903970,
+              "commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0",
+              "source_location": {
+                "path": "supabase/tests/fase_b263_update_passage_financial_guard_test.sql",
+                "kind": "line_range",
+                "start_line": 305,
+                "end_line": 333,
+                "source_commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0"
+              }
+            }
+          ]
         },
         "isolation": {
           "status": "pending_applicability_and_evidence",
@@ -4885,8 +5089,21 @@
           "evidence": []
         },
         "rollback": {
-          "status": "pending_applicability_and_evidence",
-          "evidence": []
+          "status": "verified_prior_assertion",
+          "evidence": [
+            {
+              "source": "supabase/tests/fase_b263_update_passage_financial_guard_test.sql:305-348",
+              "job": 152070903970,
+              "commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0",
+              "source_location": {
+                "path": "supabase/tests/fase_b263_update_passage_financial_guard_test.sql",
+                "kind": "line_range",
+                "start_line": 305,
+                "end_line": 348,
+                "source_commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0"
+              }
+            }
+          ]
         }
       },
       "passed_suite_references": [
@@ -5183,8 +5400,21 @@
       "status": "pending_individual_homologation",
       "dimensions": {
         "positive": {
-          "status": "pending_applicability_and_evidence",
-          "evidence": []
+          "status": "verified_prior_assertion",
+          "evidence": [
+            {
+              "source": "supabase/tests/fase_e1b31_financial_allocations_rpcs_test.sql:1180-1204",
+              "job": 152070903970,
+              "commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0",
+              "source_location": {
+                "path": "supabase/tests/fase_e1b31_financial_allocations_rpcs_test.sql",
+                "kind": "line_range",
+                "start_line": 1180,
+                "end_line": 1204,
+                "source_commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0"
+              }
+            }
+          ]
         },
         "negative": {
           "status": "verified_prior_assertion",
