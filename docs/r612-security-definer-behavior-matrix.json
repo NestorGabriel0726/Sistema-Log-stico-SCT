@@ -15,7 +15,8 @@
     "Additional 14 approved financial/operational suites indexed; no assertion-level promotion from search matches.",
     "All 46 historical pgTAP suites now indexed for source references, including suites without a direct public routine match. Individual evidence remains distinct from references.",
     "Six additional functions have manually reviewed pgTAP assertions. create_sct_environment suite uses pass() placeholders for behavior; not evidence of runtime behavior.",
-    "New DB gate 152084472064 confirms R612_PRIORITY_BEHAVIOR and R612_CREATE_ENV, with exact pre/post catalog. SQL claims are synthetic. Multisession creation proof is new and remains unexecuted."
+    "New DB gate 152084472064 confirms R612_PRIORITY_BEHAVIOR and R612_CREATE_ENV, with exact pre/post catalog. SQL claims are synthetic. Multisession creation proof is new and remains unexecuted.",
+    "2026-12-15: all 47 prior evidence locations checked at their recorded source commits (28 valid line ranges; 19 unique source markers). Structured source_location added without altering existing proof classifications. Marker line_hint is a navigation aid, not a substitute for the marker or CI execution. Latest Database 152707074473 confirms both environment-creation concurrency cases and exact fingerprint/migration inventory; one additional dimension linked, no definitive homologation."
   ],
   "routines": [
     {
@@ -34,7 +35,14 @@
             {
               "source": "supabase/tests/fase2_invitation_email_identity_test.sql:132-148",
               "job": 152070903970,
-              "commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0"
+              "commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0",
+              "source_location": {
+                "path": "supabase/tests/fase2_invitation_email_identity_test.sql",
+                "kind": "line_range",
+                "start_line": 132,
+                "end_line": 148,
+                "source_commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0"
+              }
             }
           ]
         },
@@ -44,7 +52,14 @@
             {
               "source": "supabase/tests/fase2_invitation_email_identity_test.sql:94-103",
               "job": 152070903970,
-              "commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0"
+              "commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0",
+              "source_location": {
+                "path": "supabase/tests/fase2_invitation_email_identity_test.sql",
+                "kind": "line_range",
+                "start_line": 94,
+                "end_line": 103,
+                "source_commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0"
+              }
             }
           ]
         },
@@ -54,7 +69,14 @@
             {
               "source": "supabase/tests/fase2_invitation_email_identity_test.sql:94-103",
               "job": 152070903970,
-              "commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0"
+              "commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0",
+              "source_location": {
+                "path": "supabase/tests/fase2_invitation_email_identity_test.sql",
+                "kind": "line_range",
+                "start_line": 94,
+                "end_line": 103,
+                "source_commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0"
+              }
             }
           ]
         },
@@ -239,12 +261,26 @@
             {
               "source": "supabase/tests/event_archive_and_delete_guard_test.sql:398-428",
               "job": 152070903970,
-              "commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0"
+              "commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0",
+              "source_location": {
+                "path": "supabase/tests/event_archive_and_delete_guard_test.sql",
+                "kind": "line_range",
+                "start_line": 398,
+                "end_line": 428,
+                "source_commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0"
+              }
             },
             {
               "source": "supabase/tests/event_archive_and_delete_guard_test.sql:435-466",
               "job": 152070903970,
-              "commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0"
+              "commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0",
+              "source_location": {
+                "path": "supabase/tests/event_archive_and_delete_guard_test.sql",
+                "kind": "line_range",
+                "start_line": 435,
+                "end_line": 466,
+                "source_commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0"
+              }
             }
           ]
         },
@@ -254,7 +290,14 @@
             {
               "source": "supabase/tests/event_archive_and_delete_guard_test.sql:354-391",
               "job": 152070903970,
-              "commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0"
+              "commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0",
+              "source_location": {
+                "path": "supabase/tests/event_archive_and_delete_guard_test.sql",
+                "kind": "line_range",
+                "start_line": 354,
+                "end_line": 391,
+                "source_commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0"
+              }
             }
           ]
         },
@@ -264,7 +307,14 @@
             {
               "source": "supabase/tests/event_archive_and_delete_guard_test.sql:370-384",
               "job": 152070903970,
-              "commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0"
+              "commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0",
+              "source_location": {
+                "path": "supabase/tests/event_archive_and_delete_guard_test.sql",
+                "kind": "line_range",
+                "start_line": 370,
+                "end_line": 384,
+                "source_commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0"
+              }
             }
           ]
         },
@@ -467,7 +517,14 @@
             {
               "source": "supabase/tests/r36_beta_push_negative_matrix_test.sql:37-38",
               "job": 152061764304,
-              "commit": "7b99cf5ff62a891f55e9e1eaf13d15893bcccb26"
+              "commit": "7b99cf5ff62a891f55e9e1eaf13d15893bcccb26",
+              "source_location": {
+                "path": "supabase/tests/r36_beta_push_negative_matrix_test.sql",
+                "kind": "line_range",
+                "start_line": 37,
+                "end_line": 38,
+                "source_commit": "7b99cf5ff62a891f55e9e1eaf13d15893bcccb26"
+              }
             }
           ]
         },
@@ -583,7 +640,14 @@
               "marker": "people_admin_scope=true",
               "job": 152084472064,
               "commit": "e3788cacf618e5f91d3d99c40faed49f28f647d5",
-              "context": "authenticated SQL, synthetic claims; not signed HTTP"
+              "context": "authenticated SQL, synthetic claims; not signed HTTP",
+              "source_location": {
+                "path": "supabase/ci/r612_priority_behavior_proof.sql",
+                "kind": "marker",
+                "marker": "people_admin_scope=true",
+                "line_hint": 50,
+                "source_commit": "e3788cacf618e5f91d3d99c40faed49f28f647d5"
+              }
             }
           ]
         },
@@ -599,7 +663,14 @@
               "marker": "people_admin_scope=true",
               "job": 152084472064,
               "commit": "e3788cacf618e5f91d3d99c40faed49f28f647d5",
-              "context": "authenticated SQL, synthetic claims; not signed HTTP"
+              "context": "authenticated SQL, synthetic claims; not signed HTTP",
+              "source_location": {
+                "path": "supabase/ci/r612_priority_behavior_proof.sql",
+                "kind": "marker",
+                "marker": "people_admin_scope=true",
+                "line_hint": 50,
+                "source_commit": "e3788cacf618e5f91d3d99c40faed49f28f647d5"
+              }
             }
           ]
         },
@@ -611,7 +682,14 @@
               "marker": "people_revocation=true",
               "job": 152084472064,
               "commit": "e3788cacf618e5f91d3d99c40faed49f28f647d5",
-              "context": "authenticated SQL, synthetic claims; not signed HTTP"
+              "context": "authenticated SQL, synthetic claims; not signed HTTP",
+              "source_location": {
+                "path": "supabase/ci/r612_priority_behavior_proof.sql",
+                "kind": "marker",
+                "marker": "people_revocation=true",
+                "line_hint": 87,
+                "source_commit": "e3788cacf618e5f91d3d99c40faed49f28f647d5"
+              }
             }
           ]
         },
@@ -708,14 +786,28 @@
             {
               "source": "supabase/tests/fase1_2_pre_homologation_runtime_test.sql:584-587",
               "job": 152061764304,
-              "commit": "7b99cf5ff62a891f55e9e1eaf13d15893bcccb26"
+              "commit": "7b99cf5ff62a891f55e9e1eaf13d15893bcccb26",
+              "source_location": {
+                "path": "supabase/tests/fase1_2_pre_homologation_runtime_test.sql",
+                "kind": "line_range",
+                "start_line": 584,
+                "end_line": 587,
+                "source_commit": "7b99cf5ff62a891f55e9e1eaf13d15893bcccb26"
+              }
             },
             {
               "source": "supabase/ci/r612_priority_behavior_proof.sql",
               "marker": "people_admin_scope=true",
               "job": 152084472064,
               "commit": "e3788cacf618e5f91d3d99c40faed49f28f647d5",
-              "context": "authenticated SQL, synthetic claims; not signed HTTP"
+              "context": "authenticated SQL, synthetic claims; not signed HTTP",
+              "source_location": {
+                "path": "supabase/ci/r612_priority_behavior_proof.sql",
+                "kind": "marker",
+                "marker": "people_admin_scope=true",
+                "line_hint": 50,
+                "source_commit": "e3788cacf618e5f91d3d99c40faed49f28f647d5"
+              }
             }
           ]
         },
@@ -725,7 +817,14 @@
             {
               "source": "supabase/tests/fase1_2_pre_homologation_runtime_test.sql:592-595",
               "job": 152061764304,
-              "commit": "7b99cf5ff62a891f55e9e1eaf13d15893bcccb26"
+              "commit": "7b99cf5ff62a891f55e9e1eaf13d15893bcccb26",
+              "source_location": {
+                "path": "supabase/tests/fase1_2_pre_homologation_runtime_test.sql",
+                "kind": "line_range",
+                "start_line": 592,
+                "end_line": 595,
+                "source_commit": "7b99cf5ff62a891f55e9e1eaf13d15893bcccb26"
+              }
             }
           ]
         },
@@ -735,14 +834,28 @@
             {
               "source": "supabase/tests/fase1_2_pre_homologation_runtime_test.sql:592-595",
               "job": 152061764304,
-              "commit": "7b99cf5ff62a891f55e9e1eaf13d15893bcccb26"
+              "commit": "7b99cf5ff62a891f55e9e1eaf13d15893bcccb26",
+              "source_location": {
+                "path": "supabase/tests/fase1_2_pre_homologation_runtime_test.sql",
+                "kind": "line_range",
+                "start_line": 592,
+                "end_line": 595,
+                "source_commit": "7b99cf5ff62a891f55e9e1eaf13d15893bcccb26"
+              }
             },
             {
               "source": "supabase/ci/r612_priority_behavior_proof.sql",
               "marker": "people_admin_scope=true",
               "job": 152084472064,
               "commit": "e3788cacf618e5f91d3d99c40faed49f28f647d5",
-              "context": "authenticated SQL, synthetic claims; not signed HTTP"
+              "context": "authenticated SQL, synthetic claims; not signed HTTP",
+              "source_location": {
+                "path": "supabase/ci/r612_priority_behavior_proof.sql",
+                "kind": "marker",
+                "marker": "people_admin_scope=true",
+                "line_hint": 50,
+                "source_commit": "e3788cacf618e5f91d3d99c40faed49f28f647d5"
+              }
             }
           ]
         },
@@ -868,7 +981,14 @@
             {
               "source": "supabase/tests/r36_beta_push_negative_matrix_test.sql:46",
               "job": 152061764304,
-              "commit": "7b99cf5ff62a891f55e9e1eaf13d15893bcccb26"
+              "commit": "7b99cf5ff62a891f55e9e1eaf13d15893bcccb26",
+              "source_location": {
+                "path": "supabase/tests/r36_beta_push_negative_matrix_test.sql",
+                "kind": "line_range",
+                "start_line": 46,
+                "end_line": 46,
+                "source_commit": "7b99cf5ff62a891f55e9e1eaf13d15893bcccb26"
+              }
             }
           ]
         },
@@ -931,7 +1051,14 @@
             {
               "source": "supabase/tests/r36_beta_push_negative_matrix_test.sql:43-45",
               "job": 152061764304,
-              "commit": "7b99cf5ff62a891f55e9e1eaf13d15893bcccb26"
+              "commit": "7b99cf5ff62a891f55e9e1eaf13d15893bcccb26",
+              "source_location": {
+                "path": "supabase/tests/r36_beta_push_negative_matrix_test.sql",
+                "kind": "line_range",
+                "start_line": 43,
+                "end_line": 45,
+                "source_commit": "7b99cf5ff62a891f55e9e1eaf13d15893bcccb26"
+              }
             }
           ]
         },
@@ -1248,7 +1375,14 @@
               "marker": "PASS: R612_CREATE_ENV auth validation normalized owner duplicate denial foreign isolation atomic rollback",
               "job": 152084472064,
               "commit": "e3788cacf618e5f91d3d99c40faed49f28f647d5",
-              "context": "authenticated SQL, synthetic claims; not signed HTTP"
+              "context": "authenticated SQL, synthetic claims; not signed HTTP",
+              "source_location": {
+                "path": "supabase/ci/r612_create_environment_proof.sql",
+                "kind": "marker",
+                "marker": "PASS: R612_CREATE_ENV auth validation normalized owner duplicate denial foreign isolation atomic rollback",
+                "line_hint": 78,
+                "source_commit": "e3788cacf618e5f91d3d99c40faed49f28f647d5"
+              }
             }
           ]
         },
@@ -1260,7 +1394,14 @@
               "marker": "PASS: R612_CREATE_ENV auth validation normalized owner duplicate denial foreign isolation atomic rollback",
               "job": 152084472064,
               "commit": "e3788cacf618e5f91d3d99c40faed49f28f647d5",
-              "context": "authenticated SQL, synthetic claims; not signed HTTP"
+              "context": "authenticated SQL, synthetic claims; not signed HTTP",
+              "source_location": {
+                "path": "supabase/ci/r612_create_environment_proof.sql",
+                "kind": "marker",
+                "marker": "PASS: R612_CREATE_ENV auth validation normalized owner duplicate denial foreign isolation atomic rollback",
+                "line_hint": 78,
+                "source_commit": "e3788cacf618e5f91d3d99c40faed49f28f647d5"
+              }
             }
           ]
         },
@@ -1272,7 +1413,14 @@
               "marker": "PASS: R612_CREATE_ENV auth validation normalized owner duplicate denial foreign isolation atomic rollback",
               "job": 152084472064,
               "commit": "e3788cacf618e5f91d3d99c40faed49f28f647d5",
-              "context": "authenticated SQL, synthetic claims; not signed HTTP"
+              "context": "authenticated SQL, synthetic claims; not signed HTTP",
+              "source_location": {
+                "path": "supabase/ci/r612_create_environment_proof.sql",
+                "kind": "marker",
+                "marker": "PASS: R612_CREATE_ENV auth validation normalized owner duplicate denial foreign isolation atomic rollback",
+                "line_hint": 78,
+                "source_commit": "e3788cacf618e5f91d3d99c40faed49f28f647d5"
+              }
             }
           ]
         },
@@ -1281,8 +1429,39 @@
           "evidence": []
         },
         "concurrency": {
-          "status": "pending_applicability_and_evidence",
-          "evidence": []
+          "status": "verified_prior_assertion",
+          "evidence": [
+            {
+              "source": "supabase/tests/concurrency/r612_create_environment_concurrency_test.py",
+              "marker": "PASS: R612_CREATE_ENV_RACE commit lock_wait=true exact_graph=true no_loser=true",
+              "job": 152707074473,
+              "commit": "144ae296709ed7d114d9f043e171557a583a996c",
+              "context": "isolated SQL multi-session CI; not signed HTTP",
+              "source_location": {
+                "path": "supabase/tests/concurrency/r612_create_environment_concurrency_test.py",
+                "kind": "generated_marker",
+                "marker": "PASS: R612_CREATE_ENV_RACE commit lock_wait=true exact_graph=true no_loser=true",
+                "line_hint": 65,
+                "call_line_hint": 72,
+                "source_commit": "144ae296709ed7d114d9f043e171557a583a996c"
+              }
+            },
+            {
+              "source": "supabase/tests/concurrency/r612_create_environment_concurrency_test.py",
+              "marker": "PASS: R612_CREATE_ENV_RACE rollback lock_wait=true exact_graph=true no_loser=true",
+              "job": 152707074473,
+              "commit": "144ae296709ed7d114d9f043e171557a583a996c",
+              "context": "isolated SQL multi-session CI; not signed HTTP",
+              "source_location": {
+                "path": "supabase/tests/concurrency/r612_create_environment_concurrency_test.py",
+                "kind": "generated_marker",
+                "marker": "PASS: R612_CREATE_ENV_RACE rollback lock_wait=true exact_graph=true no_loser=true",
+                "line_hint": 65,
+                "call_line_hint": 73,
+                "source_commit": "144ae296709ed7d114d9f043e171557a583a996c"
+              }
+            }
+          ]
         },
         "rollback": {
           "status": "verified_prior_assertion",
@@ -1292,7 +1471,14 @@
               "marker": "PASS: R612_CREATE_ENV fixture rollback",
               "job": 152084472064,
               "commit": "e3788cacf618e5f91d3d99c40faed49f28f647d5",
-              "context": "authenticated SQL, synthetic claims; not signed HTTP"
+              "context": "authenticated SQL, synthetic claims; not signed HTTP",
+              "source_location": {
+                "path": "supabase/ci/r612_create_environment_proof.sql",
+                "kind": "marker",
+                "marker": "PASS: R612_CREATE_ENV fixture rollback",
+                "line_hint": 87,
+                "source_commit": "e3788cacf618e5f91d3d99c40faed49f28f647d5"
+              }
             }
           ]
         }
@@ -1365,7 +1551,14 @@
             {
               "source": "supabase/tests/fase2_invitation_email_identity_test.sql:115-119",
               "job": 152070903970,
-              "commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0"
+              "commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0",
+              "source_location": {
+                "path": "supabase/tests/fase2_invitation_email_identity_test.sql",
+                "kind": "line_range",
+                "start_line": 115,
+                "end_line": 119,
+                "source_commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0"
+              }
             }
           ]
         },
@@ -1586,7 +1779,14 @@
               "marker": "people_admin_scope=true team_foreign_denied=true",
               "job": 152084472064,
               "commit": "e3788cacf618e5f91d3d99c40faed49f28f647d5",
-              "context": "authenticated SQL, synthetic claims; not signed HTTP"
+              "context": "authenticated SQL, synthetic claims; not signed HTTP",
+              "source_location": {
+                "path": "supabase/ci/r612_priority_behavior_proof.sql",
+                "kind": "marker",
+                "marker": "people_admin_scope=true team_foreign_denied=true",
+                "line_hint": 50,
+                "source_commit": "e3788cacf618e5f91d3d99c40faed49f28f647d5"
+              }
             }
           ]
         },
@@ -1598,7 +1798,14 @@
               "marker": "team_foreign_denied=true",
               "job": 152084472064,
               "commit": "e3788cacf618e5f91d3d99c40faed49f28f647d5",
-              "context": "authenticated SQL, synthetic claims; not signed HTTP"
+              "context": "authenticated SQL, synthetic claims; not signed HTTP",
+              "source_location": {
+                "path": "supabase/ci/r612_priority_behavior_proof.sql",
+                "kind": "marker",
+                "marker": "team_foreign_denied=true",
+                "line_hint": 50,
+                "source_commit": "e3788cacf618e5f91d3d99c40faed49f28f647d5"
+              }
             }
           ]
         },
@@ -1610,7 +1817,14 @@
               "marker": "team_foreign_denied=true",
               "job": 152084472064,
               "commit": "e3788cacf618e5f91d3d99c40faed49f28f647d5",
-              "context": "authenticated SQL, synthetic claims; not signed HTTP"
+              "context": "authenticated SQL, synthetic claims; not signed HTTP",
+              "source_location": {
+                "path": "supabase/ci/r612_priority_behavior_proof.sql",
+                "kind": "marker",
+                "marker": "team_foreign_denied=true",
+                "line_hint": 50,
+                "source_commit": "e3788cacf618e5f91d3d99c40faed49f28f647d5"
+              }
             }
           ]
         },
@@ -1837,7 +2051,14 @@
               "marker": "legacy_positive=true",
               "job": 152084472064,
               "commit": "e3788cacf618e5f91d3d99c40faed49f28f647d5",
-              "context": "authenticated SQL, synthetic claims; not signed HTTP"
+              "context": "authenticated SQL, synthetic claims; not signed HTTP",
+              "source_location": {
+                "path": "supabase/ci/r612_priority_behavior_proof.sql",
+                "kind": "marker",
+                "marker": "legacy_positive=true",
+                "line_hint": 67,
+                "source_commit": "e3788cacf618e5f91d3d99c40faed49f28f647d5"
+              }
             }
           ]
         },
@@ -1857,7 +2078,14 @@
               "marker": "legacy_revocation=true",
               "job": 152084472064,
               "commit": "e3788cacf618e5f91d3d99c40faed49f28f647d5",
-              "context": "authenticated SQL, synthetic claims; not signed HTTP"
+              "context": "authenticated SQL, synthetic claims; not signed HTTP",
+              "source_location": {
+                "path": "supabase/ci/r612_priority_behavior_proof.sql",
+                "kind": "marker",
+                "marker": "legacy_revocation=true",
+                "line_hint": 87,
+                "source_commit": "e3788cacf618e5f91d3d99c40faed49f28f647d5"
+              }
             }
           ]
         },
@@ -2550,7 +2778,14 @@
               "marker": "own_device_status=true",
               "job": 152084472064,
               "commit": "e3788cacf618e5f91d3d99c40faed49f28f647d5",
-              "context": "authenticated SQL, synthetic claims; not signed HTTP"
+              "context": "authenticated SQL, synthetic claims; not signed HTTP",
+              "source_location": {
+                "path": "supabase/ci/r612_priority_behavior_proof.sql",
+                "kind": "marker",
+                "marker": "own_device_status=true",
+                "line_hint": 67,
+                "source_commit": "e3788cacf618e5f91d3d99c40faed49f28f647d5"
+              }
             }
           ]
         },
@@ -2562,7 +2797,14 @@
               "marker": "expired_device_session_denied=true",
               "job": 152084472064,
               "commit": "e3788cacf618e5f91d3d99c40faed49f28f647d5",
-              "context": "authenticated SQL, synthetic claims; not signed HTTP"
+              "context": "authenticated SQL, synthetic claims; not signed HTTP",
+              "source_location": {
+                "path": "supabase/ci/r612_priority_behavior_proof.sql",
+                "kind": "marker",
+                "marker": "expired_device_session_denied=true",
+                "line_hint": 87,
+                "source_commit": "e3788cacf618e5f91d3d99c40faed49f28f647d5"
+              }
             }
           ]
         },
@@ -2578,7 +2820,14 @@
               "marker": "expired_device_session_denied=true",
               "job": 152084472064,
               "commit": "e3788cacf618e5f91d3d99c40faed49f28f647d5",
-              "context": "authenticated SQL, synthetic claims; not signed HTTP"
+              "context": "authenticated SQL, synthetic claims; not signed HTTP",
+              "source_location": {
+                "path": "supabase/ci/r612_priority_behavior_proof.sql",
+                "kind": "marker",
+                "marker": "expired_device_session_denied=true",
+                "line_hint": 87,
+                "source_commit": "e3788cacf618e5f91d3d99c40faed49f28f647d5"
+              }
             }
           ]
         },
@@ -2614,7 +2863,14 @@
             {
               "source": "supabase/tests/r36_beta_push_negative_matrix_test.sql:33-34",
               "job": 152061764304,
-              "commit": "7b99cf5ff62a891f55e9e1eaf13d15893bcccb26"
+              "commit": "7b99cf5ff62a891f55e9e1eaf13d15893bcccb26",
+              "source_location": {
+                "path": "supabase/tests/r36_beta_push_negative_matrix_test.sql",
+                "kind": "line_range",
+                "start_line": 33,
+                "end_line": 34,
+                "source_commit": "7b99cf5ff62a891f55e9e1eaf13d15893bcccb26"
+              }
             }
           ]
         },
@@ -2859,12 +3115,26 @@
             {
               "source": "supabase/tests/fase_e1b31_financial_allocations_rpcs_test.sql:659-667",
               "job": 152070903970,
-              "commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0"
+              "commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0",
+              "source_location": {
+                "path": "supabase/tests/fase_e1b31_financial_allocations_rpcs_test.sql",
+                "kind": "line_range",
+                "start_line": 659,
+                "end_line": 667,
+                "source_commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0"
+              }
             },
             {
               "source": "supabase/tests/fase_e1b31_financial_allocations_rpcs_test.sql:714-722",
               "job": 152070903970,
-              "commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0"
+              "commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0",
+              "source_location": {
+                "path": "supabase/tests/fase_e1b31_financial_allocations_rpcs_test.sql",
+                "kind": "line_range",
+                "start_line": 714,
+                "end_line": 722,
+                "source_commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0"
+              }
             }
           ]
         },
@@ -2924,7 +3194,14 @@
             {
               "source": "supabase/tests/fase_e1b31_financial_allocations_rpcs_test.sql:397-441",
               "job": 152070903970,
-              "commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0"
+              "commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0",
+              "source_location": {
+                "path": "supabase/tests/fase_e1b31_financial_allocations_rpcs_test.sql",
+                "kind": "line_range",
+                "start_line": 397,
+                "end_line": 441,
+                "source_commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0"
+              }
             }
           ]
         },
@@ -2934,12 +3211,26 @@
             {
               "source": "supabase/tests/fase_e1b31_financial_allocations_rpcs_test.sql:648-656",
               "job": 152070903970,
-              "commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0"
+              "commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0",
+              "source_location": {
+                "path": "supabase/tests/fase_e1b31_financial_allocations_rpcs_test.sql",
+                "kind": "line_range",
+                "start_line": 648,
+                "end_line": 656,
+                "source_commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0"
+              }
             },
             {
               "source": "supabase/tests/fase_e1b31_financial_allocations_rpcs_test.sql:704-712",
               "job": 152070903970,
-              "commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0"
+              "commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0",
+              "source_location": {
+                "path": "supabase/tests/fase_e1b31_financial_allocations_rpcs_test.sql",
+                "kind": "line_range",
+                "start_line": 704,
+                "end_line": 712,
+                "source_commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0"
+              }
             }
           ]
         },
@@ -3035,7 +3326,14 @@
             {
               "source": "supabase/tests/r36_beta_push_negative_matrix_test.sql:35-36",
               "job": 152061764304,
-              "commit": "7b99cf5ff62a891f55e9e1eaf13d15893bcccb26"
+              "commit": "7b99cf5ff62a891f55e9e1eaf13d15893bcccb26",
+              "source_location": {
+                "path": "supabase/tests/r36_beta_push_negative_matrix_test.sql",
+                "kind": "line_range",
+                "start_line": 35,
+                "end_line": 36,
+                "source_commit": "7b99cf5ff62a891f55e9e1eaf13d15893bcccb26"
+              }
             }
           ]
         },
@@ -3148,7 +3446,14 @@
             {
               "source": "supabase/tests/fase1_2_pre_homologation_runtime_test.sql:554-560",
               "job": 152061764304,
-              "commit": "7b99cf5ff62a891f55e9e1eaf13d15893bcccb26"
+              "commit": "7b99cf5ff62a891f55e9e1eaf13d15893bcccb26",
+              "source_location": {
+                "path": "supabase/tests/fase1_2_pre_homologation_runtime_test.sql",
+                "kind": "line_range",
+                "start_line": 554,
+                "end_line": 560,
+                "source_commit": "7b99cf5ff62a891f55e9e1eaf13d15893bcccb26"
+              }
             }
           ]
         },
@@ -3158,12 +3463,26 @@
             {
               "source": "supabase/tests/fase1_2_pre_homologation_runtime_test.sql:521-548",
               "job": 152061764304,
-              "commit": "7b99cf5ff62a891f55e9e1eaf13d15893bcccb26"
+              "commit": "7b99cf5ff62a891f55e9e1eaf13d15893bcccb26",
+              "source_location": {
+                "path": "supabase/tests/fase1_2_pre_homologation_runtime_test.sql",
+                "kind": "line_range",
+                "start_line": 521,
+                "end_line": 548,
+                "source_commit": "7b99cf5ff62a891f55e9e1eaf13d15893bcccb26"
+              }
             },
             {
               "source": "supabase/tests/fase1_2_pre_homologation_runtime_test.sql:567-574",
               "job": 152061764304,
-              "commit": "7b99cf5ff62a891f55e9e1eaf13d15893bcccb26"
+              "commit": "7b99cf5ff62a891f55e9e1eaf13d15893bcccb26",
+              "source_location": {
+                "path": "supabase/tests/fase1_2_pre_homologation_runtime_test.sql",
+                "kind": "line_range",
+                "start_line": 567,
+                "end_line": 574,
+                "source_commit": "7b99cf5ff62a891f55e9e1eaf13d15893bcccb26"
+              }
             }
           ]
         },
@@ -3573,7 +3892,14 @@
             {
               "source": "supabase/tests/r36_beta_push_negative_matrix_test.sql:39-40",
               "job": 152061764304,
-              "commit": "7b99cf5ff62a891f55e9e1eaf13d15893bcccb26"
+              "commit": "7b99cf5ff62a891f55e9e1eaf13d15893bcccb26",
+              "source_location": {
+                "path": "supabase/tests/r36_beta_push_negative_matrix_test.sql",
+                "kind": "line_range",
+                "start_line": 39,
+                "end_line": 40,
+                "source_commit": "7b99cf5ff62a891f55e9e1eaf13d15893bcccb26"
+              }
             }
           ]
         },
@@ -3834,7 +4160,14 @@
             {
               "source": "supabase/tests/r36_beta_push_negative_matrix_test.sql:41-42",
               "job": 152061764304,
-              "commit": "7b99cf5ff62a891f55e9e1eaf13d15893bcccb26"
+              "commit": "7b99cf5ff62a891f55e9e1eaf13d15893bcccb26",
+              "source_location": {
+                "path": "supabase/tests/r36_beta_push_negative_matrix_test.sql",
+                "kind": "line_range",
+                "start_line": 41,
+                "end_line": 42,
+                "source_commit": "7b99cf5ff62a891f55e9e1eaf13d15893bcccb26"
+              }
             }
           ]
         },
@@ -4303,7 +4636,14 @@
               "marker": "legacy_permission_written=true",
               "job": 152084472064,
               "commit": "e3788cacf618e5f91d3d99c40faed49f28f647d5",
-              "context": "authenticated SQL, synthetic claims; not signed HTTP"
+              "context": "authenticated SQL, synthetic claims; not signed HTTP",
+              "source_location": {
+                "path": "supabase/ci/r612_priority_behavior_proof.sql",
+                "kind": "marker",
+                "marker": "legacy_permission_written=true",
+                "line_hint": 50,
+                "source_commit": "e3788cacf618e5f91d3d99c40faed49f28f647d5"
+              }
             }
           ]
         },
@@ -4315,7 +4655,14 @@
               "marker": "helper_write_denied=true",
               "job": 152084472064,
               "commit": "e3788cacf618e5f91d3d99c40faed49f28f647d5",
-              "context": "authenticated SQL, synthetic claims; not signed HTTP"
+              "context": "authenticated SQL, synthetic claims; not signed HTTP",
+              "source_location": {
+                "path": "supabase/ci/r612_priority_behavior_proof.sql",
+                "kind": "marker",
+                "marker": "helper_write_denied=true",
+                "line_hint": 67,
+                "source_commit": "e3788cacf618e5f91d3d99c40faed49f28f647d5"
+              }
             }
           ]
         },
@@ -4514,12 +4861,26 @@
             {
               "source": "supabase/tests/fase_e1b31_financial_allocations_rpcs_test.sql:670-678",
               "job": 152070903970,
-              "commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0"
+              "commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0",
+              "source_location": {
+                "path": "supabase/tests/fase_e1b31_financial_allocations_rpcs_test.sql",
+                "kind": "line_range",
+                "start_line": 670,
+                "end_line": 678,
+                "source_commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0"
+              }
             },
             {
               "source": "supabase/tests/fase_e1b31_financial_allocations_rpcs_test.sql:724-732",
               "job": 152070903970,
-              "commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0"
+              "commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0",
+              "source_location": {
+                "path": "supabase/tests/fase_e1b31_financial_allocations_rpcs_test.sql",
+                "kind": "line_range",
+                "start_line": 724,
+                "end_line": 732,
+                "source_commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0"
+              }
             }
           ]
         },

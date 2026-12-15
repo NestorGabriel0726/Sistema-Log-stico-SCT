@@ -324,6 +324,9 @@ jobs:
           # A timed-out Dart test can leave its Future running in this isolate.
           # Never allow later stateful tests to race against that abandoned work.
           # All tests and mandatory markers still run on a successful execution.
+          if [ "$GITHUB_REF" = "refs/heads/sct/r5-integrated" ]; then
+            python3 tool/ci/r612_capture_compare_test.py
+          fi
           flutter test --no-pub --fail-fast --reporter expanded tool/ci/realtime_private_r21_live_test.dart | tee "$RUNNER_TEMP/r33-sdk-validation.log"
           if [ "$GITHUB_REF" = "refs/heads/sct/r5-integrated" ]; then
             bash -n tool/ci/r612_m84_capture_m84_toggle.sh
