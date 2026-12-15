@@ -188,3 +188,10 @@ Registro JSON ampliado para cinco séries completas: 60 tentativas, 51 concluíd
 ## 18. Auditoria 72e23ae — falha antes das séries
 
 Realtime 152807129078: M82 instalada 1487 ms (25013 linhas/251 páginas), warm histórico 57014 em 8006 ms, R612_EARLY_COMPONENT read_only_no_snapshot_leak=true. As 12 operações A/B/C/D, J11 e 14 paridades não alcançadas; não incluir medições inexistentes no JSON das cinco séries completas. Checker 12/12 e M84 integrada/rollback aprovados. Sem causa comprovada, sem alteração especulativa. Relatório de Sérgio aceito no escopo da auditoria independente; testes locais dele não reexecutados. Plano proposto: [reprodução controlada](r612-capture-controlled-reproduction-plan.md). Sem novo CI.
+
+
+## 11ª série — a0f172b (15/12/2026 BRT)
+
+Realtime 152997879599 / 49671877065, baseline 6/6 workflows e 11/11 jobs. Warm histórico: 5211 ms. Os braços A/B/C/D concluíram 12/12 operações reais, com 25013 linhas e 251 páginas por operação, máximo de 6595 ms e limite inalterado de 8000 ms. J11, 14 paridades M83, M84 integrada descartável e rollback exato passaram. O [inventário](r612-capture-benchmark-observations-20261215.json) agora contém 132 tentativas em 11 séries, 117 concluídas e 15 canceladas. A 11ª série contém as 12 medições, 13 amostras de contadores do runner e seis medições por componente. Nenhum resultado anterior foi substituído.
+
+Não houve prova causal do 57014 nem mudança no plano de reprodução. A stack descartável equivalente não estava disponível nesta sessão. O verde não autoriza reduzir critérios, aplicar M84 em São Paulo nem encerrar R6.12.

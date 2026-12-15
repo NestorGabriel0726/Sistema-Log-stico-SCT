@@ -2,7 +2,7 @@
 
 **Branch:** `sct/r5-integrated` only. **No merge** to main/freeze. **No R7–R10.** Beta remains in-app-only (Push/FCM/worker real OFF).
 
-Updated: 2026-12-15 (baseline CI verde 387f704; M84 só descartável; R6 integral aberta).
+Updated: 2026-12-15 (baseline CI verde a0f172b; M84 só descartável; R6 integral aberta).
 
 ## Authority
 
@@ -14,7 +14,8 @@ Updated: 2026-12-15 (baseline CI verde 387f704; M84 só descartável; R6 integra
 
 | Role | Value |
 |------|-------|
-| Tip (last CI green) | `387f704c1a39bc6b40fe72370ce2b4790365989f` (6/6 workflows; 11/11 jobs; CAPTURE 12/12) |
+| Tip (last CI green) | `a0f172b5aa8727b4a0835afbe41b181bd04e9f3d` (6/6 workflows; 11/11 jobs; CAPTURE 12/12) |
+| Baselines verdes anteriores preservadas | `76f52ec7a9a8ac7b6674f4c2eac0b27b75ff6004`, `387f704c1a39bc6b40fe72370ce2b4790365989f` |
 | R5 functional | `290f065203d1f164b60313da500661ab137e96bd` |
 | R5 docs aceite | `afdb389c5d15a3463e000f5277c9e94eaec3f097` |
 | Freeze / Beta ancestors | `92123da` / `9a165e0` OK |
@@ -333,3 +334,17 @@ Candidato 7f88b25 revisado: métodos de criação, quitação, destinação diá
 - HEAD 9b235b8edbb762f0c109a24f33e88465f226de83, Realtime 152984856564 / 49668133259: 10/11 jobs aprovados; Flutter 1532, nova prova de pontos/horários/projeções/persistência (49380 centavos, quatro alocações) aprovada individualmente, não homologada integralmente. Database 1083 pgTAP/46 suítes, 77 fingerprints exatos, dez testes Python e três inventários preservados.
 - Warm histórico concluído; falha posterior no teste R6.12 M84 CAPTURE after complete M83 history, erro 57014. A 8020/8005/8004 (canceladas), B 5512/5511/5461, C 4875/4891/4895, D 5512/5482/5543 ms. Nove operações concluídas com 25013 linhas/251 páginas, três canceladas; verificador offline 12/12 não substitui gate real. Décima série acrescentada ao inventário sem modificar as nove anteriores: 120 tentativas, 105 concluídas, 15 canceladas. J11, 14 paridades M83 (identidades, ordem, 12 colunas, zero divergências), 8437 linhas financeiras, M84 integrada e rollback exato confirmados separadamente.
 - Plano controlado revisado e mantido; Docker/socket, Supabase CLI, psql, Flutter e Dart indisponíveis nesta sessão. Reprodução não executada, causa fundamental não comprovada. Sem correção especulativa nem solicitação de rerun. Baseline verde 76f52ec, 145/462 dimensões, 219 referências, 317 pendências, 77 funções, 83 migrations/hashes, checkpoints 3e20532/1485b09/c9f33cb/d7378da/387f704, 54 ensaios físicos pendentes e R6.12-G preservados. Sem alteração de produção, workflows, timeout, volume, controles, ambiente hospedado, R7/F5.
+
+
+## Homologação integrada de pontos/horários e 11ª série CAPTURE — 15/12/2026 BRT
+
+- Baseline verde a0f172b5aa8727b4a0835afbe41b181bd04e9f3d: 6/6 workflows e 11/11 jobs; 76f52ec e checkpoints anteriores preservados. Flutter 152997880044: 1532 testes, incluindo pontos, horários, persistência e projeções de exportação (DTOs, não PDF/DOCX físicos); dez testes Python e 191 apontamentos históricos. Database 152997878463: 1083 pgTAP/46 suítes. Mantidos 103 contratos offline, 83 migrations, 77 funções, 145 dimensões, 219 referências e 317 pendências.
+- Realtime 152997879599 / 49671877065: verificador 12/12; warm histórico 5211 ms; A 6589/6595/6537, B 4119/4121/4097, C 3620/3639/3603, D 4138/4123/4123 ms. 12/12 operações assinadas, 25013 linhas/251 páginas em cada uma; máximo 6595 ms, margem 1405 ms. J11, 14 paridades M83, M84 integrada descartável e rollback exato confirmados. 11ª série: 132 tentativas, 117 concluídas, 15 canceladas, 13 amostras de contadores e seis componentes nesta série. As dez séries anteriores foram preservadas.
+- Inventários (SHA-256 dos manifestos): Android, 152997879826, 1 arquivo, b0c411ae9917c99126e35effb0641d4e8051d798b1db0d501cc1877a2cad92c2; Web, 152997880098, 42 arquivos, face572a40905d7bf655433db5cfc9119eb30c4b7434e888d8c9ce07141b6820; Windows, 152997879535, 19 arquivos, 8c6215ab2ba4a3d9aca31df4938af0193e7b78e22dcbece74a32ab86cb5fe8b8.
+- A passagem em a0f172b não comprova a causa nem uma correção do 57014. Plano controlado, R6.12-G e os 54 ensaios físicos pendentes permanecem. Sem stack equivalente no ambiente disponível (Docker/socket, Supabase CLI e psql indisponíveis), sem reprodução local do CAPTURE e sem alterações hospedadas.
+
+### Candidato funcional: edição atômica de paradas
+
+Detectado no modo local: uma edição com dois pontos ocupados a remover podia remanejar o primeiro antes de rejeitar o segundo por falta de destino. Isolando o método de produção `updateVehicle` em Dart com objetos mínimos, a versão anterior reproduziu a mutação parcial. A candidata valida todos os destinos antes de aplicar qualquer remanejamento; no mesmo ensaio, rejeitou sem mutação, aceitou o mapeamento completo e preservou alocações inativas e de outro veículo. Nenhuma mudança em regras de autorização, migrações ou backend remoto.
+
+Nova prova Flutter `test/unit/r612_boarding_stop_remap_atomicity_test.dart`: rejeição sem mover passageiros, edição válida, reabertura, exportação da lista e 24690 centavos preservados. Candidata, com expectativa de 1533 testes Flutter; homologação condicionada à execução e ao CI. Não incrementa nem aprova os ensaios físicos. CI decorrente de correção funcional, não exclusivo de documentação.

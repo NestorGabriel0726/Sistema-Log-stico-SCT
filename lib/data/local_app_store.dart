@@ -1405,6 +1405,9 @@ class LocalAppStore extends ChangeNotifier {
         .where((s) => !newStopIds.contains(s.id))
         .toList();
 
+    // Validate all remaps before touching any allocation. Otherwise an invalid
+    // later stop can leave an earlier move visible after a rejected edit.
+    final stopRemaps = <String, String>{};
     for (final removed in removedStops) {
       final activeWithStop = _allocations
           .where(
@@ -1423,13 +1426,19 @@ class LocalAppStore extends ChangeNotifier {
             'Selecione uma parada de destino antes de removê-la.',
           );
         }
-        for (var j = 0; j < _allocations.length; j++) {
-          final a = _allocations[j];
-          if (a.vehicleId == vehicle.id &&
-              a.stopId == removed.id &&
-              a.isActive) {
-            _allocations[j] = a.copyWith(stopId: targetStopId);
-          }
+        stopRemaps[removed.id] = targetStopId;
+      }
+    }
+
+    if (stopRemaps.isNotEmpty) {
+      for (var j = 0; j < _allocations.length; j++) {
+        final allocation = _allocations[j];
+        if (allocation.vehicleId != vehicle.id || !allocation.isActive) {
+          continue;
+        }
+        final targetStopId = stopRemaps[allocation.stopId];
+        if (targetStopId != null) {
+          _allocations[j] = allocation.copyWith(stopId: targetStopId);
         }
       }
     }
