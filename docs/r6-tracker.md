@@ -90,3 +90,8 @@ Dump `20261214T030319Z` and isolated restore exit 0 are recorded in [r63-executi
 - R6.6: conferência estática do retorno Web/nativo concluída; prova interativa permanece aberta. R6.8/R6.9: provas integradas descartáveis passaram; não equivalem à homologação hospedada. O documento consolidado de 14/12 registra rejeição do canal público; não foi reconsultado o painel nesta sessão.
 - R6.11: builds CI Android/Web/Windows aprovados; configuração do artefato e execução em dispositivos reais não comprovadas neste checkpoint. Backend padrão local.
 - R6.12: 77 funções inventariadas, 46 suítes indexadas, 49 referências e 41 dimensões vinculadas. Avaliação de aplicabilidade e homologação individual permanecem pendentes. Segunda cópia física de backup permanece obrigatória antes de dados reais. Sem alteração hospedada, sem M84 em São Paulo, sem R7/F5.
+
+
+## Lote candidato funcional — preparação de aplicativos
+
+Quatro testes adicionais de limites financeiros e roteiro de conferência dos artefatos em `docs/r612-app-artifact-checklist-20261215.md`. Baseline histórica de 1518 preservada; expectativa 1522 se os novos casos passarem. Nenhuma execução Flutter local, nenhum resultado antecipado. Sem publicação, ambiente hospedado ou promoção.
