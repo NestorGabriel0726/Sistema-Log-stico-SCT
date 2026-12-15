@@ -169,3 +169,17 @@ Comparação de 387f704 com de2d3ec: sete arquivos alterados, todos documentos e
 ## 16. Reavaliação quantitativa dos quatro registros completos
 
 Os quatro tempos isolados do componente days histórico variam por um fator de 1.658 (máximo/mínimo), enquanto o número de acessos a buffers difere por apenas 9 entre os extremos de contagem, com zero leituras de disco nas quatro amostras. Essa comparação é descritiva: volume de buffers semelhante não equivale a equivalência de custo por operação. Nenhuma medição nova de banco, nenhum ajuste no benchmark. Próxima prova depende de stack descartável e coleta comparável; não inferir causa a partir de quatro execuções observacionais.
+
+
+## 17. Resultado 697df8b (15/12/2026)
+
+Realtime 152790404994: verificador offline 12/12, M82 instalada 1170 ms (25013 linhas/251 páginas), controle histórico inicial 6900 ms, J11 e 14 paridades M83 aprovadas. Warm CAPTURE cancelado 8027 ms, A cancelada 8021/8005/8005 ms. B/C/D 9/9 com volume exato. M84 integrada e rollback exato aprovados. CAPTURE 9/12, CI 10/11.
+
+| Cenário | Concluídas | Média concluída (ms) |
+|---|---:|---:|
+| A_original_rls | 0/3 | N/A — canceladas |
+| B_m83_identity | 3/3 | 5619.3 |
+| C_m84_applied | 3/3 | 4931.3 |
+| D_m84_rollback | 3/3 | 5578.0 |
+
+Registro JSON ampliado para cinco séries completas: 60 tentativas, 51 concluídas, 9 canceladas; 65 registros de recursos, 30 componentes. A execução de2d3ec, que falhou antes das séries, permanece registrada separadamente na seção 14. Componente days histórico 3644.652 ms e 260200 buffers, sem leituras de disco. O padrão permanece semelhante aos checkpoints vermelhos anteriores; sem prova causal ou alteração no benchmark. Flutter 152790403799: 1523 testes, novo ensaio familiar aprovado; Database 152790403621: 1075 pgTAP/46 suítes. Preservar 387f704 como baseline integral verde. Nenhum rerun solicitado.

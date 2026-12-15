@@ -105,3 +105,8 @@ Quatro testes adicionais de limites financeiros e roteiro de conferência dos ar
 ## Candidato de ensaio funcional local
 
 Suite Python 10/10 reconfirmada no candidato 3595f1a, com hashes Git exatos. Novo caso Flutter integrado de família, financeiro, ocupação, lista e recuperação do estado local preparado, ainda não executado; total esperado 1523 sem remover os 1522 anteriores. Nenhum CI disparado; HEAD de2d3ec e baseline verde 387f704 preservados. Provas em artefatos e dispositivos reais, CAPTURE causal e homologações individuais continuam abertas.
+
+
+## Resultado 697df8b — 15/12/2026
+
+1523 Flutter aprovados incluindo ensaio familiar persistido; 1075 pgTAP/46 suítes, 191 apontamentos, 83/83 blobs/tamanhos, 10 testes Python preservados. 10/11 jobs, Realtime CAPTURE 9/12, verificador 12/12, J11, 14 paridades M83 e M84 integrada/rollback aprovados. Baseline integral verde 387f704 preservada. Registro de cinco séries completas atualizado, sem imputar tentativas da execução interrompida de2d3ec. Ensaios reais, causa do CAPTURE e demais pendências de homologação permanecem abertas. Sem novo CI.
