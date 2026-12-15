@@ -3,7 +3,7 @@
 -- Não executado automaticamente pelo flutter test.
 
 BEGIN;
-SELECT plan(22);
+SELECT plan(24);
 
 SELECT has_function(
     'public',
@@ -321,6 +321,62 @@ SELECT ok(
        AND r.created_at = i.created_at
        AND i.status = 'PENDING' AND i.accepted_at IS NULL),
     'R612_GET_MY_PENDING_INVITATIONS: expected pending invitation matches persisted metadata'
+);
+
+
+-- R6.12: direct positive projection of an existing synthetic environment roster.
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claims',
+    json_build_object('sub','c1a00000-0000-4000-8000-000000000001',
+                      'email','invrpc.admin@sct.test')::TEXT, true);
+SELECT set_config('request.jwt.claim.sub','c1a00000-0000-4000-8000-000000000001',true);
+CREATE TEMP TABLE _r612_member_result AS
+    SELECT * FROM public.list_environment_members(
+        'c1a00000-0000-4000-8000-0000000000c1'::UUID);
+RESET ROLE;
+
+SELECT ok(
+    (SELECT count(*) = 2 FROM _r612_member_result)
+    AND (SELECT count(*) = 2 AND count(DISTINCT r.user_id) = 2
+         FROM _r612_member_result r
+         JOIN public.congregation_members cm ON cm.user_id = r.user_id
+         JOIN public.profiles p ON p.id = r.user_id
+         WHERE cm.congregation_id = 'c1a00000-0000-4000-8000-0000000000c1'::UUID
+           AND r.user_id IN ('c1a00000-0000-4000-8000-000000000001'::UUID,
+                             'c1a00000-0000-4000-8000-000000000002'::UUID)
+           AND r.full_name = p.full_name AND r.email = p.email
+           AND r.role::TEXT = cm.role::TEXT AND r.status::TEXT = cm.status::TEXT
+           AND r.status::TEXT = 'ACTIVE'),
+    'R612_LIST_ENVIRONMENT_MEMBERS: exact two synthetic roster identities and persisted metadata'
+);
+
+-- Ordinary preview of the existing valid invitation, using its current link.
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claims',
+    json_build_object('sub','c1a00000-0000-4000-8000-000000000003',
+                      'email','invrpc.default@sct.test')::TEXT, true);
+SELECT set_config('request.jwt.claim.sub','c1a00000-0000-4000-8000-000000000003',true);
+CREATE TEMP TABLE _r612_peek_result AS
+    SELECT public.peek_environment_invitation(
+        (SELECT v::UUID FROM _inv_rpc_vars WHERE k = 'default_id'),
+        (SELECT v FROM _inv_rpc_vars WHERE k = 'rotated_token')) AS payload;
+RESET ROLE;
+
+SELECT ok(
+    (SELECT count(*) = 1 FROM _r612_peek_result)
+    AND (SELECT count(*) = 1
+         FROM _r612_peek_result r
+         JOIN public.invitations i ON i.id = (r.payload->>'invitation_id')::UUID
+         JOIN public.congregations c ON c.id = i.congregation_id
+         WHERE i.id = (SELECT v::UUID FROM _inv_rpc_vars WHERE k = 'default_id')
+           AND (r.payload->>'success')::BOOLEAN IS TRUE
+           AND r.payload->>'status' = 'PENDING'
+           AND i.status = 'PENDING' AND i.accepted_at IS NULL
+           AND (r.payload->>'congregation_id')::UUID = c.id
+           AND r.payload->>'environment_name' = c.name
+           AND (r.payload->>'expires_at')::TIMESTAMPTZ = i.expires_at
+           AND i.expires_at = now() + INTERVAL '7 days'),
+    'R612_PEEK_ENVIRONMENT_INVITATION: valid invitation preview matches persisted business metadata'
 );
 
 SELECT * FROM finish();
