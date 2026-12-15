@@ -120,3 +120,8 @@ Acrescentadas duas etapas ao Flutter CI existente, limitadas à branch de integr
 ## Auditoria do relatório de Sérgio — 15/12/2026
 
 SHA 72e23ae: 5/6 workflows, 10/11 jobs. 1523 Flutter, 1075 pgTAP/46 suítes, 191 apontamentos, 103 contratos offline, dez testes Python no CI, 83/83 migrations (nomes/tamanhos/blobs). R6.12-G homologada no escopo CI: Android/Web/Windows 3/3 marcadores, hashes e jobs em [auditoria](r612-auditoria-sergio-20261215.md). R6.12-F aberta: warm histórico 57014 em 8006 ms; A/B/C/D, J11 e 14 paridades não alcançadas; M84 integrada/rollback e checker 12/12 aprovados. Baseline 387f704 preservada. Matriz 41/462, 49 referências, 421 dimensões pendentes, nenhuma homologação individual definitiva. Frentes independentes: [plano de reprodução descartável](r612-capture-controlled-reproduction-plan.md) e [ficha de ensaio dos aplicativos](r612-app-physical-rehearsal.md), ambos não executados. Callback, ensaios físicos, segunda cópia de backup e homologação final continuam pendentes. Sem alteração hospedada, sem CI adicional, sem R7/F5.
+
+
+## Candidato funcional — quitação diária e persistência
+
+Revisado o candidato 7643fc9, mantendo auditoria e homologação R6.12-G. Novo teste local de saldo de um centavo por diária, liberação após pagamento adicional, preservação do primeiro registro e das alocações após duas recuperações do estado. Expectativa 1524 Flutter; ainda não executado. H09/H10 adicionados ao roteiro físico, total planejado 30 verificações em três plataformas, nenhuma executada. 1523 Flutter e 1075 pgTAP históricos, dez testes Python e 83/83 migrations preservados; CAPTURE e seu plano inalterados. HEAD 72e23ae e baseline verde 387f704 preservados, sem CI ou alteração hospedada.

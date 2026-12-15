@@ -22,3 +22,8 @@ O cenário já aprovado com armazenamento simulado usa evento 10–11/07/2027, t
 | H08 | Conferir modo de operação após reabertura | Modo local preservado, sem escrita hospedada | Pendente | Pendente | Pendente |
 
 Para cada plataforma registrar data, versão do sistema, SHA conhecido do código, identificação do artefato local, resultado de cada ação, evidência sanitizada e impedimento. Não marcar aprovação por inferência de build ou teste automatizado. Não incluir informações pessoais nos registros. Encerrar apenas o escopo efetivamente comprovado. Nenhum caso físico foi executado nesta sessão.
+
+
+## Ensaio complementar H09/H10 — proposto, ainda não executado
+
+Evento fictício de dois dias com tarifa 12345 centavos, um passageiro adulto nos dois dias e veículo de um assento. Registrar pagamento inicial de 24689 centavos com destinações de 12345 para o primeiro dia e 12344 para o segundo. H09: primeiro dia permite alocação; segundo dia permanece sem alocação, com um centavo pendente, inclusive após reabrir. H10: registrar um centavo destinado ao segundo dia, alocar uma única vez, conferir que a tentativa duplicada não cria nova alocação e reabrir; total 24690, saldo zero, dois registros de pagamento, primeiro registro preservado, uma alocação por dia. Android/Web/Windows: todos pendentes. Novo teste automatizado candidato `test/unit/r612_daily_settlement_persistence_test.dart` usa armazenamento simulado; não confundir com ensaio físico nem com aprovação CI. Manter H01–H08 intactos.
