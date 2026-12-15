@@ -113,3 +113,21 @@ No timeout was raised, no volume was reduced, and no assert was weakened. The 8s
 ## 10. Medições atualizadas — 144ae296 (15/12/2026)
 
 Fonte: Realtime job 152707073540. M82 instalada 1128 ms; controle histórico inicial 6856 ms; warm CAPTURE 8036 ms (57014). A original: 8027/8005/8005 ms, todas canceladas. B M83: 5495/5585/5460 ms; C M84: 5026/4926/4838 ms; D rollback: 5584/5500/5518 ms. As nove medições bem-sucedidas mantiveram 25013 linhas e 251 páginas. Tempos cancelados são duração até erro, não latência de execução completa. Comparação de componentes original/M82: roots 430.747/143.167 ms; days 3611.054/610.557 ms; allocations 1867.996/1365.864 ms. Diferença observada em days: 3000.497 ms (aprox. 83.1% menor na variante otimizada); medições isoladas não são aditivas nem demonstram causalidade. Ambos os modos de plano da consulta histórica completa falharam. M84 integrada e rollback exato passaram; J11 passou. R6 não encerrada. Recomendação: priorizar perfil de desempenho de days em banco descartável, com consulta e configuração homologadas intactas; não repetir CI sem mudança ou hipótese verificável. Sem stack Docker/PostgreSQL local disponível nesta sessão, não há nova medição de banco nem correção causal demonstrada. Novo teste offline do verificador: 12/12 casos, incluindo 8000/8001 ms, volume, falha, paridade e cardinalidade do conjunto de medições. Não substitui benchmark, não altera parser ou gate histórico. Sem aumento de limite, redução de volume, mudanças de políticas ou migrations.
+
+
+## 11. Comparação longitudinal de execução (15/12/2026)
+
+Fonte: logs Realtime 152061788560 (HEAD 7b99cf5, verde) e 152707073540 (HEAD 144ae296, vermelho). Duas coleções completas de 12 medições verificadas, volumes exatos nas respostas bem-sucedidas. Valores em ms; média somente para operações concluídas, não para cancelamentos.
+
+| Cenário | Verde: sucesso | Verde: média ms | Vermelho: sucesso | Vermelho: média ms | Variação |
+|---|---:|---:|---:|---:|---:|
+| A_original_rls | 3/3 | 5569.0 | 0/3 | N/A (canceladas) | N/A |
+| B_m83_identity | 3/3 | 3548.0 | 3/3 | 5513.3 | 55.4% |
+| C_m84_applied | 3/3 | 3245.7 | 3/3 | 4930.0 | 51.9% |
+| D_m84_rollback | 3/3 | 3581.3 | 3/3 | 5534.0 | 54.5% |
+
+No job vermelho A cancelou em 8027/8005/8005 ms, sem observação do tempo final. B/C/D também ficaram aproximadamente 52–55% mais lentos no job vermelho, mesmo aprovados: existe efeito de execução compartilhado entre cenários, sem prova de qual fator ambiental ou de carga o explica. Não é suficiente atribuir toda a variação exclusivamente ao componente days. Em days, shared_hit histórico foi 260209 e 260200, com 0 leituras de disco em ambas as amostras; tempos 2225.778 e 3611.054 ms. O volume de acesso a buffers praticamente igual com tempo diferente indica custo por execução variável, não demonstra causa interna. Medições isoladas não são aditivas.
+
+Próxima prova: reproduzir o benchmark de desempenho existente em stack descartável autorizada e registrar comparabilidade de recursos e fases usando métricas já disponíveis. Manter consultas, dados, contexto, critérios e limite de oito segundos intactos. Nenhuma hipótese causal homologada e nenhum teste obrigatório substituído. Sem Docker/PostgreSQL disponíveis na sessão ChatGPT; não houve nova execução de banco.
+
+Regressão offline: 12/12 casos executados em cópias dos arquivos de HEAD 1ae9408, com blobs Git conferidos (6332c42d9c555337d3fee4a39c8569f4f29d747e e 7470484896b0c3e6357b41d9f65db795597df4cb). Inventário: 83/83 nomes, tamanhos e blobs Git iguais; inventário SHA-256 sem alteração. Matriz: 49 referências localizadas em oito arquivos/commits (28 intervalos, 19 marcadores literais, dois gerados), 41 dimensões vinculadas e nenhuma homologação individual definitiva. Candidato documental sem alterar produção, migrations, testes ou limites; não integrar durante gates ativos.
