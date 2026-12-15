@@ -39,3 +39,12 @@ O workflow Flutter atual compila, mas não contém etapa de upload dos artefatos
 | Windows | build/windows/x64/runner/Debug | Executar o aplicativo completo, com DLLs e dados |
 
 Com o artefato já compilado e SHA de origem conhecido, executar a ferramenta de inventário; guardar o JSON fora do diretório de build. No ensaio local usar somente dados fictícios: criar evento de dois dias, veículo, passageiros adulto/menor/estudante/Colo, registrar valores em centavos, consultar ocupação e reiniciar o app para confirmar persistência. Registrar resultado real de cada ação, distinguindo simulação local de integração remota. O callback interativo exige ensaio separado no ambiente autorizado; não alterar configurações hospedadas. Nenhum artefato real, dispositivo ou execução Flutter validado nesta sessão.
+
+
+## Ensaio funcional local com valores de referência
+
+Revisão 3595f1a: suíte Python executada novamente em cópia temporária com os dois blobs Git exatos; 10/10, 3.379 s. Nenhum build real inventariado.
+
+Novo candidato Flutter `test/unit/r612_local_rehearsal_roundtrip_test.dart`: exercício conjunto com LocalAppStore e SharedPreferences em memória, sem editar o JSON persistido manualmente, antes e depois de flushPersist/hydrate. Não executado nesta sessão por ausência de Flutter/Dart. Expectativa de 1523 testes no próximo CI, preservando os 1522 históricos. Os resultados esperados também servem de roteiro manual, não de prova executada em dispositivo.
+
+Evento fictício: 10–11/07/2027, mínimo pagante 6 anos, tarifa 12345 centavos, veículo com três assentos. Data de registro/pagamento 01/07/2027. Adulto responsável viaja nos dois dias; menor só no primeiro e estudante só no segundo; os dois Colos viajam ambos os dias (nascimento 11/07/2021 e 10/07/2021 respectivamente). Seis destinações de 12345 centavos totalizam 74070, com zero pendente/excedente. Por dia: quatro pessoas, três assentos ocupados, dois Colos, um Colo com assento. Cinco passageiros únicos no evento; oito participações passageiro-dia, seis pagantes. Conferir lista de passageiros e resumo de check-in antes/depois da recuperação da persistência. Teste automatizado usa armazenamento simulado; ensaio Android/Web/Windows real e callback continuam pendentes.

@@ -100,3 +100,8 @@ Quatro testes adicionais de limites financeiros e roteiro de conferência dos ar
 ## Resultado de2d3ec (15/12/2026)
 
 1522 Flutter aprovados, quatro novos casos financeiros confirmados. 1075 pgTAP/46 suítes; 191 apontamentos; 83/83 nomes, tamanhos e blobs Git. Realtime 57014 no controle histórico inicial (8016 ms), verificador 12/12, M84 integrada e rollback exato aprovados; demais sete jobs consultados aprovados, três já aprovados anteriormente. CAPTURE A/B/C/D e paridades M83 integradas não alcançados. Baseline verde integral permanece 387f704. Inventário local de artefatos preparado e testado com fixtures fictícias; artefatos reais e ensaio interativo pendentes. Sem mudança hospedada, sem R7/F5.
+
+
+## Candidato de ensaio funcional local
+
+Suite Python 10/10 reconfirmada no candidato 3595f1a, com hashes Git exatos. Novo caso Flutter integrado de família, financeiro, ocupação, lista e recuperação do estado local preparado, ainda não executado; total esperado 1523 sem remover os 1522 anteriores. Nenhum CI disparado; HEAD de2d3ec e baseline verde 387f704 preservados. Provas em artefatos e dispositivos reais, CAPTURE causal e homologações individuais continuam abertas.

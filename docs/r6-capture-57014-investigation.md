@@ -164,3 +164,8 @@ Realtime 152776259814: R612_CAPTURE_CHECKER 12/12 aprovado. M82 instalada 1485 m
 ## 15. Delimitação da próxima prova de desempenho
 
 Comparação de 387f704 com de2d3ec: sete arquivos alterados, todos documentos e um teste Flutter unitário. Nenhum código de produção, migration ou workflow de benchmark alterado. O novo cancelamento antecipado não comprova regressão introduzida pelos quatro testes financeiros. Inventário 83/83 nomes, tamanhos e blobs Git novamente coincidente. Nos quatro registros completos, o componente days histórico varia de 2225.778 a 3691.196 ms, com 260200–260209 shared_hit e zero shared_read. A variação é real, mas não estabelece causa. Uma nova comparação precisa registrar versão do stack, recursos disponíveis, fase do benchmark, tempos concluídos/cancelados e contadores já coletados, mantendo a configuração de referência e todos os gates. Sem stack descartável local, sem nova medição nem correção causal nesta sessão. Não disparar novo CI exclusivamente por documentos.
+
+
+## 16. Reavaliação quantitativa dos quatro registros completos
+
+Os quatro tempos isolados do componente days histórico variam por um fator de 1.658 (máximo/mínimo), enquanto o número de acessos a buffers difere por apenas 9 entre os extremos de contagem, com zero leituras de disco nas quatro amostras. Essa comparação é descritiva: volume de buffers semelhante não equivale a equivalência de custo por operação. Nenhuma medição nova de banco, nenhum ajuste no benchmark. Próxima prova depende de stack descartável e coleta comparável; não inferir causa a partir de quatro execuções observacionais.
