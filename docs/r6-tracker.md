@@ -257,3 +257,21 @@ Candidato 7f88b25 revisado: métodos de criação, quitação, destinação diá
 - CI: 10/11 jobs aprovados, Realtime 152912382741 / workflow 49647858594 reprovado. Database 152912312855: 1083 pgTAP em 46 suítes; environment_invitations_etapa_b_test.sql aprovada (24 asserções planejadas), incluindo as duas provas positivas preparadas; marcadores individuais não impressos. Flutter 1525, dez testes Python, três inventários e Keystore/Firebase aprovados. M83 instalada com 82 arquivos históricos exatos. Baseline integrada verde permanece 1485b09. Matriz permanece 143/462, 215 referências, 319 pendências, 77 funções; duas dimensões aguardam aprovação integrada.
 - Realtime: verificador offline 12/12. Aquecimento inicial 7586 ms (25013 linhas/251 páginas), volume 5001 por relação e read/decode 1913 ms. Aquecimento diagnóstico posterior cancelado com 57014 em 8025 ms. Série A/B/C/D: A cancelada nas três rodadas em 8022/8005/8005 ms; B concluída em 6617/6582/6594 ms; C em 6025/6050/5894 ms; D em 6767/6550/6654 ms. Nove operações concluídas, três canceladas, todas as operações concluídas com 25013 linhas/251 páginas. Os tempos de cancelamento não são latências de consultas concluídas. Gate integral reprovado. Paridade financeira 8437 linhas, J11, 14 paridades M83, M84 integrada e rollback exato confirmados separadamente.
 - Diagnósticos de desempenho: ambos os modos de plano testados cancelaram (8055/8051 ms). Componentes originais roots/days/allocations 471.140/4041.239/2100.332 ms; correspondentes M82 160.222/662.234/1503.266 ms. Observação de custo, sem demonstração causal nem justificativa de mudança funcional. Aquecimento inicial não falhou; distinguir a falha diagnóstica posterior. Ambiente atual sem Docker/socket, Supabase CLI, PostgreSQL, Flutter e Dart; reprodução controlada local não executada. Nenhuma alteração especulativa, rerun para obter verde, mudança de limite, volume, workflow, migration ou ambiente hospedado. Plano controlado intacto; R6.12-G, checkpoints 1485b09/c9f33cb/d7378da/387f704 e R7/F5 preservados.
+
+
+## Consolidação observacional do CAPTURE e preparação física independente — 15/12/2026
+
+- Ambiente atual reconferido por disponibilidade de executáveis: Docker/socket, Supabase CLI, PostgreSQL, Flutter e Dart ausentes. Reprodução controlada não executada. Plano original intacto. Sem causa comprovada, nenhuma modificação especulativa, rerun ou redução dos critérios.
+- Atualizado docs/r612-capture-benchmark-observations-20261215.json: nove séries históricas (cinco preservadas integralmente, quatro extraídas dos logs de Realtime já encerrados), 108 tentativas, 96 concluídas, 12 canceladas; A 15/27, B/C/D 27/27 cada. Todos os resultados concluídos preservam 25013 linhas/251 páginas e limite de 8000 ms; cancelamentos não entram nas médias de conclusão.
+- Comparação 1485b09 → c8c926d, médias em ms. CPU é tempo agregado do runner durante a janela, não CPU exclusiva do PostgreSQL:
+
+| Cenário | Latência anterior | Latência atual concluída | CPU anterior | CPU atual (todas as tentativas) |
+|---|---:|---:|---:|---:|
+| A_original_rls | 5623.7 | n/a | 6545.3 | 9334.7 |
+| B_m83_identity | 3659.0 | 6597.7 | 4294.7 | 7751.7 |
+| C_m84_applied | 3236.0 | 5989.7 | 3785.3 | 6778.7 |
+| D_m84_rollback | 3638.3 | 6657.0 | 4378.0 | 7719.0 |
+
+- A degradação observada também nos cenários concluídos não identifica a causa; ausência de throttling nos contadores coletados não exclui outras condições de execução. Não confundir componentes com latência integral. Baseline verde 1485b09 mantida.
+- Trabalho independente: docs/r612-app-physical-rehearsal.md atualizado com os três inventários do SHA verde e ficha de coleta física; 36 verificações H01–H12 × três plataformas continuam pendentes. Nenhum artefato instalado nem teste físico inferido.
+- Matriz inalterada: 143/462 dimensões, 215 referências, 319 pendências, 77 funções. As duas provas de negócio aprovadas no Database do c8c926d (1083 pgTAP/46 suítes) aguardam homologação integrada. Preservados 1525 Flutter, dez testes Python, três inventários, 83 migrations, hashes, c9f33cb/d7378da/387f704, R6.12-G e plano CAPTURE. Nenhuma alteração funcional, workflow ou ambiente hospedado; R7/F5 não iniciadas.

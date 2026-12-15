@@ -32,3 +32,16 @@ Evento fictício de dois dias com tarifa 12345 centavos, um passageiro adulto no
 ## Ensaio complementar H11/H12 — proposto, ainda não executado
 
 Cenário separado: um adulto, uma diária de 12345 centavos, pagamento integral, dois veículos de um assento. H11: alocar na origem, solicitar transferência sem confirmar e conferir que não houve mudança; confirmar, verificar origem com histórico de realocação e destino com uma alocação ativa. H12: registrar desistência no destino, conferir dois registros históricos, nenhum assento ocupado, pagamento e valor contratual de 12345 centavos preservados, saldo zero; fechar e reabrir e repetir as conferências. Android/Web/Windows: todos pendentes. Teste candidato `test/unit/r612_operational_history_persistence_test.dart` usa armazenamento simulado. H01–H10 preservados.
+
+
+## Preparação da coleta física — baseline verde 1485b09 (15/12/2026)
+
+Os 1525 testes Flutter e dez testes Python foram aprovados no CI; os cenários H01–H12 continuam sem execução física. Os seguintes marcadores de inventário do mesmo SHA verde foram conferidos na auditoria anterior. Não são hashes dos binários nem prova de procedência ou de disponibilidade local.
+
+| Plataforma | Job CI | Arquivos | Bytes | SHA-256 do manifesto |
+|---|---:|---:|---:|---|
+| Android | 152897911231 | 1 | 175451857 | c0857fb2f326f4d7142cada938c1de46d1a968e15416de473f886f2efb0a0fcd |
+| Web | 152897911181 | 42 | 45520667 | ec1823726f3842bc754910e21273326e73ceb506d51d7d1b1c4441489609acc4 |
+| Windows | 152897910535 | 19 | 193103516 | de21636d1f31d8742bcbe8dc8f7cf130a6c37715ccc1d645519860d291f31b73 |
+
+Ficha de coleta por plataforma (preencher somente no dispositivo autorizado): versão do SO; origem comprovada do build; SHA do código; hash do APK ou manifesto dos arquivos locais; data; H01–H12, resultado observado, evidência sanitizada e impedimento por caso. Confirmar os valores de referência das três famílias de ensaios acima antes e depois da reabertura. Se o artefato local não estiver disponível ou a origem for desconhecida, registrar impedimento, sem atribuir identidade com o CI. 0/36 casos físicos comprovados nesta revisão; não altera R6.12-G nem autoriza publicação, dados reais, ambiente hospedado ou callback remoto.
