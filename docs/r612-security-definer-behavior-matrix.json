@@ -21,7 +21,8 @@
     "2026-12-15 / 4bf7483: six routines reviewed against four approved historical pgTAP suites, identical blobs at 48c0355 and 4bf7483, each suite reported ok in job 152070903970. Added 13 historical business dimensions and 18 exact source ranges. Rollback evidence is limited to measured unchanged records/values after rejection; pass() markers for the two finance atomicity cases are supported by actual preceding DO assertions that raise on unexpected success or inconsistent state. No new runtime proof, no definitive homologation, no exemptions, no change to production code, ACLs, definitions or migration history.",
     "2026-12-15 / 68d461c: ten operational routines reviewed against four historical pgTAP suites reported ok in job 152070903970, identical suite blobs at 48c0355 and 68d461c. Added 20 business dimension links and 27 exact line-range references. Includes family allocation and relocation, substitution, collective withdrawal, pickup persistence and independent attendance directions. Rollback links describe measured preservation after rejected operations only; attendance outcome assertion checks returned values, reversal separately checks persisted directions. No concurrency, revocation or definitive individual homologation inferred. No new runtime execution or production change.",
     "2026-12-15 / 0b50f68: six routines reviewed against five historical pgTAP suites reported ok in job 152070903970; identical suite blobs at 48c0355 and 0b50f68. Added 12 business dimensions and 20 exact line-range references covering vehicle and stop edits, team assignments, passage creation, event tariff edits, deletion impact and archived-event listing. Rollback scope limited to observed unchanged state. Event creation in a fixture alone not promoted to a dedicated verified dimension. No new runtime execution, no final individual homologation, no exemptions or production changes.",
-    "2026-12-15 / 3949476: three routines reviewed. Added 4 functional dimensions and 9 exact source ranges. Invitation lifecycle assertions from pgTAP job 152070903970 at 48c0355; event creation from actual J03 marker in Realtime job 152828976874 at d7378da, using repository mapping createEvent -> create_transport_event (lib/data/repositories/supabase_events_repository.dart lines 108-138). All three source blobs identical at current checkpoint. Evidence limited to tested functional outcomes; no new runtime execution, concurrency, revocation or definitive individual homologation. Team query dimensions and remaining identity workflows not promoted."
+    "2026-12-15 / 3949476: three routines reviewed. Added 4 functional dimensions and 9 exact source ranges. Invitation lifecycle assertions from pgTAP job 152070903970 at 48c0355; event creation from actual J03 marker in Realtime job 152828976874 at d7378da, using repository mapping createEvent -> create_transport_event (lib/data/repositories/supabase_events_repository.dart lines 108-138). All three source blobs identical at current checkpoint. Evidence limited to tested functional outcomes; no new runtime execution, concurrency, revocation or definitive individual homologation. Team query dimensions and remaining identity workflows not promoted.",
+    "2026-12-15 / c37c9df: two additional functional dimensions from actual J10/J11 Realtime markers at d7378da, job 152828976874; source and notification repository blobs unchanged. Historical vehicle summary returns the specified archived vehicle. Notification concurrency is limited to two distinct recipient rows marked simultaneously, with persisted read timestamp and sequential idempotence; not evidence of same-row contention or concurrent bulk marking. No new runtime execution, no final individual homologation or exemption."
   ],
   "routines": [
     {
@@ -3009,8 +3010,21 @@
       "status": "pending_individual_homologation",
       "dimensions": {
         "positive": {
-          "status": "pending_applicability_and_evidence",
-          "evidence": []
+          "status": "verified_prior_assertion",
+          "evidence": [
+            {
+              "source": "tool/ci/r57_resilience_closing.dart:412-415",
+              "job": 152828976874,
+              "commit": "d7378da2f03b3aaaa75070ed70653f19dec46311",
+              "source_location": {
+                "path": "tool/ci/r57_resilience_closing.dart",
+                "kind": "line_range",
+                "start_line": 412,
+                "end_line": 415,
+                "source_commit": "d7378da2f03b3aaaa75070ed70653f19dec46311"
+              }
+            }
+          ]
         },
         "negative": {
           "status": "pending_applicability_and_evidence",
@@ -3162,8 +3176,21 @@
           "evidence": []
         },
         "concurrency": {
-          "status": "pending_applicability_and_evidence",
-          "evidence": []
+          "status": "verified_prior_assertion",
+          "evidence": [
+            {
+              "source": "tool/ci/r57_resilience_closing.dart:113-145",
+              "job": 152828976874,
+              "commit": "d7378da2f03b3aaaa75070ed70653f19dec46311",
+              "source_location": {
+                "path": "tool/ci/r57_resilience_closing.dart",
+                "kind": "line_range",
+                "start_line": 113,
+                "end_line": 145,
+                "source_commit": "d7378da2f03b3aaaa75070ed70653f19dec46311"
+              }
+            }
+          ]
         },
         "rollback": {
           "status": "pending_applicability_and_evidence",

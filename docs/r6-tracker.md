@@ -168,3 +168,10 @@ Candidato 7f88b25 revisado: métodos de criação, quitação, destinação diá
 - Revisão sobre 3949476: três funções, 4 dimensões e 9 referências adicionais. Total **108/462** dimensões vinculadas, **149 referências**, **354 pendentes**, 77 funções, 46 suítes indexadas. Zero homologações individuais definitivas.
 - Criação de evento confirmada por J03 real (Realtime 152828976874, d7378da), com datas civis, tarifa, idade mínima e dois dias persistidos; mapeamento do repositório para RPC conferido. Convites: criação, normalização de e-mail, validade e rotação funcional, pgTAP job 152070903970 (48c0355). Arquivos de origem idênticos no checkpoint atual. Consultas de equipes e demais fluxos de identidade não promovidos neste lote.
 - Checkpoints verdes d7378da e 387f704, 1525 Flutter, 1075 pgTAP/46 suítes, 191 apontamentos, 103 contratos offline, dez testes Python, três inventários e 83 migrations mantidos como resultados históricos. R6.12-G no CI; CAPTURE 25013 linhas/251 páginas e 8s; plano controlado intacto e não executado. Sem nova execução solicitada, mudança de código funcional, alteração hospedada ou R7/F5.
+
+
+## Lote integrado J10/J11 — 15/12/2026
+
+- Revisão sobre c37c9df: duas dimensões e duas referências novas, total **110/462** dimensões vinculadas, **151 referências**, **352 pendentes**, 77 funções, 46 suítes indexadas. Zero homologações individuais definitivas.
+- Evidência Realtime 152828976874 no checkpoint d7378da: consulta histórica de veículo arquivado J11; marcação simultânea de notificações distintas J10, com persistência de leitura e idempotência sequencial. Não equivale à concorrência na mesma linha. Arquivos de origem idênticos no checkpoint atual. Demais jornadas e consultas ainda exigem vinculação individual específica.
+- Preservados d7378da, 387f704, 1525 Flutter, 1075 pgTAP/46 suítes, 191 apontamentos, 103 contratos offline, dez testes Python, três inventários e 83 migrations como evidências históricas. R6.12-G no escopo CI; CAPTURE 25013 linhas/251 páginas e 8s, plano controlado intacto e não executado. Sem nova execução solicitada, alterações funcionais, hospedadas ou R7/F5.
