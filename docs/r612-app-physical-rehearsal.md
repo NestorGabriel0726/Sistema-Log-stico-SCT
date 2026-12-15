@@ -27,3 +27,8 @@ Para cada plataforma registrar data, versão do sistema, SHA conhecido do códig
 ## Ensaio complementar H09/H10 — proposto, ainda não executado
 
 Evento fictício de dois dias com tarifa 12345 centavos, um passageiro adulto nos dois dias e veículo de um assento. Registrar pagamento inicial de 24689 centavos com destinações de 12345 para o primeiro dia e 12344 para o segundo. H09: primeiro dia permite alocação; segundo dia permanece sem alocação, com um centavo pendente, inclusive após reabrir. H10: registrar um centavo destinado ao segundo dia, alocar uma única vez, conferir que a tentativa duplicada não cria nova alocação e reabrir; total 24690, saldo zero, dois registros de pagamento, primeiro registro preservado, uma alocação por dia. Android/Web/Windows: todos pendentes. Novo teste automatizado candidato `test/unit/r612_daily_settlement_persistence_test.dart` usa armazenamento simulado; não confundir com ensaio físico nem com aprovação CI. Manter H01–H08 intactos.
+
+
+## Ensaio complementar H11/H12 — proposto, ainda não executado
+
+Cenário separado: um adulto, uma diária de 12345 centavos, pagamento integral, dois veículos de um assento. H11: alocar na origem, solicitar transferência sem confirmar e conferir que não houve mudança; confirmar, verificar origem com histórico de realocação e destino com uma alocação ativa. H12: registrar desistência no destino, conferir dois registros históricos, nenhum assento ocupado, pagamento e valor contratual de 12345 centavos preservados, saldo zero; fechar e reabrir e repetir as conferências. Android/Web/Windows: todos pendentes. Teste candidato `test/unit/r612_operational_history_persistence_test.dart` usa armazenamento simulado. H01–H10 preservados.

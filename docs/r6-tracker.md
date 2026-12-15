@@ -125,3 +125,8 @@ SHA 72e23ae: 5/6 workflows, 10/11 jobs. 1523 Flutter, 1075 pgTAP/46 suítes, 191
 ## Candidato funcional — quitação diária e persistência
 
 Revisado o candidato 7643fc9, mantendo auditoria e homologação R6.12-G. Novo teste local de saldo de um centavo por diária, liberação após pagamento adicional, preservação do primeiro registro e das alocações após duas recuperações do estado. Expectativa 1524 Flutter; ainda não executado. H09/H10 adicionados ao roteiro físico, total planejado 30 verificações em três plataformas, nenhuma executada. 1523 Flutter e 1075 pgTAP históricos, dez testes Python e 83/83 migrations preservados; CAPTURE e seu plano inalterados. HEAD 72e23ae e baseline verde 387f704 preservados, sem CI ou alteração hospedada.
+
+
+## Revisão do lote funcional e novo cenário de histórico operacional
+
+Candidato 7f88b25 revisado: métodos de criação, quitação, destinação diária, alocação, serialização e recuperação conferidos no código; nenhuma execução Flutter local. Adicionado teste de realocação com confirmação, desistência, histórico e manutenção do pagamento integral após hydrate. Expectativa 1525 Flutter (dois novos testes não executados; 1523 aprovados históricos preservados). H11/H12 adicionados: 36 verificações físicas planejadas em três plataformas, nenhuma executada. 83/83 nomes, tamanhos e blobs Git e dois blobs dos arquivos Python conferidos. R6.12-G permanece homologada no escopo CI do SHA 72e23ae; CAPTURE e plano de reprodução intactos. Nenhum CI adicional nem alteração hospedada.
