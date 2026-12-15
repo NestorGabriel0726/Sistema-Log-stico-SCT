@@ -52,7 +52,7 @@ Pendentes antes de autorizar hospedagem:
 
 Separado e comprovado em rodadas anteriores: confirmação administrativa ≠ link; `generate_link` + verify + login com a mesma senha.
 
-**URLs exatas:** ver `docs/r612-auth-callback-urls.md` (web: `http://localhost:8080` / `http://127.0.0.1:8080` alinhados ao servidor de `build/web`; mobile: `com.projeto_nestor.transport_logistics://login-callback/` e `://invite`).
+**URLs exatas:** ver `docs/r612-auth-callback-urls.md` (web: `http://localhost:8080` / `http://127.0.0.1:8080` alinhados ao servidor de `build/web`; mobile: `com.projetonestor.transportlogistics://login-callback/` e `://invite`).
 
 ## R6.7 — Segurança (amostra hosted)
 
@@ -96,3 +96,7 @@ Causa documentada em `docs/r6-capture-57014-investigation.md` (OPEN morno pós-M
 
 - Aplicar M84 em São Paulo.
 - Ohio, SMTP, Beta publish, Push/FCM, R7/F5, cobrança, dados operacionais reais.
+
+## Errata de rastreabilidade — 15/12/2026
+
+O esquema URI correto consta de `lib/core/config/auth_redirect.dart:21`, `android/app/src/main/AndroidManifest.xml:33-34,42-43` e `ios/Runner/Info.plist`: `com.projetonestor.transportlogistics`. A grafia com underscores acima foi corrigida apenas neste documento; nenhuma mudança no código ou na configuração hospedada. O override compilado `SCT_AUTH_REDIRECT_URL` tem precedência inclusive na Web, conforme o resolver (linhas 11–17); a origem dinâmica é o comportamento sem override. O arquivo de URLs da R6.12 foi esclarecido para refletir esse contrato. A prova interativa de callback continua pendente. Compilação CI não é teste de entrega de link em dispositivo físico.

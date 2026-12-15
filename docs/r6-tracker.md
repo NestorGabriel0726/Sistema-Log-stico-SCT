@@ -2,7 +2,7 @@
 
 **Branch:** `sct/r5-integrated` only. **No merge** to main/freeze. **No R7–R10.** Beta remains in-app-only (Push/FCM/worker real OFF).
 
-Updated: 2026-12-14 (entrega consolidada R6; M84 só descartável; R6 integral aberta).
+Updated: 2026-12-15 (baseline CI verde 387f704; M84 só descartável; R6 integral aberta).
 
 ## Authority
 
@@ -14,7 +14,7 @@ Updated: 2026-12-14 (entrega consolidada R6; M84 só descartável; R6 integral a
 
 | Role | Value |
 |------|-------|
-| Tip (last CI green) | `844c2089771e0b9cea7f066ff73263bb9991f882` (11/11; offline exhaustion) |
+| Tip (last CI green) | `387f704c1a39bc6b40fe72370ce2b4790365989f` (6/6 workflows; 11/11 jobs; CAPTURE 12/12) |
 | R5 functional | `290f065203d1f164b60313da500661ab137e96bd` |
 | R5 docs aceite | `afdb389c5d15a3463e000f5277c9e94eaec3f097` |
 | Freeze / Beta ancestors | `92123da` / `9a165e0` OK |
@@ -38,7 +38,7 @@ Updated: 2026-12-14 (entrega consolidada R6; M84 só descartável; R6 integral a
 
 ## CAPTURE 57014
 
-Investigated: [r6-capture-57014-investigation.md](r6-capture-57014-investigation.md). Docs-tip flake after M82 restore→original RLS warm OPEN; empty `ed571e4` recovered. Residual CI stress; no timeout↑.
+Investigated: [r6-capture-57014-investigation.md](r6-capture-57014-investigation.md). Recorrências em 144ae296 e 1ae9408; 387f704 integralmente verde. Causa definitiva não demonstrada; preservar limite de oito segundos e não repetir CI apenas para obter verde.
 
 ## Offline scripts
 
@@ -82,3 +82,11 @@ See section 9 of [backup/restore procedure](r63-backup-restore.md). Public repo 
 ## R6.3 local proof — 2026-12-14
 
 Dump `20261214T030319Z` and isolated restore exit 0 are recorded in [r63-execution-20261214.md](r63-execution-20261214.md). ChatGPT accepted the two disposable-target corrections and the local R6.4 rehearsal at `876edbb`. Portable custody is OpenSSL AES-256-CBC with PBKDF2; decrypt exit 0 and the three SHA-256 values matched the manifest before plaintext SQL was removed. DPAPI envelopes remain. No second writable volume. No SSD secure wipe. Hosted apply remains the gate.
+
+
+## Atualização 15/12/2026 — baseline e pendências
+
+- 387f704: 6/6 workflows, 11/11 jobs; 1518 Flutter, 1075 pgTAP/46 suítes, 191 apontamentos, 103 contratos offline, CAPTURE e verificador 12/12, 83 migrations, M84 descartável e rollback aprovados. Registro estruturado de quatro execuções em `docs/r612-capture-benchmark-observations-20261215.json`.
+- R6.6: conferência estática do retorno Web/nativo concluída; prova interativa permanece aberta. R6.8/R6.9: provas integradas descartáveis passaram; não equivalem à homologação hospedada. O documento consolidado de 14/12 registra rejeição do canal público; não foi reconsultado o painel nesta sessão.
+- R6.11: builds CI Android/Web/Windows aprovados; configuração do artefato e execução em dispositivos reais não comprovadas neste checkpoint. Backend padrão local.
+- R6.12: 77 funções inventariadas, 46 suítes indexadas, 49 referências e 41 dimensões vinculadas. Avaliação de aplicabilidade e homologação individual permanecem pendentes. Segunda cópia física de backup permanece obrigatória antes de dados reais. Sem alteração hospedada, sem M84 em São Paulo, sem R7/F5.
