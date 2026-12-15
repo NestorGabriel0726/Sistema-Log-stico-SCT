@@ -14,7 +14,8 @@
     "Additional 14 approved suites indexed from checkpoint 48c0355; no assertion-level promotion from search matches.",
     "Additional 14 approved financial/operational suites indexed; no assertion-level promotion from search matches.",
     "All 46 historical pgTAP suites now indexed for source references, including suites without a direct public routine match. Individual evidence remains distinct from references.",
-    "Six additional functions have manually reviewed pgTAP assertions. create_sct_environment suite uses pass() placeholders for behavior; not evidence of runtime behavior."
+    "Six additional functions have manually reviewed pgTAP assertions. create_sct_environment suite uses pass() placeholders for behavior; not evidence of runtime behavior.",
+    "New DB gate 152084472064 confirms R612_PRIORITY_BEHAVIOR and R612_CREATE_ENV, with exact pre/post catalog. SQL claims are synthetic. Multisession creation proof is new and remains unexecuted."
   ],
   "routines": [
     {
@@ -575,20 +576,44 @@
       "status": "pending_individual_homologation",
       "dimensions": {
         "positive": {
-          "status": "pending_applicability_and_evidence",
-          "evidence": []
+          "status": "verified_prior_assertion",
+          "evidence": [
+            {
+              "source": "supabase/ci/r612_priority_behavior_proof.sql",
+              "marker": "people_admin_scope=true",
+              "job": 152084472064,
+              "commit": "e3788cacf618e5f91d3d99c40faed49f28f647d5",
+              "context": "authenticated SQL, synthetic claims; not signed HTTP"
+            }
+          ]
         },
         "negative": {
           "status": "pending_applicability_and_evidence",
           "evidence": []
         },
         "isolation": {
-          "status": "pending_applicability_and_evidence",
-          "evidence": []
+          "status": "verified_prior_assertion",
+          "evidence": [
+            {
+              "source": "supabase/ci/r612_priority_behavior_proof.sql",
+              "marker": "people_admin_scope=true",
+              "job": 152084472064,
+              "commit": "e3788cacf618e5f91d3d99c40faed49f28f647d5",
+              "context": "authenticated SQL, synthetic claims; not signed HTTP"
+            }
+          ]
         },
         "revocation": {
-          "status": "pending_applicability_and_evidence",
-          "evidence": []
+          "status": "verified_prior_assertion",
+          "evidence": [
+            {
+              "source": "supabase/ci/r612_priority_behavior_proof.sql",
+              "marker": "people_revocation=true",
+              "job": 152084472064,
+              "commit": "e3788cacf618e5f91d3d99c40faed49f28f647d5",
+              "context": "authenticated SQL, synthetic claims; not signed HTTP"
+            }
+          ]
         },
         "concurrency": {
           "status": "pending_applicability_and_evidence",
@@ -600,7 +625,7 @@
         }
       },
       "passed_suite_references": [],
-      "priority_gate_pending": true
+      "priority_gate_pending": false
     },
     {
       "identity": "public.can_operate_vehicle_check(p_event_id uuid, p_vehicle_id uuid, p_operation text)",
@@ -684,6 +709,13 @@
               "source": "supabase/tests/fase1_2_pre_homologation_runtime_test.sql:584-587",
               "job": 152061764304,
               "commit": "7b99cf5ff62a891f55e9e1eaf13d15893bcccb26"
+            },
+            {
+              "source": "supabase/ci/r612_priority_behavior_proof.sql",
+              "marker": "people_admin_scope=true",
+              "job": 152084472064,
+              "commit": "e3788cacf618e5f91d3d99c40faed49f28f647d5",
+              "context": "authenticated SQL, synthetic claims; not signed HTTP"
             }
           ]
         },
@@ -704,6 +736,13 @@
               "source": "supabase/tests/fase1_2_pre_homologation_runtime_test.sql:592-595",
               "job": 152061764304,
               "commit": "7b99cf5ff62a891f55e9e1eaf13d15893bcccb26"
+            },
+            {
+              "source": "supabase/ci/r612_priority_behavior_proof.sql",
+              "marker": "people_admin_scope=true",
+              "job": 152084472064,
+              "commit": "e3788cacf618e5f91d3d99c40faed49f28f647d5",
+              "context": "authenticated SQL, synthetic claims; not signed HTTP"
             }
           ]
         },
@@ -735,7 +774,7 @@
           "status": "passed_suite_reference_only"
         }
       ],
-      "priority_gate_pending": true
+      "priority_gate_pending": false
     },
     {
       "identity": "public.clear_notification_device_context(p_congregation_id uuid)",
@@ -1202,16 +1241,40 @@
       "status": "pending_individual_homologation",
       "dimensions": {
         "positive": {
-          "status": "pending_applicability_and_evidence",
-          "evidence": []
+          "status": "verified_prior_assertion",
+          "evidence": [
+            {
+              "source": "supabase/ci/r612_create_environment_proof.sql",
+              "marker": "PASS: R612_CREATE_ENV auth validation normalized owner duplicate denial foreign isolation atomic rollback",
+              "job": 152084472064,
+              "commit": "e3788cacf618e5f91d3d99c40faed49f28f647d5",
+              "context": "authenticated SQL, synthetic claims; not signed HTTP"
+            }
+          ]
         },
         "negative": {
-          "status": "pending_applicability_and_evidence",
-          "evidence": []
+          "status": "verified_prior_assertion",
+          "evidence": [
+            {
+              "source": "supabase/ci/r612_create_environment_proof.sql",
+              "marker": "PASS: R612_CREATE_ENV auth validation normalized owner duplicate denial foreign isolation atomic rollback",
+              "job": 152084472064,
+              "commit": "e3788cacf618e5f91d3d99c40faed49f28f647d5",
+              "context": "authenticated SQL, synthetic claims; not signed HTTP"
+            }
+          ]
         },
         "isolation": {
-          "status": "pending_applicability_and_evidence",
-          "evidence": []
+          "status": "verified_prior_assertion",
+          "evidence": [
+            {
+              "source": "supabase/ci/r612_create_environment_proof.sql",
+              "marker": "PASS: R612_CREATE_ENV auth validation normalized owner duplicate denial foreign isolation atomic rollback",
+              "job": 152084472064,
+              "commit": "e3788cacf618e5f91d3d99c40faed49f28f647d5",
+              "context": "authenticated SQL, synthetic claims; not signed HTTP"
+            }
+          ]
         },
         "revocation": {
           "status": "pending_applicability_and_evidence",
@@ -1222,13 +1285,22 @@
           "evidence": []
         },
         "rollback": {
-          "status": "pending_applicability_and_evidence",
-          "evidence": []
+          "status": "verified_prior_assertion",
+          "evidence": [
+            {
+              "source": "supabase/ci/r612_create_environment_proof.sql",
+              "marker": "PASS: R612_CREATE_ENV fixture rollback",
+              "job": 152084472064,
+              "commit": "e3788cacf618e5f91d3d99c40faed49f28f647d5",
+              "context": "authenticated SQL, synthetic claims; not signed HTTP"
+            }
+          ]
         }
       },
       "passed_suite_references": [],
       "priority_gate_pending": false,
-      "review_note": "create_sct_environment_test.sql: catalog/ACL and pass() placeholders only; no runtime behavioral proof in this suite. Do not count as behavioral coverage."
+      "review_note": "create_sct_environment_test.sql: catalog/ACL and pass() placeholders only; no runtime behavioral proof in this suite. Do not count as behavioral coverage. Executed SQL gate approved on e3788ca; concurrency candidate pending.",
+      "concurrency_candidate": "supabase/tests/concurrency/r612_create_environment_concurrency_test.py"
     },
     {
       "identity": "public.create_transport_event(p_theme text, p_type event_type, p_start_date date, p_end_date date, p_daily_fare_cents integer, p_minimum_paying_age integer, p_passage_deadline timestamp with time zone, p_preliminary_list_deadline timestamp with time zone, p_final_list_deadline timestamp with time zone, p_congregation_id uuid)",
@@ -1507,16 +1579,40 @@
       "status": "pending_individual_homologation",
       "dimensions": {
         "positive": {
-          "status": "pending_applicability_and_evidence",
-          "evidence": []
+          "status": "verified_prior_assertion",
+          "evidence": [
+            {
+              "source": "supabase/ci/r612_priority_behavior_proof.sql",
+              "marker": "people_admin_scope=true team_foreign_denied=true",
+              "job": 152084472064,
+              "commit": "e3788cacf618e5f91d3d99c40faed49f28f647d5",
+              "context": "authenticated SQL, synthetic claims; not signed HTTP"
+            }
+          ]
         },
         "negative": {
-          "status": "pending_applicability_and_evidence",
-          "evidence": []
+          "status": "verified_prior_assertion",
+          "evidence": [
+            {
+              "source": "supabase/ci/r612_priority_behavior_proof.sql",
+              "marker": "team_foreign_denied=true",
+              "job": 152084472064,
+              "commit": "e3788cacf618e5f91d3d99c40faed49f28f647d5",
+              "context": "authenticated SQL, synthetic claims; not signed HTTP"
+            }
+          ]
         },
         "isolation": {
-          "status": "pending_applicability_and_evidence",
-          "evidence": []
+          "status": "verified_prior_assertion",
+          "evidence": [
+            {
+              "source": "supabase/ci/r612_priority_behavior_proof.sql",
+              "marker": "team_foreign_denied=true",
+              "job": 152084472064,
+              "commit": "e3788cacf618e5f91d3d99c40faed49f28f647d5",
+              "context": "authenticated SQL, synthetic claims; not signed HTTP"
+            }
+          ]
         },
         "revocation": {
           "status": "pending_applicability_and_evidence",
@@ -1532,7 +1628,7 @@
         }
       },
       "passed_suite_references": [],
-      "priority_gate_pending": true
+      "priority_gate_pending": false
     },
     {
       "identity": "public.get_my_congregations()",
@@ -1734,8 +1830,16 @@
       "status": "pending_individual_homologation",
       "dimensions": {
         "positive": {
-          "status": "pending_applicability_and_evidence",
-          "evidence": []
+          "status": "verified_prior_assertion",
+          "evidence": [
+            {
+              "source": "supabase/ci/r612_priority_behavior_proof.sql",
+              "marker": "legacy_positive=true",
+              "job": 152084472064,
+              "commit": "e3788cacf618e5f91d3d99c40faed49f28f647d5",
+              "context": "authenticated SQL, synthetic claims; not signed HTTP"
+            }
+          ]
         },
         "negative": {
           "status": "pending_applicability_and_evidence",
@@ -1746,8 +1850,16 @@
           "evidence": []
         },
         "revocation": {
-          "status": "pending_applicability_and_evidence",
-          "evidence": []
+          "status": "verified_prior_assertion",
+          "evidence": [
+            {
+              "source": "supabase/ci/r612_priority_behavior_proof.sql",
+              "marker": "legacy_revocation=true",
+              "job": 152084472064,
+              "commit": "e3788cacf618e5f91d3d99c40faed49f28f647d5",
+              "context": "authenticated SQL, synthetic claims; not signed HTTP"
+            }
+          ]
         },
         "concurrency": {
           "status": "pending_applicability_and_evidence",
@@ -1783,7 +1895,7 @@
           "status": "passed_suite_reference_only"
         }
       ],
-      "priority_gate_pending": true
+      "priority_gate_pending": false
     },
     {
       "identity": "public.is_assigned_captain(p_event_id uuid, p_vehicle_id uuid)",
@@ -2431,20 +2543,44 @@
       "status": "pending_individual_homologation",
       "dimensions": {
         "positive": {
-          "status": "pending_applicability_and_evidence",
-          "evidence": []
+          "status": "verified_prior_assertion",
+          "evidence": [
+            {
+              "source": "supabase/ci/r612_priority_behavior_proof.sql",
+              "marker": "own_device_status=true",
+              "job": 152084472064,
+              "commit": "e3788cacf618e5f91d3d99c40faed49f28f647d5",
+              "context": "authenticated SQL, synthetic claims; not signed HTTP"
+            }
+          ]
         },
         "negative": {
-          "status": "pending_applicability_and_evidence",
-          "evidence": []
+          "status": "verified_prior_assertion",
+          "evidence": [
+            {
+              "source": "supabase/ci/r612_priority_behavior_proof.sql",
+              "marker": "expired_device_session_denied=true",
+              "job": 152084472064,
+              "commit": "e3788cacf618e5f91d3d99c40faed49f28f647d5",
+              "context": "authenticated SQL, synthetic claims; not signed HTTP"
+            }
+          ]
         },
         "isolation": {
           "status": "pending_applicability_and_evidence",
           "evidence": []
         },
         "revocation": {
-          "status": "pending_applicability_and_evidence",
-          "evidence": []
+          "status": "verified_prior_assertion",
+          "evidence": [
+            {
+              "source": "supabase/ci/r612_priority_behavior_proof.sql",
+              "marker": "expired_device_session_denied=true",
+              "job": 152084472064,
+              "commit": "e3788cacf618e5f91d3d99c40faed49f28f647d5",
+              "context": "authenticated SQL, synthetic claims; not signed HTTP"
+            }
+          ]
         },
         "concurrency": {
           "status": "pending_applicability_and_evidence",
@@ -2456,7 +2592,7 @@
         }
       },
       "passed_suite_references": [],
-      "priority_gate_pending": true
+      "priority_gate_pending": false
     },
     {
       "identity": "public.open_notification_device_context(p_congregation_id uuid)",
@@ -4160,12 +4296,28 @@
       "status": "pending_individual_homologation",
       "dimensions": {
         "positive": {
-          "status": "pending_applicability_and_evidence",
-          "evidence": []
+          "status": "verified_prior_assertion",
+          "evidence": [
+            {
+              "source": "supabase/ci/r612_priority_behavior_proof.sql",
+              "marker": "legacy_permission_written=true",
+              "job": 152084472064,
+              "commit": "e3788cacf618e5f91d3d99c40faed49f28f647d5",
+              "context": "authenticated SQL, synthetic claims; not signed HTTP"
+            }
+          ]
         },
         "negative": {
-          "status": "pending_applicability_and_evidence",
-          "evidence": []
+          "status": "verified_prior_assertion",
+          "evidence": [
+            {
+              "source": "supabase/ci/r612_priority_behavior_proof.sql",
+              "marker": "helper_write_denied=true",
+              "job": 152084472064,
+              "commit": "e3788cacf618e5f91d3d99c40faed49f28f647d5",
+              "context": "authenticated SQL, synthetic claims; not signed HTTP"
+            }
+          ]
         },
         "isolation": {
           "status": "pending_applicability_and_evidence",
@@ -4185,7 +4337,7 @@
         }
       },
       "passed_suite_references": [],
-      "priority_gate_pending": true
+      "priority_gate_pending": false
     },
     {
       "identity": "public.update_transport_event(p_event_id uuid, p_theme text, p_type event_type, p_start_date date, p_end_date date, p_daily_fare_cents integer, p_minimum_paying_age integer, p_passage_deadline timestamp with time zone, p_preliminary_list_deadline timestamp with time zone, p_final_list_deadline timestamp with time zone, p_captain_checkin_enabled boolean, p_helper_checkin_enabled boolean, p_status event_status)",

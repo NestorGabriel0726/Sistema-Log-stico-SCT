@@ -1562,6 +1562,9 @@ jobs:
           python3 supabase/tests/concurrency/r612_invitation_concurrency_test.py
           python3 -m py_compile supabase/tests/concurrency/r612_delegation_candidate_test.py
           python3 supabase/tests/concurrency/r612_delegation_candidate_test.py
+          python3 -m py_compile supabase/tests/concurrency/r612_create_environment_concurrency_test.py
+          python3 supabase/tests/concurrency/r612_create_environment_concurrency_test.py
+          r612_m84_db_file supabase/ci/r612_security_definer_fingerprint_gate.sql
       - name: Stop local Supabase stack and clean up resources
         if: always()
         run: |
