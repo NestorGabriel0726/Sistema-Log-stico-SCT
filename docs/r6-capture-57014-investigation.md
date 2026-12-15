@@ -131,3 +131,17 @@ No job vermelho A cancelou em 8027/8005/8005 ms, sem observação do tempo final
 Próxima prova: reproduzir o benchmark de desempenho existente em stack descartável autorizada e registrar comparabilidade de recursos e fases usando métricas já disponíveis. Manter consultas, dados, contexto, critérios e limite de oito segundos intactos. Nenhuma hipótese causal homologada e nenhum teste obrigatório substituído. Sem Docker/PostgreSQL disponíveis na sessão ChatGPT; não houve nova execução de banco.
 
 Regressão offline: 12/12 casos executados em cópias dos arquivos de HEAD 1ae9408, com blobs Git conferidos (6332c42d9c555337d3fee4a39c8569f4f29d747e e 7470484896b0c3e6357b41d9f65db795597df4cb). Inventário: 83/83 nomes, tamanhos e blobs Git iguais; inventário SHA-256 sem alteração. Matriz: 49 referências localizadas em oito arquivos/commits (28 intervalos, 19 marcadores literais, dois gerados), 41 dimensões vinculadas e nenhuma homologação individual definitiva. Candidato documental sem alterar produção, migrations, testes ou limites; não integrar durante gates ativos.
+
+
+## 12. Recorrência confirmada — 1ae9408 (15/12/2026)
+
+Realtime 152742697413: verificador offline 12/12 aprovado no próprio CI; 14 marcadores M83 e J11 aprovados. M82 instalada 1211 ms, controle histórico inicial 6990 ms, warm posterior 8037 ms (57014). CAPTURE: 12 medições únicas, nove respostas completas com 25013 linhas e 251 páginas; três cancelamentos históricos. M84 integrada e rollback exato aprovados, porém job Realtime reprovado. Database 152742696198: 1075 pgTAP/46 suítes, fingerprints 77 exatos e provas prioritárias e de criação concorrente aprovadas. Flutter 1518 testes e 191 apontamentos históricos; builds Android/Windows, Firebase e Keystore aprovados; 10/11 jobs considerando quatro já conferidos.
+
+| Cenário | Rodadas ms | Sucesso | Média de concluídas ms | Variação vs verde 152061788560 |
+|---|---:|---:|---:|---:|
+| A_original_rls | 8025 / 8005 / 8005 | 0/3 | N/A — canceladas | N/A |
+| B_m83_identity | 5611 / 5603 / 5663 | 3/3 | 5625.7 | 58.6% |
+| C_m84_applied | 5003 / 5039 / 4998 | 3/3 | 5013.3 | 54.5% |
+| D_m84_rollback | 5655 / 5641 / 5641 | 3/3 | 5645.7 | 57.6% |
+
+Componentes histórico/M82 (ms): roots 440.724/145.993, days 3691.196/601.877, allocations 1934.732/1373.412. days histórico novamente 260200 shared_hit e zero shared_read; tempo 3.69 s contra 3.61 s no checkpoint vermelho anterior. Em 13 amostras de contadores (warm + 12 rodadas), runner_nr_throttled=0 e host_steal_ticks=0 em todas; pressão CPU some entre 5178 e 19649 us nas janelas observadas. Esses contadores não demonstram throttling ou steal nas amostras, mas não excluem diferenças de hardware, frequência, processos ou carga. Modos de plano custom e generic históricos completos cancelaram. O padrão se repetiu em dois checkpoints consecutivos; não classificar como incidente isolado nem atribuir causa a contenção sem prova. Próxima investigação deve medir o benchmark inalterado e o consumo de CPU em ambiente descartável comparável; nenhuma mudança de consulta, política, identidade, volume ou limite justificada nesta sessão. Não há nova reprodução local do banco. Não reexecutar apenas para obter resultado verde.
