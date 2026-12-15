@@ -95,3 +95,8 @@ Dump `20261214T030319Z` and isolated restore exit 0 are recorded in [r63-executi
 ## Lote candidato funcional — preparação de aplicativos
 
 Quatro testes adicionais de limites financeiros e roteiro de conferência dos artefatos em `docs/r612-app-artifact-checklist-20261215.md`. Baseline histórica de 1518 preservada; expectativa 1522 se os novos casos passarem. Nenhuma execução Flutter local, nenhum resultado antecipado. Sem publicação, ambiente hospedado ou promoção.
+
+
+## Resultado de2d3ec (15/12/2026)
+
+1522 Flutter aprovados, quatro novos casos financeiros confirmados. 1075 pgTAP/46 suítes; 191 apontamentos; 83/83 nomes, tamanhos e blobs Git. Realtime 57014 no controle histórico inicial (8016 ms), verificador 12/12, M84 integrada e rollback exato aprovados; demais sete jobs consultados aprovados, três já aprovados anteriormente. CAPTURE A/B/C/D e paridades M83 integradas não alcançados. Baseline verde integral permanece 387f704. Inventário local de artefatos preparado e testado com fixtures fictícias; artefatos reais e ensaio interativo pendentes. Sem mudança hospedada, sem R7/F5.
