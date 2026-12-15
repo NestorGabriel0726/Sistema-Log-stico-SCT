@@ -22,7 +22,8 @@
     "2026-12-15 / 68d461c: ten operational routines reviewed against four historical pgTAP suites reported ok in job 152070903970, identical suite blobs at 48c0355 and 68d461c. Added 20 business dimension links and 27 exact line-range references. Includes family allocation and relocation, substitution, collective withdrawal, pickup persistence and independent attendance directions. Rollback links describe measured preservation after rejected operations only; attendance outcome assertion checks returned values, reversal separately checks persisted directions. No concurrency, revocation or definitive individual homologation inferred. No new runtime execution or production change.",
     "2026-12-15 / 0b50f68: six routines reviewed against five historical pgTAP suites reported ok in job 152070903970; identical suite blobs at 48c0355 and 0b50f68. Added 12 business dimensions and 20 exact line-range references covering vehicle and stop edits, team assignments, passage creation, event tariff edits, deletion impact and archived-event listing. Rollback scope limited to observed unchanged state. Event creation in a fixture alone not promoted to a dedicated verified dimension. No new runtime execution, no final individual homologation, no exemptions or production changes.",
     "2026-12-15 / 3949476: three routines reviewed. Added 4 functional dimensions and 9 exact source ranges. Invitation lifecycle assertions from pgTAP job 152070903970 at 48c0355; event creation from actual J03 marker in Realtime job 152828976874 at d7378da, using repository mapping createEvent -> create_transport_event (lib/data/repositories/supabase_events_repository.dart lines 108-138). All three source blobs identical at current checkpoint. Evidence limited to tested functional outcomes; no new runtime execution, concurrency, revocation or definitive individual homologation. Team query dimensions and remaining identity workflows not promoted.",
-    "2026-12-15 / c37c9df: two additional functional dimensions from actual J10/J11 Realtime markers at d7378da, job 152828976874; source and notification repository blobs unchanged. Historical vehicle summary returns the specified archived vehicle. Notification concurrency is limited to two distinct recipient rows marked simultaneously, with persisted read timestamp and sequential idempotence; not evidence of same-row contention or concurrent bulk marking. No new runtime execution, no final individual homologation or exemption."
+    "2026-12-15 / c37c9df: two additional functional dimensions from actual J10/J11 Realtime markers at d7378da, job 152828976874; source and notification repository blobs unchanged. Historical vehicle summary returns the specified archived vehicle. Notification concurrency is limited to two distinct recipient rows marked simultaneously, with persisted read timestamp and sequential idempotence; not evidence of same-row contention or concurrent bulk marking. No new runtime execution, no final individual homologation or exemption.",
+    "2026-12-15 / 5decef4: 14 additional business concurrency dimension links, 29 source ranges from five unchanged historical Python suites; job 152070903970 at 48c0355 emitted actual completion markers for 7+4+2+8+5=26 scenarios. Evidence is scoped to specific tested business interactions and measured final state; no general concurrency guarantee or new test execution. Pending dimensions classified by existing type, no exemptions or status promotion beyond these 14. Positive 31, negative 39, isolation 70, revocation 74, concurrency 61, rollback 63. Remaining dimensions require individual evidence review; where evidence is absent or insufficient, new proof or documented applicability decision is required. No individual final homologation."
   ],
   "routines": [
     {
@@ -337,8 +338,45 @@
           "evidence": []
         },
         "concurrency": {
-          "status": "pending_applicability_and_evidence",
-          "evidence": []
+          "status": "verified_prior_assertion",
+          "evidence": [
+            {
+              "source": "supabase/tests/concurrency/fase_e204_group_concurrency_test.py:36-37",
+              "job": 152070903970,
+              "commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0",
+              "source_location": {
+                "path": "supabase/tests/concurrency/fase_e204_group_concurrency_test.py",
+                "kind": "line_range",
+                "start_line": 36,
+                "end_line": 37,
+                "source_commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0"
+              }
+            },
+            {
+              "source": "supabase/tests/concurrency/fase_e204_group_concurrency_test.py:60-70",
+              "job": 152070903970,
+              "commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0",
+              "source_location": {
+                "path": "supabase/tests/concurrency/fase_e204_group_concurrency_test.py",
+                "kind": "line_range",
+                "start_line": 60,
+                "end_line": 70,
+                "source_commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0"
+              }
+            },
+            {
+              "source": "supabase/tests/concurrency/fase_e204_group_concurrency_test.py:94-104",
+              "job": 152070903970,
+              "commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0",
+              "source_location": {
+                "path": "supabase/tests/concurrency/fase_e204_group_concurrency_test.py",
+                "kind": "line_range",
+                "start_line": 94,
+                "end_line": 104,
+                "source_commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0"
+              }
+            }
+          ]
         },
         "rollback": {
           "status": "pending_applicability_and_evidence",
@@ -3286,8 +3324,21 @@
           "evidence": []
         },
         "concurrency": {
-          "status": "pending_applicability_and_evidence",
-          "evidence": []
+          "status": "verified_prior_assertion",
+          "evidence": [
+            {
+              "source": "supabase/tests/concurrency/fase_e201_operational_concurrency_test.py:36-44",
+              "job": 152070903970,
+              "commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0",
+              "source_location": {
+                "path": "supabase/tests/concurrency/fase_e201_operational_concurrency_test.py",
+                "kind": "line_range",
+                "start_line": 36,
+                "end_line": 44,
+                "source_commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0"
+              }
+            }
+          ]
         },
         "rollback": {
           "status": "pending_applicability_and_evidence",
@@ -3377,8 +3428,45 @@
           "evidence": []
         },
         "concurrency": {
-          "status": "pending_applicability_and_evidence",
-          "evidence": []
+          "status": "verified_prior_assertion",
+          "evidence": [
+            {
+              "source": "supabase/tests/concurrency/fase_e204_group_concurrency_test.py:54-55",
+              "job": 152070903970,
+              "commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0",
+              "source_location": {
+                "path": "supabase/tests/concurrency/fase_e204_group_concurrency_test.py",
+                "kind": "line_range",
+                "start_line": 54,
+                "end_line": 55,
+                "source_commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0"
+              }
+            },
+            {
+              "source": "supabase/tests/concurrency/fase_e204_group_concurrency_test.py:60-70",
+              "job": 152070903970,
+              "commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0",
+              "source_location": {
+                "path": "supabase/tests/concurrency/fase_e204_group_concurrency_test.py",
+                "kind": "line_range",
+                "start_line": 60,
+                "end_line": 70,
+                "source_commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0"
+              }
+            },
+            {
+              "source": "supabase/tests/concurrency/fase_e204_group_concurrency_test.py:83-86",
+              "job": 152070903970,
+              "commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0",
+              "source_location": {
+                "path": "supabase/tests/concurrency/fase_e204_group_concurrency_test.py",
+                "kind": "line_range",
+                "start_line": 83,
+                "end_line": 86,
+                "source_commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0"
+              }
+            }
+          ]
         },
         "rollback": {
           "status": "pending_applicability_and_evidence",
@@ -3835,8 +3923,45 @@
           "evidence": []
         },
         "concurrency": {
-          "status": "pending_applicability_and_evidence",
-          "evidence": []
+          "status": "verified_prior_assertion",
+          "evidence": [
+            {
+              "source": "supabase/tests/concurrency/fase_e1b31_financial_rpcs_concurrency_test.py:35-36",
+              "job": 152070903970,
+              "commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0",
+              "source_location": {
+                "path": "supabase/tests/concurrency/fase_e1b31_financial_rpcs_concurrency_test.py",
+                "kind": "line_range",
+                "start_line": 35,
+                "end_line": 36,
+                "source_commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0"
+              }
+            },
+            {
+              "source": "supabase/tests/concurrency/fase_e1b31_financial_rpcs_concurrency_test.py:47-69",
+              "job": 152070903970,
+              "commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0",
+              "source_location": {
+                "path": "supabase/tests/concurrency/fase_e1b31_financial_rpcs_concurrency_test.py",
+                "kind": "line_range",
+                "start_line": 47,
+                "end_line": 69,
+                "source_commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0"
+              }
+            },
+            {
+              "source": "supabase/tests/concurrency/fase_e1b31_financial_rpcs_concurrency_test.py:120-132",
+              "job": 152070903970,
+              "commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0",
+              "source_location": {
+                "path": "supabase/tests/concurrency/fase_e1b31_financial_rpcs_concurrency_test.py",
+                "kind": "line_range",
+                "start_line": 120,
+                "end_line": 132,
+                "source_commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0"
+              }
+            }
+          ]
         },
         "rollback": {
           "status": "verified_prior_assertion",
@@ -3944,8 +4069,45 @@
           "evidence": []
         },
         "concurrency": {
-          "status": "pending_applicability_and_evidence",
-          "evidence": []
+          "status": "verified_prior_assertion",
+          "evidence": [
+            {
+              "source": "supabase/tests/concurrency/fase_e1b31_financial_rpcs_concurrency_test.py:30-34",
+              "job": 152070903970,
+              "commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0",
+              "source_location": {
+                "path": "supabase/tests/concurrency/fase_e1b31_financial_rpcs_concurrency_test.py",
+                "kind": "line_range",
+                "start_line": 30,
+                "end_line": 34,
+                "source_commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0"
+              }
+            },
+            {
+              "source": "supabase/tests/concurrency/fase_e1b31_financial_rpcs_concurrency_test.py:47-69",
+              "job": 152070903970,
+              "commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0",
+              "source_location": {
+                "path": "supabase/tests/concurrency/fase_e1b31_financial_rpcs_concurrency_test.py",
+                "kind": "line_range",
+                "start_line": 47,
+                "end_line": 69,
+                "source_commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0"
+              }
+            },
+            {
+              "source": "supabase/tests/concurrency/fase_e1b31_financial_rpcs_concurrency_test.py:111-122",
+              "job": 152070903970,
+              "commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0",
+              "source_location": {
+                "path": "supabase/tests/concurrency/fase_e1b31_financial_rpcs_concurrency_test.py",
+                "kind": "line_range",
+                "start_line": 111,
+                "end_line": 122,
+                "source_commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0"
+              }
+            }
+          ]
         },
         "rollback": {
           "status": "verified_prior_assertion",
@@ -4146,8 +4308,57 @@
           "evidence": []
         },
         "concurrency": {
-          "status": "pending_applicability_and_evidence",
-          "evidence": []
+          "status": "verified_prior_assertion",
+          "evidence": [
+            {
+              "source": "supabase/tests/concurrency/fase_e204_group_concurrency_test.py:51-52",
+              "job": 152070903970,
+              "commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0",
+              "source_location": {
+                "path": "supabase/tests/concurrency/fase_e204_group_concurrency_test.py",
+                "kind": "line_range",
+                "start_line": 51,
+                "end_line": 52,
+                "source_commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0"
+              }
+            },
+            {
+              "source": "supabase/tests/concurrency/fase_e204_group_concurrency_test.py:60-70",
+              "job": 152070903970,
+              "commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0",
+              "source_location": {
+                "path": "supabase/tests/concurrency/fase_e204_group_concurrency_test.py",
+                "kind": "line_range",
+                "start_line": 60,
+                "end_line": 70,
+                "source_commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0"
+              }
+            },
+            {
+              "source": "supabase/tests/concurrency/fase_e204_group_concurrency_test.py:79-86",
+              "job": 152070903970,
+              "commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0",
+              "source_location": {
+                "path": "supabase/tests/concurrency/fase_e204_group_concurrency_test.py",
+                "kind": "line_range",
+                "start_line": 79,
+                "end_line": 86,
+                "source_commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0"
+              }
+            },
+            {
+              "source": "supabase/tests/concurrency/fase_e204_group_concurrency_test.py:110-117",
+              "job": 152070903970,
+              "commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0",
+              "source_location": {
+                "path": "supabase/tests/concurrency/fase_e204_group_concurrency_test.py",
+                "kind": "line_range",
+                "start_line": 110,
+                "end_line": 117,
+                "source_commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0"
+              }
+            }
+          ]
         },
         "rollback": {
           "status": "verified_prior_assertion",
@@ -4336,8 +4547,21 @@
           "evidence": []
         },
         "concurrency": {
-          "status": "pending_applicability_and_evidence",
-          "evidence": []
+          "status": "verified_prior_assertion",
+          "evidence": [
+            {
+              "source": "supabase/tests/concurrency/fase_e1b32_compound_concurrency_test.py:43-53",
+              "job": 152070903970,
+              "commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0",
+              "source_location": {
+                "path": "supabase/tests/concurrency/fase_e1b32_compound_concurrency_test.py",
+                "kind": "line_range",
+                "start_line": 43,
+                "end_line": 53,
+                "source_commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0"
+              }
+            }
+          ]
         },
         "rollback": {
           "status": "verified_prior_assertion",
@@ -4484,8 +4708,33 @@
           "evidence": []
         },
         "concurrency": {
-          "status": "pending_applicability_and_evidence",
-          "evidence": []
+          "status": "verified_prior_assertion",
+          "evidence": [
+            {
+              "source": "supabase/tests/concurrency/fase_e1b32_compound_concurrency_test.py:28-31",
+              "job": 152070903970,
+              "commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0",
+              "source_location": {
+                "path": "supabase/tests/concurrency/fase_e1b32_compound_concurrency_test.py",
+                "kind": "line_range",
+                "start_line": 28,
+                "end_line": 31,
+                "source_commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0"
+              }
+            },
+            {
+              "source": "supabase/tests/concurrency/fase_e1b32_compound_concurrency_test.py:47-53",
+              "job": 152070903970,
+              "commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0",
+              "source_location": {
+                "path": "supabase/tests/concurrency/fase_e1b32_compound_concurrency_test.py",
+                "kind": "line_range",
+                "start_line": 47,
+                "end_line": 53,
+                "source_commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0"
+              }
+            }
+          ]
         },
         "rollback": {
           "status": "pending_applicability_and_evidence",
@@ -5021,8 +5270,21 @@
           "evidence": []
         },
         "concurrency": {
-          "status": "pending_applicability_and_evidence",
-          "evidence": []
+          "status": "verified_prior_assertion",
+          "evidence": [
+            {
+              "source": "supabase/tests/concurrency/fase_e204_group_concurrency_test.py:108-117",
+              "job": 152070903970,
+              "commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0",
+              "source_location": {
+                "path": "supabase/tests/concurrency/fase_e204_group_concurrency_test.py",
+                "kind": "line_range",
+                "start_line": 108,
+                "end_line": 117,
+                "source_commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0"
+              }
+            }
+          ]
         },
         "rollback": {
           "status": "pending_applicability_and_evidence",
@@ -5476,8 +5738,21 @@
           "evidence": []
         },
         "concurrency": {
-          "status": "pending_applicability_and_evidence",
-          "evidence": []
+          "status": "verified_prior_assertion",
+          "evidence": [
+            {
+              "source": "supabase/tests/concurrency/fase_e204_group_concurrency_test.py:118-125",
+              "job": 152070903970,
+              "commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0",
+              "source_location": {
+                "path": "supabase/tests/concurrency/fase_e204_group_concurrency_test.py",
+                "kind": "line_range",
+                "start_line": 118,
+                "end_line": 125,
+                "source_commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0"
+              }
+            }
+          ]
         },
         "rollback": {
           "status": "verified_prior_assertion",
@@ -5643,8 +5918,21 @@
           "evidence": []
         },
         "concurrency": {
-          "status": "pending_applicability_and_evidence",
-          "evidence": []
+          "status": "verified_prior_assertion",
+          "evidence": [
+            {
+              "source": "supabase/tests/concurrency/fase_e201_operational_concurrency_test.py:32-44",
+              "job": 152070903970,
+              "commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0",
+              "source_location": {
+                "path": "supabase/tests/concurrency/fase_e201_operational_concurrency_test.py",
+                "kind": "line_range",
+                "start_line": 32,
+                "end_line": 44,
+                "source_commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0"
+              }
+            }
+          ]
         },
         "rollback": {
           "status": "pending_applicability_and_evidence",
@@ -5734,8 +6022,21 @@
           "evidence": []
         },
         "concurrency": {
-          "status": "pending_applicability_and_evidence",
-          "evidence": []
+          "status": "verified_prior_assertion",
+          "evidence": [
+            {
+              "source": "supabase/tests/concurrency/fase_e1b32_compound_concurrency_test.py:32-35",
+              "job": 152070903970,
+              "commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0",
+              "source_location": {
+                "path": "supabase/tests/concurrency/fase_e1b32_compound_concurrency_test.py",
+                "kind": "line_range",
+                "start_line": 32,
+                "end_line": 35,
+                "source_commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0"
+              }
+            }
+          ]
         },
         "rollback": {
           "status": "verified_prior_assertion",
@@ -5936,8 +6237,33 @@
           "evidence": []
         },
         "concurrency": {
-          "status": "pending_applicability_and_evidence",
-          "evidence": []
+          "status": "verified_prior_assertion",
+          "evidence": [
+            {
+              "source": "supabase/tests/concurrency/fase_e1b4_allocation_gate_concurrency_test.py:41-49",
+              "job": 152070903970,
+              "commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0",
+              "source_location": {
+                "path": "supabase/tests/concurrency/fase_e1b4_allocation_gate_concurrency_test.py",
+                "kind": "line_range",
+                "start_line": 41,
+                "end_line": 49,
+                "source_commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0"
+              }
+            },
+            {
+              "source": "supabase/tests/concurrency/fase_e1b4_allocation_gate_concurrency_test.py:63-67",
+              "job": 152070903970,
+              "commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0",
+              "source_location": {
+                "path": "supabase/tests/concurrency/fase_e1b4_allocation_gate_concurrency_test.py",
+                "kind": "line_range",
+                "start_line": 63,
+                "end_line": 67,
+                "source_commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0"
+              }
+            }
+          ]
         },
         "rollback": {
           "status": "verified_prior_assertion",
@@ -6192,8 +6518,45 @@
           "evidence": []
         },
         "concurrency": {
-          "status": "pending_applicability_and_evidence",
-          "evidence": []
+          "status": "verified_prior_assertion",
+          "evidence": [
+            {
+              "source": "supabase/tests/concurrency/fase_e1b31_financial_rpcs_concurrency_test.py:39-40",
+              "job": 152070903970,
+              "commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0",
+              "source_location": {
+                "path": "supabase/tests/concurrency/fase_e1b31_financial_rpcs_concurrency_test.py",
+                "kind": "line_range",
+                "start_line": 39,
+                "end_line": 40,
+                "source_commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0"
+              }
+            },
+            {
+              "source": "supabase/tests/concurrency/fase_e1b31_financial_rpcs_concurrency_test.py:47-69",
+              "job": 152070903970,
+              "commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0",
+              "source_location": {
+                "path": "supabase/tests/concurrency/fase_e1b31_financial_rpcs_concurrency_test.py",
+                "kind": "line_range",
+                "start_line": 47,
+                "end_line": 69,
+                "source_commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0"
+              }
+            },
+            {
+              "source": "supabase/tests/concurrency/fase_e1b31_financial_rpcs_concurrency_test.py:129-146",
+              "job": 152070903970,
+              "commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0",
+              "source_location": {
+                "path": "supabase/tests/concurrency/fase_e1b31_financial_rpcs_concurrency_test.py",
+                "kind": "line_range",
+                "start_line": 129,
+                "end_line": 146,
+                "source_commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0"
+              }
+            }
+          ]
         },
         "rollback": {
           "status": "pending_applicability_and_evidence",
