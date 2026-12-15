@@ -70,3 +70,43 @@ Flutter 152957850379 confirmou os dois marcadores individuais e 1529 testes tota
 ## Ensaios H17/H18 — candidatos, não executados
 
 Dois passageiros fictícios homônimos com documentos distintos, duas passagens de um dia a 12345 centavos cada. H17: uma passagem quitada e outra sem pagamento; reabrir, conferir duas identidades, uma passagem e um passageiro com pendência financeira, saldo 12345; quitar a segunda, reabrir e conferir zero pendências, duas identidades e registro original intacto. H18 em fixture separada: registrar as duas passagens na mesma data civil, primeira quitada e segunda com dois recebimentos de 6000 e 6345 na mesma data; reabrir, conferir duas passagens, dois cadastros, três transações e 24690 centavos, nenhuma ocorrência na data seguinte. Testes candidatos em test/unit/r612_passage_passenger_query_persistence_test.dart, armazenamento simulado; H01–H16 preservados, total proposto 54 verificações físicas, zero comprovadas. Nenhuma prova física ou nova homologação integrada.
+
+
+## Homologação automatizada H15–H18 e ficha consolidada — 76f52ec (15/12/2026)
+
+Baseline 76f52ec7a9a8ac7b6674f4c2eac0b27b75ff6004: onze jobs aprovados; Flutter 152972586186, 1531 testes e marcadores individuais H15–H18. Aprovação automatizada com SharedPreferences simulado, não execução física. Inventários conferidos no CI deste SHA (hashes de manifesto, não hashes de binários):
+
+| Plataforma | Job | Arquivos | Bytes | SHA-256 do manifesto |
+|---|---:|---:|---:|---|
+| Android | 152972586898 | 1 | 175451857 | 654f5be0ee43970300c4878c66c3d4b411329e702d55d3991c37aaf563ecc863 |
+| Web | 152972586708 | 42 | 45520667 | d761a08c257a30a4f7f8fe3f17e3a395270678d3d2253f0e686cc798204f9222 |
+| Windows | 152972586884 | 19 | 193103516 | 4a017f759919e3acd847fb3ffe27d2e6f2c8cc6b56b21d7f7d3bcee05d92193e |
+
+### Registro único de execução física (54 casos, 0 comprovados)
+
+Usar os cenários detalhados nas seções anteriores. Cada célula deve permanecer Pendente até coleta real. Executar H01–H08 como cenário familiar; H09–H10 e H11–H12 em fixtures independentes; H13–H18 conforme as fixtures separadas indicadas. Não misturar totais de cenários diferentes. Registrar resultado observado antes/depois de cada reabertura solicitada e uma evidência sanitizada por caso.
+
+| Caso | Ação | Resultado esperado resumido | Android | Web | Windows |
+|---|---|---|---|---|---|
+| H01 | Abrir aplicativo identificado | Inicialização sem falha | Pendente | Pendente | Pendente |
+| H02 | Criar evento/veículo local do cenário familiar | 2 dias; 3 assentos por dia | Pendente | Pendente | Pendente |
+| H03 | Cadastrar grupo familiar | 5 pessoas únicas; 2 vínculos Colo | Pendente | Pendente | Pendente |
+| H04 | Registrar recebimento do grupo | 74070 centavos; 6 destinações; saldo 0 | Pendente | Pendente | Pendente |
+| H05 | Alocar grupo | 8 alocações; 3 assentos e 4 pessoas/dia | Pendente | Pendente | Pendente |
+| H06 | Conferir consumidores | Financeiro, ocupação, check-in e lista coerentes | Pendente | Pendente | Pendente |
+| H07 | Fechar/reabrir cenário familiar | Mesmas identidades, vínculos, valores e alocações | Pendente | Pendente | Pendente |
+| H08 | Conferir operação local após reabertura | Modo local preservado | Pendente | Pendente | Pendente |
+| H09 | Cenário independente, pagamento um centavo a menor | Dia 1 alocado; dia 2 sem alocação; saldo 1 após reabrir | Pendente | Pendente | Pendente |
+| H10 | Completar um centavo e alocar | 24690; saldo 0; 2 registros; uma alocação por dia | Pendente | Pendente | Pendente |
+| H11 | Realocar em cenário de dois veículos | Cancelamento sem mudança; origem histórica e destino ativo após confirmação | Pendente | Pendente | Pendente |
+| H12 | Desistir no destino e reabrir | 2 históricos; 0 assentos; 12345 preservados; saldo 0 | Pendente | Pendente | Pendente |
+| H13 | Presença/ausência em dois dias e reversão | 4 estados iniciais; só volta do dia 1 revertida; demais intactos após reabrir | Pendente | Pendente | Pendente |
+| H14 | Desistir da alocação do segundo dia | Dia 1 ativo; dia 2 histórico; 0 assentos dia 2; finanças intactas | Pendente | Pendente | Pendente |
+| H15 | Receber Pix e espécie em datas distintas | 24690; 2 transações; 1 passagem/beneficiário; filtro espécie 12345; registros intactos | Pendente | Pendente | Pendente |
+| H16 | Rejeitar destinação de 12346 para recebimento 12345 | Original 12345, saldo pendente 12345, nenhuma transação nova após reabrir | Pendente | Pendente | Pendente |
+| H17 | Consultar homônimos e quitar segunda passagem | 2 identidades; 1 pendência passa a 0; total 24690; original intacto após reabrir | Pendente | Pendente | Pendente |
+| H18 | Consultar cadastros e recebimentos na mesma data | 2 passagens, 2 cadastros, 3 transações, 24690; data seguinte vazia após reabrir | Pendente | Pendente | Pendente |
+
+### Registro da sessão por plataforma
+
+Preencher uma ficha independente por dispositivo/execução: plataforma e versão do SO/navegador; data/hora; identificador fictício do operador/dispositivo; SHA comprovado do código; origem do artefato; hash calculado do APK ou manifesto dos arquivos locais; identificação da fixture; caso Hxx; resultado observado com valores/identidades sintéticas; referência de evidência sanitizada; estado (Pendente, Aprovado, Reprovado, Impedido); impedimento e ação subsequente, quando aplicável. Sem origem comprovada, marcar Impedido e não atribuir identidade com o CI. A ausência de falha sem evidência não constitui aprovação. Encerrar somente o caso efetivamente comprovado; callback e publicação permanecem fora deste ensaio local.
