@@ -24,3 +24,18 @@ Flutter job 152776259909: quatro novos casos financeiros e 1522 testes totais ap
 Candidato `tool/r6/r612_artifact_inventory.py`: lê um APK ou diretório de build Web/Windows e emite JSON com caminhos relativos, tamanhos e SHA-256 de arquivos em ordem determinística. O SHA de origem é declarado pelo operador e não prova procedência ou assinatura do build. Executar somente sobre artefatos locais concluídos, sem alterações concorrentes, e salvar a saída fora do diretório inventariado. Não inclui conteúdo de arquivos; não publicar o inventário se os nomes revelarem dados sensíveis. Sem rede ou alteração de artefatos.
 
 Uso: `python tool/r6/r612_artifact_inventory.py <android|web|windows> <artefato-local> <SHA-completo>`; testes: `python tool/r6/r612_artifact_inventory_test.py`. Seis testes em arquivos fictícios executados localmente: hash APK, ordem Web, mudança de bytes Windows, diretório vazio, tipo inválido, SHA curto. Não valida formato interno do APK, executável, inicialização ou callback. A confirmação de identidade dos blobs testados será registrada na revisão do candidato.
+
+
+## Revisão independente e preparação do ensaio local — 15/12/2026
+
+Candidato 4188e7b: seis testes reexecutados em cópias temporárias com blobs Git idênticos (script e1caa521a49e6b9e0c14c160c3ab54352af59b95; suíte original 22b5b42bfa09e87c4c5f2c34a8f4f2a290060122). Resultado 6/6. Quatro casos adicionais executados: binário de 1048832 bytes com arquivo vazio, mesmo build em duas pastas, JSON válido via CLI e erro CLI sem inventário. Resultado total 10/10; blob da suíte executada 5e4257f6cd70d0d8661690394671c671f16bea8a. Script de inventário inalterado.
+
+O workflow Flutter atual compila, mas não contém etapa de upload dos artefatos desses builds. Não pressupor que os binários do CI estejam disponíveis para download. Inventariar builds locais já existentes apenas se a origem puder ser documentada; caso contrário, registrar origem desconhecida e não atribuir SHA por suposição. Não publicar aplicativos nem iniciar build redundante nesta sessão.
+
+| Plataforma | Caminho local padrão a conferir | Prova posterior |
+|---|---|---|
+| Android | build/app/outputs/flutter-apk/app-debug.apk | Instalação e abertura no dispositivo autorizado |
+| Web | build/web | Servir localmente e testar navegação |
+| Windows | build/windows/x64/runner/Debug | Executar o aplicativo completo, com DLLs e dados |
+
+Com o artefato já compilado e SHA de origem conhecido, executar a ferramenta de inventário; guardar o JSON fora do diretório de build. No ensaio local usar somente dados fictícios: criar evento de dois dias, veículo, passageiros adulto/menor/estudante/Colo, registrar valores em centavos, consultar ocupação e reiniciar o app para confirmar persistência. Registrar resultado real de cada ação, distinguindo simulação local de integração remota. O callback interativo exige ensaio separado no ambiente autorizado; não alterar configurações hospedadas. Nenhum artefato real, dispositivo ou execução Flutter validado nesta sessão.

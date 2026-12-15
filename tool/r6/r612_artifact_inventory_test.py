@@ -1,6 +1,9 @@
 import hashlib
+import json
 from pathlib import Path
 import tempfile
+import subprocess
+import sys
 import unittest
 
 from r612_artifact_inventory import inventory
@@ -52,6 +55,46 @@ class ArtifactInventoryTest(unittest.TestCase):
     def test_short_commit_rejected(self):
         with self.assertRaisesRegex(ValueError, "full lowercase Git SHA"):
             inventory("web", self.root, "abc")
+
+
+    def test_multiblock_binary_with_empty_file(self):
+        payload = bytes(range(256)) * 4097
+        (self.root / "large.bin").write_bytes(payload)
+        (self.root / "empty.bin").write_bytes(b"")
+        result = inventory("web", self.root, SHA)
+        self.assertEqual(result["total_bytes"], len(payload))
+        self.assertEqual(result["files"], [
+            {"path": "empty.bin", "bytes": 0,
+             "sha256": hashlib.sha256(b"").hexdigest()},
+            {"path": "large.bin", "bytes": len(payload),
+             "sha256": hashlib.sha256(payload).hexdigest()},
+        ])
+
+    def test_same_build_in_two_locations_has_same_inventory(self):
+        for name in ("first", "second"):
+            directory = self.root / name
+            directory.mkdir()
+            (directory / "index.html").write_bytes(b"same build")
+        self.assertEqual(inventory("web", self.root / "first", SHA),
+                         inventory("web", self.root / "second", SHA))
+
+    def test_cli_success_outputs_json(self):
+        apk = self.root / "app.apk"
+        apk.write_bytes(b"synthetic apk")
+        script = Path(__file__).with_name("r612_artifact_inventory.py")
+        result = subprocess.run([sys.executable, str(script), "android",
+                                 str(apk), SHA], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stderr, "")
+        self.assertEqual(json.loads(result.stdout), inventory("android", apk, SHA))
+
+    def test_cli_failure_does_not_output_inventory(self):
+        script = Path(__file__).with_name("r612_artifact_inventory.py")
+        result = subprocess.run([sys.executable, str(script), "web",
+                                 str(self.root), SHA], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("empty artifact", result.stderr)
 
 
 if __name__ == "__main__":
