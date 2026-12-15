@@ -34,6 +34,10 @@ jobs:
       - name: Test
         run: flutter test
 
+      - name: R6.12 offline artifact inventory tests
+        if: github.ref == 'refs/heads/sct/r5-integrated'
+        run: python tool/r6/r612_artifact_inventory_test.py
+
       - name: R3.6-E Web simulation contract
         if: github.ref == 'refs/heads/sct/supabase-integracao-final' || github.ref == 'refs/heads/sct/r36f2-preflight' || github.ref == 'refs/heads/sct/r36f3-preflight' || (github.ref == 'refs/heads/sct/r36f4-preflight' || (github.ref == 'refs/heads/sct/android-web-windows' || github.ref == 'refs/heads/cursor/r36f4-native-transport-9b59' || (github.ref == 'refs/heads/sct/beta-inapp-only' || github.ref == 'refs/heads/sct/r5-integrated')))
         run: |
@@ -164,6 +168,24 @@ jobs:
       - name: Compile without external credentials
         if: matrix.platform != 'android'
         run: ${{ matrix.command }}
+
+      - name: R6.12 record compiled artifact inventory
+        if: github.ref == 'refs/heads/sct/r5-integrated'
+        shell: bash
+        env:
+          SCT_PLATFORM: ${{ matrix.platform }}
+          PYTHONUTF8: '1'
+        run: |
+          set -euo pipefail
+          case "$SCT_PLATFORM" in
+            android) artifact=build/app/outputs/flutter-apk/app-debug.apk ;;
+            web) artifact=build/web ;;
+            windows) artifact=build/windows/x64/runner/Debug ;;
+            *) exit 1 ;;
+          esac
+          manifest="$RUNNER_TEMP/sct-artifact-${SCT_PLATFORM}.json"
+          python tool/r6/r612_artifact_inventory.py "$SCT_PLATFORM" "$artifact" "$GITHUB_SHA" > "$manifest"
+          python -c 'import hashlib,json,sys; from pathlib import Path; d=json.loads(Path(sys.argv[1]).read_text(encoding="utf-8")); canonical=json.dumps(d,sort_keys=True,ensure_ascii=True,separators=(",",":")).encode("utf-8"); print("R612_ARTIFACT_INVENTORY platform={} commit={} files={} bytes={} manifest_sha256={}".format(d["platform"],d["declared_source_commit"],d["file_count"],d["total_bytes"],hashlib.sha256(canonical).hexdigest()))' "$manifest"
 
   # Job Supabase desativado até a v2 conectar ao banco novamente.
   # Ver supabase/tests/database_security_test.sql quando reativar.
