@@ -472,7 +472,8 @@ SELECT throws_ok(
 RESET ROLE;
 SELECT ok(
     (SELECT jsonb_array_length(b.snapshot->'days') = 2
-        AND jsonb_array_length(b.snapshot->'allocations') = 1
+        -- A fixture has two historical allocation rows for this passenger.
+        AND jsonb_array_length(b.snapshot->'allocations') = 2
         AND jsonb_array_length(b.snapshot->'checkins') = 1
         AND jsonb_typeof(b.snapshot->'finance') = 'object'
         AND b.snapshot = s.snapshot
