@@ -65,3 +65,8 @@ Cenário independente: adulto em dois dias, tarifa 12345 centavos, primeiro rece
 ## Resultado automatizado H15/H16 — ab87c24 (15/12/2026)
 
 Flutter 152957850379 confirmou os dois marcadores individuais e 1529 testes totais. Os cenários de recebimentos por data e rejeição de destinação excessiva passaram em armazenamento simulado. O checkpoint integrado não foi homologado (Realtime reprovado antes da série CAPTURE); não há execução física ou validação dos bytes de comprovantes. H01–H16 em três plataformas: 48 verificações físicas pendentes. Baseline verde 3e20532 e R6.12-G preservadas.
+
+
+## Ensaios H17/H18 — candidatos, não executados
+
+Dois passageiros fictícios homônimos com documentos distintos, duas passagens de um dia a 12345 centavos cada. H17: uma passagem quitada e outra sem pagamento; reabrir, conferir duas identidades, uma passagem e um passageiro com pendência financeira, saldo 12345; quitar a segunda, reabrir e conferir zero pendências, duas identidades e registro original intacto. H18 em fixture separada: registrar as duas passagens na mesma data civil, primeira quitada e segunda com dois recebimentos de 6000 e 6345 na mesma data; reabrir, conferir duas passagens, dois cadastros, três transações e 24690 centavos, nenhuma ocorrência na data seguinte. Testes candidatos em test/unit/r612_passage_passenger_query_persistence_test.dart, armazenamento simulado; H01–H16 preservados, total proposto 54 verificações físicas, zero comprovadas. Nenhuma prova física ou nova homologação integrada.
