@@ -20,7 +20,8 @@
     "2026-12-15 / a6028be: eight routines reviewed against explicit historical assertions in six pgTAP suites; all six suite blobs identical at the approved source SHA 48c0355 and a6028be, all six paths individually reported ok by job 152070903970. Added 18 historical behavioral dimension links and 26 exact line-range references; no new runtime execution, no individual final homologation. Positive assertions are scoped to tested business behaviors; negative and isolation assertions to the particular tested input/scope; rollback here means unchanged measured counts/sums after rejected operations, not proof of every possible transactional rollback. Synthetic SQL claims are not signed HTTP session evidence. No exemptions, no changes to definition hashes or ACL, no promotion of M84.",
     "2026-12-15 / 4bf7483: six routines reviewed against four approved historical pgTAP suites, identical blobs at 48c0355 and 4bf7483, each suite reported ok in job 152070903970. Added 13 historical business dimensions and 18 exact source ranges. Rollback evidence is limited to measured unchanged records/values after rejection; pass() markers for the two finance atomicity cases are supported by actual preceding DO assertions that raise on unexpected success or inconsistent state. No new runtime proof, no definitive homologation, no exemptions, no change to production code, ACLs, definitions or migration history.",
     "2026-12-15 / 68d461c: ten operational routines reviewed against four historical pgTAP suites reported ok in job 152070903970, identical suite blobs at 48c0355 and 68d461c. Added 20 business dimension links and 27 exact line-range references. Includes family allocation and relocation, substitution, collective withdrawal, pickup persistence and independent attendance directions. Rollback links describe measured preservation after rejected operations only; attendance outcome assertion checks returned values, reversal separately checks persisted directions. No concurrency, revocation or definitive individual homologation inferred. No new runtime execution or production change.",
-    "2026-12-15 / 0b50f68: six routines reviewed against five historical pgTAP suites reported ok in job 152070903970; identical suite blobs at 48c0355 and 0b50f68. Added 12 business dimensions and 20 exact line-range references covering vehicle and stop edits, team assignments, passage creation, event tariff edits, deletion impact and archived-event listing. Rollback scope limited to observed unchanged state. Event creation in a fixture alone not promoted to a dedicated verified dimension. No new runtime execution, no final individual homologation, no exemptions or production changes."
+    "2026-12-15 / 0b50f68: six routines reviewed against five historical pgTAP suites reported ok in job 152070903970; identical suite blobs at 48c0355 and 0b50f68. Added 12 business dimensions and 20 exact line-range references covering vehicle and stop edits, team assignments, passage creation, event tariff edits, deletion impact and archived-event listing. Rollback scope limited to observed unchanged state. Event creation in a fixture alone not promoted to a dedicated verified dimension. No new runtime execution, no final individual homologation, no exemptions or production changes.",
+    "2026-12-15 / 3949476: three routines reviewed. Added 4 functional dimensions and 9 exact source ranges. Invitation lifecycle assertions from pgTAP job 152070903970 at 48c0355; event creation from actual J03 marker in Realtime job 152828976874 at d7378da, using repository mapping createEvent -> create_transport_event (lib/data/repositories/supabase_events_repository.dart lines 108-138). All three source blobs identical at current checkpoint. Evidence limited to tested functional outcomes; no new runtime execution, concurrency, revocation or definitive individual homologation. Team query dimensions and remaining identity workflows not promoted."
   ],
   "routines": [
     {
@@ -1275,12 +1276,62 @@
       "status": "pending_individual_homologation",
       "dimensions": {
         "positive": {
-          "status": "pending_applicability_and_evidence",
-          "evidence": []
+          "status": "verified_prior_assertion",
+          "evidence": [
+            {
+              "source": "supabase/tests/environment_invitations_etapa_b_test.sql:70-95",
+              "job": 152070903970,
+              "commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0",
+              "source_location": {
+                "path": "supabase/tests/environment_invitations_etapa_b_test.sql",
+                "kind": "line_range",
+                "start_line": 70,
+                "end_line": 95,
+                "source_commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0"
+              }
+            },
+            {
+              "source": "supabase/tests/environment_invitations_etapa_b_test.sql:106-119",
+              "job": 152070903970,
+              "commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0",
+              "source_location": {
+                "path": "supabase/tests/environment_invitations_etapa_b_test.sql",
+                "kind": "line_range",
+                "start_line": 106,
+                "end_line": 119,
+                "source_commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0"
+              }
+            },
+            {
+              "source": "supabase/tests/environment_invitations_etapa_b_test.sql:184-207",
+              "job": 152070903970,
+              "commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0",
+              "source_location": {
+                "path": "supabase/tests/environment_invitations_etapa_b_test.sql",
+                "kind": "line_range",
+                "start_line": 184,
+                "end_line": 207,
+                "source_commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0"
+              }
+            }
+          ]
         },
         "negative": {
-          "status": "pending_applicability_and_evidence",
-          "evidence": []
+          "status": "verified_prior_assertion",
+          "evidence": [
+            {
+              "source": "supabase/tests/environment_invitations_etapa_b_test.sql:121-131",
+              "job": 152070903970,
+              "commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0",
+              "source_location": {
+                "path": "supabase/tests/environment_invitations_etapa_b_test.sql",
+                "kind": "line_range",
+                "start_line": 121,
+                "end_line": 131,
+                "source_commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0"
+              }
+            }
+          ]
         },
         "isolation": {
           "status": "pending_applicability_and_evidence",
@@ -1828,8 +1879,33 @@
       "status": "pending_individual_homologation",
       "dimensions": {
         "positive": {
-          "status": "pending_applicability_and_evidence",
-          "evidence": []
+          "status": "verified_prior_assertion",
+          "evidence": [
+            {
+              "source": "tool/ci/r5_registration_journey.dart:26-32",
+              "job": 152828976874,
+              "commit": "d7378da2f03b3aaaa75070ed70653f19dec46311",
+              "source_location": {
+                "path": "tool/ci/r5_registration_journey.dart",
+                "kind": "line_range",
+                "start_line": 26,
+                "end_line": 32,
+                "source_commit": "d7378da2f03b3aaaa75070ed70653f19dec46311"
+              }
+            },
+            {
+              "source": "tool/ci/r5_registration_journey.dart:61-72",
+              "job": 152828976874,
+              "commit": "d7378da2f03b3aaaa75070ed70653f19dec46311",
+              "source_location": {
+                "path": "tool/ci/r5_registration_journey.dart",
+                "kind": "line_range",
+                "start_line": 61,
+                "end_line": 72,
+                "source_commit": "d7378da2f03b3aaaa75070ed70653f19dec46311"
+              }
+            }
+          ]
         },
         "negative": {
           "status": "pending_applicability_and_evidence",
@@ -4600,8 +4676,45 @@
       "status": "pending_individual_homologation",
       "dimensions": {
         "positive": {
-          "status": "pending_applicability_and_evidence",
-          "evidence": []
+          "status": "verified_prior_assertion",
+          "evidence": [
+            {
+              "source": "supabase/tests/environment_invitations_etapa_b_test.sql:97-104",
+              "job": 152070903970,
+              "commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0",
+              "source_location": {
+                "path": "supabase/tests/environment_invitations_etapa_b_test.sql",
+                "kind": "line_range",
+                "start_line": 97,
+                "end_line": 104,
+                "source_commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0"
+              }
+            },
+            {
+              "source": "supabase/tests/environment_invitations_etapa_b_test.sql:133-145",
+              "job": 152070903970,
+              "commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0",
+              "source_location": {
+                "path": "supabase/tests/environment_invitations_etapa_b_test.sql",
+                "kind": "line_range",
+                "start_line": 133,
+                "end_line": 145,
+                "source_commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0"
+              }
+            },
+            {
+              "source": "supabase/tests/environment_invitations_etapa_b_test.sql:210-226",
+              "job": 152070903970,
+              "commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0",
+              "source_location": {
+                "path": "supabase/tests/environment_invitations_etapa_b_test.sql",
+                "kind": "line_range",
+                "start_line": 210,
+                "end_line": 226,
+                "source_commit": "48c0355d952466677547c8a61519a5f3ae4d6dc0"
+              }
+            }
+          ]
         },
         "negative": {
           "status": "pending_applicability_and_evidence",
