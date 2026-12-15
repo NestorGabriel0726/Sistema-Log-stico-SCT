@@ -60,3 +60,16 @@ Flutter job 152790403799 aprovou o caso R612 local two-day family preserves fina
 Revisão a84e00a: 20/20 resumos estatísticos conferidos, 60 tentativas, 51 concluídas e nove canceladas. Inventário histórico 83/83 nomes, tamanhos e blobs Git; arquivos Python originais permanecem com blobs exatos. Novo candidato adiciona duas etapas à execução existente do Flutter CI, somente em sct/r5-integrated: (1) executar os dez testes offline de inventário após a suíte Flutter; (2) após cada build bem-sucedido Android/Web/Windows, gerar inventário no diretório temporário do runner e emitir R612_ARTIFACT_INVENTORY com plataforma, SHA declarado, número de arquivos, bytes e SHA-256 do JSON canônico (inclui SHA de origem e metadados; não é hash do binário nem assinatura de procedência). Não há upload, publicação, alteração de ambiente hospedado ou mudança de configuração do aplicativo. Não assumir disponibilidade do manifesto completo após encerramento do runner. Não exibir nomes ou conteúdos dos arquivos no log.
 
 Prova offline do corpo Bash da segunda etapa executada em Linux com script de inventário blob e1caa521a49e6b9e0c14c160c3ab54352af59b95 conferido: três caminhos de build fictícios produziram marcador e hash; diretório Web vazio rejeitado sem marcador. 4/4. Windows/Android runners reais e YAML completo ainda não executados neste candidato; Python nos runners deve ser confirmado no próximo CI. A suíte Python de dez casos não foi alterada nem repetida nesta rodada. O candidato permanece não integrado. Nenhum rerun de CAPTURE; nenhuma nova medição do banco.
+
+
+## R6.12-G homologada no escopo CI (72e23ae)
+
+Todos os três builds e inventários passaram. Flutter 1523, suíte Python 10/10 no CI. Manifestos:
+
+| Plataforma | Job | Arquivos | Bytes | SHA-256 do manifesto |
+|---|---:|---:|---:|---|
+| Android | 152807128415 | 1 | 175451857 | `7d31f391b26c2430b02207a35fab42bfc8d51d16c7393bbf52b7f4d0ca9b7f97` |
+| Web | 152807128457 | 42 | 45520667 | `ec81f361bc62660e2be8d79abe51e4627f4d4bbda232331ec57fd5b038ebe8e5` |
+| Windows | 152807128631 | 19 | 193103516 | `75565ca5f772a45b0b3d56567d7506a739ad2bee430df01397ba85b9e3d11ae8` |
+
+Ver [auditoria](r612-auditoria-sergio-20261215.md) e [ficha de ensaio físico](r612-app-physical-rehearsal.md). Não houve recuperação dos binários/manifestos completos nem instalação física nesta sessão. R6.12-H e callback permanecem pendentes.

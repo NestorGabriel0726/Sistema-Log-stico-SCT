@@ -115,3 +115,8 @@ Suite Python 10/10 reconfirmada no candidato 3595f1a, com hashes Git exatos. Nov
 ## Candidato de coleta de evidências dos builds
 
 Acrescentadas duas etapas ao Flutter CI existente, limitadas à branch de integração: suíte Python 10/10 esperada e três marcadores R612_ARTIFACT_INVENTORY após compilação. Prova offline do corpo Bash: 4/4 (três plataformas com fixtures e rejeição de diretório vazio). Execução real pendente; não confundir digest do manifesto com assinatura ou instalação do binário. Nenhum upload de binários ou alteração hospedada. 1523 Flutter, 1075 pgTAP, 83 migrations, volumes e oito segundos preservados. Sem atualização da branch nesta rodada.
+
+
+## Auditoria do relatório de Sérgio — 15/12/2026
+
+SHA 72e23ae: 5/6 workflows, 10/11 jobs. 1523 Flutter, 1075 pgTAP/46 suítes, 191 apontamentos, 103 contratos offline, dez testes Python no CI, 83/83 migrations (nomes/tamanhos/blobs). R6.12-G homologada no escopo CI: Android/Web/Windows 3/3 marcadores, hashes e jobs em [auditoria](r612-auditoria-sergio-20261215.md). R6.12-F aberta: warm histórico 57014 em 8006 ms; A/B/C/D, J11 e 14 paridades não alcançadas; M84 integrada/rollback e checker 12/12 aprovados. Baseline 387f704 preservada. Matriz 41/462, 49 referências, 421 dimensões pendentes, nenhuma homologação individual definitiva. Frentes independentes: [plano de reprodução descartável](r612-capture-controlled-reproduction-plan.md) e [ficha de ensaio dos aplicativos](r612-app-physical-rehearsal.md), ambos não executados. Callback, ensaios físicos, segunda cópia de backup e homologação final continuam pendentes. Sem alteração hospedada, sem CI adicional, sem R7/F5.

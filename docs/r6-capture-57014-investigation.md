@@ -183,3 +183,8 @@ Realtime 152790404994: verificador offline 12/12, M82 instalada 1170 ms (25013 l
 | D_m84_rollback | 3/3 | 5578.0 |
 
 Registro JSON ampliado para cinco séries completas: 60 tentativas, 51 concluídas, 9 canceladas; 65 registros de recursos, 30 componentes. A execução de2d3ec, que falhou antes das séries, permanece registrada separadamente na seção 14. Componente days histórico 3644.652 ms e 260200 buffers, sem leituras de disco. O padrão permanece semelhante aos checkpoints vermelhos anteriores; sem prova causal ou alteração no benchmark. Flutter 152790403799: 1523 testes, novo ensaio familiar aprovado; Database 152790403621: 1075 pgTAP/46 suítes. Preservar 387f704 como baseline integral verde. Nenhum rerun solicitado.
+
+
+## 18. Auditoria 72e23ae — falha antes das séries
+
+Realtime 152807129078: M82 instalada 1487 ms (25013 linhas/251 páginas), warm histórico 57014 em 8006 ms, R612_EARLY_COMPONENT read_only_no_snapshot_leak=true. As 12 operações A/B/C/D, J11 e 14 paridades não alcançadas; não incluir medições inexistentes no JSON das cinco séries completas. Checker 12/12 e M84 integrada/rollback aprovados. Sem causa comprovada, sem alteração especulativa. Relatório de Sérgio aceito no escopo da auditoria independente; testes locais dele não reexecutados. Plano proposto: [reprodução controlada](r612-capture-controlled-reproduction-plan.md). Sem novo CI.

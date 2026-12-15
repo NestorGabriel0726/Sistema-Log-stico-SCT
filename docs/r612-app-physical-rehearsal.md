@@ -1,0 +1,24 @@
+# R6.12-H — ficha de ensaio dos aplicativos (pendente)
+
+Este roteiro complementa a prova Flutter aprovada em 697df8b e 72e23ae, não a substitui nem representa execução física. A R6.12-G está homologada exclusivamente para os builds e marcadores do CI em 72e23ae. Ver [auditoria](r612-auditoria-sergio-20261215.md).
+
+## Pré-condições
+
+Operador e dispositivo autorizados, build identificado, versão/plataforma registradas, ambiente local e dados fictícios. Registrar a origem do artefato sem atribuir SHA desconhecido. Se o manifesto original não estiver disponível, não presumir identidade com o CI. Não usar dados reais, credenciais reais, ambiente hospedado ou publicação. A confirmação interativa de callback permanece separada e pendente de ambiente autorizado.
+
+## Critérios funcionais observáveis
+
+O cenário já aprovado com armazenamento simulado usa evento 10–11/07/2027, tarifa 12345 centavos, idade mínima 6 e veículo de 3 assentos. Adulto em dois dias; menor no primeiro; estudante no segundo; Colo isento e Colo pagante nos dois dias, nascimento 11/07/2021 e 10/07/2021 respectivamente, ambos vinculados ao adulto. Menor e estudante com responsável informado. Registro e pagamento em 01/07/2027. Seis destinações de 12345 centavos.
+
+| ID | Ação | Resultado esperado | Android | Web | Windows |
+|---|---|---|---|---|---|
+| H01 | Abrir build autorizado | Inicialização sem falha | Pendente | Pendente | Pendente |
+| H02 | Confirmar modo local e criar evento/veículo | Dois dias, três assentos por dia | Pendente | Pendente | Pendente |
+| H03 | Cadastrar grupo | Cinco passageiros únicos, dois vínculos Colo | Pendente | Pendente | Pendente |
+| H04 | Registrar pagamento fictício | 74070 centavos, seis destinações, saldo zero | Pendente | Pendente | Pendente |
+| H05 | Alocar passageiros | Oito alocações, três assentos e quatro pessoas por dia | Pendente | Pendente | Pendente |
+| H06 | Conferir consumidores | Financeiro, ocupação, métricas de check-in e lista coerentes | Pendente | Pendente | Pendente |
+| H07 | Fechar e reabrir | Mesmos dados, vínculos, valores e alocações | Pendente | Pendente | Pendente |
+| H08 | Conferir modo de operação após reabertura | Modo local preservado, sem escrita hospedada | Pendente | Pendente | Pendente |
+
+Para cada plataforma registrar data, versão do sistema, SHA conhecido do código, identificação do artefato local, resultado de cada ação, evidência sanitizada e impedimento. Não marcar aprovação por inferência de build ou teste automatizado. Não incluir informações pessoais nos registros. Encerrar apenas o escopo efetivamente comprovado. Nenhum caso físico foi executado nesta sessão.
