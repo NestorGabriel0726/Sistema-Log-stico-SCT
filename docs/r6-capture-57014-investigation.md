@@ -195,3 +195,18 @@ Realtime 152807129078: M82 instalada 1487 ms (25013 linhas/251 páginas), warm h
 Realtime 152997879599 / 49671877065, baseline 6/6 workflows e 11/11 jobs. Warm histórico: 5211 ms. Os braços A/B/C/D concluíram 12/12 operações reais, com 25013 linhas e 251 páginas por operação, máximo de 6595 ms e limite inalterado de 8000 ms. J11, 14 paridades M83, M84 integrada descartável e rollback exato passaram. O [inventário](r612-capture-benchmark-observations-20261215.json) agora contém 132 tentativas em 11 séries, 117 concluídas e 15 canceladas. A 11ª série contém as 12 medições, 13 amostras de contadores do runner e seis medições por componente. Nenhum resultado anterior foi substituído.
 
 Não houve prova causal do 57014 nem mudança no plano de reprodução. A stack descartável equivalente não estava disponível nesta sessão. O verde não autoriza reduzir critérios, aplicar M84 em São Paulo nem encerrar R6.12.
+
+## 12ª série — 5a44c30 (15/12/2026 BRT)
+
+[Realtime 153019045809 / 49677891234](https://github.com/NestorGabriel0726/Sistema-Log-stico-SCT/actions/runs/49677891234/job/153019045809): M82 instalada 1107 ms (25013 linhas / 251 páginas); controle histórico inicial 5982 ms; o posterior R612_CAPTURE_WARM cancelou em 8021 ms com 57014. As doze tentativas reais foram alcançadas:
+
+| Braço | Rodadas (ms) | Resultado |
+|---|---|---|
+| A, RLS original | 8009 / 8005 / 8005 | 0/3, três cancelamentos 57014 |
+| B, M83 identidade | 5394 / 5621 / 5351 | 3/3 |
+| C, M84 descartável | 4902 / 4923 / 4730 | 3/3 |
+| D, rollback | 5460 / 5408 / 5228 | 3/3 |
+
+As nove conclusões mantiveram 25013 linhas / 251 páginas. Verificador offline 12/12, distinto das operações reais 9/12. J11, 14 paridades M83, prova integrada descartável M84 e rollback exato passaram separadamente. O [inventário](r612-capture-benchmark-observations-20261215.json) preserva as 11 séries anteriores e agora soma **12 séries, 144 tentativas, 126 concluídas e 18 canceladas**. A extração registrou 13 janelas de recursos e seis medições por componente nesta série.
+
+Os diagnósticos do plano efetivo cancelaram tanto no modo custom (8042 ms) quanto no generic (8043 ms); trocar o modo não é correção demonstrada. Os componentes isolados não registraram leitura física de buffers; days foi 3158,762 ms no original e 524,117 ms com a identidade M82 (260200 vs. 75273 hits). Não somar os subplanos como se fossem uma abertura nem atribuir os contadores do runner exclusivamente ao PostgreSQL. Isso delimita o problema no custo do caminho histórico, mas não estabelece a causa da oscilação. O plano controlado permanece aberto, sem stack descartável comparável disponível nesta sessão. Baseline verde a0f172b preservada; sem mudança de timeout, volume, autenticação ou workflow.

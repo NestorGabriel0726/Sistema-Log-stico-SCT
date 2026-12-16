@@ -2893,15 +2893,29 @@ class LocalAppStore extends ChangeNotifier {
       return const StoreResult.error('Selecione ao menos um dia.');
     }
     final current = _passengers[i];
+    final selectedDays = dayIds.toSet();
+    if (selectedDays.any((id) => dayById(id)?.eventId != current.eventId)) {
+      return const StoreResult.error('Selecione apenas dias deste evento.');
+    }
     final passage = passageById(current.passageId);
     if (passage == null) {
       return const StoreResult.error('Passagem não encontrada.');
     }
+    final removedDays = current.dayIds.toSet().difference(selectedDays);
+    if (removedDays.isNotEmpty &&
+        _allocations.any(
+          (a) => a.passengerId == passengerId && removedDays.contains(a.dayId),
+        )) {
+      return const StoreResult.error(
+        'Não é possível remover dias com histórico de alocação.',
+      );
+    }
+    final normalizedDays = selectedDays.toList();
     final drafts = passage.passengerIds
         .map(passengerById)
         .whereType<Passenger>()
         .map((p) {
-          final days = p.id == passengerId ? dayIds : p.dayIds;
+          final days = p.id == passengerId ? normalizedDays : p.dayIds;
           return PassengerDraft(
             id: p.id,
             name: p.name,
@@ -2924,7 +2938,7 @@ class LocalAppStore extends ChangeNotifier {
     final daysErr = _validateResponsibleDayCoverage(passengers: drafts);
     if (daysErr != null) return daysErr;
 
-    _passengers[i] = current.copyWith(dayIds: dayIds);
+    _passengers[i] = current.copyWith(dayIds: normalizedDays);
     _log(current.eventId, 'Dias de ${current.name} atualizados.');
     _changed();
     return const StoreResult.ok();
