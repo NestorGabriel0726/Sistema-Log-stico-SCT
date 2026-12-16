@@ -30,6 +30,7 @@ void main() {
     int localCapacity = 4,
     int physicalCapacity = 4,
     int fare = 3150,
+    bool adultIncludesSecondDay = true,
   }) {
     final created = store.createEvent(
       theme: 'E3 capacidade',
@@ -64,7 +65,7 @@ void main() {
     final passage = store.createPassage(
       eventId: eventId,
       buyerName: 'Família E3',
-      paidCents: fare * 2,
+      paidCents: adultIncludesSecondDay ? fare * 2 : fare,
       method: PaymentMethod.pix,
       confirmBypass: true,
       registrationDate: CivilDate.parse('2026-11-20'),
@@ -76,18 +77,19 @@ void main() {
           dayId: day1,
           amountCents: fare,
         ),
-        PaymentAllocationSpec(
-          passengerDraftIndex: 0,
-          dayId: day2,
-          amountCents: fare,
-        ),
+        if (adultIncludesSecondDay)
+          PaymentAllocationSpec(
+            passengerDraftIndex: 0,
+            dayId: day2,
+            amountCents: fare,
+          ),
       ],
       passengers: [
         PassengerDraft(
           id: 'draft-resp-e3',
           name: 'João Responsável',
           category: PassengerCategory.adult,
-          dayIds: [day1, day2],
+          dayIds: [day1, if (adultIncludesSecondDay) day2],
         ),
       ],
     );
@@ -557,24 +559,14 @@ void main() {
       '15) COLO com dia fora dos dias do responsável: bloqueado no cadastro',
       () {
         final store = signedStore();
-        final s = seedFixture(store);
+        final s = seedFixture(store, adultIncludesSecondDay: false);
         final adult = store.passengerById(s.adultId)!;
         final passage = store.passageById(s.passageId)!;
-        final updated = store.updatePassage(
-          passageId: s.passageId,
-          eventId: s.eventId,
-          buyerName: passage.buyerName,
-          method: PaymentMethod.pix,
-          passengers: [
-            PassengerDraft(
-              id: adult.id,
-              name: adult.name,
-              category: adult.category,
-              dayIds: [s.day1],
-            ),
-          ],
-        );
-        expect(updated.ok, isTrue, reason: updated.message);
+        expect(store.daysForEvent(s.eventId), hasLength(2));
+        expect(adult.dayIds, [s.day1]);
+        expect(passage.paymentRecords.single.allocations!.single.dayId, s.day1);
+        expect(store.financeSummary(s.eventId).expectedCents, 3150);
+        expect(store.financeSummary(s.eventId).paidCents, 3150);
         final blocked = store.addPassenger(
           passageId: s.passageId,
           newPassenger: PassengerDraft(
@@ -588,6 +580,12 @@ void main() {
           ),
         );
         expect(blocked.ok, isFalse);
+        expect(blocked.message, contains('nos dias do responsável'));
+        expect(store.passengerById(s.adultId)!.dayIds, [s.day1]);
+        expect(store.passageById(s.passageId)!.toJson(), passage.toJson());
+        expect(store.passengersForEvent(s.eventId), hasLength(1));
+        expect(store.financeSummary(s.eventId).expectedCents, 3150);
+        expect(store.financeSummary(s.eventId).paidCents, 3150);
       },
     );
 

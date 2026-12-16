@@ -2654,7 +2654,7 @@ class LocalAppStore extends ChangeNotifier {
       category: PassengerCategory.colo,
       responsibleName: newPassenger.responsibleName,
       responsiblePassengerId: newPassenger.responsiblePassengerId,
-      dayIds: List<String>.from(newPassenger.dayIds),
+      dayIds: newPassenger.dayIds.toSet().toList(),
     );
     // Mutação em memória sem notificar ainda: só confirma após checagem financeira.
     _passengers.add(passenger);
@@ -2807,7 +2807,7 @@ class LocalAppStore extends ChangeNotifier {
       category: newPassenger.category,
       responsibleName: newPassenger.responsibleName,
       responsiblePassengerId: newPassenger.responsiblePassengerId,
-      dayIds: List<String>.from(newPassenger.dayIds),
+      dayIds: newPassenger.dayIds.toSet().toList(),
     );
 
     final existingById = <String, Passenger>{};

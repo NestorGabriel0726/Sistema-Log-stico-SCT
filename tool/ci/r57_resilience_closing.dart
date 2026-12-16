@@ -366,11 +366,16 @@ Future<void> _verifyR57ResilienceClosing({
     final receiptPath = original['storage_path'] as String;
     final expectedBytes = base64Decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=');
     for (final actor in [coordinator, helper]) {
+      stage = 'j11_historical_receipt_listing';
       final receipts = actor.container.read(receiptsRepositoryProvider) as RemoteReceiptAccess;
-      final listed = (await receipts.listForPayment(paymentId)).singleWhere((r) => r.id == receiptId);
+      final attachments = await receipts.listForPayment(paymentId);
+      stage = 'j11_historical_receipt_selection';
+      final listed = attachments.singleWhere((r) => r.id == receiptId);
+      stage = 'j11_historical_receipt_content';
       expect(listed.storagePath, receiptPath);
       expect(await receipts.download(listed), expectedBytes);
     }
+    stage = 'j11_historical_reads';
     for (final actor in [captain, assistant, member, external]) {
       expect(await actor.client.from('payment_receipts').select('id').eq('id',receiptId),isEmpty);
       var denied = false;
