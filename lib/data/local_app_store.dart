@@ -1879,9 +1879,7 @@ class LocalAppStore extends ChangeNotifier {
         responsiblePassengerId: resolvedResponsibleId,
         dayIds: List<String>.from(d.dayIds),
       );
-      _passengers.add(passenger);
       createdByDraftIndex[i] = passenger;
-      _rememberPerson(passenger);
     }
 
     List<PaymentRecord> records = const [];
@@ -1894,7 +1892,6 @@ class LocalAppStore extends ChangeNotifier {
         (sum, s) => sum + s.amountCents,
       );
       if (destinedSum > paidCents) {
-        _passengers.removeWhere((p) => ids.contains(p.id));
         return StoreResult.error(
           'A soma das destinações ($destinedSum) ultrapassa o valor '
           'recebido da transação ($paidCents).',
@@ -1909,8 +1906,6 @@ class LocalAppStore extends ChangeNotifier {
         event: event,
       );
       if (built.error != null) {
-        // Rollback dos passageiros criados nesta chamada.
-        _passengers.removeWhere((p) => ids.contains(p.id));
         return StoreResult.error(built.error!);
       }
       try {
@@ -1931,7 +1926,6 @@ class LocalAppStore extends ChangeNotifier {
           ),
         ];
       } on ArgumentError catch (e) {
-        _passengers.removeWhere((p) => ids.contains(p.id));
         return StoreResult.error(e.message?.toString() ?? e.toString());
       }
     }
@@ -1939,22 +1933,26 @@ class LocalAppStore extends ChangeNotifier {
     final allReceiptPaths = <String>[
       ...{...receiptPaths, if (receiptPath != null) receiptPath},
     ];
-    _passages.add(
-      PassageGroup(
-        id: passageId,
-        eventId: eventId,
-        buyerName: buyerName.trim(),
-        passengerIds: ids,
-        paidCents: paidCents,
-        paymentMethod: method,
-        receiptNotes: receiptNotes,
-        createdAt: DateTime.now(),
-        registrationDate: registrationDate,
-        deadlineBypass: afterDeadline,
-        paymentRecords: records,
-        receiptPaths: allReceiptPaths,
-      ),
+    final passage = PassageGroup(
+      id: passageId,
+      eventId: eventId,
+      buyerName: buyerName.trim(),
+      passengerIds: ids,
+      paidCents: paidCents,
+      paymentMethod: method,
+      receiptNotes: receiptNotes,
+      createdAt: DateTime.now(),
+      registrationDate: registrationDate,
+      deadlineBypass: afterDeadline,
+      paymentRecords: records,
+      receiptPaths: allReceiptPaths,
     );
+    // Só publique passageiros, sugestões e passagem após validar o pagamento.
+    _passengers.addAll(createdByDraftIndex.values);
+    for (final passenger in createdByDraftIndex.values) {
+      _rememberPerson(passenger);
+    }
+    _passages.add(passage);
     _log(
       eventId,
       'Passagem de ${buyerName.trim()} (${ids.length} passageiro(s))'
