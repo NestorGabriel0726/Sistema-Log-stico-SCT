@@ -2,7 +2,7 @@
 
 **Branch:** `sct/r5-integrated` only. **No merge** to main/freeze. **No R7–R10.** Beta remains in-app-only (Push/FCM/worker real OFF).
 
-Updated: 2026-12-15 (baseline CI verde a0f172b; M84 só descartável; R6 integral aberta).
+Updated: 2026-12-16 (baseline CI verde 4a78f2b; M84 só descartável; R6 integral aberta).
 
 ## Authority
 
@@ -14,7 +14,7 @@ Updated: 2026-12-15 (baseline CI verde a0f172b; M84 só descartável; R6 integra
 
 | Role | Value |
 |------|-------|
-| Tip (last CI green) | `a0f172b5aa8727b4a0835afbe41b181bd04e9f3d` (6/6 workflows; 11/11 jobs; CAPTURE 12/12) |
+| Tip (last CI green) | `4a78f2b38d9feba9275edf6e779867564f871d0b` (6/6 workflows; 11/11 jobs; CAPTURE 12/12) |
 | Baselines verdes anteriores preservadas | `76f52ec7a9a8ac7b6674f4c2eac0b27b75ff6004`, `387f704c1a39bc6b40fe72370ce2b4790365989f` |
 | R5 functional | `290f065203d1f164b60313da500661ab137e96bd` |
 | R5 docs aceite | `afdb389c5d15a3463e000f5277c9e94eaec3f097` |
@@ -362,3 +362,10 @@ Nova prova Flutter `test/unit/r612_boarding_stop_remap_atomicity_test.dart`: rej
 - Realtime 153036387668: CAPTURE 9/12 operações reais; três cancelamentos no caminho histórico, nove conclusões com 25013 linhas/251 páginas. J11, 14 paridades M83, M84 integrada descartável e rollback exato aprovados. Série 13: 156 tentativas acumuladas, 135 concluídas, 21 canceladas; doze séries anteriores intactas. Baseline a0f172b, limite de 8000 ms, plano de reprodução e investigação do 57014 preservados.
 - Corrigida a desistência coletiva local: incluir o responsável exige incluir todos os Colos ativos vinculados naquele dia. O grupo incompleto é rejeitado antes da confirmação ou escrita, sem impedir desistência só do Colo nem alterar o outro dia. No teste isolado com o método real e dependências substituídas, dois casos falhavam antes, e os quatro passaram depois. Regressão Flutter acrescentada à suíte de alocação de Colo; execução completa pendente no novo CI.
 - 83 migrations conferidas por nome, tamanho, SHA-256 e blob; matriz, 54 ensaios físicos e R6.12-G inalterados. Sem mudanças SQL, workflow, ambiente hospedado, autorização, volumes ou timeouts; R7/F5 não iniciadas.
+
+## Baseline 4a78f2b e proteção do ponto de embarque histórico (16/12/2026 BRT)
+
+- **4a78f2b38d9feba9275edf6e779867564f871d0b** é a nova baseline integral: 6/6 workflows e 11/11 jobs. Os checkpoints anteriores, incluindo a0f172b, foram preservados. Flutter 153356705489: 1535 testes, incluindo a desistência familiar incompleta, 191 apontamentos estáticos históricos e dez testes Python. Database 153356707052: 1083 pgTAP/46 suítes. 103 contratos offline. Inventários Android 153356705918, Web 153356705985 e Windows 153356706008, todos no mesmo SHA. Inventários não comprovam ensaio físico.
+- Realtime 153356706712 / 49778909663: 12/12 operações CAPTURE reais, 25013 linhas/251 páginas cada, máximo 6622 ms, margem 1378 ms. J11, 14 paridades M83, M84 integrada descartável e rollback exato confirmados. Série 14: 168 tentativas acumuladas, 147 concluídas e 21 canceladas; treze séries anteriores intactas. Novo verde não prova a causa do 57014.
+- Protegido o ponto de embarque das alocações históricas no armazenamento local: edição ou limpeza só para alocação ativa, seguindo a regra de estado da RPC `update_allocation_stop`. Teste isolado Dart do método com dependências substituídas: dois casos históricos falharam antes; os quatro casos passaram depois. Nova regressão Flutter cobre transferência de ponto em alocação ativa, desistência, rejeição de edição/limpeza e recarga do histórico. Execução integral pendente no CI do novo commit.
+- 83 migrations verificadas por nome, tamanho, SHA-256 e blob. R6.12-G, matriz e 54 ensaios físicos pendentes preservados. Nenhuma alteração em SQL, workflow, autorizações, volumes, timeouts ou ambientes hospedados. Não iniciadas R7/F5.

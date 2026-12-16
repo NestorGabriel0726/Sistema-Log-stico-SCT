@@ -223,3 +223,16 @@ Os diagnósticos do plano efetivo cancelaram tanto no modo custom (8042 ms) quan
 | D, rollback | 5531 / 5545 / 5562 | 3/3 |
 
 As nove conclusões mantiveram 25013 linhas / 251 páginas. Verificador offline 12/12; operações reais 9/12. J11, as 14 paridades M83, a prova integrada M84 descartável e rollback exato passaram separadamente. O inventário soma 13 séries, 156 tentativas, 135 conclusões e 21 cancelamentos, preservando as 12 séries anteriores. Nesta série: 13 janelas de recursos e seis componentes. Os planos efetivos custom e generic cancelaram (8046 e 8043 ms). Days histórico: 3561,364 ms e 260200 hits, sem leitura física de buffers; identidade M82: 592,319 ms, 75273 hits. Os dados não demonstram a causa da oscilação, nem substituem o plano controlado em stack descartável equivalente, ainda indisponível. Baseline verde a0f172b e limite de 8000 ms preservados.
+
+## 14ª série: 4a78f2b (16/12/2026 BRT)
+
+[Realtime 153356706712 / 49778909663](https://github.com/NestorGabriel0726/Sistema-Log-stico-SCT/actions/runs/49778909663/job/153356706712): M82 instalada 892 ms, controle histórico inicial 5249 ms. Os quatro braços concluíram as três rodadas:
+
+| Braço | Rodadas (ms) |
+|---|---|
+| A, RLS original | 6622 / 6589 / 6622 |
+| B, M83 identidade | 4143 / 4124 / 4151 |
+| C, M84 descartável | 3642 / 3661 / 3644 |
+| D, rollback | 4202 / 4159 / 4099 |
+
+Verificador offline 12/12; 12/12 operações reais com 25013 linhas / 251 páginas. Margem mínima 1378 ms sob o limite de 8000 ms. J11, 14 paridades M83, M84 descartável e rollback exato confirmados. A série contém 13 janelas de recursos e seis medições de componentes; inventário total 14 séries / 168 tentativas / 147 conclusões / 21 cancelamentos. As treze séries anteriores foram preservadas. A nova baseline verde 4a78f2b não invalida os cancelamentos anteriores nem prova a causa do 57014. O plano controlado segue aberto; não houve ambiente descartável equivalente para executá-lo nesta sessão.

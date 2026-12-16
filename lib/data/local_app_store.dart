@@ -3321,6 +3321,12 @@ class LocalAppStore extends ChangeNotifier {
     final i = _allocations.indexWhere((a) => a.id == allocationId);
     if (i < 0) return const StoreResult.error('Alocação não encontrada.');
     final current = _allocations[i];
+    if (!current.isActive) {
+      return const StoreResult.error(
+        'Somente alocações ativas podem ter o ponto de embarque alterado.',
+        errorCode: 'ALLOCATION_NOT_FOUND_OR_INACTIVE',
+      );
+    }
     final vehicle = vehicleById(current.vehicleId);
     if (vehicle == null) {
       return const StoreResult.error('Veículo não encontrado.');
