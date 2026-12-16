@@ -1846,6 +1846,12 @@ class LocalAppStore extends ChangeNotifier {
       passageId: passageId,
     );
     if (validation != null) return validation;
+    final eventDayIds = daysForEvent(eventId).map((day) => day.id).toSet();
+    for (final draft in passengers) {
+      if (draft.dayIds.any((id) => !eventDayIds.contains(id))) {
+        return StoreResult.error('${draft.name}: dia do evento inválido.');
+      }
+    }
     final ids = <String>[];
     final createdByDraftIndex = <int, Passenger>{};
     // Mapeia ids temporários de draft → UUID reais para preservar vínculo COLO.
@@ -1877,7 +1883,7 @@ class LocalAppStore extends ChangeNotifier {
         category: d.category,
         responsibleName: d.responsibleName,
         responsiblePassengerId: resolvedResponsibleId,
-        dayIds: List<String>.from(d.dayIds),
+        dayIds: d.dayIds.toSet().toList(),
       );
       createdByDraftIndex[i] = passenger;
     }
