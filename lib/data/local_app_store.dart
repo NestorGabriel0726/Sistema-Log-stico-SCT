@@ -3653,12 +3653,22 @@ class LocalAppStore extends ChangeNotifier {
       );
     }
 
+    final selectedIds = members.map((a) => a.id).toSet();
     final names = <String>[];
     for (final m in members) {
       final p = passengerById(m.passengerId);
       if (p == null) {
         return const StoreResult.error(
           'Inconsistência: há alocação ativa sem passageiro resolvido.',
+        );
+      }
+      final omittedDependent = _activeColoAllocationsForResponsible(
+        responsiblePassengerId: p.id,
+        dayId: dayId,
+      ).any((a) => !selectedIds.contains(a.id));
+      if (omittedDependent) {
+        return const StoreResult.error(
+          'Inclua todos os Colos ativos do responsável na desistência coletiva.',
         );
       }
       names.add(p.name);

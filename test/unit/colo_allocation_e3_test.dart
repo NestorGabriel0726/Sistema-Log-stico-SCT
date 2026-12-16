@@ -978,6 +978,62 @@ void main() {
       },
     );
 
+    test('R612 grupo de desistência incompleto não altera alocações', () {
+      final store = signedStore();
+      final s = seedFixture(store);
+      final firstColo = addColo(
+        store,
+        passageId: s.passageId,
+        name: 'Ana',
+        responsibleId: s.adultId,
+        dayIds: [s.day1],
+      );
+      final secondColo = addColo(
+        store,
+        passageId: s.passageId,
+        name: 'Pedro',
+        responsibleId: s.adultId,
+        dayIds: [s.day1],
+      );
+      for (final id in [s.adultId, firstColo, secondColo]) {
+        final result = store.allocate(
+          passengerId: id,
+          vehicleId: s.vehicle1,
+          dayId: s.day1,
+        );
+        expect(result.ok, isTrue, reason: result.message);
+      }
+      final adult = activeOf(store, s.adultId, s.day1).id;
+      final first = activeOf(store, firstColo, s.day1).id;
+      final second = activeOf(store, secondColo, s.day1).id;
+      final before = store.allocationsSnapshot().map((a) => a.toJson()).toList();
+
+      for (final confirmed in [false, true]) {
+        final rejected = store.markDesistedGroup(
+          allocationIds: [adult, first],
+          confirmed: confirmed,
+        );
+        expect(rejected.ok, isFalse);
+        expect(rejected.message, contains('todos os Colos'));
+        expect(store.allocationsSnapshot().map((a) => a.toJson()), before);
+      }
+
+      final accepted = store.markDesistedGroup(
+        allocationIds: [adult, first, second],
+        confirmed: true,
+      );
+      expect(accepted.ok, isTrue, reason: accepted.message);
+      final selected = {adult, first, second};
+      final history = store
+          .allocationsSnapshot()
+          .where((a) => selected.contains(a.id));
+      expect(history, hasLength(3));
+      expect(
+        history.map((a) => a.status),
+        everyElement(AllocationStatus.desisted),
+      );
+    });
+
     test('27) desistência coletiva explícita: grupo atômico', () {
       final store = signedStore();
       final s = seedFixture(store);

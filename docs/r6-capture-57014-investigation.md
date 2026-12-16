@@ -210,3 +210,16 @@ Não houve prova causal do 57014 nem mudança no plano de reprodução. A stack 
 As nove conclusões mantiveram 25013 linhas / 251 páginas. Verificador offline 12/12, distinto das operações reais 9/12. J11, 14 paridades M83, prova integrada descartável M84 e rollback exato passaram separadamente. O [inventário](r612-capture-benchmark-observations-20261215.json) preserva as 11 séries anteriores e agora soma **12 séries, 144 tentativas, 126 concluídas e 18 canceladas**. A extração registrou 13 janelas de recursos e seis medições por componente nesta série.
 
 Os diagnósticos do plano efetivo cancelaram tanto no modo custom (8042 ms) quanto no generic (8043 ms); trocar o modo não é correção demonstrada. Os componentes isolados não registraram leitura física de buffers; days foi 3158,762 ms no original e 524,117 ms com a identidade M82 (260200 vs. 75273 hits). Não somar os subplanos como se fossem uma abertura nem atribuir os contadores do runner exclusivamente ao PostgreSQL. Isso delimita o problema no custo do caminho histórico, mas não estabelece a causa da oscilação. O plano controlado permanece aberto, sem stack descartável comparável disponível nesta sessão. Baseline verde a0f172b preservada; sem mudança de timeout, volume, autenticação ou workflow.
+
+## 13ª série: 2baeedc (15/12/2026 BRT)
+
+[Realtime 153036387668 / 49682828619](https://github.com/NestorGabriel0726/Sistema-Log-stico-SCT/actions/runs/49682828619/job/153036387668): M82 instalada 1168 ms (25013 linhas / 251 páginas), controle histórico inicial 6833 ms, aquecimento posterior 8026 ms com 57014.
+
+| Braço | Rodadas (ms) | Resultado |
+|---|---|---|
+| A, RLS original | 8021 / 8005 / 8005 | 0/3, três cancelamentos 57014 |
+| B, M83 identidade | 5540 / 5453 / 5442 | 3/3 |
+| C, M84 descartável | 4858 / 4879 / 4934 | 3/3 |
+| D, rollback | 5531 / 5545 / 5562 | 3/3 |
+
+As nove conclusões mantiveram 25013 linhas / 251 páginas. Verificador offline 12/12; operações reais 9/12. J11, as 14 paridades M83, a prova integrada M84 descartável e rollback exato passaram separadamente. O inventário soma 13 séries, 156 tentativas, 135 conclusões e 21 cancelamentos, preservando as 12 séries anteriores. Nesta série: 13 janelas de recursos e seis componentes. Os planos efetivos custom e generic cancelaram (8046 e 8043 ms). Days histórico: 3561,364 ms e 260200 hits, sem leitura física de buffers; identidade M82: 592,319 ms, 75273 hits. Os dados não demonstram a causa da oscilação, nem substituem o plano controlado em stack descartável equivalente, ainda indisponível. Baseline verde a0f172b e limite de 8000 ms preservados.
