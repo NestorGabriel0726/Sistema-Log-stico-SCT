@@ -2280,15 +2280,27 @@ class LocalAppStore extends ChangeNotifier {
     bool isExistingPassengerId(String? id) =>
         id != null && existingIds.contains(id);
 
+    final eventDayIds = daysForEvent(eventId).map((day) => day.id).toSet();
     final keptIds = <String>{};
     for (final d in passengers) {
+      if (d.dayIds.any((dayId) => !eventDayIds.contains(dayId))) {
+        return StoreResult.error('${d.name}: dia do evento inválido.');
+      }
       final id = d.id;
       if (!isExistingPassengerId(id)) continue;
       final p = passengerById(id!);
       if (p == null || p.passageId != passageId || p.eventId != eventId) {
         return StoreResult.error('Passageiro inválido na passagem: ${d.name}.');
       }
-      keptIds.add(id);
+      if (!keptIds.add(id)) {
+        return StoreResult.error('Passageiro repetido na passagem: ${d.name}.');
+      }
+      final dayError = _removedPassengerDayBlock(
+        p,
+        current,
+        d.dayIds.toSet(),
+      );
+      if (dayError != null) return dayError;
     }
 
     final removedIds = existingIds.difference(keptIds);
@@ -2376,7 +2388,7 @@ class LocalAppStore extends ChangeNotifier {
           responsiblePassengerId: resolvedResponsible,
           clearResponsiblePassengerId:
               resolvedResponsible == null || resolvedResponsible.isEmpty,
-          dayIds: List<String>.from(d.dayIds),
+          dayIds: d.dayIds.toSet().toList(),
         );
         _passengers[pi] = updated;
         _rememberPerson(updated);
@@ -2393,7 +2405,7 @@ class LocalAppStore extends ChangeNotifier {
           category: d.category,
           responsibleName: d.responsibleName,
           responsiblePassengerId: resolvedResponsible,
-          dayIds: List<String>.from(d.dayIds),
+          dayIds: d.dayIds.toSet().toList(),
         );
         _passengers.add(passenger);
         _rememberPerson(passenger);
@@ -2886,6 +2898,35 @@ class LocalAppStore extends ChangeNotifier {
     return const StoreResult.ok();
   }
 
+  StoreResult? _removedPassengerDayBlock(
+    Passenger passenger,
+    PassageGroup passage,
+    Set<String> selectedDays,
+  ) {
+    final removedDays = passenger.dayIds.toSet().difference(selectedDays);
+    if (removedDays.isEmpty) return null;
+    if (_allocations.any(
+      (a) => a.passengerId == passenger.id && removedDays.contains(a.dayId),
+    )) {
+      return const StoreResult.error(
+        'Não é possível remover dias com histórico de alocação.',
+      );
+    }
+    final hasFinancialHistory = passage.paymentRecords.any(
+      (record) => (record.allocations ?? const <PaymentAllocation>[]).any(
+        (allocation) =>
+            allocation.passengerId == passenger.id &&
+            removedDays.contains(allocation.dayId),
+      ),
+    );
+    if (hasFinancialHistory) {
+      return const StoreResult.error(
+        'Não é possível remover dias com histórico financeiro.',
+      );
+    }
+    return null;
+  }
+
   StoreResult updatePassengerDays({
     required String passengerId,
     required List<String> dayIds,
@@ -2905,15 +2946,8 @@ class LocalAppStore extends ChangeNotifier {
     if (passage == null) {
       return const StoreResult.error('Passagem não encontrada.');
     }
-    final removedDays = current.dayIds.toSet().difference(selectedDays);
-    if (removedDays.isNotEmpty &&
-        _allocations.any(
-          (a) => a.passengerId == passengerId && removedDays.contains(a.dayId),
-        )) {
-      return const StoreResult.error(
-        'Não é possível remover dias com histórico de alocação.',
-      );
-    }
+    final dayError = _removedPassengerDayBlock(current, passage, selectedDays);
+    if (dayError != null) return dayError;
     final normalizedDays = selectedDays.toList();
     final drafts = passage.passengerIds
         .map(passengerById)
